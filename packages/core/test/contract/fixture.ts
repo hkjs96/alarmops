@@ -66,6 +66,8 @@ export interface StoreFixture<R extends TickRepository = TickRepository> {
   addOverride?(o: { rotationId: string; contactId: string; startAt: Date; endAt: Date; status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED' }): Promise<void>;
   /** Every Override row (all rotations) by startAt, id: id, rotationId, kind, status, contactId, fromContactId, startAt, endAt, requestedAt, expiresAt, respondedAt, respondedBy, pairId (null when the store has no such value). */
   overrideRows?(): Promise<Array<Record<string, any>>>;
+  /** Delete the second row of a SWAP (the row whose pairId is `mainId`) directly in the store: a broken pair. */
+  deleteOverridePair?(mainId: string): Promise<void>;
   /** A Leave row written after `make` (dates are KST calendar dates, both ends included). */
   addLeave?(l: { contactId: string; replacementId: string; startDate: string; endDate: string }): Promise<void>;
   close(): Promise<void>;
@@ -130,6 +132,11 @@ export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture
       const cols = ['id', 'rotationId', 'kind', 'status', 'contactId', 'fromContactId', 'startAt', 'endAt', 'requestedAt', 'expiresAt', 'respondedAt', 'respondedBy', 'pairId'];
       const rows = (store as unknown as { overrides: Array<Record<string, any>> }).overrides.map((o) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null])));
       return structuredClone(rows).sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime() || String(a.id).localeCompare(String(b.id)));
+    },
+    async deleteOverridePair(mainId) {
+      const rows = (store as unknown as { overrides: Array<Record<string, any>> }).overrides;
+      const i = rows.findIndex((o) => o.pairId === mainId);
+      if (i >= 0) rows.splice(i, 1);
     },
     async addLeave(l) { store.leaves.push({ ...l }); },
     async close() { /* nothing to release */ },

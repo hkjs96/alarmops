@@ -241,6 +241,7 @@ export async function sqlFixture(db: TestDb, seed: MemoryTickStore): Promise<Sql
       return (await q(`SELECT "id", "rotationId", "kind", "status", "contactId", "fromContactId", "startAt", "endAt", "requestedAt", "expiresAt", "respondedAt", "respondedBy", "pairId" FROM "Override" ORDER BY "startAt", "id"`))
         .map((r) => ({ ...r, startAt: dReq(r.startAt), endAt: dReq(r.endAt), requestedAt: r.requestedAt ? dReq(r.requestedAt) : null, expiresAt: r.expiresAt ? dReq(r.expiresAt) : null, respondedAt: r.respondedAt ? dReq(r.respondedAt) : null }));
     },
+    async deleteOverridePair(mainId) { await q(`DELETE FROM "Override" WHERE "pairId" = $1`, [mainId]); },
     async addLeave(l) {
       await q(`INSERT INTO "Leave"("id", "contactId", "replacementId", "startDate", "endDate", "createdBy") VALUES ($1, $2, $3, $4::date, $5::date, 'late')`, [`lv_late_${Math.random().toString(36).slice(2)}`, l.contactId, l.replacementId, l.startDate, l.endDate]);
     },

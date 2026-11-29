@@ -506,6 +506,20 @@ export function overridesContract(make: MakeFixture<Repo>): void {
     });
   });
 
+  describe('SWAP with a missing pair row', () => {
+    it('the pair row is gone (deleted directly): accept is 409 SHIFT_CHANGED (range SWAP), never a one-way COVER; the row stays PENDING and nothing is audited; decline is 200 DECLINED', async () => {
+      await open();
+      const o = await mk(OPER, swapBody());
+      await w.fx.deleteOverridePair!(o.id);
+      const r = await frozen(() => accept(JUNHO, o.id));
+      expect([r.status, err(r).code, err(r).details.range]).toEqual([409, 'SHIFT_CHANGED', 'SWAP']);
+      expect((await rowOf(o.id)).status).toBe('PENDING');
+      expect(await audits('override.accept')).toHaveLength(0);
+      const d = await decline(JUNHO, o.id);
+      expect([d.status, body(d).status]).toEqual([200, 'DECLINED']);
+    });
+  });
+
   // ---------------------------------------------------------------- overlap
   describe('overlap', () => {
     it('two PENDING requests for one range with different receivers: the first accept is 200, the second is 409 OVERRIDE_OVERLAP naming the first (not SHIFT_CHANGED) and stays PENDING', async () => {
