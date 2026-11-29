@@ -812,6 +812,7 @@ SEV 등급 매핑과 점검 창 동작.
   - **포털 사용자는 저장된 역할과 무관하게 같은 404**(경로가 없는 것과 같음, D-36).
   - 지금 쓰기가 있는 것은 Responders뿐이고 로테이션·직원 쓰기가 생기면 같은 규칙.
   - API-CONTRACT §8 표, 계약 테스트(`packages/api/test/contract/peopleContract.ts`, 메모리·SQL)가 역할마다 고정
+  - **11/27 사용자 결정 예외:** 대타·교환 요청은 OPERATOR 이상이 자기 교대에, 수락·거절은 받는 사람, ADMIN은 누구 것이든, VIEWER는 403 `ROLE_REQUIRED`(`details.role: "OPERATOR"`). 당사자가 아닌 OPERATOR는 403 `NOT_PARTY`
 - **이유**
   - Call order 화면은 모든 직원이 당번·연락 상태를 봐야 장애 때 움직일 수 있다.
   - 바꾸는 것은 호출이 끊길 수 있는 변경이라 ADMIN에게만 둔다.
