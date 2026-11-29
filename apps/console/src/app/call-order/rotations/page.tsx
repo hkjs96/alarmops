@@ -5,6 +5,7 @@ import { getApi } from "@/lib/api";
 import { isHidden } from "@/lib/api/client";
 import type { RotationShifts, RotationSummary, RotationUsage, StaffSummary } from "@/lib/api/types";
 import type { SP } from "@/lib/query";
+import { horizonOf } from "@/lib/overrides";
 import { SubNav } from "@/components/SubNav";
 import { RotationsScreen } from "./RotationsScreen";
 
@@ -37,7 +38,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       Promise.all(customerIds.map(async (id) => [id, await api.getResponders(id).catch(() => null)] as const)),
       api.scopeTree().catch(() => null),
       pick ? api.getRotationUsage(pick.id) : Promise.resolve(undefined),
-      pick ? api.getRotationShifts(pick.id) : Promise.resolve(undefined),
+      // 62 days ahead: a request can be made for that far, and the banners and the swap choices read every row of it
+      pick ? api.getRotationShifts(pick.id, { to: horizonOf(Date.now()) }) : Promise.resolve(undefined),
     ]);
     usage = u;
     shifts = s;

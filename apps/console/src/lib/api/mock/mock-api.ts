@@ -43,6 +43,9 @@ export const MOCK_USERS: Record<string, MockUser> = {
   "usr-minjae": { id: "usr_minjae", contactId: "ct_minjae", name: "Minjae Lee", email: "minjae@msp.example", role: "OPERATOR" },
   "usr-sora": { id: "usr_sora", contactId: "ct_sora", name: "Sora Yoon", email: "sora@msp.example", role: "VIEWER" },
   "usr-junho": { id: "usr_junho", contactId: "ct_junho", name: "Junho Park", email: "junho@msp.example", role: "ADMIN" },
+  /** staff whose login is linked to no person in People (GET /me contactId null): they hold no shift, so they only see what an admin may do for others */
+  "usr-nolink-admin": { id: "usr_nolink_admin", contactId: "", name: "Rowan Admin", email: "rowan@msp.example", role: "ADMIN" },
+  "usr-nolink-op": { id: "usr_nolink_op", contactId: "", name: "Robin Operator", email: "robin@msp.example", role: "OPERATOR" },
   /** a portal (customer) user: VIEWER, and the customer-status routes do not exist for them (404, D-36) */
   "usr-portal": { id: "usr_portal", contactId: "", name: "Yuna Seo", email: "yuna@mirae.example", role: "VIEWER", kind: "CUSTOMER" },
 };
@@ -210,7 +213,7 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     ...usersApi,
     ...onboardingApi,
     ...monitoringApi,
-    async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}) }; },
+    async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}), contactId: ME.contactId || null }; },
     async listIncidents(q = {}) {
       const scope = scopeOf(q);
       const base = store.incidents.filter((i) => scope.inView(i) && matchesBaseFilters(i, q, ME.contactId));

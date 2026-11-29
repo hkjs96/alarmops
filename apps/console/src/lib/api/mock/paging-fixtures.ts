@@ -10,7 +10,7 @@ import type {
   ChannelState, ContactChannelKey, CustomerPersonRole, LevelRef, PagingConfigInput, PagingPlan, PagingProblem, PagingStep, PagingStyle,
   RotationSummary, ScopeLevelName, StepChannel,
 } from "../types";
-import type { Override } from "@alarmops/core";
+import type { Leave, Override } from "@alarmops/core";
 import { planSteps } from "../../call-order/model";
 import { customers34, type FxCustomer } from "./scope-fixtures";
 
@@ -39,7 +39,11 @@ export interface FxCustomerPaging {
   extraProblems: PagingProblem[];
 }
 /** `busyWrites`: the next N PATCH of this rotation answer 503 BUSY. `afterFirstPreview`: once its first preview is answered, this request for cover is put on its next shift. */
-export interface RotationHook { busyWrites?: number; afterFirstPreview?: { contactId: string; kind: "COVER" | "SWAP"; status: "PENDING" | "ACCEPTED" } }
+export interface RotationHook {
+  busyWrites?: number; afterFirstPreview?: { contactId: string; kind: "COVER" | "SWAP"; status: "PENDING" | "ACCEPTED" };
+  /** cover and swap writes of this rotation answer this refusal, whatever the data says (e2e / tests): 403 FORBIDDEN, 409 OVERRIDE_OVERLAP, 409 SHIFT_CHANGED with that range */
+  force?: { FORBIDDEN?: boolean; OVERLAP?: boolean; SHIFT_CHANGED?: "PRIMARY" | "SWAP" };
+}
 export interface FxPaging {
   contacts: Record<string, FxContact>;
   templates: Record<string, { name: string; members: string[]; version?: number; updatedAt?: string; updatedByName?: string }>;
@@ -49,6 +53,8 @@ export interface FxPaging {
   rotationPlans: Record<string, { anchorAt: string; pins: { contactId: string; startAt: string; endAt: string; reason: "CURRENT_SHIFT" | "KEEP_OVERRIDE" }[] }>;
   /** requests for cover or swap (COVER / SWAP, PENDING / ACCEPTED), none by default */
   rotationOverrides: Override[];
+  /** leave that makes a replacement hold a shift (cover and swap rows show it), none by default */
+  rotationLeaves: Leave[];
   /** e2e variants only (e2e-fixtures.ts): what a rotation does at a given moment. Empty by default. */
   rotationHooks: Record<string, RotationHook>;
   byCustomer: Record<string, FxCustomerPaging>;
@@ -174,7 +180,14 @@ export function createPaging(customers: FxCustomer[] = customers34): FxPaging {
     };
   });
   return {
-    contacts, rotations, byCustomer, rotationPlans: {}, rotationOverrides: [], rotationHooks: {},
+    contacts, rotations, byCustomer, rotationPlans: {},
+    // Haeun Kim has asked Minjae Lee to cover her whole shift of Wed Nov 11 (PENDING, runs out 48 h after it was asked)
+    rotationOverrides: [{
+      id: "ov_fx_pending", rotationId: "rot_night", contactId: "ct_minjae", fromContactId: "ct_haeun", kind: "COVER", status: "PENDING",
+      startAt: new Date("2026-11-11T00:00:00Z"), endAt: new Date("2026-11-12T00:00:00Z"), requestedAt: new Date("2026-11-08T17:16:16Z"), expiresAt: new Date("2026-11-10T17:16:16Z"),
+      reason: "Family event", createdBy: "usr_haeun",
+    }],
+    rotationLeaves: [], rotationHooks: {},
     templates: {
       core: { name: "Infra core", members: ["ct_haeun", "ct_junho", "ct_minjae"], version: 1, updatedAt: "2026-11-04T05:00:00Z", updatedByName: "Junho Park" },
       data: { name: "Data desk", members: ["ct_taemin", "ct_eunji"], version: 1, updatedAt: "2026-10-28T01:30:00Z", updatedByName: "Haeun Kim" },

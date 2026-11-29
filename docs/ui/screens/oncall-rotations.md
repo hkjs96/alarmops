@@ -36,3 +36,36 @@ GET/POST `/rotations?scope=MSP|CUSTOMER&customerId=`, POST `/rotations/{id}/prev
 ## 순서 변경 규칙 (v5 점검 P2-3)
 - 순서·인원 변경은 다음 교대 시각부터 적용한다. 지금 진행 중인 교대와 대타 요청이 걸린 교대는 바뀌지 않는다.
 - 미리 보기에서 그런 교대는 "유지됨"으로 표시하고, 바꾸려면 따로 대타·교환으로 처리하게 안내한다.
+
+## 대타·교환 요청 (D-41 예외 11/27, #185 PR-2)
+계약: API-CONTRACT §8.3 `/rotations/{id}/overrides…`. 판정은 `apps/console/src/lib/overrides.ts`(순수 함수), 화면은 `RotationsScreen` › `NextShifts`. 서버가 당사자를 다시 판정하며 그 답이 우선한다.
+
+**누가 당번인가.** 행의 `holders[]`(핀 → 수락된 요청 → 휴가 적용)만 쓴다. 행의 `contactId`·`name`은 기본 시간표의 당번이라 판정에 쓰지 않는다. 행 이름은 holders다: 한 사람이면 이름, 여럿이면 "Junho Park · Jiwoo Han 18:00–23:00 · Junho Park", 기본 당번과 다르면 "(scheduled: X)". 휴가 대체 이름은 `leave.replacement.name`.
+
+**버튼 규칙 (행마다, 지금 이후 부분만 본다. 끝난 행에는 버튼이 없다).**
+| 상황 | Cover or swap | Swap with me |
+|---|---|---|
+| 내가 holder인 구간이 있다 | 켬 (When = 내 구간) | 없음 |
+| 내 구간 없고 holder가 다른 사람 | 없음 | 켬 (본문 `toContactId` = 그 holder, 행의 `contactId` 아님) |
+| ADMIN, 다른 사람 행 | 켬 (요청자 = 그 구간 당번) | 켬/끔 |
+| 아무도 없는 구간(Nobody) | 없음 | 끔 "Nobody is on this shift." |
+| 62일 안에 내 구간이 없다 | - | 끔 "You have no shift in the next 62 days to give in exchange." |
+| VIEWER | 끔 (역할 문구) | 끔 (역할 문구) |
+| 로그인이 People의 사람에 연결되지 않음 (`/me contactId` null) | ADMIN만 켬 | 끔 "Your sign-in is not linked to a person in People, so you have no shifts here." |
+| 서버가 `holders`를 주지 않음(옛 서버) | 끔 "Cover and swap are not available right now." | 같음. 배너도 숨긴다 |
+- 꺼진 버튼은 `aria-disabled="true"`: 포커스를 받고, 눌러도 아무 일도 없다. 이유는 같은 행 안 버튼 바로 뒤(`rot-row-why`)에 있고 `aria-describedby`로 잇는다. 옛 서버는 보낼 수 없는 상태라 `disabled`도 건다.
+- 직원은 늘 전 고객 범위라 콘솔에서 "범위가 좁혀진 직원"은 없다. 서버가 403 `FORBIDDEN`을 주면 "You don't have access to change this rotation."을 보인다.
+
+**요청 폼 (행 아래).** Kind(Cover/Swap, Swap with me는 Swap 고정), When(holder 구간), To(활성 직원, 나와 요청자는 뺌), Swap이면 Their shift(To로 고른 사람의 62일 안 holder 구간. 구간이 없으면 보내기를 `aria-disabled`로 끄고 "{name} has no shift in the next 62 days to swap with you."), Reason(선택, 500자, 아래에 "Shown to the person you ask."). 보내기는 한 번이다. `fromContactId`는 보내지 않는다.
+- 서버 400은 `details.fields[].field`에 맞는 입력 옆에 메시지와 `aria-invalid`.
+- 만료: 미래 구간은 min(시작, 지금+48h), 이미 시작한 구간은 min(끝, 지금+48h)(Swap은 두 구간 중 이른 것). 폼에 "Expires … KST if nobody answers."를 보인다. 시작한 교대는 "This shift has already started. If {to} accepts, they take over from that moment until {end} KST."도 보인다.
+
+**대기 배너 (Next shifts 위).** PENDING, MAIN 요청을 id로 한 번씩. 받는 사람과 ADMIN에게만 보인다.
+- 받는 사람: "{requester} asks you to {cover|swap}: {range}", ADMIN에게는 "{requester} asked {to} to …". Swap은 "in exchange for {range}". 요청자가 없는 옛 요청은 "A Cover request for {range}"로 요청자 이름이 없고 Accept는 꺼진다("This request does not record who asked, so it cannot be accepted. Decline it and ask again."), Decline은 켜진다.
+- "Expires {KST}" 또는 "No expiry (older request)". Accept·Decline은 각각 확인창을 거친다(Decline은 선택 note). 되돌리기는 없다: 수락한 요청은 지우지 않고, 틀리면 새 요청으로 바로잡는다.
+
+**서버 답의 문구.** OVERRIDE_OVERLAP, SHIFT_CHANGED(PRIMARY·SWAP 각각), OVERRIDE_NOT_PENDING(ACCEPTED·DECLINED·CANCELLED·EXPIRED 각각, 읽기 새로 고침), NOT_PARTY, ROLE_REQUIRED, FORBIDDEN, BUSY(한 번 다시 보낸 뒤에도 실패하면 "The rotation is busy. Nothing was changed. Try again."), accept의 400 `toContactId`("{to} can no longer be paged for this rotation."). 코드마다 다른 고정 문장이며 서버의 말을 그대로 쓰지 않는다(400 필드 메시지만 해당 입력 옆에 보인다).
+
+**지금 교대 안내.** 미리 보기와 확인창: "Shifts in progress or with a request stay as they are. Use Cover or swap on that shift in Next shifts. For several days, use People › Leave & replace." 링크는 넣지 않는다(Leave & replace 화면이 아직 없다. 후속 이슈).
+
+**후속(범위 밖).** 요청자가 PENDING을 취소하는 API·화면, Leave & replace 화면.
