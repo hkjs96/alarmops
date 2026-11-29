@@ -51,7 +51,7 @@ test.describe("a portal user", () => {
 });
 
 test.describe("reading", () => {
-  test("the tree's customer narrows Customer rotations and marks Used by; with none, both customer rotations show", async ({ page }) => {
+  test("the tree's customer narrows Customer rotations; with none, both customer rotations show", async ({ page }) => {
     await signIn(page, PATH);
     await expect(page.getByTestId("rot-cust-row").filter({ hasText: "Hanbit on-call" })).toBeVisible();
     await expect(page.getByTestId("rot-cust-row").filter({ hasText: "Lumen on-call" })).toBeVisible();
@@ -59,7 +59,14 @@ test.describe("reading", () => {
     await expect(page.getByTestId("rot-cust-row")).toHaveCount(1);
     await expect(page.getByTestId("rot-cust-row")).toContainText("Hanbit on-call");
     await expect(page.getByText("Lumen on-call")).toHaveCount(0);
-    await expect(page.locator('[data-testid="rot-used-row"][data-selected="true"]')).toContainText("Hanbit");
+  });
+
+  test("the tree's customer that uses MSP night desk marks only its row in Used by", async ({ page }) => {
+    await signIn(page, `${PATH}?customer=mirae`);
+    const marked = page.locator('[data-testid="rot-used-row"][data-selected="true"]');
+    await expect(marked).toHaveCount(1);
+    await expect(marked).toContainText("Mirae");
+    expect(await page.getByTestId("rot-used-row").count()).toBeGreaterThan(1);
   });
 
   test("Cover or swap and Swap with me are off, with their reason, and send nothing", async ({ page }) => {
@@ -230,7 +237,9 @@ test.describe("saving a change that reaches many customers", () => {
     expect(await order(page)).toEqual(["Haeun Kim", "Jiwoo Han", "Junho Park"]);
     await edit(page).click();
     await swap23(page);
+    await page.waitForTimeout(700); // the same-spot guard swallows a press within 600 ms of the one before at the same spot
     await page.getByTestId("rot-save").click();
+    await page.waitForTimeout(700);
     await confirmBtn(page).click();
     await expect(page.getByTestId("rot-result")).toBeVisible();
     await expect.poll(() => order(page)).toEqual(["Haeun Kim", "Junho Park", "Jiwoo Han"]);
@@ -239,7 +248,9 @@ test.describe("saving a change that reaches many customers", () => {
     await swap23(page);
     await expect(page.getByTestId("rot-save")).toBeEnabled();
     await expect(page.getByText(/Someone else changed this/)).toHaveCount(0);
+    await page.waitForTimeout(700); // the same-spot guard swallows a press within 600 ms of the one before at the same spot
     await page.getByTestId("rot-save").click();
+    await page.waitForTimeout(700);
     await confirmBtn(page).click();
     await expect(page.getByTestId("rot-result")).toBeVisible();
     await expect(page.getByText(/Someone else changed this/)).toHaveCount(0);
@@ -247,8 +258,13 @@ test.describe("saving a change that reaches many customers", () => {
     // back to the first order for the tests that follow: Haeun, Junho, Jiwoo
     await edit(page).click();
     await swap23(page);
+    await expect(page.getByTestId("rot-save")).toBeEnabled();
+    await page.waitForTimeout(700); // the same-spot guard swallows a press within 600 ms of the one before at the same spot
     await page.getByTestId("rot-save").click();
+    await page.waitForTimeout(700);
     await confirmBtn(page).click();
+    await expect(page.getByTestId("rot-result")).toBeVisible();
+    await expect(dialog(page)).toHaveCount(0);
     await expect.poll(() => order(page)).toEqual(["Haeun Kim", "Junho Park", "Jiwoo Han"]);
   });
 
