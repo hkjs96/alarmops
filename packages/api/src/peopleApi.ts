@@ -37,7 +37,9 @@ export async function getMe(req: ApiRequest, deps: Deps): Promise<ApiResponse> {
   const p = auth.email === undefined ? await deps.repo.sessionPrincipal(auth.userId) : null;
   const email = auth.email ?? p?.email ?? '';
   // `role`: the one that counts (effectiveRole). Staff without a valid role read as VIEWER here; the API still refuses their writes.
-  return ok({ id: auth.userId, name: auth.name ?? p?.name ?? '', email, role: effectiveRole(auth) ?? 'VIEWER', kind: auth.kind });
+  // contactId: the Contact linked to this staff sign-in (null when none; the portal never gets one).
+  const contactId = auth.kind === 'INTERNAL' ? await deps.repo.contactIdForUser(auth.userId) : null;
+  return ok({ id: auth.userId, name: auth.name ?? p?.name ?? '', email, role: effectiveRole(auth) ?? 'VIEWER', kind: auth.kind, contactId });
 }
 
 // ───────────────────────────── display helpers ─────────────────────────────
