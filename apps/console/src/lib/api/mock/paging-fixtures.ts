@@ -191,7 +191,7 @@ export function createPaging(customers: FxCustomer[] = customers34): FxPaging {
     contacts, rotations, byCustomer, rotationPlans: {},
     // Haeun Kim has asked Minjae Lee to cover her whole shift of Wed Nov 11 (PENDING, runs out 48 h after it was asked)
     rotationOverrides: [{
-      // Minjae Lee (the dev login `operator`) holds Jiwoo Han's shift of Sat Nov 13 (09:00 KST on) as an accepted cover: an OPERATOR who is on shift ahead
+      // Minjae Lee (the dev login `operator`) holds Jiwoo Han's shift of Fri Nov 13 (09:00 KST on) as an accepted cover: an OPERATOR who is on shift ahead
       id: "ov_fx_accepted", rotationId: "rot_night", contactId: "ct_minjae", fromContactId: "ct_jiwoo", kind: "COVER", status: "ACCEPTED",
       startAt: new Date("2026-11-13T00:00:00Z"), endAt: new Date("2026-11-14T00:00:00Z"), requestedAt: new Date("2026-11-08T10:00:00Z"), expiresAt: new Date("2026-11-10T10:00:00Z"),
       respondedAt: new Date("2026-11-08T11:00:00Z"), reason: null, createdBy: "usr_jiwoo",

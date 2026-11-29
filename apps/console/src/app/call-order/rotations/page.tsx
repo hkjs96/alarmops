@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Card } from "@alarmops/design-system";
-import { getApi } from "@/lib/api";
+import { getApi, nowMs } from "@/lib/api";
 import { isHidden } from "@/lib/api/client";
 import type { RotationShifts, RotationSummary, RotationUsage, StaffSummary } from "@/lib/api/types";
 import type { SP } from "@/lib/query";
@@ -27,6 +27,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   let shifts: RotationShifts | undefined;
   let customers: { id: string; slug: string; name: string }[] = [];
   let failed = false;
+  // the server's "now" (frozen in mock mode): the horizon and the screen read the same clock
+  const now = nowMs();
   try {
     const [shared, own, people] = await Promise.all([api.listRotations({ scope: "MSP" }), api.listRotations({ scope: "CUSTOMER" }), api.listStaff()]);
     staff = people;
@@ -39,7 +41,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       api.scopeTree().catch(() => null),
       pick ? api.getRotationUsage(pick.id) : Promise.resolve(undefined),
       // 62 days ahead: a request can be made for that far, and the banners and the swap choices read every row of it
-      pick ? api.getRotationShifts(pick.id, { to: horizonOf(Date.now()) }) : Promise.resolve(undefined),
+      pick ? api.getRotationShifts(pick.id, { to: horizonOf(now) }) : Promise.resolve(undefined),
     ]);
     usage = u;
     shifts = s;
@@ -70,7 +72,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <div className="row"><Link className="btn" href={want ? `/call-order/rotations?r=${encodeURIComponent(want)}` : "/call-order/rotations"}>Retry</Link></div>
         </Card>
       ) : (
-        <RotationsScreen rotations={rotations} staff={staff} usage={usage} shifts={shifts} customers={customers} />
+        <RotationsScreen serverNow={now} rotations={rotations} staff={staff} usage={usage} shifts={shifts} customers={customers} />
       )}
     </div>
   );

@@ -28,15 +28,20 @@ const differsFromSchedule = (row: RotationShiftRow): boolean => Boolean(row.hold
 
 type Mode = "cover" | "swap";
 
-export function NextShifts({ rotation, shifts, staff }: { rotation: RotationSummary; shifts?: RotationShifts; staff: StaffSummary[] }) {
+export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: RotationSummary; shifts?: RotationShifts; staff: StaffSummary[]; serverNow?: number }) {
   const router = useRouter();
   const shell = useShell();
   const me = shell.user;
   const base = useId();
-  const [tick, setTick] = useState(0);
-  useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 60_000); return () => clearInterval(t); }, []);
-  void tick;
-  const nowMs = Date.now();
+  // the clock starts at the server's "now" (frozen in mock mode) and only adds the time that has passed since
+  const [nowMs, setNowMs] = useState(() => serverNow ?? Date.now());
+  useEffect(() => {
+    // offset: server clock minus this browser's, taken when the page was read; 0 on a real server
+    const offset = serverNow === undefined ? 0 : serverNow - Date.now();
+    if (serverNow !== undefined) setNowMs(serverNow);
+    const t = setInterval(() => setNowMs(Date.now() + offset), 60_000);
+    return () => clearInterval(t);
+  }, [serverNow]);
   const allRows = shifts?.rows ?? [];
   const rows = allRows.slice(0, rotation.cadence === "DAILY" ? 8 : 4);
   const mine = partsOf(allRows, me.contactId, nowMs);

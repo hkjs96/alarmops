@@ -15,6 +15,8 @@ import { NextShifts } from "./NextShifts";
 import "./rotations.css";
 
 export interface RotationsScreenProps {
+  /** the server's "now" in ms (frozen in mock mode); the shifts clock starts from it */
+  serverNow?: number;
   /** the shared (MSP) rotations and the customers' own ones */
   rotations: RotationSummary[];
   staff: StaffSummary[];
@@ -48,7 +50,7 @@ function AddStaff({ staff, taken, onAdd, selectId, testIds }: { staff: StaffSumm
   );
 }
 
-export function RotationsScreen({ rotations, staff, usage, shifts, customers = [] }: RotationsScreenProps) {
+export function RotationsScreen({ rotations, staff, usage, shifts, customers = [], serverNow }: RotationsScreenProps) {
   const router = useRouter();
   const shell = useShell();
   const admin = hasRole(shell.user, "ADMIN");
@@ -103,7 +105,7 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customers = [
       ) : null}
 
       {selected ? (
-        <RotationPanel key={`${selected.id}:${selected.version}`} selected={selected} usage={usage} shifts={shifts} staff={staff} admin={admin} roleWhy={roleWhy}
+        <RotationPanel key={`${selected.id}:${selected.version}`} selected={selected} usage={usage} shifts={shifts} serverNow={serverNow} staff={staff} admin={admin} roleWhy={roleWhy}
           onSaved={(text, order) => say(text, selected.id, order)} onEditStart={() => setResult(null)}
           onDeleted={(text) => { say(text, null); router.push("/call-order/rotations"); router.refresh(); }} />
       ) : (
@@ -151,8 +153,8 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customers = [
 }
 
 /** One shared rotation: the read areas, and, for an admin who pressed Edit, the editor. Made again for every new version, so a saved rotation starts from the new props. */
-function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved, onEditStart, onDeleted }: {
-  selected: RotationSummary; usage?: RotationUsage; shifts?: RotationShifts; staff: StaffSummary[]; admin: boolean; roleWhy: string;
+function RotationPanel({ selected, usage, shifts, serverNow, staff, admin, roleWhy, onSaved, onEditStart, onDeleted }: {
+  selected: RotationSummary; usage?: RotationUsage; shifts?: RotationShifts; serverNow?: number; staff: StaffSummary[]; admin: boolean; roleWhy: string;
   onSaved: (text: string, order: string[]) => void; onEditStart: () => void; onDeleted: (text: string) => void;
 }) {
   const router = useRouter();
@@ -411,7 +413,7 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
         {editing && gate.reason ? <p className="sm mut" id={`${baseId}-why`} data-testid="rot-save-why">{gate.reason}</p> : null}
       </Card>
 
-      <NextShifts rotation={selected} shifts={shifts} staff={staff} />
+      <NextShifts rotation={selected} serverNow={serverNow} shifts={shifts} staff={staff} />
 
       <Card title="Used by" className="rt-card">
         {live.length > 0 ? <p className="sm mut" style={{ marginTop: 0 }} data-testid="rot-apply-all">Changes apply to all {live.length} {live.length === 1 ? "customer" : "customers"} below.</p> : null}
