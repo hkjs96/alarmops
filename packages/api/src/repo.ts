@@ -228,6 +228,23 @@ export interface RotationUsageRow {
   pagingConfigId: string; stepIndex: number;
 }
 export interface NewRotation { scope: 'MSP' | 'CUSTOMER'; customerId: string | null; name: string; cadence: 'DAILY' | 'WEEKLY'; anchorAt: Date; members: string[]; actorId: string; at: Date }
+/** A request as the API shows it: the main row of a COVER or SWAP (a SWAP carries the range of its second row in `swap`). Names are read with the row. */
+export interface OverrideRecord {
+  id: string; rotationId: string; kind: 'COVER' | 'SWAP'; status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED';
+  contactId: string; contactName: string | null; fromContactId: string | null; fromName: string | null;
+  startAt: Date; endAt: Date; swap: { startAt: Date; endAt: Date } | null; reason: string | null;
+  requestedAt: Date | null; expiresAt: Date | null; respondedAt: Date | null; respondedBy: string | null;
+  /** Not null on the second row of a SWAP (which has no address of its own). */
+  pairId: string | null;
+}
+/** A request to write. `admin`: the caller may ask for anybody's shift (`callerContactId` is then not a party test). */
+export interface NewOverride {
+  rotationId: string; kind: 'COVER' | 'SWAP'; startAt: Date; endAt: Date; toContactId: string; swap: { startAt: Date; endAt: Date } | null; reason: string | null;
+  callerContactId: string | null; admin: boolean; actorId: string; at: Date;
+}
+export type OverrideCreateOutcome = { id: string } | 'NOT_FOUND' | 'CUSTOMER_TERMINATED' | 'NOT_PARTY' | 'BAD_TARGET' | 'BUSY' | { overlap: string } | { invalid: { field: string; message: string } };
+export interface OverrideAnswer { rotationId: string; overrideId: string; verb: 'accept' | 'decline'; note: string | null; actorId: string; at: Date }
+export type OverrideAnswerOutcome = 'OK' | 'NOT_FOUND' | 'BAD_TARGET' | 'CUSTOMER_TERMINATED' | 'BUSY' | { notPending: 'ACCEPTED' | 'DECLINED' | 'CANCELLED' | 'EXPIRED' } | { overlap: string } | { shiftChanged: 'PRIMARY' | 'SWAP' };
 export type RotationCreateOutcome = { id: string } | 'NAME_EXISTS' | 'BAD_MEMBER' | 'CUSTOMER_TERMINATED' | 'BUSY';
 /**
  * `members` / `handover` null = not part of the request. The store decides inside its transaction (row lock, version check, plan
@@ -499,6 +516,16 @@ export interface ApiRepository {
   rotationUsage(rotationId: string, scope: ScopeFilter): Promise<RotationUsageRow[]>;
   /** Are all `ids` allowed as members: active INTERNAL staff, or (customerId given) active PAGEABLE Responders of that customer. */
   rotationMembersOk(customerId: string | null, ids: string[]): Promise<boolean>;
+  // ── cover and swap requests (D-28, D-41 exception; lock order in overridesApi.ts) ──
+  /** The main or second row `overrideId` of this rotation with the names of its people; null: no such row in this rotation. */
+  overrideRecord(rotationId: string, overrideId: string): Promise<OverrideRecord | null>;
+  /**
+   * One transaction: Rotation FOR SHARE, Customer FOR SHARE (CUSTOMER rotation), advisory lock of the rotation, state read, `planOverrideCreate`, INSERT (SWAP: two rows,
+   * the second points at the first) + `override.request` audit. 'BUSY': deadlock, serialization failure, lock/statement timeout, or the FK race on a contact deleted meanwhile — nothing was written.
+   */
+  createOverride(n: NewOverride, audit: AuditTemplate): Promise<OverrideCreateOutcome>;
+  /** Same locks, then the Override row(s) FOR UPDATE; the checks of `planOverrideAnswer`; UPDATE of the main row and its pair + audit (`override.accept` / `override.decline`). */
+  answerOverride(a: OverrideAnswer, audit: AuditTemplate): Promise<OverrideAnswerOutcome>;
   /** One transaction: Rotation (version 0) + members + `rotation.create` audit. */
   createRotation(n: NewRotation, audit: AuditTemplate): Promise<RotationCreateOutcome>;
   /**
@@ -597,7 +624,7 @@ export interface ApiRepository {
   createContact(c: NewContact, audit: AuditTemplate): Promise<ContactWriteOutcome>;
   /** `WHERE id = ? AND customerId IS NOT DISTINCT FROM ?` (the customer of the contact as the caller saw it). */
   updateContact(contactId: string, customerId: string | null, patch: ContactPatch, audit: AuditTemplate): Promise<ContactWriteOutcome>;
-  /** 'IN_USE': the contact is a Responder, a rotation member, named in a step, or a login user. */
+  /** 'IN_USE': the contact is a Responder, a rotation member, named in a step, a login user, or named by an Override (as the one asked or the one who gave the shift up). */
   deleteContact(contactId: string, customerId: string | null, audit: AuditTemplate): Promise<'OK' | 'NOT_FOUND' | 'IN_USE'>;
   /** Stores only the token HASH. 'COOLING' (with seconds) when this contact + channel got a link less than `cooldownSec` ago: nothing written. */
   issueVerification(v: VerificationIssue, limits: VerificationLimits): Promise<IssueOutcome>;

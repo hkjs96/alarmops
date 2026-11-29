@@ -20,3 +20,4 @@ export { revealStanding, revealFlags, REVEAL_LIMITS, REASON_MAX as REVEAL_REASON
 export { resourceItem, alarmItem } from './monitoringApi.js';
 export { planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, blockReasons, TEMPLATE_NAME_MAX, TEMPLATE_MEMBERS_MAX } from './templatesApi.js';
 export { evaluateRotationChange, usageBody, ROTATION_NAME_MAX, ROTATION_MEMBERS_MAX } from './rotationsApi.js';
+export { planOverrideCreate, planOverrideAnswer, overrideBody, OVERRIDE_TTL_MS, type OverrideWorld } from './overridesApi.js';
