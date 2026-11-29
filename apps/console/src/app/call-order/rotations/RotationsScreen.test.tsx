@@ -120,14 +120,26 @@ describe("editing", () => {
     expect(Object.keys(act_.save.mock.calls[0]![1] as object)).not.toContain("cadence");
   });
 
-  it("N in 'Save rotation for N customers' is the usage customers that are not TERMINATED, not a constant, the whole usage or preview.totals", async () => {
+  it("N and the affected list come from the server's preview, not from the usage read with the page", async () => {
+    // after the page was read another customer's call order took this rotation: the preview (and its hash) has three, the page's usage two
+    act_.preview.mockResolvedValue({ ok: true, data: { ...preview(4), customers: [...preview(4).customers, { id: "cus_new", name: "Newcomer Co" }], totals: { customers: 3, changedRows: 6, pins: 0 } } });
+    mount();
+    await editAndSwap();
+    expect(screen.getByTestId("rot-save")).toHaveTextContent("Save rotation for 3 customers");
+    expect(within(screen.getByTestId("rot-affected")).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Hanbit Logistics", "Mirae Pay", "Newcomer Co"]);
+    fireEvent.click(screen.getByTestId("rot-save"));
+    const dlg = screen.getByTestId("rot-dialog-customers");
+    expect(within(dlg).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Hanbit Logistics", "Mirae Pay", "Newcomer Co"]);
+    expect(screen.getByTestId("confirm-dialog")).toHaveTextContent("Save rotation for 3 customers");
+  });
+
+  it("a terminated customer in the usage is not counted: the preview's list is the one", async () => {
     const usage = { ...USAGE, customers: [...USAGE.customers, { id: "cus_kumho", name: "Kumho Steel", slug: "kumho", status: "TERMINATED", steps: [{ pagingConfigId: "pc_cus_kumho", level: "CUSTOMER", scopeId: "cus_kumho", stepIndex: 1, shared: true }] }] };
-    // totals and the preview's customer list deliberately count all three, so only the usage can give 2
-    act_.preview.mockResolvedValue({ ok: true, data: { ...preview(4), customers: [...preview(4).customers, { id: "cus_kumho", name: "Kumho Steel" }], totals: { customers: 3, changedRows: 6, pins: 0 } } });
+    act_.preview.mockResolvedValue({ ok: true, data: preview(4) });
     mount("ADMIN", { usage } as never);
     await editAndSwap();
     expect(screen.getByTestId("rot-save")).toHaveTextContent("Save rotation for 2 customers");
-    expect(screen.getByTestId("rot-save")).not.toHaveTextContent("3 customers");
+    expect(screen.getByTestId("rot-affected")).not.toHaveTextContent("Kumho");
   });
 
   it("a preview of another version: Save is off, the VERSION_CONFLICT words are shown, nothing is saved", async () => {
@@ -191,6 +203,40 @@ describe("the tree's customer", () => {
     expect(within(rows[0]!).getByText("Customer")).toBeInTheDocument();
     expect(within(rows[0]!).getByText("Notify only")).toBeInTheDocument();
     expect(rows[0]).toHaveTextContent("Junho Park");
+  });
+});
+
+describe("ids that are not cus_<slug> (real customer ids are cuids)", () => {
+  const CIDS = [{ id: "ckx1hanbit0001", slug: "hanbit", name: "Hanbit Logistics" }, { id: "ckx2lumen0002", slug: "lumen", name: "Lumen Foods" }];
+  const H = { ...HANBIT, customerId: "ckx1hanbit0001" } as RotationSummary;
+  const L = { ...LUMEN, customerId: "ckx2lumen0002" } as RotationSummary;
+  const usage = { ...USAGE, customers: USAGE.customers.map((c) => (c.slug === "hanbit" ? { ...c, id: "ckx1hanbit0001" } : c)) };
+  const render_ = (sel: Record<string, unknown>) => {
+    render(
+      <ShellContext.Provider value={{ user: { id: "u", name: "U", role: "ADMIN" }, sel, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
+        <RotationsScreen rotations={[NIGHT, H, L]} staff={STAFF} usage={usage} shifts={SHIFTS} customers={CIDS} />
+      </ShellContext.Provider>,
+    );
+  };
+  it("hanbit selected: only Hanbit on-call, named by the customer's name, linked by the slug", () => {
+    render_({ customer: "hanbit" });
+    const rows = screen.getAllByTestId("rot-cust-row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("Hanbit on-call");
+    expect(rows[0]).toHaveTextContent("Hanbit Logistics");
+    const link = within(rows[0]!).getByRole("link", { name: /Edit from the customer/ });
+    expect(link).toHaveAttribute("href", "/c/hanbit/call-order");
+    expect(screen.getAllByTestId("rot-used-row").find((r) => r.textContent!.includes("Hanbit Logistics"))).toHaveAttribute("data-selected", "true");
+  });
+  it("nothing selected: both rows link by slug, never by the id", () => {
+    render_({});
+    const hrefs = screen.getAllByRole("link", { name: /Edit from the customer/ }).map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual(["/c/hanbit/call-order", "/c/lumen/call-order"]);
+  });
+  it("a customer with no rotation of its own: the empty line uses its name", () => {
+    render_({ customer: "mirae" });
+    expect(screen.queryAllByTestId("rot-cust-row")).toHaveLength(0);
+    expect(screen.getByTestId("rot-cust-none")).toHaveTextContent("No customer rotations for Mirae Pay.");
   });
 });
 

@@ -69,7 +69,7 @@ describe("503 BUSY on POST, PATCH and DELETE: sent again once; a second one is t
   });
   it.each(calls)("%s: two BUSY throws BUSY (503), after exactly two sends", async (_n, run) => {
     const f = vi.fn().mockImplementation(async () => BUSY());
-    const e = await run(api(f)).catch((x) => x);
+    const e = (await run(api(f)).catch((x) => x)) as ApiError;
     expect(e).toBeInstanceOf(ApiError);
     expect([e.status, e.code]).toEqual([503, "BUSY"]);
     expect(f).toHaveBeenCalledTimes(2);

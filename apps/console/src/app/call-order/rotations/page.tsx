@@ -24,7 +24,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   let staff: StaffSummary[] = [];
   let usage: RotationUsage | undefined;
   let shifts: RotationShifts | undefined;
-  let names: Record<string, string> = {};
+  let customers: { id: string; slug: string; name: string }[] = [];
   let failed = false;
   try {
     const [shared, own, people] = await Promise.all([api.listRotations({ scope: "MSP" }), api.listRotations({ scope: "CUSTOMER" }), api.listStaff()]);
@@ -41,7 +41,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     ]);
     usage = u;
     shifts = s;
-    names = Object.fromEntries((tree?.customers ?? []).map((c) => [c.id, c.name]));
+    customers = (tree?.customers ?? []).map((c) => ({ id: c.id, slug: c.slug, name: c.name }));
     const roles = new Map(responders.flatMap(([cid, r]) => (r ? r.people.map((p) => [`${cid}/${p.contactId}`, p.role] as const) : [])));
     rotations = [
       ...shared,
@@ -68,7 +68,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <div className="row"><Link className="btn" href={want ? `/call-order/rotations?r=${encodeURIComponent(want)}` : "/call-order/rotations"}>Retry</Link></div>
         </Card>
       ) : (
-        <RotationsScreen rotations={rotations} staff={staff} usage={usage} shifts={shifts} customerNames={names} />
+        <RotationsScreen rotations={rotations} staff={staff} usage={usage} shifts={shifts} customers={customers} />
       )}
     </div>
   );

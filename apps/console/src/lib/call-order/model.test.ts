@@ -66,7 +66,7 @@ describe("sentence builder", () => {
     expect(pagedNow(steps("mirae")).map((p) => p.name)).toEqual(["Haeun Kim", "Yuna Seo", "Junho Park", "Minjae Lee", "Taemin Jung"]);
   });
   it("a rotation with nobody on shift says so", () => {
-    const d: Directory = { ...dirOf("hanbit"), rotations: [{ id: "rot_x", scope: "MSP", name: "Empty desk", onShift: null }] };
+    const d: Directory = { ...dirOf("hanbit"), rotations: [{ id: "rot_x", scope: "MSP", name: "Empty desk", cadence: "DAILY", handover: { minute: 540 }, version: 1, members: [], onShift: null }] };
     expect(sentenceText([resolveStep({ atMin: 0, targetType: "ROTATION", targetId: "rot_x", channels: ["VOICE"] }, d)], 1, "X")).toBe("Call on shift in Empty desk (nobody now) now → repeat once.");
   });
 });

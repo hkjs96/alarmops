@@ -59,7 +59,8 @@ describe("usage: who refers to a rotation (GET /rotations/{id}/usage)", () => {
         const got = c.steps.map((s) => ({ level: s.level, scopeId: s.scopeId, stepIndex: s.stepIndex })).sort((a, b) => key(a).localeCompare(key(b)));
         expect(got, c.id).toEqual([...want.get(c.id)!].sort((a, b) => key(a).localeCompare(key(b))));
         expect(c.steps.every((s) => s.shared === true)).toBe(true);
-        expect(c.slug).toBe(c.id.replace(/^cus_/, ""));
+        // a slug is its own field; the id is never to be turned into one (real ids are cuids)
+        expect(c.slug.length).toBeGreaterThan(0);
       }
     }
     expect(store.customers).toHaveLength(34);

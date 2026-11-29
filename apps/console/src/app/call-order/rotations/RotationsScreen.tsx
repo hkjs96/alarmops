@@ -20,8 +20,8 @@ export interface RotationsScreenProps {
   /** of the selected shared rotation (`?r=`) */
   usage?: RotationUsage;
   shifts?: RotationShifts;
-  /** customer id → name, for the Customer rotations table */
-  customerNames?: Record<string, string>;
+  /** every customer the user can see: the real id (not derived from the slug), the slug of /c/{slug} and the tree, and the name */
+  customers?: { id: string; slug: string; name: string }[];
 }
 
 const COVER_WHY_ID = "rot-cover-why";
@@ -29,7 +29,6 @@ const stepWords = (steps: RotationUsageStep[]): string => {
   const own = steps.filter((s) => s.level === "CUSTOMER").map((s) => `step ${s.stepIndex}`);
   return [...own, ...(steps.some((s) => s.level !== "CUSTOMER") ? ["project or service override"] : [])].join(", ");
 };
-const slugOf = (customerId: string): string => customerId.replace(/^cus_/, "");
 
 /** Pick staff from a select and add them to a list (the edit form and the create form). */
 function AddStaff({ staff, taken, onAdd, selectId, testIds }: { staff: StaffSummary[]; taken: readonly string[]; onAdd: (id: string) => void; selectId: string; testIds: { select: string; add: string } }) {
@@ -47,7 +46,7 @@ function AddStaff({ staff, taken, onAdd, selectId, testIds }: { staff: StaffSumm
   );
 }
 
-export function RotationsScreen({ rotations, staff, usage, shifts, customerNames = {} }: RotationsScreenProps) {
+export function RotationsScreen({ rotations, staff, usage, shifts, customers = [] }: RotationsScreenProps) {
   const router = useRouter();
   const shell = useShell();
   const admin = hasRole(shell.user, "ADMIN");
@@ -63,8 +62,13 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customerNames
   const shown = result && (result.forId === null || result.forId === selected?.id) ? result : null;
 
   const treeCustomer = shell.sel?.customer;
-  const nameOfCustomer = (id: string): string => customerNames[id] ?? usage?.customers.find((c) => c.id === id)?.name ?? slugOf(id).replace(/^./, (c) => c.toUpperCase());
-  const customerRotations = rotations.filter((r) => r.scope === "CUSTOMER" && (!treeCustomer || r.customerId === `cus_${treeCustomer}`));
+  // ids and slugs are different things (a real customer id is not `cus_<slug>`): they are matched through the customers list, never derived
+  const known = new Map<string, { id: string; slug: string; name: string }>();
+  for (const c of usage?.customers ?? []) known.set(c.id, { id: c.id, slug: c.slug, name: c.name });
+  for (const c of customers) known.set(c.id, c);
+  const treeInfo = treeCustomer ? [...known.values()].find((c) => c.slug === treeCustomer) : undefined;
+  const nameOfCustomer = (id: string): string => known.get(id)?.name ?? id;
+  const customerRotations = rotations.filter((r) => r.scope === "CUSTOMER" && (!treeCustomer || (treeInfo !== undefined && r.customerId === treeInfo.id)));
 
   return (
     <>
@@ -107,7 +111,7 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customerNames
       <Card title="Customer rotations" className="rt-card">
         <p className="sm mut" style={{ marginTop: 0 }}>A customer&rsquo;s own rotation covers only that customer. It is read-only here.</p>
         {customerRotations.length === 0 ? (
-          <p className="sm" data-testid="rot-cust-none">{treeCustomer ? `No customer rotations for ${nameOfCustomer(`cus_${treeCustomer}`)}.` : "No customer rotations."}</p>
+          <p className="sm" data-testid="rot-cust-none">{treeCustomer ? `No customer rotations for ${treeInfo?.name ?? treeCustomer}.` : "No customer rotations."}</p>
         ) : (
           <div role="table" aria-label="Customer rotations" className="rt-cust">
             <div role="rowgroup" className="rt-cust-head">
@@ -132,7 +136,7 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customerNames
                       </ul>
                     </div>
                     <div role="cell" data-label="On shift now">{r.onShift?.name ?? "—"}</div>
-                    {r.customerId ? <div role="cell" className="rt-c-edit"><Link className="rt-link" href={`/c/${slugOf(r.customerId)}/call-order`}>Edit from the customer&rsquo;s call order</Link></div> : null}
+                    {r.customerId && known.get(r.customerId) ? <div role="cell" className="rt-c-edit"><Link className="rt-link" href={`/c/${encodeURIComponent(known.get(r.customerId)!.slug)}/call-order`}>Edit from the customer&rsquo;s call order</Link></div> : null}
                   </div>
                 </div>
               ))}
@@ -172,6 +176,7 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
   const errRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (err) errRef.current?.focus({ preventScroll: true }); }, [err]);
 
+  // only the "Used by" note reads this: it is what the page saw. The affected list and N come from the preview.
   const live = (usage?.customers ?? []).filter((c) => c.status !== "TERMINATED");
   const change = buildChange(original, draft);
   const problems = draftProblems(draft);
@@ -255,8 +260,11 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
     onDeleted(`Deleted “${selected.name}”.`);
   }
 
+  // who is reached, and how many, is what the server previewed (the same list the hash covers), not the usage read with the page
+  const reached = ready?.customers ?? [];
+  const nSave = ready?.totals.customers ?? reached.length;
+  const saveText = ready ? saveLabel(nSave) : "Save rotation";
   const hoShown = editing ? draft.handover : selected.handover;
-  const nSave = live.length;
   const rows = (shifts?.rows ?? []).slice(0, selected.cadence === "DAILY" ? 8 : 4);
   const memberIds = editing ? draft.members : original.members;
 
@@ -334,8 +342,8 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
               {preview.status === "error" ? <p className="rt-bad">{preview.message} <button type="button" className="btn sm" onClick={() => setNonce((n) => n + 1)}>Check again</button></p> : null}
               {ready ? (
                 <div data-testid="rot-affects">
-                  <h3 className="rt-h">This change affects {customersText(live.length)}</h3>
-                  <ul className="rt-aff" data-testid="rot-affected">{live.map((c) => <li key={c.id}>{c.name}</li>)}</ul>
+                  <h3 className="rt-h">This change affects {customersText(ready.totals.customers)}</h3>
+                  <ul className="rt-aff" data-testid="rot-affected">{ready.customers.map((c) => <li key={c.id}>{c.name}</li>)}</ul>
                   <p className="rt-next">Next shift: <b data-testid="rot-next-shift">{`${ready.nextShift.before ?? "—"} → ${ready.nextShift.after ?? "—"}`}</b></p>
                   <ol className="rt-rows">
                     {ready.rows.map((row, n) => {
@@ -375,7 +383,7 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
         {editing ? (
           <div className="rt-acts">
             <button type="button" className="btn pri" data-testid="rot-save" disabled={!gate.enabled} aria-describedby={gate.reason ? `${baseId}-why` : undefined}
-              onClick={() => { if (gate.enabled) { shell.clearToast(); setConfirm(true); } }}>{saveLabel(nSave)}</button>
+              onClick={() => { if (gate.enabled) { shell.clearToast(); setConfirm(true); } }}>{saveText}</button>
             <button type="button" className="btn" data-testid="rot-discard" onClick={stopEdit} disabled={busy}>Discard</button>
           </div>
         ) : null}
@@ -426,17 +434,17 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
       <div className="rt-dlgwrap">
         <ConfirmDialog
           open={confirm && Boolean(ready)}
-          title={`${saveLabel(nSave)}?`}
-          confirmLabel={busy ? "Saving…" : saveLabel(nSave)}
+          title={`${saveText}?`}
+          confirmLabel={busy ? "Saving…" : saveText}
           cancelLabel="Cancel" busy={busy}
           onConfirm={() => { void doSave(); }} onCancel={() => { if (!busy) setConfirm(false); }}
         >
           {ready ? (
             <div data-testid="rot-dialog">
-              <p style={{ marginTop: 0 }}>This change reaches {customersText(nSave)} at once. It is saved for all of them together and written to the audit log.</p>
+              <p style={{ marginTop: 0 }}>This change reaches {customersText(ready.totals.customers)} at once. It is saved for all of them together and written to the audit log.</p>
               {draft.name.trim() !== selected.name ? <p>Name: <s>{selected.name}</s> → <b>{draft.name.trim()}</b></p> : null}
               <p>Next shift: <b>{ready.nextShift.before ?? "—"} → {ready.nextShift.after ?? "—"}</b></p>
-              <ul data-testid="rot-dialog-customers">{live.map((c) => <li key={c.id}>{c.name}</li>)}</ul>
+              <ul data-testid="rot-dialog-customers">{ready.customers.map((c) => <li key={c.id}>{c.name}</li>)}</ul>
               <p className="sm mut">The shift now and shifts with a cover request stay as they are.</p>
             </div>
           ) : null}
