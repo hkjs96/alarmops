@@ -127,6 +127,17 @@ describe("every server action goes through callAction", () => {
     // it does use them (a screen that calls nothing would pass the check above for nothing)
     for (const a of ["saveRotation", "previewRotation", "createRotation", "deleteRotation"]) expect(text, a).toMatch(new RegExp(`callAction\\(\\(\\) => ${a}\\(`));
   });
+  it("NextShifts uses the three override actions, each on the same line as callAction(() =>", () => {
+    const next = files.find((f) => /call-order[\\/]rotations[\\/]NextShifts\.tsx$/.test(f));
+    expect(next, "NextShifts.tsx exists under app/call-order/rotations").toBeDefined();
+    const lines = readFileSync(next!, "utf8").split("\n").filter((l) => !/^\s*(import|export)\b/.test(l) && !/^\s*(\/\/|\*|\/\*)/.test(l));
+    // accept and decline sit in one ternary inside callAction(() => …), so the check is per line, not on `callAction(() => name(`
+    for (const a of ["requestOverride", "acceptOverride", "declineOverride"]) {
+      const uses = lines.filter((l) => new RegExp(`\\b${a}\\(`).test(l));
+      expect(uses.length, `${a} is called in NextShifts`).toBeGreaterThan(0);
+      for (const l of uses) expect(l, a).toMatch(/callAction\(\(\) => /);
+    }
+  });
   it("no client file calls one of them outside callAction(() => …)", () => {
     const bare: string[] = [];
     const clients = files.filter((f) => /^\s*["']use client["']/.test(readFileSync(f, "utf8")));

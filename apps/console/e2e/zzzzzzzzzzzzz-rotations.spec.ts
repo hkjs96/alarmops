@@ -72,18 +72,38 @@ test.describe("reading", () => {
     expect(await page.getByTestId("rot-used-row").count()).toBeGreaterThan(1);
   });
 
-  test("Cover or swap and Swap with me are off, with their reason, and send nothing", async ({ page }) => {
+  test("a viewer: Cover or swap and Swap with me are off (aria-disabled, focusable, the reason linked), and pressing sends nothing", async ({ page }) => {
     const sent: string[] = [];
     page.on("request", (r) => { if (r.method() !== "GET") sent.push(`${r.method()} ${r.url()}`); });
-    await signIn(page, PATH);
-    for (const b of await page.getByRole("button", { name: /^(Cover or swap|Swap with me)$/ }).all()) {
-      await expect(b).toBeDisabled();
+    await signIn(page, PATH, "viewer");
+    const buttons = await page.getByRole("button", { name: /^(Cover or swap|Swap with me)$/ }).all();
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const b of buttons) {
+      // an off request button stays in the tab order: aria-disabled, never the disabled attribute
+      await expect(b).not.toHaveAttribute("disabled");
+      await expect(b).toHaveAttribute("aria-disabled", "true");
+      await b.focus();
+      await expect(b).toBeFocused();
       const id = await b.getAttribute("aria-describedby");
       expect(id).toBeTruthy();
-      await expect(page.locator(`#${id}`)).not.toBeEmpty();
+      await expect(page.locator(`[id="${id}"]`)).toContainText("needs the Operator role");
+      // Playwright counts aria-disabled as not enabled and would wait: force the real press, which must do nothing
       await b.click({ force: true });
     }
+    await expect(page.getByTestId("rot-req-form")).toHaveCount(0);
     expect(sent).toEqual([]);
+  });
+
+  test("an admin: Cover or swap and Swap with me are on, with no reason", async ({ page }) => {
+    await signIn(page, PATH, "admin");
+    const buttons = await page.getByRole("button", { name: /^(Cover or swap|Swap with me)$/ }).all();
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const b of buttons) {
+      await expect(b).not.toHaveAttribute("disabled");
+      await expect(b).not.toHaveAttribute("aria-disabled", "true");
+      await expect(b).not.toHaveAttribute("aria-describedby");
+    }
+    await expect(page.getByTestId("rot-row-why")).toHaveCount(0);
   });
 
   test("390px: Customer rotations are cards, member badges wrap inside the card, nothing scrolls sideways", async ({ page }) => {
@@ -359,16 +379,22 @@ test.describe("a new shared rotation", () => {
 });
 
 // Cover and swap requests (API-CONTRACT §8.3 `/rotations/{id}/overrides…`, D-41 exception). Runs last in this file: it leaves rot_night's order alone.
-// Personas (mock, apps/console/src/lib/auth/session.ts + mock-api.ts MOCK_USERS): the default user (`admin`) is Haeun Kim, ADMIN, contact ct_haeun,
-// who holds rot_night shifts; `operator` is Minjae Lee, OPERATOR, ct_minjae (in no default-server rotation, so he holds no shift and sees only
-// 'Swap with me'); `admin2` is Junho Park (ADMIN, ct_junho, the person asked); `viewer` is Sora Yoon. There is NO OPERATOR user who holds a shift
-// on the default server: an OPERATOR Haeun needs a fixture (separate issue), so the Cover flow below runs as Haeun the ADMIN.
-// The default fixture has Haeun's PENDING request for a whole shift to Minjae Lee (Fri 13). Page parts it reads
-// (data-testid): rot-shift-row (a row, with its `.rt-tag` tags), rot-row-why, rot-banner (a PENDING request, with Accept and Decline buttons),
-// rot-req-form, rot-req-submit. Labels: To, Reason. A confirmation dialog may follow Send, Accept and Decline.
+// Personas (mock, apps/console/src/lib/auth/session.ts + mock-api.ts MOCK_USERS): `admin` is Haeun Kim (ADMIN, ct_haeun), who holds rot_night shifts;
+// `operator` is Minjae Lee (OPERATOR, ct_minjae): not a member of rot_night, but he holds Fri Nov 13 09:00 – Sat Nov 14 09:00 KST as an accepted
+// cover (ov_fx_accepted), and Haeun's PENDING request asks him to cover her whole shift of Wed Nov 11 09:00 – Thu Nov 12 09:00 KST (ov_fx_pending);
+// `admin2` is Junho Park (ADMIN, ct_junho); `viewer` is Sora Yoon (VIEWER). The mock clock is Sun Nov 8 18:16 UTC (Mon Nov 9 03:16 KST).
+// Minjae's only shift on this server is the accepted cover, and a request over a range an ACCEPTED request already covers is 409 OVERRIDE_OVERLAP
+// (contract), so the full OPERATOR ask → accept flow runs on the blocked-saves server (rotations-blocked-saves.spec.ts, rot_e2e_ov_main), where he
+// holds shifts of his own. Page parts it reads (data-testid): rot-shift-row (a row, with its `.rt-tag` tags), rot-row-why, rot-banner (a PENDING
+// request, with Accept and Decline buttons), rot-req-form, rot-req-submit, rot-req-error, rot-req-from, rot-notice. Labels: To, Reason.
+// A confirmation dialog may follow Send, Accept and Decline.
 test.describe("cover and swap requests", () => {
   const rows = (page: Page) => page.getByTestId("rot-shift-row");
   const banners = (page: Page) => page.getByTestId("rot-banner");
+  /** the row of Minjae's accepted cover: Fri Nov 13 09:00 – Sat Nov 14 09:00 KST */
+  const nov13 = (page: Page) => rows(page).filter({ hasText: "Fri Nov 13 09:00 – Sat Nov 14 09:00 KST" });
+  /** what the rows say about who is on and the tags, without an open form */
+  const rowFacts = async (page: Page) => page.locator('[data-testid="rot-shift-row"] .rt-sw').allInnerTexts();
   /** presses; if a confirmation comes up, waits out the same-spot guard (600 ms or 24 px) and confirms */
   const pressThrough = async (page: Page, button: ReturnType<Page["locator"]>) => {
     await button.click();
@@ -379,45 +405,49 @@ test.describe("cover and swap requests", () => {
     }
   };
 
-  test("Haeun (admin, own shift) asks Junho to cover her shift; Junho accepts; the row's tag changes and the banner goes", async ({ page, browser }) => {
-    await signIn(page, PATH, "admin");
-    const cover = page.getByRole("button", { name: "Cover or swap" }).first();
+  test("operator (Minjae) holds Fri Nov 13 by an accepted cover: that row has Cover or swap, on, with him as the one giving it up", async ({ page }) => {
+    await signIn(page, PATH, "operator");
+    await expect(nov13(page)).toHaveCount(1);
+    await expect(nov13(page).locator(".rt-tag", { hasText: "✓ Cover accepted: Minjae Lee" })).toHaveCount(1);
+    const cover = nov13(page).getByRole("button", { name: "Cover or swap" });
     await expect(cover).toBeVisible();
-    await expect(page.getByRole("button", { name: "Swap with me" }).first()).toBeVisible();
+    await expect(cover).not.toHaveAttribute("aria-disabled", "true");
     await cover.click();
-    const form = page.getByTestId("rot-req-form");
-    await expect(form).toBeVisible();
-    await form.getByLabel("To").selectOption({ label: "Junho Park" });
-    await form.getByLabel("Reason").fill("E2E: dentist");
-    await expect(form).toContainText("Shown to the person you ask.");
-    await pressThrough(page, page.getByTestId("rot-req-submit"));
-    // read again: the row has a requested tag for Junho
-    await expect(page.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "Cover requested: Junho Park" })).toHaveCount(1);
-
-    // the person asked signs in and accepts
-    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL });
-    const junho = await ctx.newPage();
-    await signIn(junho, PATH, "admin2");
-    const banner = banners(junho).filter({ hasText: "Haeun Kim asked Junho Park" });
-    await expect(banner).toHaveCount(1);
-    await expect(banner).toContainText("Expires");
-    await pressThrough(junho, banner.getByRole("button", { name: "Accept" }));
-    await expect(banners(junho).filter({ hasText: "Haeun Kim asked Junho Park" })).toHaveCount(0);
-    await expect(junho.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "✓ Cover accepted: Junho Park" })).toHaveCount(1);
-    await expect(junho.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "Cover requested: Junho Park" })).toHaveCount(0);
-    await ctx.close();
+    await expect(page.getByTestId("rot-req-from")).toHaveText("Minjae Lee (you)");
   });
 
-  test("an admin declines another request: its banner goes and the row says no more of it", async ({ page }) => {
-    await signIn(page, PATH, "admin");
-    const banner = banners(page).filter({ hasText: "Haeun Kim asked Minjae Lee" });
+  test("operator (Minjae) asks to pass on his accepted cover: the server answers OVERRIDE_OVERLAP, the form says so, nothing changes", async ({ page }) => {
+    await signIn(page, PATH, "operator");
+    const before = await rowFacts(page);
+    await nov13(page).getByRole("button", { name: "Cover or swap" }).click();
+    const form = page.getByTestId("rot-req-form");
+    await form.getByLabel("To").selectOption({ label: "Junho Park" });
+    await form.getByLabel("Reason").fill("E2E: dentist");
+    await pressThrough(page, page.getByTestId("rot-req-submit"));
+    await expect(page.getByTestId("rot-req-error")).toHaveText("Another accepted request already covers part of this time. Nothing was changed.");
+    expect(await rowFacts(page)).toEqual(before);
+    await page.reload();
+    await appReady(page);
+    expect(await rowFacts(page)).toEqual(before);
+    await expect(page.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "Cover requested: Junho Park" })).toHaveCount(0);
+  });
+
+  test("operator (Minjae), the person asked, declines Haeun's request for Wed Nov 11: its banner goes and the row says no more of it", async ({ page }) => {
+    await signIn(page, PATH, "operator");
+    // spoken to: the person asked who is not an admin
+    const banner = banners(page).filter({ hasText: "Haeun Kim asks you to cover: Wed Nov 11 09:00 – Thu Nov 12 09:00 KST" });
     await expect(banner).toHaveCount(1);
+    await expect(banner).toContainText("Expires");
+    await expect(page.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "Cover requested: Minjae Lee" })).toHaveCount(1);
     await pressThrough(page, banner.getByRole("button", { name: "Decline" }));
-    await expect(banners(page).filter({ hasText: "Haeun Kim asked Minjae Lee" })).toHaveCount(0);
+    await expect(page.getByTestId("rot-notice")).toContainText("Declined. Nothing changes on the shifts.");
+    await expect(banners(page)).toHaveCount(0);
     await expect(page.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "requested: Minjae Lee" })).toHaveCount(0);
     await page.reload();
     await appReady(page);
-    await expect(banners(page).filter({ hasText: "Haeun Kim asked Minjae Lee" })).toHaveCount(0);
+    await expect(banners(page)).toHaveCount(0);
+    // the accepted cover of Fri Nov 13 is not touched by the decline
+    await expect(nov13(page).locator(".rt-tag", { hasText: "✓ Cover accepted: Minjae Lee" })).toHaveCount(1);
   });
 
   test("a viewer: the request buttons are aria-disabled, take focus with Tab, and say why in their row", async ({ page }) => {
@@ -430,10 +460,12 @@ test.describe("cover and swap requests", () => {
     await expect(page.getByText("Cover and swap come in a later update.")).toHaveCount(0);
   });
 
-  test("an operator who holds no shift: Swap with me only, never Cover or swap", async ({ page }) => {
+  test("an operator: Cover or swap only on the row he holds (Fri Nov 13, the accepted cover), Swap with me on the others, one button a row", async ({ page }) => {
+    // before ov_fx_accepted Minjae held no rot_night shift and this said "never Cover or swap"; the fixture now has him on shift ahead
     await signIn(page, PATH, "operator");
     await expect(page.getByRole("button", { name: "Swap with me" }).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Cover or swap" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Cover or swap" })).toHaveCount(1);
+    await expect(nov13(page).getByRole("button", { name: "Cover or swap" })).toHaveCount(1);
     for (const row of await rows(page).all()) await expect(row.getByRole("button", { name: /^(Cover or swap|Swap with me)$/ })).toHaveCount(1);
   });
 

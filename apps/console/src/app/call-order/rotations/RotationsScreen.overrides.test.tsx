@@ -210,6 +210,43 @@ describe("the request form of my shift", () => {
     expect(same(sent().swapStartAt, t(13, 14)) && same(sent().swapEndAt, t(14))).toBe(true);
   });
 
+  it("Kind = Swap, a person with 2+ shifts and none picked yet: Send is aria-disabled, says 'Choose their shift.', and pressing it sends nothing", async () => {
+    mount();
+    await press(btn(1, "Cover or swap")!);
+    choose("Kind", "SWAP");
+    choose("To", JUNHO);
+    const their = within(form()).getByLabelText("Their shift") as HTMLSelectElement;
+    expect([...their.options].filter((o) => o.value !== "").length).toBeGreaterThanOrEqual(2);
+    expect(their.value).toBe("");
+    const submit = screen.getByTestId("rot-req-submit");
+    expect(off(submit)).toBe(true);
+    expect(submit).not.toHaveAttribute("disabled");
+    expect(form()).toHaveTextContent("Choose their shift.");
+    await press(submit);
+    expect(screen.queryByTestId("confirm-dialog")).toBeNull();
+    expect(A.request).not.toHaveBeenCalled();
+  });
+
+  it("Kind = Swap, a person with exactly one shift: it is chosen for me and goes out as swapStartAt/swapEndAt", async () => {
+    // taemin holds only row 6 (Mon 16 whole, standing in for junho's leave) in the fixture's holders
+    mount();
+    await press(btn(1, "Cover or swap")!);
+    choose("Kind", "SWAP");
+    choose("To", TAEMIN);
+    const their = within(form()).getByLabelText("Their shift") as HTMLSelectElement;
+    const opts = [...their.options].filter((o) => o.value !== "");
+    expect(opts).toHaveLength(1);
+    expect(their.value).toBe(opts[0]!.value);
+    expect(form()).not.toHaveTextContent("Choose their shift.");
+    expect(on(screen.getByTestId("rot-req-submit"))).toBe(true);
+    A.request.mockResolvedValue(OK);
+    await send();
+    expect(A.request).toHaveBeenCalledTimes(1);
+    expect(sent()).toMatchObject({ kind: "SWAP", toContactId: TAEMIN });
+    expect(same(sent().startAt, t(11)) && same(sent().endAt, t(12))).toBe(true);
+    expect(same(sent().swapStartAt, t(16)) && same(sent().swapEndAt, t(17))).toBe(true);
+  });
+
   it("a person with no shift in the next 62 days: the send button is aria-disabled and says why; nothing is sent", async () => {
     mount();
     await press(btn(1, "Cover or swap")!);

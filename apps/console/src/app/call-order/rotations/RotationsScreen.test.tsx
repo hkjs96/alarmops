@@ -254,7 +254,11 @@ describe("Cover or swap", () => {
     expect(buttons.length).toBeGreaterThan(0);
     expect(new Set(buttons.map((b) => b.textContent)).size).toBe(2);
     for (const b of buttons) {
-      expect(b).toBeDisabled();
+      // an off request button keeps its place in the tab order: aria-disabled, never the disabled attribute
+      expect(b).not.toHaveAttribute("disabled");
+      expect(b).toHaveAttribute("aria-disabled", "true");
+      b.focus();
+      expect(document.activeElement).toBe(b);
       const id = b.getAttribute("aria-describedby");
       expect(id, b.textContent!).toBeTruthy();
       expect(document.getElementById(id!)!.textContent!.trim().length).toBeGreaterThan(10);
