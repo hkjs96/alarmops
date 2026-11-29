@@ -51,7 +51,7 @@ export function peopleContract(make: MakeFixture<Repo>): void {
       expect(authFromPrincipal(portal!)).toMatchObject({ kind: 'CUSTOMER', customerIds: ['cus_mirae'] });
       expect(await w.fx.repo.sessionPrincipal('usr_off')).toBeNull();
       expect(await w.fx.repo.sessionPrincipal('usr_nobody')).toBeNull();
-      expect(body(await w.call(ADMIN, 'GET', '/me'))).toEqual({ id: 'usr_minjae', name: 'Minjae Lee', email: 'usr_minjae@example.test', role: 'ADMIN', kind: 'INTERNAL' });
+      expect(body(await w.call(ADMIN, 'GET', '/me'))).toEqual({ id: 'usr_minjae', name: 'Minjae Lee', email: 'usr_minjae@example.test', role: 'ADMIN', kind: 'INTERNAL', contactId: 'ct_minjae' });
       expect((await w.call(null, 'GET', '/me')).status).toBe(401);
     });
   });
