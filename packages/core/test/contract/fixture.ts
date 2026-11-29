@@ -124,7 +124,8 @@ export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture
       const r = (store.rotations.get(rotationId) as unknown as Record<string, any> | undefined);
       return r ? { version: r.version ?? 0, anchorAt: new Date(r.anchorAt), handoverDow: r.handoverDow ?? 1, handoverMin: r.handoverMin ?? 0, name: r.name, cadence: r.cadence } : null;
     },
-    async addOverride(o) { store.overrides.push({ ...o }); },
+    // Same as the SQL fixture (`ov_late_*`): a row written after `make` has a stable id, so shifts/accept/decline can name it.
+    async addOverride(o) { (store.overrides as unknown as Array<Record<string, unknown>>).push({ id: `ov_late_${Math.random().toString(36).slice(2)}`, ...o }); },
     async overrideRows() {
       const cols = ['id', 'rotationId', 'kind', 'status', 'contactId', 'fromContactId', 'startAt', 'endAt', 'requestedAt', 'expiresAt', 'respondedAt', 'respondedBy', 'pairId'];
       const rows = (store as unknown as { overrides: Array<Record<string, any>> }).overrides.map((o) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null])));
