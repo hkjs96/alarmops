@@ -517,7 +517,8 @@ model Contact {
   templateMembers ResponderTemplateMember[]
   rotationMembers RotationMember[]
   rotationPins    RotationPin[]
-  overrides       Override[]
+  overrides       Override[]                @relation("OverrideContact")
+  overridesFrom   Override[]                @relation("OverrideFrom")
   leaves          Leave[]                   @relation("LeaveContact")
   leaveCovers     Leave[]                   @relation("LeaveReplacement")
   verifications   ChannelVerification[]
@@ -1301,7 +1302,7 @@ model Override {
   rotationId  String
   rotation    Rotation       @relation(fields: [rotationId], references: [id], onDelete: Cascade)
   contactId   String
-  contact     Contact        @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  contact     Contact        @relation("OverrideContact", fields: [contactId], references: [id], onDelete: Cascade)
   startAt     DateTime       @db.Timestamptz(3)
   endAt       DateTime       @db.Timestamptz(3)
   reason      String?
@@ -1310,8 +1311,18 @@ model Override {
   status      OverrideStatus @default(PENDING)
   requestedAt DateTime?      @db.Timestamptz(3)
   respondedAt DateTime?      @db.Timestamptz(3)
+  // Cover and swap requests (migration 0009). fromContactId: who gives the shift up; expiresAt: PENDING counts as EXPIRED from then on (never stored);
+  // pairId: the second row of a SWAP points at the main row; respondedBy: User id of who accepted or declined (no FK, like createdBy).
+  fromContactId String?
+  fromContact   Contact?       @relation("OverrideFrom", fields: [fromContactId], references: [id], onDelete: Cascade)
+  expiresAt     DateTime?      @db.Timestamptz(3)
+  pairId        String?        @unique
+  pair          Override?      @relation("OverridePair", fields: [pairId], references: [id], onDelete: Cascade)
+  pairedWith    Override?      @relation("OverridePair")
+  respondedBy   String?
 
   @@index([rotationId, startAt])
+  @@index([fromContactId])
 }
 
 model Leave {
