@@ -336,6 +336,21 @@ describe("what a row shows", () => {
     expect(banners().filter((b) => b.getAttribute("data-override-id") === "ov_sw")).toHaveLength(1);
     expect(banners()).toHaveLength(1);
   });
+  it("a cover that crosses the handover is in both of its rows with side MAIN: one banner and one Accept/Decline pair, for an ADMIN and for the person asked", () => {
+    // the same request (same id, kind COVER, side MAIN) is listed under row 2 (Nov 12, junho) and row 3 (Nov 13, junho): 12 Nov 21:00 – 13 Nov 15:00 KST
+    const CROSS = ov({ id: "ov_cross", kind: "COVER", side: "MAIN", requester: JUNHO, to: HAEUN, startAt: t(12, 12), endAt: t(13, 6) });
+    for (const role of ["ADMIN", "OPERATOR"] as const) {
+      const r = mount({ role, contactId: role === "ADMIN" ? null : HAEUN, rows: baseRows({ 2: [CROSS], 3: [CROSS] }) });
+      const mine = banners().filter((b) => b.getAttribute("data-override-id") === "ov_cross");
+      expect(mine, role).toHaveLength(1);
+      expect(banners(), role).toHaveLength(1);
+      expect(within(mine[0]!).getAllByRole("button", { name: "Accept" }), role).toHaveLength(1);
+      expect(within(mine[0]!).getAllByRole("button", { name: "Decline" }), role).toHaveLength(1);
+      expect(screen.queryAllByRole("button", { name: "Accept" }), role).toHaveLength(1);
+      expect(screen.queryAllByRole("button", { name: "Decline" }), role).toHaveLength(1);
+      r.unmount();
+    }
+  });
   it("the banner has the expiry in KST, or says there is none for an older request", () => {
     mount({ role: "ADMIN", rows: baseRows({ 2: [P1, OLD] }) });
     expect(bannerOf("ov_p1")).toHaveTextContent(`Expires ${kst(t(11, 9))}`);
