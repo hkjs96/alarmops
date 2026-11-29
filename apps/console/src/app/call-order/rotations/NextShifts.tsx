@@ -7,7 +7,7 @@ import { useShell } from "@/components/ShellContext";
 import { callAction } from "@/lib/session-ended";
 import { kstShort } from "@/lib/rotations";
 import {
-  bannerText, expiryOf, expiryText, fieldMessages, kstClock, overrideErrorText, partsOf, pendingFor, rangeText, rowActions,
+  bannerText, expiryOf, expiryText, fieldMessages, kstClock, kstEndClock, overrideErrorText, partsOf, pendingFor, rangeText, rowActions,
   type ButtonState, type Part, type Pending, type RowActions,
 } from "@/lib/overrides";
 import { acceptOverride, declineOverride, requestOverride } from "./actions";
@@ -21,7 +21,7 @@ function holdersText(row: RotationShiftRow): string {
   if (!hs || hs.length === 0) return row.name ?? "Nobody";
   const names = (n: string | null) => n ?? "Nobody";
   if (hs.length === 1) return names(hs[0]!.name);
-  return hs.map((h) => (h.contactId === row.contactId ? names(h.name) : `${names(h.name)} ${kstClock(h.start)}–${kstClock(h.end)}`)).join(" · ");
+  return hs.map((h) => (h.contactId === row.contactId ? names(h.name) : `${names(h.name)} ${kstClock(h.start)}–${kstEndClock(h.start, h.end)}`)).join(" · ");
 }
 /** the row is not held the way it is scheduled */
 const differsFromSchedule = (row: RotationShiftRow): boolean => Boolean(row.holders && (row.holders.length !== 1 || row.holders[0]!.contactId !== row.contactId));
@@ -48,7 +48,10 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
   const pending = pendingFor(allRows, me);
 
   const [open, setOpen] = useState<{ index: number; mode: Mode } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNoticeText] = useState<string | null>(null);
+  /** a refusal (nothing was changed) is shown as an error, without the success tick */
+  const [noticeBad, setNoticeBad] = useState(false);
+  const setNotice = (text: string | null, bad = false) => { setNoticeText(text); setNoticeBad(bad && text !== null); };
   const [ask, setAsk] = useState<{ id: string; action: "accept" | "decline" } | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,7 +80,7 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
       const text = overrideErrorText(r, { action: ask.action, me, to: asked.to.name });
       setBannerErr((e) => ({ ...e, [asked.id]: text }));
       // a request that is not pending any more is read again, so it leaves the banners; its words stay in the notice
-      if (r.code === "OVERRIDE_NOT_PENDING") { setNotice(text); router.refresh(); }
+      if (r.code === "OVERRIDE_NOT_PENDING") { setNotice(text, true); router.refresh(); }
       return;
     }
     setBannerErr((e) => { const n = { ...e }; delete n[asked.id]; return n; });
@@ -87,7 +90,7 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
 
   return (
     <>
-      <div className="rt-notice" role="status" tabIndex={-1} ref={noticeRef} data-testid="rot-notice">{notice ? <><span aria-hidden="true">✓ </span>{notice}</> : null}</div>
+      <div className={noticeBad ? "rt-notice bad" : "rt-notice"} role={noticeBad ? "alert" : "status"} tabIndex={-1} ref={noticeRef} data-testid="rot-notice">{notice ? (noticeBad ? notice : <><span aria-hidden="true">✓ </span>{notice}</>) : null}</div>
       {pending.length > 0 ? (
         <div className="rt-banners" data-testid="rot-banners">
           {pending.map((p) => <Banner key={p.id} p={p} me={me} error={bannerErr[p.id]} onAsk={(action) => { setNote(""); setAsk({ id: p.id, action }); }} />)}
@@ -109,7 +112,7 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
                   <span className="rt-sw"><b>{holdersText(s)}</b>
                     {differsFromSchedule(s) && s.name ? <span className="sm mut"> (scheduled: {s.name})</span> : null}
                     {s.pinned ? <span className="rt-tag"><span aria-hidden="true">◆ </span>Kept as before</span> : null}
-                    {s.leave ? <span className="rt-tag">for {s.leave.replacement?.name ?? "someone"} (leave)</span> : null}
+                    {s.leave ? <>{" "}<span className="rt-tag">for {s.leave.replacement?.name ?? "someone"} (leave)</span></> : null}
                     {s.overrides.map((o) => <span key={`${o.id}-${o.side}`} className="rt-tag"><span aria-hidden="true">{o.status === "ACCEPTED" ? "✓ " : "… "}</span>{o.kind === "SWAP" ? "Swap" : "Cover"} {o.status === "ACCEPTED" ? "accepted" : "requested"}: {o.name}</span>)}
                   </span>
                   <span className="rt-btns">

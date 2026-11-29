@@ -109,6 +109,13 @@ export function expiryOf(nowMs: number, ranges: readonly Pick<Part, "start" | "e
   return Math.min(nowMs + REQUEST_TTL_MS, ...ranges.map((p) => Date.parse(p.started ? p.end : p.start)));
 }
 export const kstClock = (iso_: string): string => kstShort(iso_).slice(-5);
+/** The end of a stretch inside one day: midnight reads "24:00", not "00:00". A stretch that crosses into another day keeps "00:00". */
+export function kstEndClock(start: string, end: string): string {
+  const c = kstClock(end);
+  if (c !== "00:00") return c;
+  const day = (iso_: string): string => kstShort(iso_).slice(0, -6);
+  return day(start) === day(new Date(Date.parse(end) - 60_000).toISOString()) ? "24:00" : c;
+}
 /** "Thu Nov 12 09:00 – Fri Nov 13 09:00 KST" */
 export const rangeText = (start: string, end: string): string => `${kstShort(start)} – ${kstShort(end)} KST`;
 
