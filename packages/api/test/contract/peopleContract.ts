@@ -56,6 +56,24 @@ export function peopleContract(make: MakeFixture<Repo>): void {
     });
   });
 
+  describe('GET /me contactId (PR-1)', () => {
+    it('a linked staff member gets the Contact id; staff without a Contact and portal users get null', async () => {
+      w = await pworld(make, (seed) => {
+        seed.users.set('usr_nolink', { id: 'usr_nolink', name: 'No Link', contactId: null, email: 'usr_nolink@example.test', role: 'OPERATOR', customerId: null });
+      });
+      expect(body(await w.call(ADMIN, 'GET', '/me')).contactId).toBe('ct_minjae');
+      expect(body(await w.call(USERS.haeun, 'GET', '/me')).contactId).toBe('ct_haeun');
+      const nolink: AuthContext = { userId: 'usr_nolink', name: 'No Link', kind: 'INTERNAL', customerIds: '*', role: 'OPERATOR' };
+      const r = await w.call(nolink, 'GET', '/me');
+      expect(r.status).toBe(200);
+      expect(body(r).contactId).toBeNull();
+      // the portal user is linked to ct_yuna in the store, but the portal never gets a contactId
+      const p = await w.call(USERS.yuna, 'GET', '/me');
+      expect(p.status).toBe(200);
+      expect(body(p).contactId).toBeNull();
+    });
+  });
+
   describe('customer status (D-42)', () => {
     const withStatus = (status: 'SUSPENDED' | 'TERMINATED') => (seed: MemoryApiStore) => {
       seed.customers.set('cus_mirae', { ...seed.customers.get('cus_mirae')!, status });
