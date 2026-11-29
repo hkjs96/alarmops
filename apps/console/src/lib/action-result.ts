@@ -22,6 +22,24 @@ function safeDetails(d: Record<string, unknown>): Record<string, unknown> | unde
       return typeof o.customerId === "string" && typeof o.reason === "string" ? [{ customerId: o.customerId.slice(0, 128), reason: o.reason.slice(0, 40) }] : [];
     });
   }
+  // rotation delete refused (IN_USE): which customers' call orders still name it, as plain values (the same list GET usage gives an admin)
+  const u = d.usage as { customers?: unknown } | undefined;
+  if (u && Array.isArray(u.customers)) {
+    const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : "");
+    out.usage = {
+      customers: u.customers.slice(0, 400).map((c) => {
+        const o = (c ?? {}) as Record<string, unknown>;
+        const steps = Array.isArray(o.steps) ? o.steps.slice(0, 50) : [];
+        return {
+          id: str(o.id, 128), name: str(o.name, 200), slug: str(o.slug, 64), status: str(o.status, 20),
+          steps: steps.map((s) => {
+            const t = (s ?? {}) as Record<string, unknown>;
+            return { pagingConfigId: str(t.pagingConfigId, 128), level: str(t.level, 10), scopeId: str(t.scopeId, 128), stepIndex: typeof t.stepIndex === "number" ? t.stepIndex : 0, shared: t.shared === true };
+          }),
+        };
+      }),
+    };
+  }
   if (Array.isArray(d.fields)) {
     out.fields = d.fields.slice(0, 20).map((f) => {
       const o = (f ?? {}) as Record<string, unknown>;

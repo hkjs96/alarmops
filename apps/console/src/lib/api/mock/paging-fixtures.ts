@@ -10,6 +10,7 @@ import type {
   ChannelState, ContactChannelKey, CustomerPersonRole, LevelRef, PagingConfigInput, PagingPlan, PagingProblem, PagingStep, PagingStyle,
   RotationSummary, ScopeLevelName, StepChannel,
 } from "../types";
+import type { Override } from "@alarmops/core";
 import { planSteps } from "../../call-order/model";
 import { customers34, type FxCustomer } from "./scope-fixtures";
 
@@ -37,10 +38,19 @@ export interface FxCustomerPaging {
   /** problems the data here cannot produce (rotation gaps need a shift table) */
   extraProblems: PagingProblem[];
 }
+/** `busyWrites`: the next N PATCH of this rotation answer 503 BUSY. `afterFirstPreview`: once its first preview is answered, this request for cover is put on its next shift. */
+export interface RotationHook { busyWrites?: number; afterFirstPreview?: { contactId: string; kind: "COVER" | "SWAP"; status: "PENDING" | "ACCEPTED" } }
 export interface FxPaging {
   contacts: Record<string, FxContact>;
   templates: Record<string, { name: string; members: string[]; version?: number; updatedAt?: string; updatedByName?: string }>;
+  /** the one truth of the rotations: GET /rotations, /oncall/now `rotations[]`, the shifts, the usage and every write read and change this array */
   rotations: RotationSummary[];
+  /** the shift grid and the pins of a rotation that was written (the others are derived from `handover` and the time now) */
+  rotationPlans: Record<string, { anchorAt: string; pins: { contactId: string; startAt: string; endAt: string; reason: "CURRENT_SHIFT" | "KEEP_OVERRIDE" }[] }>;
+  /** requests for cover or swap (COVER / SWAP, PENDING / ACCEPTED), none by default */
+  rotationOverrides: Override[];
+  /** e2e variants only (e2e-fixtures.ts): what a rotation does at a given moment. Empty by default. */
+  rotationHooks: Record<string, RotationHook>;
   byCustomer: Record<string, FxCustomerPaging>;
 }
 
@@ -120,11 +130,12 @@ export function createPaging(customers: FxCustomer[] = customers34): FxPaging {
   for (const [id, name, title, c] of STAFF) contacts[id] = { id, kind: "STAFF", name, title, channels: ch(c), ...masked(name, "msp.example", ch(c)) };
   for (const [id, cs, name, title, , , c] of PEOPLE) contacts[id] = { id, kind: "CUSTOMER", customerId: `cus_${cs}`, name, title, channels: ch(c), ...masked(name, `${cs}.example`, ch(c)) };
   const onShift = (id: string, until: string) => ({ contactId: id, name: contacts[id]!.name, until, channels: contacts[id]!.channels });
+  const member = (id: string) => ({ contactId: id, name: contacts[id]!.name });
   const rotations: RotationSummary[] = [
-    { id: "rot_night", scope: "MSP", name: "MSP night desk", onShift: onShift("ct_haeun", "2026-11-09T00:00:00Z"), next: "Junho Park" },
-    { id: "rot_data", scope: "MSP", name: "Data desk", onShift: onShift("ct_taemin", "2026-11-09T00:00:00Z"), next: "Eunji Kwon" },
-    { id: "rot_hanbit", scope: "CUSTOMER", customerId: "cus_hanbit", name: "Hanbit on-call", onShift: onShift("ct_junho", "2026-11-09T01:00:00Z"), next: "Hyunwoo Ahn" },
-    { id: "rot_lumen", scope: "CUSTOMER", customerId: "cus_lumen", name: "Lumen on-call", onShift: onShift("ct_kyungmin", "2026-11-09T01:00:00Z"), next: "Kyungmin Oh" },
+    { id: "rot_night", scope: "MSP", name: "MSP night desk", cadence: "DAILY", handover: { minute: 540 }, version: 1, members: ["ct_haeun", "ct_junho", "ct_jiwoo"].map(member), onShift: onShift("ct_haeun", "2026-11-09T00:00:00Z"), next: "Junho Park" },
+    { id: "rot_data", scope: "MSP", name: "Data desk", cadence: "WEEKLY", handover: { minute: 540, dow: 1 }, version: 1, members: ["ct_taemin", "ct_eunji"].map(member), onShift: onShift("ct_taemin", "2026-11-09T00:00:00Z"), next: "Eunji Kwon" },
+    { id: "rot_hanbit", scope: "CUSTOMER", customerId: "cus_hanbit", name: "Hanbit on-call", cadence: "DAILY", handover: { minute: 600 }, version: 1, members: ["ct_junho", "ct_hyunwoo"].map(member), onShift: onShift("ct_junho", "2026-11-09T01:00:00Z"), next: "Hyunwoo Ahn" },
+    { id: "rot_lumen", scope: "CUSTOMER", customerId: "cus_lumen", name: "Lumen on-call", cadence: "DAILY", handover: { minute: 600 }, version: 1, members: ["ct_kyungmin"].map(member), onShift: onShift("ct_kyungmin", "2026-11-09T01:00:00Z"), next: "Kyungmin Oh" },
   ];
   const byCustomer: Record<string, FxCustomerPaging> = {};
   customers.forEach((c, n) => {
@@ -163,7 +174,7 @@ export function createPaging(customers: FxCustomer[] = customers34): FxPaging {
     };
   });
   return {
-    contacts, rotations, byCustomer,
+    contacts, rotations, byCustomer, rotationPlans: {}, rotationOverrides: [], rotationHooks: {},
     templates: {
       core: { name: "Infra core", members: ["ct_haeun", "ct_junho", "ct_minjae"], version: 1, updatedAt: "2026-11-04T05:00:00Z", updatedByName: "Junho Park" },
       data: { name: "Data desk", members: ["ct_taemin", "ct_eunji"], version: 1, updatedAt: "2026-10-28T01:30:00Z", updatedByName: "Haeun Kim" },

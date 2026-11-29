@@ -537,16 +537,62 @@ export type AddResponderInput =
   | { contactId: string; role?: CustomerPersonRole }
   | { name: string; email?: string; phone?: string; role: CustomerPersonRole; extras?: ("APPROVER" | "PORTAL_USER")[] };
 
-/** GET /rotations and the `rotations[]` of GET /oncall/now. Read-only on this screen. */
+/** one person of a rotation; `kind` and `role` are added by the Rotations page for a customer's people (from Responders), not by GET /rotations */
+export interface RotationMember { contactId: string; name: string; kind?: "STAFF" | "CUSTOMER"; role?: CustomerPersonRole }
+export type RotationCadence = "DAILY" | "WEEKLY";
+export interface RotationHandover { minute: number; dow?: number }
+
+/** GET /rotations and the `rotations[]` of GET /oncall/now (API-CONTRACT §8.3). */
 export interface RotationSummary {
   id: string;
   scope: "MSP" | "CUSTOMER";
   customerId?: string;
   name: string;
+  cadence: RotationCadence;
+  /** KST minute of the day (and the weekday for WEEKLY: 0 = Sunday) */
+  handover: RotationHandover;
+  /** If-Match of PATCH and DELETE */
+  version: number;
+  /** in the saved order */
+  members: RotationMember[];
   /** `channels`: the D-32 checks in the editor need to know whether the person on shift can be reached */
   onShift: { contactId: string; name: string; until: string; channels?: Partial<Record<ContactChannelKey, ChannelState>> } | null;
   next?: string | null;
 }
+
+/** what PATCH /rotations/{id} and POST …/preview take: only what changes (the cadence never changes) */
+export interface RotationChange { name?: string; members?: string[]; handover?: RotationHandover }
+/** POST /rotations (a shared, MSP rotation) */
+export interface RotationInput { scope: "MSP"; name: string; cadence: RotationCadence; handover: RotationHandover; members: string[] }
+
+export interface RotationPreviewRow { start: string; end: string; before: string | null; after: string | null; kept: boolean; changed: boolean }
+export interface RotationPin { contactId: string; startAt: string; endAt: string; reason: "CURRENT_SHIFT" | "KEEP_OVERRIDE" }
+/** POST /rotations/{id}/preview */
+export interface RotationPreview {
+  rotationId: string;
+  version: number;
+  handover: RotationHandover;
+  anchorAt: string;
+  rows: RotationPreviewRow[];
+  nextShift: { before: string | null; after: string | null };
+  pins: RotationPin[];
+  customers: { id: string; name: string }[];
+  totals: { customers: number; changedRows: number; pins: number };
+  previewHash: string;
+}
+export interface RotationShiftRow {
+  start: string; end: string; contactId: string | null; name: string | null; scheduled: { contactId: string; name: string } | null; pinned: boolean;
+  overrides: { contactId: string; name: string; startAt: string; endAt: string; kind: string | null; status: "PENDING" | "ACCEPTED" }[];
+  leave?: { contactId: string; replacementId: string; replacementName?: string };
+}
+/** GET /rotations/{id}/shifts */
+export interface RotationShifts { rotationId: string; version: number; cadence: string; handover: RotationHandover; from: string; to: string; rows: RotationShiftRow[] }
+export interface RotationUsageStep { pagingConfigId: string; /** CUSTOMER, PROJECT or SERVICE */ level: string; scopeId: string; stepIndex: number; shared: boolean }
+export interface RotationUsageCustomer { id: string; name: string; slug: string; status: string; steps: RotationUsageStep[] }
+/** GET /rotations/{id}/usage */
+export interface RotationUsage { rotationId: string; customers: RotationUsageCustomer[] }
+/** PATCH /rotations/{id}: the rotation as saved and how many customers it reached */
+export type RotationSaveResult = RotationSummary & { affected: number };
 
 /** GET /staff?q= (People) — the minimum the "add staff" picker needs */
 export interface StaffSummary { contactId: string; name: string; title?: string; /** as on responders */ channels?: Partial<Record<ContactChannelKey, ChannelState>> }

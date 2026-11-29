@@ -7,7 +7,7 @@ export interface NavSection {
   href: string;
   /** first path segments that belong to this section */
   match: string[];
-  sub: { label: string; href: string }[];
+  sub: { label: string; href: string; /** a portal user has no such page (404): the tab is not drawn for them */ staffOnly?: boolean }[];
 }
 
 export const NAV: NavSection[] = [
@@ -27,8 +27,8 @@ export const NAV: NavSection[] = [
     key: "call-order", label: "Call order", href: "/call-order", match: ["call-order"],
     sub: [
       { label: "Call order", href: "/call-order" },
-      { label: "Rotations", href: "/call-order/rotations" },
-      { label: "Templates", href: "/call-order/templates" },
+      { label: "Rotations", href: "/call-order/rotations", staffOnly: true },
+      { label: "Templates", href: "/call-order/templates", staffOnly: true },
     ],
   },
   { key: "people", label: "People", href: "/people", match: ["people"], sub: [] },

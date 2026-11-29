@@ -1,5 +1,6 @@
-import { StubPage } from "@/components/StubPage";
+import { redirect } from "next/navigation";
 
+/** Rotations are a tab of Call order (D-26) */
 export default function Page() {
-  return <StubPage title="On-call" spec="docs/ui/screens/oncall-rotations.md" />;
+  redirect("/call-order/rotations");
 }

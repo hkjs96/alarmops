@@ -2,7 +2,7 @@ import type {
   AckResult, BulkItem, BulkPreview, BulkResult, IncidentDetail, IncidentEvent, IncidentListQuery, IncidentListResponse, Me,
   NotificationLogEntry, Paginated, ResolveKind, ApiErrorBody, ScopeTreeResponse,
   AddResponderInput, CallOrderListQuery, CallOrderListResponse, CustomerPersonRole, PagingConfig, PagingConfigInput, PagingHealth, PagingPath, PagingPathQuery,
-  RespondersResponse, RotationSummary, StaffSummary, ResponderWriteOptions, RespondersWriteResult, UndoResult,
+  RespondersResponse, RotationSummary, RotationChange, RotationInput, RotationPreview, RotationSaveResult, RotationShifts, RotationUsage, StaffSummary, ResponderWriteOptions, RespondersWriteResult, UndoResult,
   CustomerStatusChange, CustomerStatusInput, CustomerStatusResponse, Offboarding, OffboardStepKey,
   Digest, LegalHold, PurgeLog, RevealChannel, RevealResult, ContactRevealEntry, ContactRevealQuery,
   NewUserInput, UserItem, UserListQuery, UserPatchInput,
@@ -94,6 +94,18 @@ export interface ConsoleApi {
   removeResponder(customerId: string, contactId: string, opts: ResponderWriteOptions): Promise<RespondersWriteResult>;
   /** GET /rotations — read-only on this screen */
   listRotations(q?: { scope?: "MSP" | "CUSTOMER"; customerId?: string }): Promise<RotationSummary[]>;
+  /** GET /rotations/{id}/shifts: the next shifts, Override requests on them marked */
+  getRotationShifts(id: string): Promise<RotationShifts>;
+  /** GET /rotations/{id}/usage: which customers' call orders name it (terminated ones too) */
+  getRotationUsage(id: string): Promise<RotationUsage>;
+  /** POST /rotations: a shared rotation. 201, version 0. 409 ALREADY_EXISTS. A 503 BUSY is sent once more. */
+  createRotation(body: RotationInput): Promise<RotationSummary>;
+  /** POST /rotations/{id}/preview: nothing is written. `previewHash` is what the save must send. */
+  previewRotation(id: string, change: RotationChange): Promise<RotationPreview>;
+  /** PATCH /rotations/{id}: If-Match is `version`. 409 VERSION_CONFLICT, PREVIEW_STALE, ALREADY_EXISTS. The cadence is never sent. */
+  saveRotation(id: string, change: RotationChange, o: { version: number; previewHash?: string }): Promise<RotationSaveResult>;
+  /** DELETE /rotations/{id}: If-Match is `version`. 409 IN_USE with `details.usage` when a call order names it. */
+  deleteRotation(id: string, o: { version: number }): Promise<{ id: string; deleted: true }>;
   /** GET /staff?q= */
   listStaff(q?: string): Promise<StaffSummary[]>;
 
@@ -258,6 +270,12 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     patchResponder: (id, contactId, body, o) => call("PATCH", `/customers/${enc(id)}/responders/${enc(contactId)}` + unreachable(o), body, { "If-Match": String(o.version) }),
     removeResponder: (id, contactId, o) => call("DELETE", `/customers/${enc(id)}/responders/${enc(contactId)}` + unreachable(o), undefined, { "If-Match": String(o.version) }),
     listRotations: (q = {}) => call("GET", "/rotations" + toQuery({ ...q })),
+    getRotationShifts: (id) => call("GET", `/rotations/${enc(id)}/shifts`),
+    getRotationUsage: (id) => call("GET", `/rotations/${enc(id)}/usage`),
+    createRotation: (body) => busy(() => call("POST", "/rotations", body)),
+    previewRotation: (id, change) => busy(() => call("POST", `/rotations/${enc(id)}/preview`, change)),
+    saveRotation: (id, change, o) => busy(() => call("PATCH", `/rotations/${enc(id)}`, { ...change, ...(o.previewHash ? { previewHash: o.previewHash } : {}) }, { "If-Match": String(o.version) })),
+    deleteRotation: (id, o) => busy(() => call("DELETE", `/rotations/${enc(id)}`, undefined, { "If-Match": String(o.version) })),
     listStaff: (q) => call("GET", "/staff" + toQuery({ q })),
     listResponderTemplates: () => call("GET", "/responder-templates"),
     createResponderTemplate: (body) => busy(() => call("POST", "/responder-templates", body)),
