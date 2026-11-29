@@ -357,3 +357,85 @@ test.describe("a new shared rotation", () => {
     await expect(page.getByTestId("rot-segment")).not.toContainText("E2E desk");
   });
 });
+
+// Cover and swap requests (API-CONTRACT §8.3 `/rotations/{id}/overrides…`, D-41 exception). Runs last in this file: it leaves rot_night's order alone.
+// Assumed: the dev-login user `haeun` is Haeun Kim signed in as an OPERATOR whose contact is ct_haeun (on rot_night); `admin2` is Junho Park (ADMIN,
+// ct_junho, the person asked); the default fixture has Haeun's PENDING request for a whole shift to Minjae Lee (Fri 13). Page parts it reads
+// (data-testid): rot-shift-row (a row, with its `.rt-tag` tags), rot-row-why, rot-banner (a PENDING request, with Accept and Decline buttons),
+// rot-req-form, rot-req-submit. Labels: To, Reason. A confirmation dialog may follow Send, Accept and Decline.
+test.describe("cover and swap requests", () => {
+  const rows = (page: Page) => page.getByTestId("rot-shift-row");
+  const banners = (page: Page) => page.getByTestId("rot-banner");
+  /** presses; if a confirmation comes up, waits out the same-spot guard (600 ms or 24 px) and confirms */
+  const pressThrough = async (page: Page, button: ReturnType<Page["locator"]>) => {
+    await button.click();
+    if (await dialog(page).count()) {
+      await page.waitForTimeout(700); // the same-spot guard swallows a press within 600 ms of the one before at the same spot
+      await confirmBtn(page).click();
+      await expect(dialog(page)).toHaveCount(0);
+    }
+  };
+
+  test("Haeun (Operator) asks Junho to cover her shift; Junho accepts; the row's tag changes and the banner goes", async ({ page, browser }) => {
+    await signIn(page, PATH, "haeun");
+    const cover = page.getByRole("button", { name: "Cover or swap" }).first();
+    await expect(cover).toBeVisible();
+    await expect(page.getByRole("button", { name: "Swap with me" }).first()).toBeVisible();
+    await cover.click();
+    const form = page.getByTestId("rot-req-form");
+    await expect(form).toBeVisible();
+    await form.getByLabel("To").selectOption({ label: "Junho Park" });
+    await form.getByLabel("Reason").fill("E2E: dentist");
+    await expect(form).toContainText("Shown to the person you ask.");
+    await pressThrough(page, page.getByTestId("rot-req-submit"));
+    // read again: the row has a requested tag for Junho, and Haeun (not the person asked) has no Accept on it
+    await expect(page.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "Cover requested: Junho Park" })).toHaveCount(1);
+    await expect(banners(page).filter({ hasText: "Haeun Kim asked Junho Park" }).getByRole("button", { name: "Accept" })).toHaveCount(0);
+
+    // the person asked signs in and accepts
+    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+    const junho = await ctx.newPage();
+    await signIn(junho, PATH, "admin2");
+    const banner = banners(junho).filter({ hasText: "Haeun Kim asked Junho Park" });
+    await expect(banner).toHaveCount(1);
+    await expect(banner).toContainText("Expires");
+    await pressThrough(junho, banner.getByRole("button", { name: "Accept" }));
+    await expect(banners(junho).filter({ hasText: "Haeun Kim asked Junho Park" })).toHaveCount(0);
+    await expect(junho.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "✓ Cover accepted: Junho Park" })).toHaveCount(1);
+    await expect(junho.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "Cover requested: Junho Park" })).toHaveCount(0);
+    await ctx.close();
+  });
+
+  test("an admin declines another request: its banner goes and the row says no more of it", async ({ page }) => {
+    await signIn(page, PATH, "admin");
+    const banner = banners(page).filter({ hasText: "Haeun Kim asked Minjae Lee" });
+    await expect(banner).toHaveCount(1);
+    await pressThrough(page, banner.getByRole("button", { name: "Decline" }));
+    await expect(banners(page).filter({ hasText: "Haeun Kim asked Minjae Lee" })).toHaveCount(0);
+    await expect(page.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "requested: Minjae Lee" })).toHaveCount(0);
+    await page.reload();
+    await appReady(page);
+    await expect(banners(page).filter({ hasText: "Haeun Kim asked Minjae Lee" })).toHaveCount(0);
+  });
+
+  test("a viewer: the request buttons are aria-disabled, take focus with Tab, and say why in their row", async ({ page }) => {
+    await signIn(page, PATH, "viewer");
+    const first = rows(page).first().getByRole("button", { name: /^(Cover or swap|Swap with me)$/ });
+    await expect(first).toHaveAttribute("aria-disabled", "true");
+    await expect(rows(page).first().getByTestId("rot-row-why")).toContainText("needs the Operator role. You are signed in as Viewer.");
+    for (let i = 0; i < 80 && !(await first.evaluate((n) => n === document.activeElement)); i++) await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
+    await expect(page.getByText("Cover and swap come in a later update.")).toHaveCount(0);
+  });
+
+  test("390px: nothing scrolls sideways with a form open, and the buttons are 44px tall", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await signIn(page, PATH, "haeun");
+    await noHScroll(page);
+    const cover = page.getByRole("button", { name: "Cover or swap" }).first();
+    expect((await cover.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await cover.click();
+    await expect(page.getByTestId("rot-req-form")).toBeVisible();
+    await noHScroll(page);
+  });
+});
