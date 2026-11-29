@@ -20,7 +20,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/api", () => ({
   getApi: async () => new Proxy({}, {
-    get: (_t, name: string) => (...args: unknown[]) => {
+    get: (_t, name: string) => name === "then" ? undefined : (...args: unknown[]) => {
       S.calls.push({ name, args });
       if (name === "me") return Promise.resolve({ id: "u", name: "U", email: "u@x", role: S.role, kind: "INTERNAL", contactId: "ct_haeun" });
       return Promise.resolve({ id: "ov_1", status: "PENDING" });

@@ -105,16 +105,16 @@ describe("every server action goes through callAction", () => {
 
   it("finds the actions (ack, resolve, escalate, bulk, undo, call-order save, own steps, Responders, templates, customer status, offboarding)", () => {
     expect(names.sort()).toEqual([
-      "accountStatusAction", "ackIncident", "addResponder", "addUserAccount", "changeCustomerStatus", "changeUserAccount", "checkAccountAction",
+      "acceptOverride", "accountStatusAction", "ackIncident", "addResponder", "addUserAccount", "changeCustomerStatus", "changeUserAccount", "checkAccountAction",
       "confirmVerificationAction", "createAccountAction", "createContactAction", "createCustomerAction", "createProjectAction",
-      "createRotation", "createServiceAction", "createTemplate", "deleteRotation", "escalateIncident", "executeBulk", "listAccountsAction", "listContactsAction",
+      "createRotation", "createServiceAction", "createTemplate", "declineOverride", "deleteRotation", "escalateIncident", "executeBulk", "listAccountsAction", "listContactsAction",
       "listTemplatesForCustomer", "markOffboardingStep", "previewBulk", "previewCustomerTemplate", "previewRotation", "previewTemplate",
-      "removeOwnSteps", "removeResponder", "resolveIncident", "revealContact", "saveCallOrder", "saveRotation", "saveTemplate", "setCapabilityAction",
+      "removeOwnSteps", "removeResponder", "requestOverride", "resolveIncident", "revealContact", "saveCallOrder", "saveRotation", "saveTemplate", "setCapabilityAction",
       "setCustomerTemplate", "setLegalHold", "setMonitoring", "setResponderRole", "undoBulk", "verifyBulkAction", "verifyContactAction",
     ]);
   });
   it("the rotation actions are among them, and RotationsScreen never calls one outside callAction(() => …)", () => {
-    for (const n of ["createRotation", "deleteRotation", "previewRotation", "saveRotation"]) expect(names).toContain(n);
+    for (const n of ["createRotation", "deleteRotation", "previewRotation", "saveRotation", "requestOverride", "acceptOverride", "declineOverride"]) expect(names).toContain(n);
     const screen = files.find((f) => /call-order[\\/]rotations[\\/]RotationsScreen\.tsx$/.test(f));
     expect(screen, "RotationsScreen.tsx exists under app/call-order/rotations").toBeDefined();
     const text = readFileSync(screen!, "utf8");
