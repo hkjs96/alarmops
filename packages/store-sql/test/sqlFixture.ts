@@ -237,6 +237,13 @@ export async function sqlFixture(db: TestDb, seed: MemoryTickStore): Promise<Sql
       await q(`INSERT INTO "Override"("id", "rotationId", "contactId", "startAt", "endAt", "createdBy", "kind", "status") VALUES ($1, $2, $3, $4::timestamptz, $5::timestamptz, 'late', 'COVER', $6::"OverrideStatus")`,
         [`ov_late_${Math.random().toString(36).slice(2)}`, o.rotationId, o.contactId, iso(o.startAt), iso(o.endAt), o.status]);
     },
+    async overrideRows() {
+      return (await q(`SELECT "id", "rotationId", "kind", "status", "contactId", "fromContactId", "startAt", "endAt", "requestedAt", "expiresAt", "respondedAt", "respondedBy", "pairId" FROM "Override" ORDER BY "startAt", "id"`))
+        .map((r) => ({ ...r, startAt: dReq(r.startAt), endAt: dReq(r.endAt), requestedAt: r.requestedAt ? dReq(r.requestedAt) : null, expiresAt: r.expiresAt ? dReq(r.expiresAt) : null, respondedAt: r.respondedAt ? dReq(r.respondedAt) : null }));
+    },
+    async addLeave(l) {
+      await q(`INSERT INTO "Leave"("id", "contactId", "replacementId", "startDate", "endDate", "createdBy") VALUES ($1, $2, $3, $4::date, $5::date, 'late')`, [`lv_late_${Math.random().toString(36).slice(2)}`, l.contactId, l.replacementId, l.startDate, l.endDate]);
+    },
     async revealRows() { return (await q(`SELECT * FROM "ContactRevealLog" ORDER BY "at", "id"`)) as Array<Record<string, unknown>>; },
     async breakRevealLog() {
       await q(`CREATE OR REPLACE FUNCTION test_fail_reveal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'reveal log write refused (test)'; END $$`);
