@@ -51,14 +51,22 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
   const [notice, setNoticeText] = useState<string | null>(null);
   /** a refusal (nothing was changed) is shown as an error, without the success tick */
   const [noticeBad, setNoticeBad] = useState(false);
-  const setNotice = (text: string | null, bad = false) => { setNoticeText(text); setNoticeBad(bad && text !== null); };
+  /** the row whose form sent the request: its result shows in that row, where the form was. null = the top of the card (accept, decline) */
+  const [noticeRow, setNoticeRow] = useState<number | null>(null);
+  const setNotice = (text: string | null, bad = false, row: number | null = null) => { setNoticeText(text); setNoticeBad(bad && text !== null); setNoticeRow(text === null ? null : row); };
   const [ask, setAsk] = useState<{ id: string; action: "accept" | "decline" } | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [bannerErr, setBannerErr] = useState<Record<string, string>>({});
   const noticeRef = useRef<HTMLDivElement>(null);
   const openers = useRef<Record<string, HTMLButtonElement | null>>({});
-  useEffect(() => { if (notice) noticeRef.current?.focus({ preventScroll: true }); }, [notice]);
+  useEffect(() => {
+    const el = noticeRef.current;
+    if (!notice || !el) return;
+    el.focus({ preventScroll: true });
+    // a result in a row far down the page must come into view
+    if (noticeRow !== null) el.scrollIntoView?.({ block: "nearest" });
+  }, [notice, noticeRow]);
 
   const closeForm = (restore = true) => {
     const was = open;
@@ -88,9 +96,13 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
     router.refresh();
   }
 
+  const noticeNode = (
+    <div className={noticeBad ? "rt-notice bad" : "rt-notice"} role={noticeBad ? "alert" : "status"} tabIndex={-1} ref={noticeRef} data-testid="rot-notice">{notice ? (noticeBad ? notice : <><span aria-hidden="true">✓ </span>{notice}</>) : null}</div>
+  );
+
   return (
     <>
-      <div className={noticeBad ? "rt-notice bad" : "rt-notice"} role={noticeBad ? "alert" : "status"} tabIndex={-1} ref={noticeRef} data-testid="rot-notice">{notice ? (noticeBad ? notice : <><span aria-hidden="true">✓ </span>{notice}</>) : null}</div>
+      {noticeRow === null ? noticeNode : null}
       {pending.length > 0 ? (
         <div className="rt-banners" data-testid="rot-banners">
           {pending.map((p) => <Banner key={p.id} p={p} me={me} error={bannerErr[p.id]} onAsk={(action) => { setNote(""); setAsk({ id: p.id, action }); }} />)}
@@ -120,10 +132,11 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
                     {act.swap.shown ? <RowButton label="Swap with me" state={act.swap} whyId={whyId} refFn={(el) => { openers.current[`${n}:swap`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "swap" }); }} /> : null}
                   </span>
                   {reasons.length > 0 ? <p className="sm mut rt-why" id={whyId} data-testid="rot-row-why">{reasons.join(" ")}</p> : null}
+                  {notice && noticeRow === n ? noticeNode : null}
                   {isOpen ? (
                     <RequestForm key={`${s.start}:${open!.mode}`} rotationId={rotation.id} row={s} act={act} mode={open!.mode} me={me} staff={staff} allRows={allRows} mine={mine} nowMs={nowMs}
                       onClose={() => closeForm()}
-                      onSent={(text) => { closeForm(false); setNotice(text); router.refresh(); }} />
+                      onSent={(text) => { closeForm(false); setNotice(text, false, n); router.refresh(); }} />
                   ) : null}
                 </li>
               );
