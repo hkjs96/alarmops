@@ -1055,14 +1055,23 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     const c = customerId ? this.customers.get(customerId) : undefined;
     return !c || c.status === 'TERMINATED';
   }
+  /** Adds to `ids` the replacements of their Leaves, transitively (A→B, B on leave → C), so the cascade reads like the tick's applyLeave. */
+  private addLeaveChain(ids: Set<string>): void {
+    for (let todo = [...ids]; todo.length;) {
+      const next = new Set<string>();
+      for (const l of this.leaves) if (todo.includes(l.contactId) && !ids.has(l.replacementId)) next.add(l.replacementId);
+      for (const c of next) ids.add(c);
+      todo = [...next];
+    }
+  }
   private rotationStateSync(id: string, extra: string[] = []): RotationState | null {
     const base = this.rotations.get(id);
     if (!base) return null;
     const rotation = { ...structuredClone(base), pins: structuredClone(this.withPins(base).pins ?? []), version: base.version ?? 0 };
     const overrides = structuredClone(this.overrides.filter((o) => o.rotationId === id));
     const ids = new Set([...rotation.members.map((m) => m.contactId), ...(rotation.pins ?? []).map((p) => p.contactId), ...overrides.map((o) => o.contactId), ...extra]);
+    this.addLeaveChain(ids);
     const leaves = structuredClone(this.leaves.filter((l) => ids.has(l.contactId)));
-    for (const l of leaves) ids.add(l.replacementId);
     const contacts = new Map([...ids].map((cid) => this.contacts.get(cid)).filter((c): c is Contact => !!c).map((c) => [c.id, structuredClone(c)]));
     // a CUSTOMER rotation counts its own customer only (a legacy step of another customer is neither shown nor audited); a missing or terminated customer is out
     const customers = [...new Set(this.configs.filter((c) => c.steps.some((st) => st.targetType === 'ROTATION' && st.targetId === id)).map((c) => c.customerId))]
@@ -1226,8 +1235,8 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     const ids = new Set(rotations.flatMap((r) => [...r.members.map((m) => m.contactId), ...(r.pins ?? []).map((p) => p.contactId)]));
     const ovs = this.overrides.filter((o) => rotations.some((r) => r.id === o.rotationId));
     for (const o of ovs) ids.add(o.contactId);
+    this.addLeaveChain(ids);
     const leaves = this.leaves.filter((l) => ids.has(l.contactId));
-    for (const l of leaves) ids.add(l.replacementId);
     const contacts = new Map([...ids].map((id) => this.contacts.get(id)).filter((c): c is Contact => !!c).map((c) => [c.id, structuredClone(c)]));
     return { rotations, overrides: structuredClone(ovs), leaves: structuredClone(leaves), contacts };
   }

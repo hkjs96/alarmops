@@ -956,6 +956,20 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
 
   // ───────────────────────────── rotations (D-28, D-41) ─────────────────────────────
 
+  /** The Leaves of `people` plus, transitively, those of their replacements (A→B, B on leave → C), so the cascade reads like the tick's applyLeave. */
+  private async leaveRowsWithChain(q: SqlExecutor, people: string[]): Promise<Array<Record<string, any>>> {
+    const sql = `SELECT "contactId", "replacementId", to_char("startDate", 'YYYY-MM-DD') AS "startDate", to_char("endDate", 'YYYY-MM-DD') AS "endDate", "cancelledAt" FROM "Leave" WHERE "contactId" = ANY($1::text[]) ORDER BY "startDate", "id"`;
+    const covered = new Set(people);
+    let rows: Array<Record<string, any>> = [];
+    for (let todo = [...covered]; todo.length;) {
+      const got = await q.query(sql, [todo]);
+      rows = rows.concat(got);
+      todo = [...new Set(got.map((l) => l.replacementId as string))].filter((c) => !covered.has(c));
+      for (const c of todo) covered.add(c);
+    }
+    return rows.sort((x, y) => (x.startDate < y.startDate ? -1 : x.startDate > y.startDate ? 1 : 0));
+  }
+
   /** One rotation with members (in order), pins, Override rows, the Leaves of the people involved, their contacts and the customers whose steps name it. */
   private async rotationStateVia(q: SqlExecutor, rotationId: string, extra: string[] = []): Promise<RotationState | null> {
     const [r] = await q.query(
@@ -969,7 +983,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
     const overrides: Override[] = ovRows.map(toOverride);
     const rotation: Rotation = { id: r.id, scope: r.scope, customerId: r.customerId ?? null, name: r.name, cadence: r.cadence, anchorAt: dReq(r.anchorAt), members: r.members, pins, version: Number(r.version) };
     const people = [...new Set([...rotation.members.map((m) => m.contactId), ...pins.map((p) => p.contactId), ...overrides.map((o) => o.contactId), ...extra])];
-    const lvRows = people.length ? await q.query(`SELECT "contactId", "replacementId", to_char("startDate", 'YYYY-MM-DD') AS "startDate", to_char("endDate", 'YYYY-MM-DD') AS "endDate", "cancelledAt" FROM "Leave" WHERE "contactId" = ANY($1::text[]) ORDER BY "startDate", "id"`, [people]) : [];
+    const lvRows = await this.leaveRowsWithChain(q, people);
     const leaves: Leave[] = lvRows.map((l) => ({ contactId: l.contactId, replacementId: l.replacementId, startDate: l.startDate, endDate: l.endDate, cancelledAt: d(l.cancelledAt) }));
     const cids = [...new Set([...people, ...leaves.map((l) => l.replacementId)])];
     const cRows = cids.length ? await q.query(`SELECT ${CONTACT_COLS} FROM "Contact" WHERE "id" = ANY($1::text[])`, [cids]) : [];
@@ -1254,7 +1268,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
     const ovRows = rids.length ? await this.sql.query(`SELECT "rotationId", "contactId", "startAt", "endAt", "status" FROM "Override" WHERE "rotationId" = ANY($1::text[]) ORDER BY "startAt", "id"`, [rids]) : [];
     const overrides: Override[] = ovRows.map((r) => ({ rotationId: r.rotationId, contactId: r.contactId, startAt: dReq(r.startAt), endAt: dReq(r.endAt), status: r.status }));
     const people = [...new Set([...rotations.flatMap((r) => [...r.members.map((m) => m.contactId), ...(r.pins ?? []).map((p) => p.contactId)]), ...overrides.map((o) => o.contactId)])];
-    const lvRows = people.length ? await this.sql.query(`SELECT "contactId", "replacementId", to_char("startDate", 'YYYY-MM-DD') AS "startDate", to_char("endDate", 'YYYY-MM-DD') AS "endDate", "cancelledAt" FROM "Leave" WHERE "contactId" = ANY($1::text[]) ORDER BY "startDate", "id"`, [people]) : [];
+    const lvRows = await this.leaveRowsWithChain(this.sql, people);
     const leaves: Leave[] = lvRows.map((r) => ({ contactId: r.contactId, replacementId: r.replacementId, startDate: r.startDate, endDate: r.endDate, cancelledAt: d(r.cancelledAt) }));
     const cids = [...new Set([...people, ...leaves.map((l) => l.replacementId)])];
     const cRows = cids.length ? await this.sql.query(`SELECT ${CONTACT_COLS} FROM "Contact" WHERE "id" = ANY($1::text[])`, [cids]) : [];

@@ -352,6 +352,17 @@ export function overridesContract(make: MakeFixture<Repo>): void {
       for (const h of row.holders) expect(h.contactId).toBe(onCallAt(rot(), world, new Date(h.start)).contactId);
     });
 
+    it('chained Leave (A -> X, X is not in the rotation and is on leave -> B): holders show B, the same person the tick pages (/rotations, /oncall/now, paging path)', async () => {
+      await open();
+      await w.fx.addLeave!({ contactId: A, replacementId: 'ct_view', startDate: '2026-11-12', endDate: '2026-11-12' });
+      await w.fx.addLeave!({ contactId: 'ct_view', replacementId: B, startDate: '2026-11-12', endDate: '2026-11-12' });
+      const FRI00 = kst('2026-11-13T00:00');
+      const row = await holdersOf(THU09, FRI09);
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[B, iso(THU09), iso(FRI00)], [A, iso(FRI00), iso(FRI09)]]);
+      w.setNow(plus(THU09, HOUR));
+      expect(await holders()).toEqual(all(B)); // the tick's answer, read from the store, not from a hand-built world
+    });
+
     it('a PENDING request does not change holders: one holder for the whole row', async () => {
       await open();
       await mk(OPER, coverBody());
