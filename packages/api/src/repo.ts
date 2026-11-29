@@ -244,7 +244,7 @@ export interface NewOverride {
 }
 export type OverrideCreateOutcome = { id: string } | 'NOT_FOUND' | 'CUSTOMER_TERMINATED' | 'NOT_PARTY' | 'BAD_TARGET' | 'BUSY' | { overlap: string } | { invalid: { field: string; message: string } };
 export interface OverrideAnswer { rotationId: string; overrideId: string; verb: 'accept' | 'decline'; note: string | null; actorId: string; at: Date }
-export type OverrideAnswerOutcome = 'OK' | 'NOT_FOUND' | 'CUSTOMER_TERMINATED' | 'BUSY' | { notPending: 'ACCEPTED' | 'DECLINED' | 'CANCELLED' | 'EXPIRED' } | { overlap: string } | { shiftChanged: 'PRIMARY' | 'SWAP' };
+export type OverrideAnswerOutcome = 'OK' | 'NOT_FOUND' | 'BAD_TARGET' | 'CUSTOMER_TERMINATED' | 'BUSY' | { notPending: 'ACCEPTED' | 'DECLINED' | 'CANCELLED' | 'EXPIRED' } | { overlap: string } | { shiftChanged: 'PRIMARY' | 'SWAP' };
 export type RotationCreateOutcome = { id: string } | 'NAME_EXISTS' | 'BAD_MEMBER' | 'CUSTOMER_TERMINATED' | 'BUSY';
 /**
  * `members` / `handover` null = not part of the request. The store decides inside its transaction (row lock, version check, plan

@@ -255,6 +255,7 @@ async function answer(req: ApiRequest, deps: Deps, rotationId: string, overrideI
   if (out === 'BUSY') throw busy();
   if (out === 'NOT_FOUND') throw notFound();
   if (out === 'CUSTOMER_TERMINATED') throw terminated();
+  if (out === 'BAD_TARGET') throw invalid('toContactId', 'The person asked (or, for a swap, the person who asked) is no longer an active person who can be paged for this rotation.');
   if (typeof out === 'object') {
     if ('notPending' in out) throw new ApiError(409, 'OVERRIDE_NOT_PENDING', 'This request is not waiting for an answer any more.', { status: out.notPending });
     if ('overlap' in out) throw new ApiError(409, 'OVERRIDE_OVERLAP', 'Another accepted request already covers part of this time.', { overrideId: out.overlap });

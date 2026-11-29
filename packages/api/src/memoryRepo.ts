@@ -1210,6 +1210,8 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     if (plan.kind === 'NOT_PENDING') return { notPending: plan.status };
     if (plan.kind === 'OVERLAP') return { overlap: plan.overrideId };
     if (plan.kind === 'SHIFT_CHANGED') return { shiftChanged: plan.range };
+    // an accept makes the person asked (and, SWAP, the one who asked) the one on shift: both must still be callable for this rotation
+    if (plan.kind === 'ACCEPT' && !(await this.rotationMembersOk(rot.customerId ?? null, [main.contactId, ...(pair ? [pair.contactId] : [])]))) return 'BAD_TARGET';
     const before = { status: main.status, startAt: main.startAt.toISOString(), endAt: main.endAt.toISOString(), ...(pair ? { swap: { startAt: pair.startAt.toISOString(), endAt: pair.endAt.toISOString() } } : {}) };
     const accepted = plan.kind === 'ACCEPT';
     for (const [row, startAt] of [[main, accepted ? plan.mainStartAt : main.startAt], ...(pair ? [[pair, accepted && plan.pairStartAt ? plan.pairStartAt : pair.startAt] as const] : [])] as const) {

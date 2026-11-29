@@ -1220,6 +1220,8 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
         if (plan.kind === 'NOT_PENDING') return { notPending: plan.status };
         if (plan.kind === 'OVERLAP') return { overlap: plan.overrideId };
         if (plan.kind === 'SHIFT_CHANGED') return { shiftChanged: plan.range };
+        // an accept makes the person asked (and, SWAP, the one who asked) the one on shift: both must still be callable for this rotation (Contact rows held FOR SHARE)
+        if (plan.kind === 'ACCEPT' && !(await this.membersOkVia(tx, rot.customerId, [main.contactId, ...(pair ? [pair.contactId] : [])], true))) return 'BAD_TARGET';
         const accepted = plan.kind === 'ACCEPT';
         const rows: Array<{ row: Override; startAt: Date }> = [{ row: main, startAt: accepted ? plan.mainStartAt : main.startAt }];
         if (pair) rows.push({ row: pair, startAt: accepted && plan.pairStartAt ? plan.pairStartAt : pair.startAt });
