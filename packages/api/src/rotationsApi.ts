@@ -6,7 +6,7 @@
  * (`planRotationChange`, core) that the preview, the save and both stores use: `evaluateRotationChange` below.
  */
 import {
-  applyLeave, baseSegmentAt, handoverOf, kstDate, latestHandover, orderedMemberIds, planRotationChange, rotationPreviewHash,
+  applyLeave, baseSegmentAt, overrideStatusAt, handoverOf, kstDate, latestHandover, orderedMemberIds, planRotationChange, rotationPreviewHash,
   type Contact, type Handover, type RotationPlan,
 } from '@alarmops/core';
 import { customerWide, requireAuth, requireRole, scopeOf, seesCustomer, type AuthContext, type ScopeFilter } from './auth.js';
@@ -42,7 +42,8 @@ export function evaluateRotationChange(state: RotationState, p: RotationProposal
   const handoverChanged = p.handover !== null && (p.handover.minute !== curH.minute || (r.cadence === 'WEEKLY' && p.handover.dow !== curH.dow));
   const plan = planRotationChange({
     rotation: { cadence: r.cadence, anchorAt: r.anchorAt, members: r.members }, pins: r.pins ?? [],
-    overrides: state.overrides.filter((o) => o.rotationId === r.id),
+    // a PENDING request that has really expired (D-28) no longer protects its shift
+    overrides: state.overrides.filter((o) => o.rotationId === r.id && overrideStatusAt(o, now) !== 'EXPIRED'),
     proposal: { ...(p.members ? { members: p.members } : {}), ...(p.handover ? { handover: p.handover } : {}) }, now,
   });
   const handover = handoverOf(r.cadence, plan.anchorAt);
@@ -68,9 +69,9 @@ export function usageBody(rotationId: string, rows: RotationUsageRow[], shared: 
 
 // ───────────────────────────── gates ─────────────────────────────
 
-const narrowed = (auth: AuthContext): boolean => auth.customerIds !== '*' || (auth.subScopes?.length ?? 0) > 0;
-const forbidden = (): ApiError => new ApiError(403, 'FORBIDDEN', 'Rotations shared by all customers need access to all customers.');
-const staffOnly = (auth: AuthContext): void => { if (auth.kind !== 'INTERNAL') throw notFound(); };
+export const narrowed = (auth: AuthContext): boolean => auth.customerIds !== '*' || (auth.subScopes?.length ?? 0) > 0;
+export const forbidden = (): ApiError => new ApiError(403, 'FORBIDDEN', 'Rotations shared by all customers need access to all customers.');
+export const staffOnly = (auth: AuthContext): void => { if (auth.kind !== 'INTERNAL') throw notFound(); };
 
 /**
  * The write gate on an existing rotation (D-41): portal 404 → unknown id 404 → MSP rotation: narrowed staff 403 FORBIDDEN / CUSTOMER rotation: anyone who
@@ -105,11 +106,11 @@ async function readGate(req: ApiRequest, deps: Deps, id: string): Promise<{ auth
   return { auth, scope, state };
 }
 
-const terminated = (): ApiError => new ApiError(409, 'CUSTOMER_TERMINATED', 'A terminated customer keeps its data as it is.');
+export const terminated = (): ApiError => new ApiError(409, 'CUSTOMER_TERMINATED', 'A terminated customer keeps its data as it is.');
 
 // ───────────────────────────── body readers ─────────────────────────────
 
-function rejectUnknown(b: Record<string, unknown>, allowed: string[]): void {
+export function rejectUnknown(b: Record<string, unknown>, allowed: string[]): void {
   const bad = Object.keys(b).filter((k) => b[k] !== undefined && !allowed.includes(k));
   if (bad.length) throw validation(bad.map((field) => ({ field, message: 'Not accepted here.' })));
 }
@@ -186,9 +187,10 @@ export async function getRotationShifts(req: ApiRequest, deps: Deps, id: string)
     const seg = baseSegmentAt(r, new Date(t));
     const a = seg.start.getTime(); const b = seg.end.getTime();
     const overrides = state.overrides
-      .filter((o) => o.rotationId === r.id && (o.status === 'PENDING' || o.status === 'ACCEPTED') && o.startAt.getTime() < b && o.endAt.getTime() > a)
+      .filter((o) => o.rotationId === r.id && (o.status === 'PENDING' || o.status === 'ACCEPTED') && overrideStatusAt(o, now) !== 'EXPIRED' && o.startAt.getTime() < b && o.endAt.getTime() > a)
       .sort((x, y) => x.startAt.getTime() - y.startAt.getTime())
-      .map((o) => ({ contactId: o.contactId, name: nameOf(state.contacts, o.contactId), startAt: o.startAt.toISOString(), endAt: o.endAt.toISOString(), kind: o.kind ?? 'COVER', status: o.status }));
+      // id: the request's id (the second row of a SWAP shows the main row's id)
+      .map((o) => ({ id: o.pairId ?? o.id ?? null, contactId: o.contactId, name: nameOf(state.contacts, o.contactId), fromContactId: o.fromContactId ?? null, startAt: o.startAt.toISOString(), endAt: o.endAt.toISOString(), kind: o.kind ?? 'COVER', status: o.status, expiresAt: o.expiresAt?.toISOString() ?? null }));
     const d0 = kstDate(seg.start); const d1 = kstDate(new Date(b - 1));
     const leave = seg.contactId ? state.leaves.find((l) => !l.cancelledAt && l.contactId === seg.contactId && l.startDate <= d1 && d0 <= l.endDate) : undefined;
     const replacement = leave ? applyLeave(state.leaves, seg.contactId!, new Date(Math.max(a, Date.parse(`${leave.startDate}T00:00:00+09:00`)))) : null;

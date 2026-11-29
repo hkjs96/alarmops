@@ -68,7 +68,21 @@ export interface Rotation {
   version?: number;
 }
 export interface RotationPinLike { contactId: string; startAt: Date; endAt: Date; reason?: string | null }
-export interface Override { rotationId: string; contactId: string; startAt: Date; endAt: Date; status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED'; kind?: string | null }
+export interface Override {
+  rotationId: string; contactId: string; startAt: Date; endAt: Date; status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED'; kind?: string | null;
+  /** Cover and swap requests (D-28, migration 0009). Absent / null on old rows and on worlds built without them. */
+  id?: string;
+  /** The person who gives the shift up (the holder when the request was made). null: an old row. */
+  fromContactId?: string | null;
+  /** The request stops counting at this time while it is still PENDING (EXPIRED is never stored). null: an old row, never expires. */
+  expiresAt?: Date | null;
+  /** The second row of a SWAP points at the main row. */
+  pairId?: string | null;
+  requestedAt?: Date | null; respondedAt?: Date | null; respondedBy?: string | null; reason?: string | null; createdBy?: string | null;
+}
+/** A PENDING request whose `expiresAt` has passed counts as EXPIRED (computed, never stored). Old rows (no `expiresAt`) never expire. */
+export const overrideStatusAt = (o: Pick<Override, 'status' | 'expiresAt'>, now: Date): Override['status'] | 'EXPIRED' =>
+  o.status === 'PENDING' && o.expiresAt && o.expiresAt.getTime() <= now.getTime() ? 'EXPIRED' : o.status;
 export interface Leave { contactId: string; replacementId: string; startDate: string; endDate: string; cancelledAt?: Date | null } // KST yyyy-mm-dd inclusive
 
 export interface PagingWorld {
@@ -158,6 +172,25 @@ export function onCallAt(r: Rotation, w: Pick<PagingWorld, 'overrides' | 'leaves
     if (rep !== id) { id = rep; via.push('leave'); }
   }
   return { contactId: id, via };
+}
+
+/**
+ * Everyone who holds the rotation (fully resolved: pin → ACCEPTED Override → Leave) at some moment of [from, to): the people in order of first
+ * appearance, null for a moment nobody holds. Candidates are the places where any input changes (same set as `onShiftWindow`).
+ */
+export function holdersBetween(r: Rotation, w: Pick<PagingWorld, 'overrides' | 'leaves'>, from: Date, to: Date): Array<string | null> {
+  const a = from.getTime(); const b = to.getTime();
+  const cand = new Set<number>([a]);
+  const add = (t: number): void => { if (t > a && t < b) cand.add(t); };
+  const len = SHIFT_MS[r.cadence];
+  for (let k = Math.floor((a - r.anchorAt.getTime()) / len) + 1, n = 0; r.anchorAt.getTime() + k * len < b && n < 5000; k++, n++) add(r.anchorAt.getTime() + k * len);
+  for (const p of r.pins ?? []) { add(p.startAt.getTime()); add(p.endAt.getTime()); }
+  for (const o of w.overrides) if (o.rotationId === r.id && o.status === 'ACCEPTED') { add(o.startAt.getTime()); add(o.endAt.getTime()); }
+  const kstMidnight = (d: string): number => Date.parse(`${d}T00:00:00+09:00`);
+  for (const l of w.leaves) if (!l.cancelledAt) { add(kstMidnight(l.startDate)); add(kstMidnight(l.endDate) + 86_400_000); }
+  const out: Array<string | null> = [];
+  for (const t of [...cand].sort((x, y) => x - y)) { const id = onCallAt(r, w, new Date(t)).contactId; if (!out.includes(id)) out.push(id); }
+  return out;
 }
 
 /** Is this contact allowed as a pager target for this customer? CUSTOMER contacts only in their own customer, PAGEABLE only. */

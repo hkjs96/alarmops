@@ -5,10 +5,10 @@
  */
 import { createHash } from 'node:crypto';
 import { handoverOf, incidentMute, type DigestData, type PurgeLogEntry, type Contact, type Leave, type Override, type Rotation, type AuditInput, type DeliveryLog, type IncidentEventInput, type IncidentRow, type MaintenanceWindow, type PagingConfig } from '@alarmops/core';
-import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome } from '@alarmops/api';
-import { PG, ROTATION_NAME_KEY, ROTATION_RACE_FKS, isBusyError, isUniqueOn, pgCode, type SqlExecutor } from './client.js';
+import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
+import { OVERRIDE_RACE_FKS, PG, ROTATION_NAME_KEY, ROTATION_RACE_FKS, isBusyError, isUniqueOn, pgCode, type SqlExecutor } from './client.js';
 import { purgeLogOf } from './retentionSql.js';
-import { CONTACT_COLS, toContact, Params, d, dReq, incidentCols, iso, js, newId, num, toEvent, toIncident, toLog } from './rows.js';
+import { CONTACT_COLS, OVERRIDE_COLS, toContact, toOverride, Params, d, dReq, incidentCols, iso, js, newId, num, toEvent, toIncident, toLog } from './rows.js';
 import { SqlTickStore, insertAudit, loadPins, toWindow } from './tickRepo.js';
 import * as monitoring from './monitoringSql.js';
 
@@ -965,8 +965,8 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
          FROM "Rotation" r WHERE r."id" = $1`, [rotationId]);
     if (!r) return null;
     const pins = (await loadPins(q, [rotationId])).get(rotationId) ?? [];
-    const ovRows = await q.query(`SELECT "rotationId", "contactId", "startAt", "endAt", "status", "kind" FROM "Override" WHERE "rotationId" = $1 ORDER BY "startAt", "id"`, [rotationId]);
-    const overrides: Override[] = ovRows.map((o) => ({ rotationId: o.rotationId, contactId: o.contactId, startAt: dReq(o.startAt), endAt: dReq(o.endAt), status: o.status, kind: o.kind ?? null }));
+    const ovRows = await q.query(`SELECT ${OVERRIDE_COLS} FROM "Override" WHERE "rotationId" = $1 ORDER BY "startAt", "id"`, [rotationId]);
+    const overrides: Override[] = ovRows.map(toOverride);
     const rotation: Rotation = { id: r.id, scope: r.scope, customerId: r.customerId ?? null, name: r.name, cadence: r.cadence, anchorAt: dReq(r.anchorAt), members: r.members, pins, version: Number(r.version) };
     const people = [...new Set([...rotation.members.map((m) => m.contactId), ...pins.map((p) => p.contactId), ...overrides.map((o) => o.contactId), ...extra])];
     const lvRows = people.length ? await q.query(`SELECT "contactId", "replacementId", to_char("startDate", 'YYYY-MM-DD') AS "startDate", to_char("endDate", 'YYYY-MM-DD') AS "endDate", "cancelledAt" FROM "Leave" WHERE "contactId" = ANY($1::text[]) ORDER BY "startDate", "id"`, [people]) : [];
@@ -1142,6 +1142,98 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       });
     } catch (err) {
       if (isBusyError(err, ROTATION_RACE_FKS)) return 'BUSY';
+      throw err;
+    }
+  }
+
+  // ───────────────────────────── cover and swap requests (D-28, D-41 exception) ─────────────────────────────
+  // Lock order of create, accept and decline (the same text is in packages/api/src/overridesApi.ts):
+  //   Rotation FOR SHARE → Customer FOR SHARE (CUSTOMER rotation) → pg_advisory_xact_lock('override:' || rotationId) → Override row(s) FOR UPDATE (main, then pair).
+  // PATCH/DELETE hold Rotation FOR UPDATE, so they serialize with these writes; FOR SHARE locks do not block each other, the advisory lock serializes the writers among themselves.
+
+  async overrideRecord(rotationId: string, overrideId: string): Promise<OverrideRecord | null> {
+    const [o] = await this.sql.query(
+      `SELECT o."id", o."rotationId", o."kind"::text AS "kind", o."status"::text AS "status", o."contactId", c."name" AS "contactName", o."fromContactId", f."name" AS "fromName",
+              o."startAt", o."endAt", o."reason", o."requestedAt", o."expiresAt", o."respondedAt", o."respondedBy", o."pairId", p."startAt" AS "swapStartAt", p."endAt" AS "swapEndAt"
+         FROM "Override" o JOIN "Contact" c ON c."id" = o."contactId" LEFT JOIN "Contact" f ON f."id" = o."fromContactId" LEFT JOIN "Override" p ON p."pairId" = o."id"
+        WHERE o."id" = $1 AND o."rotationId" = $2`, [overrideId, rotationId]);
+    if (!o) return null;
+    return {
+      id: o.id, rotationId: o.rotationId, kind: o.kind === 'SWAP' ? 'SWAP' : 'COVER', status: o.status, contactId: o.contactId, contactName: o.contactName ?? null,
+      fromContactId: o.fromContactId ?? null, fromName: o.fromName ?? null, startAt: dReq(o.startAt), endAt: dReq(o.endAt),
+      swap: o.swapStartAt ? { startAt: dReq(o.swapStartAt), endAt: dReq(o.swapEndAt) } : null, reason: o.reason ?? null,
+      requestedAt: d(o.requestedAt), expiresAt: d(o.expiresAt), respondedAt: d(o.respondedAt), respondedBy: o.respondedBy ?? null, pairId: o.pairId ?? null,
+    };
+  }
+
+  /** Steps 1-3 of the lock order; null = no such rotation. `terminated`: a CUSTOMER rotation whose customer ended (or is gone). */
+  private async lockRotationForOverride(tx: SqlExecutor, rotationId: string): Promise<{ customerId: string | null; terminated: boolean } | null> {
+    const [rot] = await tx.query(`SELECT "scope", "customerId" FROM "Rotation" WHERE "id" = $1 FOR SHARE`, [rotationId]);
+    if (!rot) return null;
+    const customerId = (rot.customerId ?? null) as string | null;
+    const terminated = await this.customerTerminatedUnderShare(tx, rot.scope, customerId);
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`override:${rotationId}`]);
+    return { customerId, terminated };
+  }
+
+  async createOverride(n: NewOverride, audit: AuditTemplate): Promise<OverrideCreateOutcome> {
+    try {
+      return await this.sql.transaction(async (tx): Promise<OverrideCreateOutcome> => {
+        const rot = await this.lockRotationForOverride(tx, n.rotationId);
+        if (!rot) return 'NOT_FOUND';
+        if (rot.terminated) return 'CUSTOMER_TERMINATED';
+        // the person asked: still active and allowed for this rotation (the Contact row is held FOR SHARE until commit)
+        if (!(await this.membersOkVia(tx, rot.customerId, [n.toContactId], true))) return 'BAD_TARGET';
+        const state = (await this.rotationStateVia(tx, n.rotationId, [n.toContactId]))!;
+        const plan = planOverrideCreate(state, n, n.at);
+        if (plan.kind === 'OVERLAP') return { overlap: plan.overrideId };
+        if (plan.kind === 'NOT_PARTY') return 'NOT_PARTY';
+        if (plan.kind === 'INVALID') return { invalid: { field: plan.field, message: plan.message } };
+        const id = newId('ov');
+        const insert = (rowId: string, contactId: string, fromContactId: string, pairId: string | null, startAt: Date, endAt: Date) => tx.query(
+          `INSERT INTO "Override"("id", "rotationId", "contactId", "fromContactId", "pairId", "startAt", "endAt", "reason", "createdBy", "kind", "status", "requestedAt", "expiresAt")
+           VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz, $8, $9, $10::"OverrideKind", 'PENDING'::"OverrideStatus", $11::timestamptz, $12::timestamptz)`,
+          [rowId, n.rotationId, contactId, fromContactId, pairId, iso(startAt), iso(endAt), n.reason, n.actorId, n.kind, iso(n.at), iso(plan.expiresAt)]);
+        await insert(id, n.toContactId, plan.from, null, n.startAt, n.endAt);
+        if (n.swap) await insert(newId('ov'), plan.from, n.toContactId, id, n.swap.startAt, n.swap.endAt);
+        await insertAudit(tx, { ...audit, customerId: rot.customerId, targetId: id, before: null, after: plan.audit });
+        return { id };
+      });
+    } catch (err) {
+      if (isBusyError(err, OVERRIDE_RACE_FKS)) return 'BUSY';
+      throw err;
+    }
+  }
+
+  async answerOverride(a: OverrideAnswer, audit: AuditTemplate): Promise<OverrideAnswerOutcome> {
+    try {
+      return await this.sql.transaction(async (tx): Promise<OverrideAnswerOutcome> => {
+        const rot = await this.lockRotationForOverride(tx, a.rotationId);
+        if (!rot) return 'NOT_FOUND';
+        if (rot.terminated) return 'CUSTOMER_TERMINATED';
+        const [m] = await tx.query(`SELECT ${OVERRIDE_COLS} FROM "Override" WHERE "id" = $1 AND "rotationId" = $2 AND "pairId" IS NULL FOR UPDATE`, [a.overrideId, a.rotationId]);
+        if (!m) return 'NOT_FOUND';
+        const [p] = await tx.query(`SELECT ${OVERRIDE_COLS} FROM "Override" WHERE "pairId" = $1 AND "rotationId" = $2 FOR UPDATE`, [a.overrideId, a.rotationId]);
+        const main = toOverride(m); const pair = p ? toOverride(p) : null;
+        const state = (await this.rotationStateVia(tx, a.rotationId, [main.contactId]))!;
+        const plan = planOverrideAnswer(state, main, pair, a.verb, a.at);
+        if (plan.kind === 'NOT_PENDING') return { notPending: plan.status };
+        if (plan.kind === 'OVERLAP') return { overlap: plan.overrideId };
+        if (plan.kind === 'SHIFT_CHANGED') return { shiftChanged: plan.range };
+        const accepted = plan.kind === 'ACCEPT';
+        const rows: Array<{ row: Override; startAt: Date }> = [{ row: main, startAt: accepted ? plan.mainStartAt : main.startAt }];
+        if (pair) rows.push({ row: pair, startAt: accepted && plan.pairStartAt ? plan.pairStartAt : pair.startAt });
+        for (const { row, startAt } of rows) {
+          await tx.query(`UPDATE "Override" SET "status" = $2::"OverrideStatus", "startAt" = $3::timestamptz, "respondedAt" = $4::timestamptz, "respondedBy" = $5 WHERE "id" = $1`,
+            [row.id, accepted ? 'ACCEPTED' : 'DECLINED', iso(startAt), iso(a.at), a.actorId]);
+        }
+        const after = { status: accepted ? 'ACCEPTED' : 'DECLINED', startAt: rows[0]!.startAt.toISOString(), ...(pair ? { swap: { startAt: rows[1]!.startAt.toISOString() } } : {}), ...(a.verb === 'decline' ? { note: a.note } : {}) };
+        const before = { status: main.status, startAt: main.startAt.toISOString(), endAt: main.endAt.toISOString(), ...(pair ? { swap: { startAt: pair.startAt.toISOString(), endAt: pair.endAt.toISOString() } } : {}) };
+        await insertAudit(tx, { ...audit, customerId: rot.customerId, targetId: a.overrideId, before, after });
+        return 'OK';
+      });
+    } catch (err) {
+      if (isBusyError(err, OVERRIDE_RACE_FKS)) return 'BUSY';
       throw err;
     }
   }
@@ -1590,7 +1682,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       const [used] = await tx.query(
         `SELECT ($2::text IS NOT NULL OR EXISTS (SELECT 1 FROM "Responder" WHERE "contactId" = $1) OR EXISTS (SELECT 1 FROM "RotationMember" WHERE "contactId" = $1)
             OR EXISTS (SELECT 1 FROM "ResponderTemplateMember" WHERE "contactId" = $1) OR EXISTS (SELECT 1 FROM "EscalationStep" WHERE "targetType" = 'PERSON' AND "targetId" = $1)
-            OR EXISTS (SELECT 1 FROM "Leave" WHERE "contactId" = $1 OR "replacementId" = $1) OR EXISTS (SELECT 1 FROM "Override" WHERE "contactId" = $1)
+            OR EXISTS (SELECT 1 FROM "Leave" WHERE "contactId" = $1 OR "replacementId" = $1) OR EXISTS (SELECT 1 FROM "Override" WHERE "contactId" = $1 OR "fromContactId" = $1)
             OR EXISTS (SELECT 1 FROM "RotationPin" WHERE "contactId" = $1 AND "endAt" > $3::timestamptz)) AS "used"`,
         [contactId, cur.userId ?? null, iso(audit.at)]);
       if (used?.used) return 'IN_USE' as const;

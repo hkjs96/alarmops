@@ -7,7 +7,8 @@ import { inScope, nodeVisible, seesCustomer, type Role, type ScopeFilter } from 
 import { emailDomain, normalizeEmail } from './usersApi.js';
 import { isFreeMail } from './onboardingApi.js';
 import { evaluateRotationChange } from './rotationsApi.js';
-import type { NewRotation, RotationCreateOutcome, RotationDeleteOutcome, RotationState, RotationUpdate, RotationUpdateOutcome, RotationUsageRow } from './repo.js';
+import { planOverrideAnswer, planOverrideCreate } from './overridesApi.js';
+import type { NewOverride, NewRotation, OverrideAnswer, OverrideAnswerOutcome, OverrideCreateOutcome, OverrideRecord, RotationCreateOutcome, RotationDeleteOutcome, RotationState, RotationUpdate, RotationUpdateOutcome, RotationUsageRow } from './repo.js';
 import { attachBlocking, planTemplateAttach, planTemplateChange, templateBlocking } from './templatesApi.js';
 import type { ResponderTemplateView, TemplateAttachInput, TemplateAttachOutcome, TemplateAttachWrite, TemplateCreate, TemplateImpactInput, TemplatePaging, TemplateRef, TemplateUpdate, TemplateUpdateOutcome } from './repo.js';
 import type { UserInfo } from './audience.js';
@@ -594,7 +595,7 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     if (!c || (c.customerId ?? null) !== customerId) return 'NOT_FOUND' as const;
     const named = this.configs.some((cfg) => cfg.steps.some((st) => st.targetType === 'PERSON' && st.targetId === c.id));
     const used = this.responders.some((r) => r.contactId === c.id) || [...this.rotations.values()].some((r) => r.members.some((m) => m.contactId === c.id))
-      || this.leaves.some((l) => l.contactId === c.id || l.replacementId === c.id) || this.overrides.some((o) => o.contactId === c.id) || [...this.users.values()].some((u) => u.contactId === c.id) || named
+      || this.leaves.some((l) => l.contactId === c.id || l.replacementId === c.id) || this.overrides.some((o) => o.contactId === c.id || o.fromContactId === c.id) || [...this.users.values()].some((u) => u.contactId === c.id) || named
       // a running or future rotation pin is the reason somebody is (or will be) on shift: not removed silently
       || this.rotationPins.some((p) => p.contactId === c.id && p.endAt.getTime() > audit.at.getTime());
     if (used) return 'IN_USE' as const;
@@ -1166,6 +1167,56 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     this.overrides = this.overrides.filter((o) => o.rotationId !== rotationId);
     this.rotationPins = this.rotationPins.filter((p) => p.rotationId !== rotationId);
     this.audits.push({ ...audit, customerId: cur.customerId ?? null, targetId: rotationId, before: { name: cur.name, scope: cur.scope, memberIds: cur.members.map((m) => m.contactId), overrides }, after: null });
+    return 'OK';
+  }
+  // ── cover and swap requests (D-28). Single-threaded: the steps of the SQL transaction run one after the other, in the same order. ──
+  async overrideRecord(rotationId: string, overrideId: string): Promise<OverrideRecord | null> {
+    const o = this.overrides.find((x) => x.rotationId === rotationId && x.id === overrideId);
+    if (!o) return null;
+    const pair = this.overrides.find((x) => x.pairId === o.id);
+    const name = (id: string | null | undefined): string | null => (id ? this.contacts.get(id)?.name ?? null : null);
+    return structuredClone({
+      id: o.id!, rotationId: o.rotationId, kind: (o.kind === 'SWAP' ? 'SWAP' : 'COVER') as 'COVER' | 'SWAP', status: o.status, contactId: o.contactId, contactName: name(o.contactId),
+      fromContactId: o.fromContactId ?? null, fromName: name(o.fromContactId), startAt: o.startAt, endAt: o.endAt, swap: pair ? { startAt: pair.startAt, endAt: pair.endAt } : null,
+      reason: o.reason ?? null, requestedAt: o.requestedAt ?? null, expiresAt: o.expiresAt ?? null, respondedAt: o.respondedAt ?? null, respondedBy: o.respondedBy ?? null, pairId: o.pairId ?? null,
+    });
+  }
+  async createOverride(n: NewOverride, audit: AuditTemplate): Promise<OverrideCreateOutcome> {
+    const rot = this.rotations.get(n.rotationId);
+    if (!rot) return 'NOT_FOUND';
+    if (rot.scope === 'CUSTOMER' && this.customerEnded(rot.customerId)) return 'CUSTOMER_TERMINATED';
+    if (!(await this.rotationMembersOk(rot.customerId ?? null, [n.toContactId]))) return 'BAD_TARGET';
+    const state = this.rotationStateSync(n.rotationId, [n.toContactId])!;
+    const plan = planOverrideCreate(state, n, n.at);
+    if (plan.kind === 'OVERLAP') return { overlap: plan.overrideId };
+    if (plan.kind === 'NOT_PARTY') return 'NOT_PARTY';
+    if (plan.kind === 'INVALID') return { invalid: { field: plan.field, message: plan.message } };
+    const id = this.nextId('ov');
+    const base = { rotationId: n.rotationId, reason: n.reason, createdBy: n.actorId, kind: n.kind, status: 'PENDING' as const, requestedAt: new Date(n.at), expiresAt: new Date(plan.expiresAt), respondedAt: null, respondedBy: null };
+    this.overrides.push({ ...base, id, contactId: n.toContactId, fromContactId: plan.from, pairId: null, startAt: new Date(n.startAt), endAt: new Date(n.endAt) });
+    if (n.swap) this.overrides.push({ ...base, id: this.nextId('ov'), contactId: plan.from, fromContactId: n.toContactId, pairId: id, startAt: new Date(n.swap.startAt), endAt: new Date(n.swap.endAt) });
+    this.audits.push({ ...audit, customerId: rot.customerId ?? null, targetId: id, before: null, after: plan.audit });
+    return { id };
+  }
+  async answerOverride(a: OverrideAnswer, audit: AuditTemplate): Promise<OverrideAnswerOutcome> {
+    const rot = this.rotations.get(a.rotationId);
+    if (!rot) return 'NOT_FOUND';
+    if (rot.scope === 'CUSTOMER' && this.customerEnded(rot.customerId)) return 'CUSTOMER_TERMINATED';
+    const main = this.overrides.find((o) => o.rotationId === a.rotationId && o.id === a.overrideId && !o.pairId);
+    if (!main) return 'NOT_FOUND';
+    const pair = this.overrides.find((o) => o.pairId === main.id) ?? null;
+    const state = this.rotationStateSync(a.rotationId, [main.contactId])!;
+    const plan = planOverrideAnswer(state, main, pair, a.verb, a.at);
+    if (plan.kind === 'NOT_PENDING') return { notPending: plan.status };
+    if (plan.kind === 'OVERLAP') return { overlap: plan.overrideId };
+    if (plan.kind === 'SHIFT_CHANGED') return { shiftChanged: plan.range };
+    const before = { status: main.status, startAt: main.startAt.toISOString(), endAt: main.endAt.toISOString(), ...(pair ? { swap: { startAt: pair.startAt.toISOString(), endAt: pair.endAt.toISOString() } } : {}) };
+    const accepted = plan.kind === 'ACCEPT';
+    for (const [row, startAt] of [[main, accepted ? plan.mainStartAt : main.startAt], ...(pair ? [[pair, accepted && plan.pairStartAt ? plan.pairStartAt : pair.startAt] as const] : [])] as const) {
+      row.status = accepted ? 'ACCEPTED' : 'DECLINED'; row.startAt = new Date(startAt); row.respondedAt = new Date(a.at); row.respondedBy = a.actorId;
+    }
+    this.audits.push({ ...audit, customerId: rot.customerId ?? null, targetId: main.id!, before,
+      after: { status: main.status, startAt: main.startAt.toISOString(), ...(pair ? { swap: { startAt: pair.startAt.toISOString() } } : {}), ...(a.verb === 'decline' ? { note: a.note } : {}) } });
     return 'OK';
   }
   async rotationsWorld(scope: ScopeFilter): Promise<RotationsWorld> {

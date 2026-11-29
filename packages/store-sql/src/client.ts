@@ -65,6 +65,8 @@ export const ROTATION_NAME_KEY = 'Rotation_customerId_name_key';
 export const TEMPLATE_RACE_FKS: readonly string[] = ['Responder_contactId_fkey', 'ResponderTemplateMember_contactId_fkey'];
 /** Foreign keys a rotation write can lose a race on (a contact deleted between the read and the insert of a member or a pin). */
 export const ROTATION_RACE_FKS: readonly string[] = ['RotationMember_contactId_fkey', 'RotationPin_contactId_fkey'];
+/** Foreign keys an Override write can lose a race on (a contact deleted between the read and the insert; both ON DELETE CASCADE). */
+export const OVERRIDE_RACE_FKS: readonly string[] = ['Override_contactId_fkey', 'Override_fromContactId_fkey'];
 /**
  * Failures of a template save that wrote nothing and are safe to repeat: deadlock, serialization failure, lock_timeout (55P03),
  * statement_timeout (57014), and a foreign-key violation (23503) on one of `TEMPLATE_RACE_FKS` only. Any other 23503 (e.g. a
