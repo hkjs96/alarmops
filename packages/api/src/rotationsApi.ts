@@ -6,7 +6,7 @@
  * (`planRotationChange`, core) that the preview, the save and both stores use: `evaluateRotationChange` below.
  */
 import {
-  applyLeave, baseSegmentAt, overrideStatusAt, handoverOf, kstDate, latestHandover, orderedMemberIds, planRotationChange, rotationPreviewHash,
+  applyLeave, baseSegmentAt, holderSegments, overrideStatusAt, handoverOf, kstDate, latestHandover, orderedMemberIds, planRotationChange, rotationPreviewHash,
   type Contact, type Handover, type RotationPlan,
 } from '@alarmops/core';
 import { customerWide, requireAuth, requireRole, scopeOf, seesCustomer, type AuthContext, type ScopeFilter } from './auth.js';
@@ -182,6 +182,7 @@ export async function getRotationShifts(req: ApiRequest, deps: Deps, id: string)
   if (to <= from) throw invalid('to', 'to must be later than from.');
   if (to - from > SHIFTS_MAX_DAYS * DAY_MS) throw invalid('to', `The range is at most ${SHIFTS_MAX_DAYS} days.`);
   const nm = (cid: string | null) => (cid ? { contactId: cid, name: nameOf(state.contacts, cid)! } : null);
+  const shiftOverride = (o: typeof state.overrides[number]) => ({ id: o.pairId ?? o.id ?? null, contactId: o.contactId, name: nameOf(state.contacts, o.contactId), fromContactId: o.fromContactId ?? null, startAt: o.startAt.toISOString(), endAt: o.endAt.toISOString(), kind: o.kind ?? 'COVER', status: o.status, expiresAt: o.expiresAt?.toISOString() ?? null });
   const rows = [];
   for (let t = from; t < to && rows.length < 400;) {
     const seg = baseSegmentAt(r, new Date(t));
@@ -190,12 +191,19 @@ export async function getRotationShifts(req: ApiRequest, deps: Deps, id: string)
       .filter((o) => o.rotationId === r.id && (o.status === 'PENDING' || o.status === 'ACCEPTED') && overrideStatusAt(o, now) !== 'EXPIRED' && o.startAt.getTime() < b && o.endAt.getTime() > a)
       .sort((x, y) => x.startAt.getTime() - y.startAt.getTime())
       // id: the request's id (the second row of a SWAP shows the main row's id)
-      .map((o) => ({ id: o.pairId ?? o.id ?? null, contactId: o.contactId, name: nameOf(state.contacts, o.contactId), fromContactId: o.fromContactId ?? null, startAt: o.startAt.toISOString(), endAt: o.endAt.toISOString(), kind: o.kind ?? 'COVER', status: o.status, expiresAt: o.expiresAt?.toISOString() ?? null }));
+      .map((o) => {
+        // SWAP: the second row (pairId set) belongs to the main row, whose contactId is the receiver and fromContactId the requester.
+        const main = o.pairId ? state.overrides.find((x) => x.id === o.pairId) : undefined;
+        const toContactId = o.pairId ? (main?.contactId ?? o.fromContactId ?? o.contactId) : o.contactId;
+        const requesterId = o.pairId ? (main?.fromContactId ?? o.contactId) : (o.fromContactId ?? null);
+        return { ...shiftOverride(o), side: o.pairId ? 'SWAP' as const : 'MAIN' as const, toContactId, requester: nm(requesterId) };
+      });
+    const holders = holderSegments(r, state, seg.start, seg.end).map((h) => ({ contactId: h.contactId, name: nameOf(state.contacts, h.contactId), start: h.start.toISOString(), end: h.end.toISOString() }));
     const d0 = kstDate(seg.start); const d1 = kstDate(new Date(b - 1));
     const leave = seg.contactId ? state.leaves.find((l) => !l.cancelledAt && l.contactId === seg.contactId && l.startDate <= d1 && d0 <= l.endDate) : undefined;
     const replacement = leave ? applyLeave(state.leaves, seg.contactId!, new Date(Math.max(a, Date.parse(`${leave.startDate}T00:00:00+09:00`)))) : null;
     rows.push({
-      start: seg.start.toISOString(), end: seg.end.toISOString(), contactId: seg.contactId, name: nameOf(state.contacts, seg.contactId), scheduled: nm(seg.contactId), pinned: seg.pinned, overrides,
+      start: seg.start.toISOString(), end: seg.end.toISOString(), contactId: seg.contactId, name: nameOf(state.contacts, seg.contactId), scheduled: nm(seg.contactId), pinned: seg.pinned, overrides, holders,
       ...(leave ? { leave: { startDate: leave.startDate, endDate: leave.endDate, replacement: nm(replacement) } } : {}),
     });
     t = b;

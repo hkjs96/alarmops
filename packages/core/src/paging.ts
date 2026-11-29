@@ -179,6 +179,13 @@ export function onCallAt(r: Rotation, w: Pick<PagingWorld, 'overrides' | 'leaves
  * appearance, null for a moment nobody holds. Candidates are the places where any input changes (same set as `onShiftWindow`).
  */
 export function holdersBetween(r: Rotation, w: Pick<PagingWorld, 'overrides' | 'leaves'>, from: Date, to: Date): Array<string | null> {
+  const out: Array<string | null> = [];
+  for (const t of changeCandidates(r, w, from, to)) { const id = onCallAt(r, w, new Date(t)).contactId; if (!out.includes(id)) out.push(id); }
+  return out;
+}
+
+/** Every moment in [from, to) where any input of onCallAt can change (plus `from`), ascending. */
+function changeCandidates(r: Rotation, w: Pick<PagingWorld, 'overrides' | 'leaves'>, from: Date, to: Date): number[] {
   const a = from.getTime(); const b = to.getTime();
   const cand = new Set<number>([a]);
   const add = (t: number): void => { if (t > a && t < b) cand.add(t); };
@@ -188,8 +195,22 @@ export function holdersBetween(r: Rotation, w: Pick<PagingWorld, 'overrides' | '
   for (const o of w.overrides) if (o.rotationId === r.id && o.status === 'ACCEPTED') { add(o.startAt.getTime()); add(o.endAt.getTime()); }
   const kstMidnight = (d: string): number => Date.parse(`${d}T00:00:00+09:00`);
   for (const l of w.leaves) if (!l.cancelledAt) { add(kstMidnight(l.startDate)); add(kstMidnight(l.endDate) + 86_400_000); }
-  const out: Array<string | null> = [];
-  for (const t of [...cand].sort((x, y) => x - y)) { const id = onCallAt(r, w, new Date(t)).contactId; if (!out.includes(id)) out.push(id); }
+  return [...cand].sort((x, y) => x - y);
+}
+
+/**
+ * [from, to) split where the fully resolved holder (pin → ACCEPTED Override → Leave, i.e. onCallAt) changes, in time order.
+ * Neighbouring pieces with the same holder are merged. Used by the shifts rows so that memory and SQL read the same answer.
+ */
+export function holderSegments(r: Rotation, w: Pick<PagingWorld, 'overrides' | 'leaves'>, from: Date, to: Date): Array<{ contactId: string | null; start: Date; end: Date }> {
+  const out: Array<{ contactId: string | null; start: Date; end: Date }> = [];
+  const cand = changeCandidates(r, w, from, to);
+  cand.forEach((t, i) => {
+    const contactId = onCallAt(r, w, new Date(t)).contactId;
+    const end = new Date(i + 1 < cand.length ? cand[i + 1]! : to.getTime());
+    const last = out[out.length - 1];
+    if (last && last.contactId === contactId) last.end = end; else out.push({ contactId, start: new Date(t), end });
+  });
   return out;
 }
 

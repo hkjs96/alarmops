@@ -15,7 +15,7 @@
  * Mon A, Tue B, Wed C, Thu A, Fri B, Sat C), plus OPERATOR user Junho (ct_junho), VIEWER user Vera (ct_view), OPERATOR Rae (ct_rep) and an OPERATOR without a contact.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import type { TickRepository } from '@alarmops/core';
+import { onCallAt, type Rotation, type TickRepository } from '@alarmops/core';
 import type { MakeFixture } from '../../../core/test/contract/fixture.js';
 import type { MemoryApiStore, ApiRepository, ApiResponse, AuthContext } from '../../src/index.js';
 import { USERS, body, wire } from '../helpers.js';
@@ -292,6 +292,101 @@ export function overridesContract(make: MakeFixture<Repo>): void {
       const d = await decline(OPER, id);
       expect(d.status).toBe(200);
       expect(body(d)).toMatchObject({ status: 'DECLINED', from: null, requestedAt: null, expiresAt: null });
+    });
+  });
+
+  // ---------------------------------------------------------------- PR-1: shifts fields requester, toContactId, side, holders
+  // Wire shapes fixed here: shifts row.overrides[i] = { id, kind, status, fromContactId, contactId, toContactId, side: 'MAIN'|'SWAP', requester: { contactId } | null };
+  // row.holders = [{ start, end, contactId }] (the effective holders of the row, pin -> ACCEPTED Override -> Leave).
+  describe('shifts fields: requester, toContactId, side, holders (PR-1)', () => {
+    it('SWAP: both rows carry the same override id and toContactId = the receiver (main row contactId); Thursday row side MAIN, Friday row side SWAP; requester is the requester', async () => {
+      await open();
+      const o = await mk(OPER, swapBody());
+      const [thu, fri] = await shifts(THU09, SAT09);
+      expect([thu!.contactId, fri!.contactId]).toEqual([A, B]);
+      expect(thu!.overrides).toHaveLength(1);
+      expect(fri!.overrides).toHaveLength(1);
+      const [t, f] = [thu!.overrides[0]!, fri!.overrides[0]!];
+      expect([t.id, f.id]).toEqual([o.id, o.id]);
+      expect([t.toContactId, f.toContactId]).toEqual([B, B]);
+      expect([t.side, f.side]).toEqual(['MAIN', 'SWAP']);
+      expect(t.requester).toMatchObject({ contactId: A });
+      expect(f.requester).toMatchObject({ contactId: A });
+    });
+
+    it('COVER: the entry is side MAIN, toContactId = the receiver, requester = the requester', async () => {
+      await open();
+      const o = await mk(OPER, coverBody());
+      const e = (await shifts(THU09, FRI09))[0]!.overrides[0]!;
+      expect(e).toMatchObject({ id: o.id, side: 'MAIN', toContactId: B, requester: { contactId: A } });
+    });
+
+    it('an old PENDING row without fromContactId has requester null', async () => {
+      await open();
+      await w.fx.addOverride!({ rotationId: 'rot_abc', contactId: A, startAt: WED09, endAt: THU09, status: 'PENDING' });
+      const e = (await shifts(WED09, THU09))[0]!.overrides[0]!;
+      expect(e.status).toBe('PENDING');
+      expect(e.requester).toBeNull();
+    });
+
+    const rot = (): Rotation => ({ id: 'rot_abc', scope: 'MSP', customerId: null, name: 'ABC desk', cadence: 'DAILY', anchorAt: MON09, members: [{ contactId: A, order: 0 }, { contactId: B, order: 1 }, { contactId: C, order: 2 }] });
+    const holdersOf = async (from: Date, to: Date) => (await shifts(from, to))[0] as unknown as { holders: Array<{ start: string; end: string; contactId: string | null }> };
+
+    it('an ACCEPTED 18:00-23:00 partial cover: the row has three holders [A, B 18-23, A], each equal to core onCallAt at its start', async () => {
+      await open();
+      const s = plus(THU09, 9 * HOUR), e = plus(THU09, 14 * HOUR); // Thu 18:00 - 23:00 KST
+      await w.fx.addOverride!({ rotationId: 'rot_abc', contactId: B, startAt: s, endAt: e, status: 'ACCEPTED' });
+      const row = await holdersOf(THU09, FRI09);
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[A, iso(THU09), iso(s)], [B, iso(s), iso(e)], [A, iso(e), iso(FRI09)]]);
+      const world = { overrides: [{ rotationId: 'rot_abc', contactId: B, startAt: s, endAt: e, status: 'ACCEPTED' as const }], leaves: [] };
+      for (const h of row.holders) expect(h.contactId).toBe(onCallAt(rot(), world, new Date(h.start)).contactId);
+    });
+
+    it('a Leave replacement row gives the replacement as the holder, equal to core onCallAt', async () => {
+      await open();
+      await w.fx.addLeave!({ contactId: A, replacementId: C, startDate: '2026-11-12', endDate: '2026-11-12' });
+      const row = await holdersOf(THU09, FRI09);
+      const FRI00 = kst('2026-11-13T00:00'); // the Leave (endDate 11-12) is a KST-midnight range: it ends Fri 00:00, A is back for Fri 00:00-09:00
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[C, iso(THU09), iso(FRI00)], [A, iso(FRI00), iso(FRI09)]]);
+      const world = { overrides: [], leaves: [{ contactId: A, replacementId: C, startDate: '2026-11-12', endDate: '2026-11-12' }] };
+      for (const h of row.holders) expect(h.contactId).toBe(onCallAt(rot(), world, new Date(h.start)).contactId);
+    });
+
+    it('chained Leave (A -> X, X is not in the rotation and is on leave -> B): holders show B, the same person the tick pages (/rotations, /oncall/now, paging path)', async () => {
+      await open();
+      await w.fx.addLeave!({ contactId: A, replacementId: 'ct_view', startDate: '2026-11-12', endDate: '2026-11-12' });
+      await w.fx.addLeave!({ contactId: 'ct_view', replacementId: B, startDate: '2026-11-12', endDate: '2026-11-12' });
+      const FRI00 = kst('2026-11-13T00:00');
+      const row = await holdersOf(THU09, FRI09);
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[B, iso(THU09), iso(FRI00)], [A, iso(FRI00), iso(FRI09)]]);
+      w.setNow(plus(THU09, HOUR));
+      expect(await holders()).toEqual(all(B)); // the tick's answer, read from the store, not from a hand-built world
+    });
+
+    it('a split point where the holder stays the same is merged: a Leave of someone else inside the row leaves one segment', async () => {
+      await open();
+      await w.fx.addLeave!({ contactId: C, replacementId: B, startDate: '2026-11-12', endDate: '2026-11-12' }); // C is not on this row: Fri 00:00 becomes a candidate, A stays
+      const row = await holdersOf(THU09, FRI09);
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[A, iso(THU09), iso(FRI09)]]);
+    });
+
+    it('three-hop Leave chain (A -> ct_view -> ct_rep -> B, both middle people outside the rotation): holders show B, same as the tick', async () => {
+      await open();
+      await w.fx.addLeave!({ contactId: A, replacementId: 'ct_view', startDate: '2026-11-12', endDate: '2026-11-12' });
+      await w.fx.addLeave!({ contactId: 'ct_view', replacementId: 'ct_rep', startDate: '2026-11-12', endDate: '2026-11-12' });
+      await w.fx.addLeave!({ contactId: 'ct_rep', replacementId: B, startDate: '2026-11-12', endDate: '2026-11-12' });
+      const FRI00 = kst('2026-11-13T00:00');
+      const row = await holdersOf(THU09, FRI09);
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[B, iso(THU09), iso(FRI00)], [A, iso(FRI00), iso(FRI09)]]);
+      w.setNow(plus(THU09, HOUR));
+      expect(await holders()).toEqual(all(B));
+    });
+
+    it('a PENDING request does not change holders: one holder for the whole row', async () => {
+      await open();
+      await mk(OPER, coverBody());
+      const row = await holdersOf(THU09, FRI09);
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[A, iso(THU09), iso(FRI09)]]);
     });
   });
 

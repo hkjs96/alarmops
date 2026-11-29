@@ -25,7 +25,7 @@ it('GET /me with an AuthContext from authFromPrincipal does not look the princip
   let lookups = 0;
   repo.sessionPrincipal = async () => { lookups++; return null; };
   const res = await createApi({ repo }).handle({ method: 'GET', path: '/me', auth, requestId: 'req_2' });
-  expect(res.body).toEqual({ id: 'usr_minjae', name: 'Minjae Lee', email: 'minjae@example.test', role: 'ADMIN', kind: 'INTERNAL' });
+  expect(res.body).toEqual({ id: 'usr_minjae', name: 'Minjae Lee', email: 'minjae@example.test', role: 'ADMIN', kind: 'INTERNAL', contactId: 'ct_minjae' });
   expect(lookups).toBe(0);
 });
 
