@@ -59,6 +59,9 @@ test.describe("reading", () => {
     await expect(page.getByTestId("rot-cust-row")).toHaveCount(1);
     await expect(page.getByTestId("rot-cust-row")).toContainText("Hanbit on-call");
     await expect(page.getByText("Lumen on-call")).toHaveCount(0);
+    // Hanbit does not use MSP night desk: nothing in Used by is marked (the spec marks the tree's customer only where it is)
+    expect(await page.getByTestId("rot-used-row").count()).toBeGreaterThan(0);
+    await expect(page.locator('[data-testid="rot-used-row"][data-selected="true"]')).toHaveCount(0);
   });
 
   test("the tree's customer that uses MSP night desk marks only its row in Used by", async ({ page }) => {
