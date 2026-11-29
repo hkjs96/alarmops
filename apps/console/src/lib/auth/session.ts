@@ -65,6 +65,9 @@ export const DEV_USERS: Record<string, typeof DEV_USER> = {
   viewer: { sub: "usr-sora", email: "sora.yoon@example.com", name: "Sora Yoon" },
   /** a second admin, mock only (Settings › Users: two admins at once) */
   admin2: { sub: "usr-junho", email: "junho.park@example.com", name: "Junho Park" },
+  /** logins linked to no person in People, mock only: `admin-nolink`, `operator-nolink` (Call order › Rotations › cover and swap) */
+  "admin-nolink": { sub: "usr-nolink-admin", email: "rowan@example.com", name: "Rowan Admin" },
+  "operator-nolink": { sub: "usr-nolink-op", email: "robin@example.com", name: "Robin Operator" },
   /** a portal (customer) user, mock only */
   portal: { sub: "usr-portal", email: "yuna@mirae.example", name: "Yuna Seo" },
 };

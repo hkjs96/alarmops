@@ -11,9 +11,12 @@ import {
   rotationErrorText, saveLabel, type PreviewState, type RotationDraft,
 } from "@/lib/rotations";
 import { createRotation, deleteRotation, previewRotation, saveRotation } from "./actions";
+import { NextShifts } from "./NextShifts";
 import "./rotations.css";
 
 export interface RotationsScreenProps {
+  /** the server's "now" in ms (frozen in mock mode); the shifts clock starts from it */
+  serverNow?: number;
   /** the shared (MSP) rotations and the customers' own ones */
   rotations: RotationSummary[];
   staff: StaffSummary[];
@@ -24,7 +27,8 @@ export interface RotationsScreenProps {
   customers?: { id: string; slug: string; name: string }[];
 }
 
-const COVER_WHY_ID = "rot-cover-why";
+/** what the preview says about the shifts a change leaves alone, and where to change them */
+const KEPT_TEXT = "Shifts in progress or with a request stay as they are. Use Cover or swap on that shift in Next shifts. For several days, use People › Leave & replace.";
 const stepWords = (steps: RotationUsageStep[]): string => {
   const own = steps.filter((s) => s.level === "CUSTOMER").map((s) => `step ${s.stepIndex}`);
   return [...own, ...(steps.some((s) => s.level !== "CUSTOMER") ? ["project or service override"] : [])].join(", ");
@@ -46,7 +50,7 @@ function AddStaff({ staff, taken, onAdd, selectId, testIds }: { staff: StaffSumm
   );
 }
 
-export function RotationsScreen({ rotations, staff, usage, shifts, customers = [] }: RotationsScreenProps) {
+export function RotationsScreen({ rotations, staff, usage, shifts, customers = [], serverNow }: RotationsScreenProps) {
   const router = useRouter();
   const shell = useShell();
   const admin = hasRole(shell.user, "ADMIN");
@@ -101,7 +105,7 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customers = [
       ) : null}
 
       {selected ? (
-        <RotationPanel key={`${selected.id}:${selected.version}`} selected={selected} usage={usage} shifts={shifts} staff={staff} admin={admin} roleWhy={roleWhy}
+        <RotationPanel key={`${selected.id}:${selected.version}`} selected={selected} usage={usage} shifts={shifts} serverNow={serverNow} staff={staff} admin={admin} roleWhy={roleWhy}
           onSaved={(text, order) => say(text, selected.id, order)} onEditStart={() => setResult(null)}
           onDeleted={(text) => { say(text, null); router.push("/call-order/rotations"); router.refresh(); }} />
       ) : (
@@ -149,8 +153,8 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customers = [
 }
 
 /** One shared rotation: the read areas, and, for an admin who pressed Edit, the editor. Made again for every new version, so a saved rotation starts from the new props. */
-function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved, onEditStart, onDeleted }: {
-  selected: RotationSummary; usage?: RotationUsage; shifts?: RotationShifts; staff: StaffSummary[]; admin: boolean; roleWhy: string;
+function RotationPanel({ selected, usage, shifts, serverNow, staff, admin, roleWhy, onSaved, onEditStart, onDeleted }: {
+  selected: RotationSummary; usage?: RotationUsage; shifts?: RotationShifts; serverNow?: number; staff: StaffSummary[]; admin: boolean; roleWhy: string;
   onSaved: (text: string, order: string[]) => void; onEditStart: () => void; onDeleted: (text: string) => void;
 }) {
   const router = useRouter();
@@ -285,7 +289,6 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
   const nSave = ready?.totals.customers ?? reached.length;
   const saveText = ready ? saveLabel(nSave) : "Save rotation";
   const hoShown = editing ? draft.handover : selected.handover;
-  const rows = (shifts?.rows ?? []).slice(0, selected.cadence === "DAILY" ? 8 : 4);
   const memberIds = editing ? draft.members : original.members;
 
   return (
@@ -377,7 +380,7 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
                       return <li key={`${row.start}-${n}`} data-testid="rot-preview-row">{n === 1 ? <div className="rt-row" data-testid="rot-next-shift-row">{body}</div> : <div className="rt-row">{body}</div>}</li>;
                     })}
                   </ol>
-                  {ready.rows.some((r) => r.kept) ? <p className="sm mut">Shifts in progress or with a cover request stay as they are; change them with cover or swap.</p> : null}
+                  {ready.rows.some((r) => r.kept) ? <p className="sm mut">{KEPT_TEXT}</p> : null}
                   <p className="sm mut">Steps that page everyone in Responders do not change.</p>
                 </div>
               ) : null}
@@ -410,27 +413,7 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
         {editing && gate.reason ? <p className="sm mut" id={`${baseId}-why`} data-testid="rot-save-why">{gate.reason}</p> : null}
       </Card>
 
-      <Card title="Next shifts" className="rt-card">
-        {rows.length === 0 ? <p className="sm mut">No shifts to show.</p> : (
-          <ul className="rt-shifts" data-testid="rot-shifts">
-            {rows.map((s, n) => (
-              <li key={`${s.start}-${n}`} data-testid="rot-shift-row">
-                <span className="rt-when">{kstShort(s.start)} – {kstShort(s.end)} KST</span>
-                <span className="rt-sw"><b>{s.name ?? "Nobody"}</b>
-                  {s.pinned ? <span className="rt-tag"><span aria-hidden="true">◆ </span>Kept as before</span> : null}
-                  {s.leave ? <span className="rt-tag">for {s.leave.replacementName ?? "someone"} (leave)</span> : null}
-                  {s.overrides.map((o) => <span key={`${o.contactId}-${o.startAt}`} className="rt-tag"><span aria-hidden="true">{o.status === "ACCEPTED" ? "✓ " : "… "}</span>{o.kind === "SWAP" ? "Swap" : "Cover"} {o.status === "ACCEPTED" ? "accepted" : "requested"}: {o.name}</span>)}
-                </span>
-                <span className="rt-btns">
-                  <button type="button" className="btn" disabled aria-describedby={COVER_WHY_ID}>Cover or swap</button>
-                  <button type="button" className="btn" disabled aria-describedby={COVER_WHY_ID}>Swap with me</button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="sm mut" id={COVER_WHY_ID} style={{ marginBottom: 0 }}>Cover and swap come in a later update.</p>
-      </Card>
+      <NextShifts rotation={selected} serverNow={serverNow} shifts={shifts} staff={staff} />
 
       <Card title="Used by" className="rt-card">
         {live.length > 0 ? <p className="sm mut" style={{ marginTop: 0 }} data-testid="rot-apply-all">Changes apply to all {live.length} {live.length === 1 ? "customer" : "customers"} below.</p> : null}
@@ -465,7 +448,7 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
               {draft.name.trim() !== selected.name ? <p>Name: <s>{selected.name}</s> → <b>{draft.name.trim()}</b></p> : null}
               <p>Next shift: <b>{ready.nextShift.before ?? "—"} → {ready.nextShift.after ?? "—"}</b></p>
               <ul data-testid="rot-dialog-customers">{ready.customers.map((c) => <li key={c.id}>{c.name}</li>)}</ul>
-              <p className="sm mut">The shift now and shifts with a cover request stay as they are.</p>
+              <p className="sm mut">{KEPT_TEXT}</p>
             </div>
           ) : null}
         </ConfirmDialog>

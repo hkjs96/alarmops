@@ -38,6 +38,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn.sm { height: 26px; padding: 0 9px; font-size: 13px; }
 .btn.lg { height: 38px; padding: 0 18px; font-size: 15px; }
 .btn[disabled] { background: var(--hair); color: var(--faint); border-color: var(--hair); cursor: not-allowed; }
+/* off but still focusable, with its reason in the page: the text keeps AA contrast (disabled controls are exempt, this one is not) and a dashed edge says "off" without colour */
+.btn[aria-disabled="true"] { background: var(--hair); color: var(--ink2); border: 1px dashed var(--faint); cursor: not-allowed; }
+.btn[aria-disabled="true"]:hover { border-color: var(--faint); }
 
 /* ---------- input / select ---------- */
 .inp {

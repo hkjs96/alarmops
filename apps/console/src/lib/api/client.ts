@@ -2,7 +2,7 @@ import type {
   AckResult, BulkItem, BulkPreview, BulkResult, IncidentDetail, IncidentEvent, IncidentListQuery, IncidentListResponse, Me,
   NotificationLogEntry, Paginated, ResolveKind, ApiErrorBody, ScopeTreeResponse,
   AddResponderInput, CallOrderListQuery, CallOrderListResponse, CustomerPersonRole, PagingConfig, PagingConfigInput, PagingHealth, PagingPath, PagingPathQuery,
-  RespondersResponse, RotationSummary, RotationChange, RotationInput, RotationPreview, RotationSaveResult, RotationShifts, RotationUsage, StaffSummary, ResponderWriteOptions, RespondersWriteResult, UndoResult,
+  RespondersResponse, RotationSummary, RotationChange, RotationInput, RotationPreview, RotationSaveResult, RotationShifts, RotationUsage, OverrideRequestInput, OverrideResult, StaffSummary, ResponderWriteOptions, RespondersWriteResult, UndoResult,
   CustomerStatusChange, CustomerStatusInput, CustomerStatusResponse, Offboarding, OffboardStepKey,
   Digest, LegalHold, PurgeLog, RevealChannel, RevealResult, ContactRevealEntry, ContactRevealQuery,
   NewUserInput, UserItem, UserListQuery, UserPatchInput,
@@ -95,7 +95,13 @@ export interface ConsoleApi {
   /** GET /rotations — read-only on this screen */
   listRotations(q?: { scope?: "MSP" | "CUSTOMER"; customerId?: string }): Promise<RotationSummary[]>;
   /** GET /rotations/{id}/shifts: the next shifts, Override requests on them marked */
-  getRotationShifts(id: string): Promise<RotationShifts>;
+  getRotationShifts(id: string, q?: { from?: string; to?: string }): Promise<RotationShifts>;
+  /** POST /rotations/{id}/overrides: a request for cover or swap (D-41 exception). 201, PENDING. The API decides who is a party. A 503 BUSY is sent once more. */
+  requestOverride(id: string, body: OverrideRequestInput): Promise<OverrideResult>;
+  /** POST /rotations/{id}/overrides/{oid}/accept: the person asked (or an admin). 409 OVERRIDE_NOT_PENDING, SHIFT_CHANGED, OVERRIDE_OVERLAP. */
+  acceptOverride(id: string, overrideId: string): Promise<OverrideResult>;
+  /** POST /rotations/{id}/overrides/{oid}/decline: `note` is shown to the requester. */
+  declineOverride(id: string, overrideId: string, body: { note?: string }): Promise<OverrideResult>;
   /** GET /rotations/{id}/usage: which customers' call orders name it (terminated ones too) */
   getRotationUsage(id: string): Promise<RotationUsage>;
   /** POST /rotations: a shared rotation. 201, version 0. 409 ALREADY_EXISTS. A 503 BUSY is sent once more. */
@@ -270,7 +276,10 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     patchResponder: (id, contactId, body, o) => call("PATCH", `/customers/${enc(id)}/responders/${enc(contactId)}` + unreachable(o), body, { "If-Match": String(o.version) }),
     removeResponder: (id, contactId, o) => call("DELETE", `/customers/${enc(id)}/responders/${enc(contactId)}` + unreachable(o), undefined, { "If-Match": String(o.version) }),
     listRotations: (q = {}) => call("GET", "/rotations" + toQuery({ ...q })),
-    getRotationShifts: (id) => call("GET", `/rotations/${enc(id)}/shifts`),
+    getRotationShifts: (id, q = {}) => call("GET", `/rotations/${enc(id)}/shifts` + toQuery({ ...q })),
+    requestOverride: (id, body) => busy(() => call("POST", `/rotations/${enc(id)}/overrides`, body)),
+    acceptOverride: (id, oid) => busy(() => call("POST", `/rotations/${enc(id)}/overrides/${enc(oid)}/accept`, {})),
+    declineOverride: (id, oid, body) => busy(() => call("POST", `/rotations/${enc(id)}/overrides/${enc(oid)}/decline`, body)),
     getRotationUsage: (id) => call("GET", `/rotations/${enc(id)}/usage`),
     createRotation: (body) => busy(() => call("POST", "/rotations", body)),
     previewRotation: (id, change) => busy(() => call("POST", `/rotations/${enc(id)}/preview`, change)),

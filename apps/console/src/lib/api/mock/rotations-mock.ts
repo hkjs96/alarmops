@@ -6,13 +6,19 @@
  * `paging.rotations` is the one truth: GET /rotations, `rotations[]` of GET /oncall/now, the shifts, the usage and every write here
  * read and change that array (and `paging.rotationPlans` for the shift grid and the pins of a rotation that was written).
  *
- * Roles: reads for every staff member (a portal user gets 404), writes ADMIN (403 ROLE_REQUIRED). A 503 BUSY is answered by
+ * Cover and swap requests (`/rotations/{id}/overrides…`, D-41 exception) follow the order of the checks of packages/api overridesApi.ts:
+ * portal 404 → no such rotation or request 404 → VIEWER 403 ROLE_REQUIRED → not ADMIN and no linked person 403 NOT_PARTY → body 400 VALIDATION_FAILED
+ * fields[] → 409 OVERRIDE_OVERLAP → party / on-shift check (403 NOT_PARTY, 400) → insert. Accept: 409 OVERRIDE_NOT_PENDING → SHIFT_CHANGED →
+ * OVERRIDE_OVERLAP → SHIFT_CHANGED (the shift is not the requester's any more) → 400 toContactId. `paging.rotationHooks[id].force` makes a
+ * write answer a refusal the data cannot reach by itself.
+ *
+ * Roles: reads for every staff member (a portal user gets 404), rotation writes ADMIN (403 ROLE_REQUIRED). A 503 BUSY is answered by
  * `store.busyWrites` (any write) or `paging.rotationHooks[id].busyWrites` (PATCH of that rotation); the call is sent once more inside
  * the mock (withBusyRetry, retryAfterSec 0), like client.ts does for the real API.
  */
-import { baseSegmentAt, handoverOf, latestHandover, planRotationChange, rotationPreviewHash, SHIFT_LEN_MS, type Handover, type RotationPlan } from "@alarmops/core";
+import { applyLeave, baseSegmentAt, handoverOf, holderSegments, kstDate, latestHandover, overrideStatusAt, planRotationChange, rotationPreviewHash, SHIFT_LEN_MS, type Handover, type Override, type Rotation, type RotationPlan } from "@alarmops/core";
 import { ApiError, withBusyRetry, type ConsoleApi } from "../client";
-import type { Role, RotationHandover, RotationPreview, RotationShifts, RotationSummary, RotationUsage } from "../types";
+import type { OverrideRequestInput, OverrideResult, Role, RotationHandover, RotationPreview, RotationShifts, RotationSummary, RotationUsage } from "../types";
 import type { FxPaging } from "./paging-fixtures";
 import type { FxCustomer } from "./scope-fixtures";
 
@@ -21,7 +27,7 @@ export const ROTATION_MEMBERS_MAX = 50;
 const DAY_MS = 86_400_000;
 const RANK: Record<Role, number> = { VIEWER: 0, OPERATOR: 1, ADMIN: 2 };
 
-type RotationsApi = Pick<ConsoleApi, "getRotationShifts" | "getRotationUsage" | "createRotation" | "previewRotation" | "saveRotation" | "deleteRotation">;
+type RotationsApi = Pick<ConsoleApi, "getRotationShifts" | "requestOverride" | "acceptOverride" | "declineOverride" | "getRotationUsage" | "createRotation" | "previewRotation" | "saveRotation" | "deleteRotation">;
 
 /** `busyWrites`: the next N writes of any rotation answer 503 BUSY (a test sets it); `seq` numbers new rotations */
 export interface RotationsStore { busyWrites: number; seq: number }
@@ -33,7 +39,7 @@ interface Ctx {
   paging: FxPaging;
   terminated: () => Set<string>;
   statusOf: (customerId: string) => string;
-  me: { id?: string; name: string; role: Role; kind?: "INTERNAL" | "CUSTOMER" };
+  me: { id?: string; contactId?: string; name: string; role: Role; kind?: "INTERNAL" | "CUSTOMER" };
   now: () => string;
   clock: () => number;
   err: (status: number, code: string, message: string, details?: Record<string, unknown>) => ApiError;
@@ -58,6 +64,7 @@ export function createRotationsApi(x: Ctx): RotationsApi {
   const nameOf = (id: string | null | undefined): string | null => (id ? paging.contacts[id]?.name ?? id : null);
   const staffIds = (): Set<string> => new Set(Object.values(paging.contacts).filter((c) => c.kind === "STAFF" && c.active !== false).map((c) => c.id));
   const nowDate = () => new Date(x.clock());
+  const isAdmin = (): boolean => RANK[x.me.role] >= RANK.ADMIN;
 
   const find = (id: string): RotationSummary => {
     const r = paging.rotations.find((k) => k.id === id);
@@ -178,32 +185,213 @@ export function createRotationsApi(x: Ctx): RotationsApi {
     paging.rotationOverrides.push({ rotationId: r.id, contactId: spec.contactId, startAt: seg.end, endAt: new Date(seg.end.getTime() + SHIFT_LEN_MS[r.cadence]), status: spec.status, kind: spec.kind });
   }
 
+  // ---- cover and swap requests
+  const hook = (r: RotationSummary) => paging.rotationHooks[r.id];
+  /** a refusal the data cannot reach by itself (a hook of the e2e fixture) */
+  const forced = (r: RotationSummary, what: "FORBIDDEN") => { if (hook(r)?.force?.[what]) throw x.err(403, "FORBIDDEN", "You don't have access to change this rotation."); };
+  /** `force.NOT_PARTY`: the caller is not a party, whatever the data says */
+  const forcedNotParty = (r: RotationSummary) => { if (hook(r)?.force?.NOT_PARTY) throw x.err(403, "NOT_PARTY", "Only the person on shift (or an admin) can ask, and only the person asked (or an admin) can answer."); };
+  /** `force.BUSY`: the next N cover and swap writes of this rotation answer 503 BUSY (2 = the one retry fails too) */
+  const forcedBusy = (r: RotationSummary) => { const f = hook(r)?.force; if (f?.BUSY && f.BUSY > 0) { f.BUSY -= 1; throw busyError(); } };
+  /** `force.NOT_PENDING`: once, the request that is answered was just closed by somebody else (the status it is in is the hook's value) */
+  const forcedNotPending = (r: RotationSummary, main: Override) => {
+    const f = hook(r)?.force;
+    const st = f?.NOT_PENDING;
+    if (!f || !st) return;
+    delete f.NOT_PENDING;
+    for (const k of paging.rotationOverrides.filter((o) => o === main || o.pairId === main.id)) {
+      if (st === "EXPIRED") k.expiresAt = new Date(nowDate().getTime() - 1);
+      else k.status = st;
+    }
+  };
+  const rotationOf = (r: RotationSummary): Rotation => ({ ...coreOf(r), id: r.id, scope: r.scope, customerId: r.customerId ?? null, name: r.name } as unknown as Rotation);
+  /** PENDING that has not run out, and ACCEPTED: what the shifts show (an EXPIRED request is left out) */
+  const liveOverrides = (r: RotationSummary): Override[] => overridesOf(r).filter((o) => { const st = overrideStatusAt(o, nowDate()); return st === "PENDING" || st === "ACCEPTED"; });
+  const acceptedOf = (r: RotationSummary): Override[] => overridesOf(r).filter((o) => o.status === "ACCEPTED");
+  /** VIEWER 403 ROLE_REQUIRED, then not an admin and not the person asked 403 NOT_PARTY */
+  const answerGate = (main: Override) => {
+    if (RANK[x.me.role] < RANK.OPERATOR) throw x.err(403, "ROLE_REQUIRED", "This action needs the OPERATOR role.", { role: "OPERATOR" });
+    if (!isAdmin() && (!x.me.contactId || x.me.contactId !== main.contactId)) throw x.err(403, "NOT_PARTY", "Only the person asked can answer.");
+  };
+  const CTRL = /[\u0000-\u001f\u007f]/;
+  function readOverride(body: unknown): { kind: "COVER" | "SWAP"; startAt: Date; endAt: Date; toContactId: string; swapStartAt?: Date; swapEndAt?: Date; reason?: string } {
+    if (body === null || typeof body !== "object" || Array.isArray(body)) throw invalid("Body must be a JSON object.", "body");
+    const o = body as OverrideRequestInput & Record<string, unknown>;
+    const bad = Object.keys(o).filter((k) => o[k] !== undefined && !["kind", "startAt", "endAt", "toContactId", "swapStartAt", "swapEndAt", "reason"].includes(k));
+    if (bad.length) throw x.err(400, "VALIDATION_FAILED", "Not accepted here.", { fields: bad.map((field) => ({ field, message: "Not accepted here." })) });
+    const time = (v: unknown, field: string): Date => {
+      const t = typeof v === "string" ? Date.parse(v) : NaN;
+      if (Number.isNaN(t)) throw invalid(`${field} must be an ISO 8601 time.`, field);
+      return new Date(t);
+    };
+    if (o.kind !== "COVER" && o.kind !== "SWAP") throw invalid("kind is COVER or SWAP.", "kind");
+    const startAt = time(o.startAt, "startAt");
+    const endAt = time(o.endAt, "endAt");
+    const now = x.clock();
+    if (!(startAt < endAt)) throw invalid("startAt must be before endAt.", "startAt");
+    if (endAt.getTime() <= now) throw invalid("The range is already over.", "endAt");
+    if (endAt.getTime() > now + 62 * DAY_MS) throw invalid("endAt is at most 62 days from now.", "endAt");
+    if (typeof o.toContactId !== "string" || !staffIds().has(o.toContactId)) throw invalid("toContactId must be an active staff member.", "toContactId");
+    if (o.reason !== undefined && (typeof o.reason !== "string" || o.reason.length > 500 || CTRL.test(o.reason))) throw invalid("reason is at most 500 characters, no control characters.", "reason");
+    const out = { kind: o.kind, startAt, endAt, toContactId: o.toContactId, ...(o.reason ? { reason: o.reason } : {}) } as ReturnType<typeof readOverride>;
+    if (o.kind === "SWAP") {
+      if (o.swapStartAt === undefined || o.swapEndAt === undefined) throw invalid("A swap needs the other shift.", "swapStartAt");
+      out.swapStartAt = time(o.swapStartAt, "swapStartAt");
+      out.swapEndAt = time(o.swapEndAt, "swapEndAt");
+      if (!(out.swapStartAt < out.swapEndAt) || out.swapEndAt.getTime() <= now || out.swapEndAt.getTime() > now + 62 * DAY_MS) throw invalid("The other shift is not a valid range.", "swapStartAt");
+      if (out.swapStartAt < endAt && startAt < out.swapEndAt) throw invalid("The two shifts must not overlap.", "swapStartAt");
+    } else if (o.swapStartAt !== undefined || o.swapEndAt !== undefined) throw invalid("Only a swap has another shift.", "swapStartAt");
+    return out;
+  }
+
   const checkVersion = (r: RotationSummary, version: unknown) => {
     if (typeof version !== "number" || !Number.isInteger(version) || version < 0) throw invalid("If-Match with the version is required.", "If-Match");
     if (version !== r.version) throw x.err(409, "VERSION_CONFLICT", "The rotation was updated by someone else.", { currentVersion: r.version });
   };
 
   return {
-    async getRotationShifts(id) {
+    async getRotationShifts(id, q = {}) {
       portalGate();
       const r = find(id);
-      const from = nowDate();
-      const to = new Date(from.getTime() + (r.cadence === "DAILY" ? 8 : 28) * DAY_MS);
+      const now = nowDate();
+      const parse = (v: string | undefined, name: string): Date | null => {
+        if (v === undefined) return null;
+        const t = Date.parse(v);
+        if (Number.isNaN(t)) throw invalid(`${name} must be an ISO 8601 time.`, name);
+        return new Date(t);
+      };
+      const from = parse(q.from, "from") ?? now;
+      const to = parse(q.to, "to") ?? new Date(from.getTime() + (r.cadence === "DAILY" ? 8 : 28) * DAY_MS);
+      if (from >= to || to.getTime() - from.getTime() > 62 * DAY_MS) throw invalid("from must be before to, at most 62 days apart.", "to");
       const core = coreOf(r);
       const grid = coreOf(r, false);
-      const ovs = overridesOf(r).filter((o) => o.status === "PENDING" || o.status === "ACCEPTED");
+      const world = { overrides: liveOverrides(r), leaves: paging.rotationLeaves };
       const rows: RotationShifts["rows"] = [];
-      for (let t = from; t < to && rows.length < 100;) {
+      for (let t = from; t < to && rows.length < 400;) {
         const seg = baseSegmentAt(core, t);
         const sched = seg.pinned ? baseSegmentAt(grid, t).contactId : null;
+        const d0 = kstDate(seg.start);
+        const d1 = kstDate(new Date(seg.end.getTime() - 1));
+        const leave = seg.contactId ? paging.rotationLeaves.find((l) => !l.cancelledAt && l.contactId === seg.contactId && l.startDate <= d1 && d0 <= l.endDate) : undefined;
+        const replacement = leave ? applyLeave(paging.rotationLeaves, seg.contactId!, new Date(Math.max(seg.start.getTime(), Date.parse(`${leave.startDate}T00:00:00+09:00`)))) : null;
         rows.push({
           start: iso(seg.start), end: iso(seg.end), contactId: seg.contactId, name: nameOf(seg.contactId),
           scheduled: sched && sched !== seg.contactId ? { contactId: sched, name: nameOf(sched)! } : null, pinned: seg.pinned,
-          overrides: ovs.filter((o) => o.startAt < seg.end && seg.start < o.endAt).map((o) => ({ contactId: o.contactId, name: nameOf(o.contactId)!, startAt: iso(o.startAt), endAt: iso(o.endAt), kind: o.kind ?? null, status: o.status as "PENDING" | "ACCEPTED" })),
+          overrides: liveOverrides(r).filter((o) => o.startAt < seg.end && seg.start < o.endAt).map((o) => {
+            const main = o.pairId ? liveOverrides(r).find((k) => k.id === o.pairId) ?? o : o;
+            return {
+              id: main.id!, contactId: o.contactId, name: nameOf(o.contactId)!, fromContactId: o.fromContactId ?? null, startAt: iso(o.startAt), endAt: iso(o.endAt),
+              kind: o.kind ?? null, status: o.status as "PENDING" | "ACCEPTED", expiresAt: o.expiresAt ? iso(o.expiresAt) : null, side: o.pairId ? "SWAP" as const : "MAIN" as const,
+              toContactId: main.contactId, requester: main.fromContactId ? { contactId: main.fromContactId, name: nameOf(main.fromContactId)! } : null,
+            };
+          }),
+          holders: holderSegments(rotationOf(r), world, seg.start, seg.end).map((h) => ({ contactId: h.contactId, name: nameOf(h.contactId), start: iso(h.start), end: iso(h.end) })),
+          ...(leave ? { leave: { startDate: leave.startDate, endDate: leave.endDate, replacement: replacement && replacement !== seg.contactId ? { contactId: replacement, name: nameOf(replacement)! } : null } } : {}),
         });
         t = seg.end;
       }
       return structuredClone({ rotationId: r.id, version: r.version, cadence: r.cadence, handover: { ...r.handover }, from: iso(from), to: iso(to), rows });
+    },
+    async requestOverride(id, body) {
+      portalGate();
+      const r = find(id);
+      return withBusyRetry(async () => {
+        forced(r, "FORBIDDEN");
+        const me = x.me;
+        if (RANK[me.role] < RANK.OPERATOR) throw x.err(403, "ROLE_REQUIRED", "This action needs the OPERATOR role.", { role: "OPERATOR" });
+        const admin = isAdmin();
+        if (!admin && !me.contactId) throw x.err(403, "NOT_PARTY", "Your sign-in is not linked to a person.");
+        forcedNotParty(r);
+        forcedBusy(r);
+        busy();
+        const req = readOverride(body);
+        const now = nowDate();
+        const eff = (a: Date, b: Date) => ({ a: new Date(Math.max(a.getTime(), now.getTime())), b });
+        const first = eff(req.startAt, req.endAt);
+        // both ranges of a swap are checked, like the server
+        const second0 = req.kind === "SWAP" ? eff(req.swapStartAt!, req.swapEndAt!) : null;
+        const clash = acceptedOf(r).find((o) => (o.startAt < first.b && first.a < o.endAt) || (second0 !== null && o.startAt < second0.b && second0.a < o.endAt));
+        if (clash || hook(r)?.force?.OVERLAP) throw x.err(409, "OVERRIDE_OVERLAP", "Another accepted request covers part of this time.", clash?.id ? { overrideId: clash.id } : {});
+        const world = { overrides: acceptedOf(r), leaves: paging.rotationLeaves };
+        const segs = holderSegments(rotationOf(r), world, first.a, first.b);
+        let from = me.contactId ?? "";
+        if (admin) {
+          const only = segs.length === 1 && segs[0]!.contactId ? segs[0]!.contactId : null;
+          if (!only) throw invalid("Choose a range with one person on shift.", "startAt");
+          from = only;
+        } else if (segs.some((sg) => sg.contactId !== me.contactId)) {
+          throw x.err(403, "NOT_PARTY", "Only the person on shift can ask for a cover or swap of it.");
+        }
+        if (from === req.toContactId) throw invalid("Choose someone other than the person on shift.", "toContactId");
+        let second: { a: Date; b: Date } | null = null;
+        if (req.kind === "SWAP") {
+          second = eff(req.swapStartAt!, req.swapEndAt!);
+          const theirs = holderSegments(rotationOf(r), world, second.a, second.b);
+          if (theirs.some((sg) => sg.contactId !== req.toContactId)) throw invalid(`${nameOf(req.toContactId)} is not on shift for the whole of that range.`, "swapStartAt");
+        }
+        const limit = (rg: { start: Date; end: Date }) => (rg.start.getTime() <= now.getTime() ? rg.end : rg.start).getTime();
+        const expiresAt = new Date(Math.min(now.getTime() + 48 * 3_600_000, limit({ start: req.startAt, end: req.endAt }), ...(req.kind === "SWAP" ? [limit({ start: req.swapStartAt!, end: req.swapEndAt! })] : [])));
+        const oid = `ov_mock_${++x.store.seq}`;
+        const common = { rotationId: r.id, status: "PENDING" as const, kind: req.kind, expiresAt, requestedAt: now, reason: req.reason ?? null, createdBy: me.id ?? null };
+        paging.rotationOverrides.push({ ...common, id: oid, contactId: req.toContactId, fromContactId: from, startAt: req.startAt, endAt: req.endAt });
+        if (req.kind === "SWAP") paging.rotationOverrides.push({ ...common, id: `${oid}_b`, pairId: oid, contactId: from, fromContactId: req.toContactId, startAt: req.swapStartAt!, endAt: req.swapEndAt! });
+        return { id: oid, status: "PENDING", kind: req.kind, startAt: iso(req.startAt), endAt: iso(req.endAt), expiresAt: iso(expiresAt) } satisfies OverrideResult;
+      }, async () => {});
+    },
+    async acceptOverride(id, overrideId) {
+      portalGate();
+      const r = find(id);
+      return withBusyRetry(async () => {
+        forced(r, "FORBIDDEN");
+        const main = paging.rotationOverrides.find((o) => o.rotationId === r.id && o.id === overrideId && !o.pairId);
+        if (!main) throw notFound();
+        answerGate(main);
+        forcedNotParty(r);
+        forcedBusy(r);
+        busy();
+        forcedNotPending(r, main);
+        const state = overrideStatusAt(main, nowDate());
+        if (state !== "PENDING") throw x.err(409, "OVERRIDE_NOT_PENDING", "This request is not pending.", { status: state });
+        if (!main.fromContactId) throw x.err(409, "SHIFT_CHANGED", "This request does not record who asked.", { range: "PRIMARY" });
+        const pair = paging.rotationOverrides.find((o) => o.pairId === main.id);
+        if (main.kind === "SWAP" && !pair) throw x.err(409, "SHIFT_CHANGED", "The other shift of the swap is missing.", { range: "SWAP" });
+        const now = nowDate();
+        const mine = [main, ...(pair ? [pair] : [])];
+        const clash = acceptedOf(r).find((o) => mine.some((m) => Math.max(m.startAt.getTime(), now.getTime()) < o.endAt.getTime() && o.startAt.getTime() < m.endAt.getTime()));
+        if (clash || hook(r)?.force?.OVERLAP) throw x.err(409, "OVERRIDE_OVERLAP", "Another accepted request covers part of this time.", clash?.id ? { overrideId: clash.id } : {});
+        const forcedRange = hook(r)?.force?.SHIFT_CHANGED;
+        if (forcedRange) throw x.err(409, "SHIFT_CHANGED", "The shift changed.", { range: forcedRange });
+        const world = { overrides: acceptedOf(r), leaves: paging.rotationLeaves };
+        const holds = (o: Override, who: string | null | undefined) => holderSegments(rotationOf(r), world, new Date(Math.max(o.startAt.getTime(), now.getTime())), o.endAt).every((sg) => sg.contactId === who);
+        if (!holds(main, main.fromContactId)) throw x.err(409, "SHIFT_CHANGED", "The person on shift changed.", { range: "PRIMARY" });
+        if (pair && !holds(pair, main.contactId)) throw x.err(409, "SHIFT_CHANGED", "The other shift changed.", { range: "SWAP" });
+        const people = [main.contactId, ...(pair ? [pair.contactId] : [])];
+        if (people.some((c) => !staffIds().has(c))) throw invalid("The person can no longer be paged for this rotation.", "toContactId");
+        for (const o of mine) { o.startAt = new Date(Math.max(o.startAt.getTime(), now.getTime())); o.status = "ACCEPTED"; o.respondedAt = now; o.respondedBy = x.me.id ?? null; }
+        refreshShift(r);
+        return { id: main.id!, status: "ACCEPTED", kind: main.kind === "SWAP" ? "SWAP" : "COVER", startAt: iso(main.startAt), endAt: iso(main.endAt), expiresAt: main.expiresAt ? iso(main.expiresAt) : null } satisfies OverrideResult;
+      }, async () => {});
+    },
+    async declineOverride(id, overrideId, body) {
+      portalGate();
+      const r = find(id);
+      return withBusyRetry(async () => {
+        forced(r, "FORBIDDEN");
+        const main = paging.rotationOverrides.find((o) => o.rotationId === r.id && o.id === overrideId && !o.pairId);
+        if (!main) throw notFound();
+        answerGate(main);
+        forcedNotParty(r);
+        forcedBusy(r);
+        busy();
+        forcedNotPending(r, main);
+        const o = (body ?? {}) as Record<string, unknown>;
+        if (Object.keys(o).some((k) => k !== "note")) throw x.err(400, "VALIDATION_FAILED", "Not accepted here.", { fields: Object.keys(o).filter((k) => k !== "note").map((field) => ({ field, message: "Not accepted here." })) });
+        if (o.note !== undefined && (typeof o.note !== "string" || o.note.length > 500 || /[\u0000-\u001f\u007f]/.test(o.note))) throw invalid("note is at most 500 characters, no control characters.", "note");
+        const state = overrideStatusAt(main, nowDate());
+        if (state !== "PENDING") throw x.err(409, "OVERRIDE_NOT_PENDING", "This request is not pending.", { status: state });
+        for (const k of paging.rotationOverrides.filter((k) => k === main || k.pairId === main.id)) { k.status = "DECLINED"; k.respondedAt = nowDate(); k.respondedBy = x.me.id ?? null; }
+        return { id: main.id!, status: "DECLINED" } satisfies OverrideResult;
+      }, async () => {});
     },
     async getRotationUsage(id) {
       portalGate();

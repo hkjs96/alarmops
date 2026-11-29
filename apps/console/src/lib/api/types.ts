@@ -349,6 +349,8 @@ export interface Me {
   role: Role;
   /** INTERNAL = MSP staff, CUSTOMER = portal user (GET /me, API-CONTRACT 8). Absent = staff. */
   kind?: "INTERNAL" | "CUSTOMER";
+  /** the person (Contact) this login is linked to; null = not linked, so the user holds no shifts. Absent = an older server. */
+  contactId?: string | null;
 }
 
 /**
@@ -580,11 +582,34 @@ export interface RotationPreview {
   totals: { customers: number; changedRows: number; pins: number };
   previewHash: string;
 }
+/** One request for cover or swap on a shifts row. A SWAP has two: `side` MAIN (the person asked takes the requester's shift) and SWAP (the requester takes theirs). */
+export interface RotationShiftOverride {
+  /** the id of the request: the second row of a SWAP carries the id of the main row */
+  id: string;
+  /** who holds the range if the request is accepted: the person asked (MAIN) or the requester (SWAP) */
+  contactId: string; name: string;
+  fromContactId: string | null;
+  startAt: string; endAt: string; kind: string | null; status: "PENDING" | "ACCEPTED";
+  /** a PENDING request stops counting here; null = an older request that never expires */
+  expiresAt: string | null;
+  side: "MAIN" | "SWAP";
+  /** the person asked: always the contactId of the main row */
+  toContactId: string;
+  requester: { contactId: string; name: string } | null;
+}
+/** who is on in one part of a row (null = nobody) */
+export interface RotationHolder { contactId: string | null; name: string | null; start: string; end: string }
 export interface RotationShiftRow {
   start: string; end: string; contactId: string | null; name: string | null; scheduled: { contactId: string; name: string } | null; pinned: boolean;
-  overrides: { contactId: string; name: string; startAt: string; endAt: string; kind: string | null; status: "PENDING" | "ACCEPTED" }[];
-  leave?: { contactId: string; replacementId: string; replacementName?: string };
+  overrides: RotationShiftOverride[];
+  /** who is on in each part of the row once pins, accepted requests and leave are applied. Absent = a server without cover and swap. */
+  holders?: RotationHolder[];
+  leave?: { startDate: string; endDate: string; replacement: { contactId: string; name: string } | null };
 }
+/** POST /rotations/{id}/overrides body. `fromContactId` is never sent: the server works out who gives the shift up. */
+export interface OverrideRequestInput { kind: "COVER" | "SWAP"; startAt: string; endAt: string; toContactId: string; swapStartAt?: string; swapEndAt?: string; reason?: string }
+/** the request as the API answers it (201 / 200) */
+export interface OverrideResult { id: string; status: "PENDING" | "ACCEPTED" | "DECLINED" | "CANCELLED" | "EXPIRED"; kind?: "COVER" | "SWAP"; startAt?: string; endAt?: string; expiresAt?: string | null }
 /** GET /rotations/{id}/shifts */
 export interface RotationShifts { rotationId: string; version: number; cadence: string; handover: RotationHandover; from: string; to: string; rows: RotationShiftRow[] }
 export interface RotationUsageStep { pagingConfigId: string; /** CUSTOMER, PROJECT or SERVICE */ level: string; scopeId: string; stepIndex: number; shared: boolean }
