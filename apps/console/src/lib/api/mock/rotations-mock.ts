@@ -64,6 +64,7 @@ export function createRotationsApi(x: Ctx): RotationsApi {
   const nameOf = (id: string | null | undefined): string | null => (id ? paging.contacts[id]?.name ?? id : null);
   const staffIds = (): Set<string> => new Set(Object.values(paging.contacts).filter((c) => c.kind === "STAFF" && c.active !== false).map((c) => c.id));
   const nowDate = () => new Date(x.clock());
+  const isAdmin = (): boolean => RANK[x.me.role] >= RANK.ADMIN;
 
   const find = (id: string): RotationSummary => {
     const r = paging.rotations.find((k) => k.id === id);
@@ -188,6 +189,21 @@ export function createRotationsApi(x: Ctx): RotationsApi {
   const hook = (r: RotationSummary) => paging.rotationHooks[r.id];
   /** a refusal the data cannot reach by itself (a hook of the e2e fixture) */
   const forced = (r: RotationSummary, what: "FORBIDDEN") => { if (hook(r)?.force?.[what]) throw x.err(403, "FORBIDDEN", "You don't have access to change this rotation."); };
+  /** `force.NOT_PARTY`: the caller is not a party, whatever the data says */
+  const forcedNotParty = (r: RotationSummary) => { if (hook(r)?.force?.NOT_PARTY) throw x.err(403, "NOT_PARTY", "Only the person on shift (or an admin) can ask, and only the person asked (or an admin) can answer."); };
+  /** `force.BUSY`: the next N cover and swap writes of this rotation answer 503 BUSY (2 = the one retry fails too) */
+  const forcedBusy = (r: RotationSummary) => { const f = hook(r)?.force; if (f?.BUSY && f.BUSY > 0) { f.BUSY -= 1; throw busyError(); } };
+  /** `force.NOT_PENDING`: once, the request that is answered was just closed by somebody else (the status it is in is the hook's value) */
+  const forcedNotPending = (r: RotationSummary, main: Override) => {
+    const f = hook(r)?.force;
+    const st = f?.NOT_PENDING;
+    if (!f || !st) return;
+    delete f.NOT_PENDING;
+    for (const k of paging.rotationOverrides.filter((o) => o === main || o.pairId === main.id)) {
+      if (st === "EXPIRED") k.expiresAt = new Date(nowDate().getTime() - 1);
+      else k.status = st;
+    }
+  };
   const rotationOf = (r: RotationSummary): Rotation => ({ ...coreOf(r), id: r.id, scope: r.scope, customerId: r.customerId ?? null, name: r.name } as unknown as Rotation);
   /** PENDING that has not run out, and ACCEPTED: what the shifts show (an EXPIRED request is left out) */
   const liveOverrides = (r: RotationSummary): Override[] => overridesOf(r).filter((o) => { const st = overrideStatusAt(o, nowDate()); return st === "PENDING" || st === "ACCEPTED"; });
@@ -195,7 +211,7 @@ export function createRotationsApi(x: Ctx): RotationsApi {
   /** VIEWER 403 ROLE_REQUIRED, then not an admin and not the person asked 403 NOT_PARTY */
   const answerGate = (main: Override) => {
     if (RANK[x.me.role] < RANK.OPERATOR) throw x.err(403, "ROLE_REQUIRED", "This action needs the OPERATOR role.", { role: "OPERATOR" });
-    if (x.me.role !== "ADMIN" && (!x.me.contactId || x.me.contactId !== main.contactId)) throw x.err(403, "NOT_PARTY", "Only the person asked can answer.");
+    if (!isAdmin() && (!x.me.contactId || x.me.contactId !== main.contactId)) throw x.err(403, "NOT_PARTY", "Only the person asked can answer.");
   };
   const CTRL = /[\u0000-\u001f\u007f]/;
   function readOverride(body: unknown): { kind: "COVER" | "SWAP"; startAt: Date; endAt: Date; toContactId: string; swapStartAt?: Date; swapEndAt?: Date; reason?: string } {
@@ -283,14 +299,18 @@ export function createRotationsApi(x: Ctx): RotationsApi {
         forced(r, "FORBIDDEN");
         const me = x.me;
         if (RANK[me.role] < RANK.OPERATOR) throw x.err(403, "ROLE_REQUIRED", "This action needs the OPERATOR role.", { role: "OPERATOR" });
-        const admin = me.role === "ADMIN";
+        const admin = isAdmin();
         if (!admin && !me.contactId) throw x.err(403, "NOT_PARTY", "Your sign-in is not linked to a person.");
+        forcedNotParty(r);
+        forcedBusy(r);
         busy();
         const req = readOverride(body);
         const now = nowDate();
         const eff = (a: Date, b: Date) => ({ a: new Date(Math.max(a.getTime(), now.getTime())), b });
         const first = eff(req.startAt, req.endAt);
-        const clash = acceptedOf(r).find((o) => o.startAt < first.b && first.a < o.endAt);
+        // both ranges of a swap are checked, like the server
+        const second0 = req.kind === "SWAP" ? eff(req.swapStartAt!, req.swapEndAt!) : null;
+        const clash = acceptedOf(r).find((o) => (o.startAt < first.b && first.a < o.endAt) || (second0 !== null && o.startAt < second0.b && second0.a < o.endAt));
         if (clash || hook(r)?.force?.OVERLAP) throw x.err(409, "OVERRIDE_OVERLAP", "Another accepted request covers part of this time.", clash?.id ? { overrideId: clash.id } : {});
         const world = { overrides: acceptedOf(r), leaves: paging.rotationLeaves };
         const segs = holderSegments(rotationOf(r), world, first.a, first.b);
@@ -326,7 +346,10 @@ export function createRotationsApi(x: Ctx): RotationsApi {
         const main = paging.rotationOverrides.find((o) => o.rotationId === r.id && o.id === overrideId && !o.pairId);
         if (!main) throw notFound();
         answerGate(main);
+        forcedNotParty(r);
+        forcedBusy(r);
         busy();
+        forcedNotPending(r, main);
         const state = overrideStatusAt(main, nowDate());
         if (state !== "PENDING") throw x.err(409, "OVERRIDE_NOT_PENDING", "This request is not pending.", { status: state });
         if (!main.fromContactId) throw x.err(409, "SHIFT_CHANGED", "This request does not record who asked.", { range: "PRIMARY" });
@@ -357,7 +380,10 @@ export function createRotationsApi(x: Ctx): RotationsApi {
         const main = paging.rotationOverrides.find((o) => o.rotationId === r.id && o.id === overrideId && !o.pairId);
         if (!main) throw notFound();
         answerGate(main);
+        forcedNotParty(r);
+        forcedBusy(r);
         busy();
+        forcedNotPending(r, main);
         const o = (body ?? {}) as Record<string, unknown>;
         if (Object.keys(o).some((k) => k !== "note")) throw x.err(400, "VALIDATION_FAILED", "Not accepted here.", { fields: Object.keys(o).filter((k) => k !== "note").map((field) => ({ field, message: "Not accepted here." })) });
         if (o.note !== undefined && (typeof o.note !== "string" || o.note.length > 500 || /[\u0000-\u001f\u007f]/.test(o.note))) throw invalid("note is at most 500 characters, no control characters.", "note");

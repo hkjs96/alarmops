@@ -108,8 +108,8 @@ export function NextShifts({ rotation, shifts, staff }: { rotation: RotationSumm
                     {s.overrides.map((o) => <span key={`${o.id}-${o.side}`} className="rt-tag"><span aria-hidden="true">{o.status === "ACCEPTED" ? "✓ " : "… "}</span>{o.kind === "SWAP" ? "Swap" : "Cover"} {o.status === "ACCEPTED" ? "accepted" : "requested"}: {o.name}</span>)}
                   </span>
                   <span className="rt-btns">
-                    {act.cover.shown ? <RowButton label="Cover or swap" state={act.cover} unavailable={act.unavailable} whyId={whyId} refFn={(el) => { openers.current[`${n}:cover`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "cover" }); }} /> : null}
-                    {act.swap.shown ? <RowButton label="Swap with me" state={act.swap} unavailable={act.unavailable} whyId={whyId} refFn={(el) => { openers.current[`${n}:swap`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "swap" }); }} /> : null}
+                    {act.cover.shown ? <RowButton label="Cover or swap" state={act.cover} whyId={whyId} refFn={(el) => { openers.current[`${n}:cover`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "cover" }); }} /> : null}
+                    {act.swap.shown ? <RowButton label="Swap with me" state={act.swap} whyId={whyId} refFn={(el) => { openers.current[`${n}:swap`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "swap" }); }} /> : null}
                   </span>
                   {reasons.length > 0 ? <p className="sm mut rt-why" id={whyId} data-testid="rot-row-why">{reasons.join(" ")}</p> : null}
                   {isOpen ? (
@@ -151,11 +151,9 @@ export function NextShifts({ rotation, shifts, staff }: { rotation: RotationSumm
 }
 
 /** A request button that is off stays in the tab order (aria-disabled), says nothing when pressed, and points to its reason in the row. */
-function RowButton({ label, state, unavailable, whyId, refFn, onPress }: { label: string; state: ButtonState; unavailable: boolean; whyId: string; refFn: (el: HTMLButtonElement | null) => void; onPress: () => void }) {
+function RowButton({ label, state, whyId, refFn, onPress }: { label: string; state: ButtonState; whyId: string; refFn: (el: HTMLButtonElement | null) => void; onPress: () => void }) {
   return (
     <button type="button" ref={refFn} className="btn" aria-disabled={state.on ? undefined : "true"}
-      // a server without cover and swap: nothing can ever be sent from here, so the button is taken out of the tab order too
-      disabled={unavailable ? true : undefined}
       aria-describedby={state.on ? undefined : whyId} onClick={() => { if (state.on) onPress(); }}>{label}</button>
   );
 }
@@ -184,8 +182,7 @@ interface FormProps {
 }
 
 /** The request form of one row. Cover or swap: When (a part I hold; an admin: any part somebody holds), To, Kind, and for a swap Their shift. Swap with me: Their shift (the part of this row), Your shift. */
-function RequestForm({ rotationId, row, act, mode, me, staff, allRows, mine, nowMs, onClose, onSent }: FormProps) {
-  const router = useRouter();
+function RequestForm({ rotationId, act, mode, me, staff, allRows, mine, nowMs, onClose, onSent }: FormProps) {
   const base = useId();
   const swapMode = mode === "swap";
   const whenParts = swapMode ? act.swapParts : act.coverParts;
@@ -194,6 +191,14 @@ function RequestForm({ rotationId, row, act, mode, me, staff, allRows, mine, now
   const [to, setTo] = useState("");
   const [their, setTheir] = useState("");
   const [yours, setYours] = useState("0");
+  /** changing When changes who gives the shift up and which shifts can be swapped: the choices that depended on it start again */
+  const changeWhen = (v: string) => {
+    setWhen(v);
+    setTheir("");
+    setYours("0");
+    const next = whenParts[Number(v)];
+    if (!swapMode && next?.contactId && next.contactId === to) setTo("");
+  };
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -210,7 +215,7 @@ function RequestForm({ rotationId, row, act, mode, me, staff, allRows, mine, now
   const mineOptions = swapMode ? mine.filter((p) => !whenPart || !(p.start < whenPart.end && whenPart.start < p.end)) : [];
   /** SWAP with Cover or swap: the shifts of the person asked, from every row read (the next 62 days) */
   const theirOptions: Part[] = swapMode ? [] : kind === "SWAP" && to ? partsOf(allRows, to, nowMs).filter((p) => !whenPart || !(p.start < whenPart.end && whenPart.start < p.end)) : [];
-  const theirPart = swapMode ? whenPart : theirOptions.length === 1 && their === "" ? theirOptions[0] : theirOptions[Number(their)];
+  const theirPart = swapMode ? whenPart : their === "" ? (theirOptions.length === 1 ? theirOptions[0] : undefined) : theirOptions[Number(their)];
   const primary: Part | undefined = swapMode ? myPart : whenPart;
   const secondary: Part | undefined = kind === "SWAP" ? theirPart : undefined;
 
@@ -265,7 +270,7 @@ function RequestForm({ rotationId, row, act, mode, me, staff, allRows, mine, now
         </div>
         <div className="rt-f">
           <label htmlFor={`${base}-when`} className="rt-l">{swapMode ? "Their shift" : "When"}</label>
-          <select id={`${base}-when`} ref={first} className="inp" value={when} onChange={(e) => setWhen(e.target.value)} aria-invalid={bad("startAt", "endAt", ...(swapMode ? ["swapStartAt", "toContactId"] : []))} aria-describedby={bad("startAt", "endAt") ? `${base}-when-e` : undefined}>
+          <select id={`${base}-when`} ref={first} className="inp" value={when} onChange={(e) => changeWhen(e.target.value)} aria-invalid={bad("startAt", "endAt", ...(swapMode ? ["swapStartAt", "toContactId"] : []))} aria-describedby={bad("startAt", "endAt") ? `${base}-when-e` : undefined}>
             {whenParts.map((p, i) => <option key={`${p.start}-${i}`} value={String(i)}>{optionText(p)}</option>)}
           </select>
           {fieldNote(`${base}-when-e`, "startAt", "endAt")}

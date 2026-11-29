@@ -5,7 +5,7 @@ import { getApi } from "@/lib/api";
 import { isHidden } from "@/lib/api/client";
 import type { RotationShifts, RotationSummary, RotationUsage, StaffSummary } from "@/lib/api/types";
 import type { SP } from "@/lib/query";
-import { horizonOf } from "@/lib/overrides";
+import { horizonOf } from "@/lib/override-horizon";
 import { SubNav } from "@/components/SubNav";
 import { RotationsScreen } from "./RotationsScreen";
 

@@ -19,7 +19,6 @@ function safeDetails(d: Record<string, unknown>): Record<string, unknown> | unde
   if (status === "ACCEPTED" || status === "DECLINED" || status === "CANCELLED" || status === "EXPIRED") out.status = status;
   const range = d.range;
   if (range === "PRIMARY" || range === "SWAP") out.range = range;
-  if (typeof d.overrideId === "string" && d.overrideId.length > 0) out.overrideId = d.overrideId.slice(0, 128);
   // template refusals (D-64): which customers, and why, as plain ids and reasons the screen words itself
   if (Array.isArray(d.customerIds)) out.customerIds = d.customerIds.filter((v): v is string => typeof v === "string").slice(0, 200).map((v) => v.slice(0, 128));
   if (Array.isArray(d.blocking)) {

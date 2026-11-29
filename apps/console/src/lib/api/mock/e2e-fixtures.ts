@@ -14,6 +14,7 @@
  */
 import type { FxCustomer } from "./scope-fixtures";
 import type { PagingStep, RotationSummary } from "../types";
+import type { Override } from "@alarmops/core";
 import type { FxContact, FxPaging } from "./paging-fixtures";
 import { planSteps } from "../../call-order/model";
 
@@ -77,4 +78,56 @@ export function applyRotationWritesFixture(customers: FxCustomer[], paging: FxPa
     config: { id: `pc_${id}`, scopeType: "CUSTOMER", scopeId: id, style: "CUSTOM", plan: "STANDARD", repeatCount: 1, steps: [step(0, "rot_e2e_stale"), step(5, "rot_e2e_busy"), step(10, "ALL")], version: 1, updatedByName: null, updatedAt: null },
     overrides: [], configVersion: 1, respondersVersion: 1, removedPeople: {}, slackChannel: "NOT_SET", extraProblems: [],
   };
+}
+
+/**
+ * E2E_FIXTURE=blocked-saves, for Call order › Rotations › Next shifts › cover and swap (issue #185). Run after applyRotationWritesFixture.
+ * Open a desk with `/call-order/rotations?r=<id>`; sign in as `operator` (Minjae Lee, ct_minjae), `admin` (Haeun Kim) or `viewer` (Sora Yoon).
+ * Every desk is DAILY with Haeun Kim, Minjae Lee, Sora Yoon in turn from Sun Nov 8 (the mock clock is Nov 8 18:16 UTC), so Minjae holds Nov 9, Nov 12, Nov 15 …
+ * (09:00 KST on) and Haeun asks him to cover her shift of Wed Nov 11 (PENDING). A forced refusal is answered by the mock API itself (client retry and
+ * the console's safeDetails included). `BUSY` and `NOT_PENDING` happen once (or N times), then the desk works again: run each scenario on a fresh server.
+ *
+ *  rot_e2e_ov_main        no hook. Besides Haeun's request: an older request without a requester (Nov 14, Accept is off, Decline works), Dohyun Kang's accepted
+ *                         part cover of Sora's Nov 10 from 18:00 to 23:00 KST, and Sora's leave on Nov 13 with Dohyun Kang as the replacement.
+ *  rot_e2e_ov_changed     answer 409 SHIFT_CHANGED (PRIMARY) to an accept
+ *  rot_e2e_ov_changed_sw  answer 409 SHIFT_CHANGED (SWAP) to an accept (the request is a swap: Nov 11 for Minjae's Nov 12)
+ *  rot_e2e_ov_overlap     409 OVERRIDE_OVERLAP to a request and an accept
+ *  rot_e2e_ov_busy        503 BUSY twice: the retry fails too ("The rotation is busy…"), the next press works
+ *  rot_e2e_ov_forbidden   403 FORBIDDEN to every write
+ *  rot_e2e_ov_notparty    403 NOT_PARTY to every write
+ *  rot_e2e_ov_expired     the first answer finds the request EXPIRED (409 OVERRIDE_NOT_PENDING); it leaves the banners
+ *  rot_e2e_ov_cancelled   the first answer finds the request CANCELLED
+ * A tester can also set `paging.rotationHooks[id].force` (see RotationHook in paging-fixtures.ts) from a unit test.
+ */
+export function applyOverrideScenariosFixture(paging: FxPaging): void {
+  const ids = ["ct_haeun", "ct_minjae", "ct_sora"];
+  const d = (s: string): Date => new Date(s);
+  const desk = (rid: string, name: string, force?: NonNullable<FxPaging["rotationHooks"][string]["force"]>, swap = false): void => {
+    const m = ids.map((c) => ({ contactId: c, name: paging.contacts[c]!.name }));
+    const first = paging.contacts[ids[0]!]!;
+    paging.rotations.push({
+      id: rid, scope: "MSP", name, cadence: "DAILY", handover: { minute: 540 }, version: 1, members: m,
+      onShift: { contactId: first.id, name: first.name, until: "2026-11-09T00:00:00Z", channels: first.channels }, next: m[1]!.name,
+    });
+    const common = { rotationId: rid, status: "PENDING" as const, kind: swap ? "SWAP" : "COVER", requestedAt: d("2026-11-08T17:16:16Z"), expiresAt: d("2026-11-10T17:16:16Z"), reason: "Family event", createdBy: "usr_haeun" };
+    const main: Override = { ...common, id: `${rid}_req`, contactId: "ct_minjae", fromContactId: "ct_haeun", startAt: d("2026-11-11T00:00:00Z"), endAt: d("2026-11-12T00:00:00Z") };
+    paging.rotationOverrides.push(main);
+    if (swap) paging.rotationOverrides.push({ ...common, id: `${rid}_req_b`, pairId: main.id, contactId: "ct_haeun", fromContactId: "ct_minjae", startAt: d("2026-11-12T00:00:00Z"), endAt: d("2026-11-13T00:00:00Z") });
+    if (force) paging.rotationHooks[rid] = { force };
+  };
+  desk("rot_e2e_ov_main", "Cover desk");
+  // the extra rows of the main desk
+  paging.rotationOverrides.push(
+    { id: "rot_e2e_ov_main_old", rotationId: "rot_e2e_ov_main", contactId: "ct_minjae", fromContactId: null, kind: "COVER", status: "PENDING", startAt: d("2026-11-14T00:00:00Z"), endAt: d("2026-11-15T00:00:00Z"), expiresAt: null },
+    { id: "rot_e2e_ov_main_part", rotationId: "rot_e2e_ov_main", contactId: "ct_dohyun", fromContactId: "ct_sora", kind: "COVER", status: "ACCEPTED", startAt: d("2026-11-10T09:00:00Z"), endAt: d("2026-11-10T14:00:00Z"), requestedAt: d("2026-11-08T10:00:00Z"), expiresAt: d("2026-11-10T09:00:00Z"), respondedAt: d("2026-11-08T11:00:00Z") },
+  );
+  paging.rotationLeaves.push({ contactId: "ct_sora", replacementId: "ct_dohyun", startDate: "2026-11-13", endDate: "2026-11-13" });
+  desk("rot_e2e_ov_changed", "Cover desk: shift changed", { SHIFT_CHANGED: "PRIMARY" });
+  desk("rot_e2e_ov_changed_sw", "Swap desk: shift changed", { SHIFT_CHANGED: "SWAP" }, true);
+  desk("rot_e2e_ov_overlap", "Cover desk: overlap", { OVERLAP: true });
+  desk("rot_e2e_ov_busy", "Cover desk: busy", { BUSY: 2 });
+  desk("rot_e2e_ov_forbidden", "Cover desk: forbidden", { FORBIDDEN: true });
+  desk("rot_e2e_ov_notparty", "Cover desk: not a party", { NOT_PARTY: true });
+  desk("rot_e2e_ov_expired", "Cover desk: expired", { NOT_PENDING: "EXPIRED" });
+  desk("rot_e2e_ov_cancelled", "Cover desk: cancelled", { NOT_PENDING: "CANCELLED" });
 }

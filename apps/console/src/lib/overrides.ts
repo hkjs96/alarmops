@@ -12,9 +12,9 @@ import type { Failure } from "./errors";
 import { errorText } from "./errors";
 import { kstShort } from "./rotations";
 
-export const HORIZON_DAYS = 62;
+import { HORIZON_DAYS, horizonOf } from "./override-horizon";
+export { HORIZON_DAYS, horizonOf };
 export const REQUEST_TTL_MS = 48 * 3_600_000;
-const DAY_MS = 86_400_000;
 
 export interface OverrideUser { role: Role; kind?: "INTERNAL" | "CUSTOMER"; contactId?: string | null }
 export type MyRole = "admin" | "operator" | "viewer";
@@ -111,8 +111,6 @@ export function expiryOf(nowMs: number, ranges: readonly Pick<Part, "start" | "e
 export const kstClock = (iso_: string): string => kstShort(iso_).slice(-5);
 /** "Thu Nov 12 09:00 – Fri Nov 13 09:00 KST" */
 export const rangeText = (start: string, end: string): string => `${kstShort(start)} – ${kstShort(end)} KST`;
-/** the horizon of GET /rotations/{id}/shifts that the page asks for */
-export const horizonOf = (nowMs: number): string => iso(nowMs + HORIZON_DAYS * DAY_MS - 60_000);
 
 // ---- a request waiting for an answer ---------------------------------------------------------------------------------------------------
 

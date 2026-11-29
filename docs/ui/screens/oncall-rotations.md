@@ -69,3 +69,12 @@ GET/POST `/rotations?scope=MSP|CUSTOMER&customerId=`, POST `/rotations/{id}/prev
 **지금 교대 안내.** 미리 보기와 확인창: "Shifts in progress or with a request stay as they are. Use Cover or swap on that shift in Next shifts. For several days, use People › Leave & replace." 링크는 넣지 않는다(Leave & replace 화면이 아직 없다. 후속 이슈).
 
 **후속(범위 밖).** 요청자가 PENDING을 취소하는 API·화면, Leave & replace 화면.
+
+**mock 훅 (qa-ux·verifier용).** 코드 위치: `apps/console/src/lib/api/mock/e2e-fixtures.ts`의 `applyOverrideScenariosFixture`(머리 주석에 책상별 시나리오 표).
+- 기본 mock(`MOCK_API=1`)에서: dev 로그인 `operator`(Minjae Lee)는 `MSP night desk`의 11월 13일 교대를 수락된 대타로 맡고, Haeun Kim의 11월 11일 교대 대타 요청(PENDING)을 받아 있다. `admin`은 Haeun Kim, `viewer`는 Sora Yoon.
+- 강제 오류·옛 행·부분 대타·Leave 대체·EXPIRED·CANCELLED는 `E2E_FIXTURE=blocked-saves MOCK_API=1 E2E_ALLOW_MOCK=1 SSO_ALLOWED_DOMAINS=msp.example`로 띄운 서버에서 `/call-order/rotations?r=<id>`로 연다(playwright 두 번째 서버와 같다).
+  - `rot_e2e_ov_main`: 훅 없음. 옛 행 PENDING(요청자 없음, Accept 꺼짐), 18:00–23:00 부분 대타(ACCEPTED), Sora의 11월 13일 Leave(대체 Dohyun Kang).
+  - `rot_e2e_ov_changed` / `_changed_sw`: accept가 409 SHIFT_CHANGED (PRIMARY / SWAP). `_overlap`: 요청·accept가 409 OVERRIDE_OVERLAP. `_forbidden`: 쓰기마다 403 FORBIDDEN. `_notparty`: 쓰기마다 403 NOT_PARTY.
+  - `_busy`: 503 BUSY가 두 번(클라이언트 재시도 뒤에도 실패), 그다음엔 정상. `_expired` / `_cancelled`: 첫 답에서 409 OVERRIDE_NOT_PENDING(EXPIRED / CANCELLED)이고 배너가 사라진다.
+  - `BUSY`·`NOT_PENDING`은 한 번 쓰면 끝난다. 시나리오마다 서버를 새로 띄운다.
+- 단위 테스트에서는 `paging.rotationHooks[id].force = { FORBIDDEN | OVERLAP | NOT_PARTY: true, SHIFT_CHANGED: "PRIMARY"|"SWAP", BUSY: n, NOT_PENDING: "ACCEPTED"|"DECLINED"|"CANCELLED"|"EXPIRED" }`로 같은 오류를 만든다(`RotationHook`, paging-fixtures.ts).

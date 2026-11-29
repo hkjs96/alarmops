@@ -13,10 +13,10 @@ import { fail, type ActionResult } from "@/lib/action-result";
  * call (which sends a 503 BUSY once more). The API checks again — all-customer range, the name, who may be a member, the version, the
  * preview hash — and what it answers wins. Reading is done by the page on the server, not here, so Viewer and Operator can read.
  */
-async function run<T>(fn: () => Promise<T>, o: { writes: boolean; role?: "OPERATOR" | "ADMIN" } = { writes: true }): Promise<ActionResult<T>> {
+async function run<T>(fn: () => Promise<T>, o: { writes: boolean } = { writes: true }): Promise<ActionResult<T>> {
   try {
     await requireSession();
-    await requireRole(o.role ?? "ADMIN");
+    await requireRole("ADMIN");
     const data = await fn();
     // Only a write changes what the pages show. A preview writes nothing: if it revalidated, the page props would be renewed under an
     // editor that is open (a newer version made the panel start again, and the "Someone else changed this" check never saw the conflict).
@@ -95,7 +95,19 @@ export async function deleteRotation(id: string, version: number): Promise<Actio
 // ---- cover and swap requests (API-CONTRACT §8.3 `/rotations/{id}/overrides…`, D-41 exception) -------------------------------------------
 // OPERATOR is the lowest role that may ask; whether the caller is a party (the person on shift, the person asked) is the API's call (403 NOT_PARTY),
 // not guessed here. The console never sends `fromContactId`: the server takes it from the shift.
-const OV = { role: "OPERATOR" as const, writes: true };
+/** Same steps as `run`, with the lower role: session, then OPERATOR, then the input, then the API. Always a write. */
+async function runOverride<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
+  try {
+    await requireSession();
+    await requireRole("OPERATOR");
+    const data = await fn();
+    revalidatePath("/call-order/rotations");
+    revalidatePath("/", "layout");
+    return { ok: true, data };
+  } catch (e) {
+    return fail(e);
+  }
+}
 const REQUEST_KEYS = ["kind", "startAt", "endAt", "toContactId", "swapStartAt", "swapEndAt", "reason"];
 const TEXT_MAX = 500;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -124,24 +136,24 @@ function overrideBody(v: unknown): OverrideRequestInput {
 
 /** POST /rotations/{id}/overrides: ask someone to cover a shift or to swap shifts. The request is PENDING until the person asked accepts. */
 export async function requestOverride(rotationId: string, input: unknown): Promise<ActionResult<OverrideResult>> {
-  return run(async () => {
+  return runOverride(async () => {
     const id = assertId(rotationId, "rotation");
     const body = overrideBody(input);
     return (await getApi()).requestOverride(id, body);
-  }, OV);
+  });
 }
 
 /** POST /rotations/{id}/overrides/{oid}/accept */
 export async function acceptOverride(rotationId: string, overrideId: string): Promise<ActionResult<OverrideResult>> {
-  return run(async () => (await getApi()).acceptOverride(assertId(rotationId, "rotation"), assertId(overrideId, "request")), OV);
+  return runOverride(async () => (await getApi()).acceptOverride(assertId(rotationId, "rotation"), assertId(overrideId, "request")));
 }
 
 /** POST /rotations/{id}/overrides/{oid}/decline: `note` (optional) is shown to the requester */
 export async function declineOverride(rotationId: string, overrideId: string, note?: string): Promise<ActionResult<OverrideResult>> {
-  return run(async () => {
+  return runOverride(async () => {
     const id = assertId(rotationId, "rotation");
     const oid = assertId(overrideId, "request");
     const n = text(note, "The note");
     return (await getApi()).declineOverride(id, oid, n !== undefined && n !== "" ? { note: n } : {});
-  }, OV);
+  });
 }

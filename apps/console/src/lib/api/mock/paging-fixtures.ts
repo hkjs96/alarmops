@@ -42,7 +42,15 @@ export interface FxCustomerPaging {
 export interface RotationHook {
   busyWrites?: number; afterFirstPreview?: { contactId: string; kind: "COVER" | "SWAP"; status: "PENDING" | "ACCEPTED" };
   /** cover and swap writes of this rotation answer this refusal, whatever the data says (e2e / tests): 403 FORBIDDEN, 409 OVERRIDE_OVERLAP, 409 SHIFT_CHANGED with that range */
-  force?: { FORBIDDEN?: boolean; OVERLAP?: boolean; SHIFT_CHANGED?: "PRIMARY" | "SWAP" };
+  force?: {
+    FORBIDDEN?: boolean; OVERLAP?: boolean; SHIFT_CHANGED?: "PRIMARY" | "SWAP";
+    /** 403 NOT_PARTY on a request, an accept and a decline */
+    NOT_PARTY?: boolean;
+    /** the next N cover and swap writes answer 503 BUSY; 2 = still BUSY after the one retry (client.ts withBusyRetry) */
+    BUSY?: number;
+    /** once: the request being answered is found already in this state (409 OVERRIDE_NOT_PENDING details.status); the data is changed to match */
+    NOT_PENDING?: "ACCEPTED" | "DECLINED" | "CANCELLED" | "EXPIRED";
+  };
 }
 export interface FxPaging {
   contacts: Record<string, FxContact>;
@@ -183,6 +191,11 @@ export function createPaging(customers: FxCustomer[] = customers34): FxPaging {
     contacts, rotations, byCustomer, rotationPlans: {},
     // Haeun Kim has asked Minjae Lee to cover her whole shift of Wed Nov 11 (PENDING, runs out 48 h after it was asked)
     rotationOverrides: [{
+      // Minjae Lee (the dev login `operator`) holds Jiwoo Han's shift of Sat Nov 13 (09:00 KST on) as an accepted cover: an OPERATOR who is on shift ahead
+      id: "ov_fx_accepted", rotationId: "rot_night", contactId: "ct_minjae", fromContactId: "ct_jiwoo", kind: "COVER", status: "ACCEPTED",
+      startAt: new Date("2026-11-13T00:00:00Z"), endAt: new Date("2026-11-14T00:00:00Z"), requestedAt: new Date("2026-11-08T10:00:00Z"), expiresAt: new Date("2026-11-10T10:00:00Z"),
+      respondedAt: new Date("2026-11-08T11:00:00Z"), reason: null, createdBy: "usr_jiwoo",
+    }, {
       id: "ov_fx_pending", rotationId: "rot_night", contactId: "ct_minjae", fromContactId: "ct_haeun", kind: "COVER", status: "PENDING",
       startAt: new Date("2026-11-11T00:00:00Z"), endAt: new Date("2026-11-12T00:00:00Z"), requestedAt: new Date("2026-11-08T17:16:16Z"), expiresAt: new Date("2026-11-10T17:16:16Z"),
       reason: "Family event", createdBy: "usr_haeun",
