@@ -190,6 +190,13 @@ describe("the tree's customer", () => {
     expect(used.find((r) => r.textContent!.includes("Hanbit Logistics"))).toHaveAttribute("data-selected", "true");
     expect(used.find((r) => r.textContent!.includes("Mirae Pay"))).not.toHaveAttribute("data-selected", "true");
   });
+  it("hanbit selected but not in Used by: no row is marked (the tree's customer is matched by slug, nothing else is a fallback)", () => {
+    mount("ADMIN", { sel: { customer: "hanbit" }, usage: { ...USAGE, customers: USAGE.customers.filter((c) => c.slug !== "hanbit") } });
+    const used = screen.getAllByTestId("rot-used-row");
+    expect(used).toHaveLength(1);
+    expect(used.some((r) => r.hasAttribute("data-selected") || r.hasAttribute("aria-current"))).toBe(false);
+    expect(screen.queryByText("Selected in the tree")).toBeNull();
+  });
   it("nothing selected: both rows, nothing marked; the table has name, customer, members (with badges) and who is on now", () => {
     mount();
     const rows = screen.getAllByTestId("rot-cust-row");
