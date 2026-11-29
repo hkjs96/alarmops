@@ -363,6 +363,25 @@ export function overridesContract(make: MakeFixture<Repo>): void {
       expect(await holders()).toEqual(all(B)); // the tick's answer, read from the store, not from a hand-built world
     });
 
+    it('a split point where the holder stays the same is merged: a Leave of someone else inside the row leaves one segment', async () => {
+      await open();
+      await w.fx.addLeave!({ contactId: C, replacementId: B, startDate: '2026-11-12', endDate: '2026-11-12' }); // C is not on this row: Fri 00:00 becomes a candidate, A stays
+      const row = await holdersOf(THU09, FRI09);
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[A, iso(THU09), iso(FRI09)]]);
+    });
+
+    it('three-hop Leave chain (A -> ct_view -> ct_rep -> B, both middle people outside the rotation): holders show B, same as the tick', async () => {
+      await open();
+      await w.fx.addLeave!({ contactId: A, replacementId: 'ct_view', startDate: '2026-11-12', endDate: '2026-11-12' });
+      await w.fx.addLeave!({ contactId: 'ct_view', replacementId: 'ct_rep', startDate: '2026-11-12', endDate: '2026-11-12' });
+      await w.fx.addLeave!({ contactId: 'ct_rep', replacementId: B, startDate: '2026-11-12', endDate: '2026-11-12' });
+      const FRI00 = kst('2026-11-13T00:00');
+      const row = await holdersOf(THU09, FRI09);
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[B, iso(THU09), iso(FRI00)], [A, iso(FRI00), iso(FRI09)]]);
+      w.setNow(plus(THU09, HOUR));
+      expect(await holders()).toEqual(all(B));
+    });
+
     it('a PENDING request does not change holders: one holder for the whole row', async () => {
       await open();
       await mk(OPER, coverBody());
