@@ -346,9 +346,10 @@ export function overridesContract(make: MakeFixture<Repo>): void {
       await open();
       await w.fx.addLeave!({ contactId: A, replacementId: C, startDate: '2026-11-12', endDate: '2026-11-12' });
       const row = await holdersOf(THU09, FRI09);
-      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[C, iso(THU09), iso(FRI09)]]);
+      const FRI00 = kst('2026-11-13T00:00'); // the Leave (endDate 11-12) is a KST-midnight range: it ends Fri 00:00, A is back for Fri 00:00-09:00
+      expect(row.holders.map((h) => [h.contactId, h.start, h.end])).toEqual([[C, iso(THU09), iso(FRI00)], [A, iso(FRI00), iso(FRI09)]]);
       const world = { overrides: [], leaves: [{ contactId: A, replacementId: C, startDate: '2026-11-12', endDate: '2026-11-12' }] };
-      expect(row.holders[0]!.contactId).toBe(onCallAt(rot(), world, THU09).contactId);
+      for (const h of row.holders) expect(h.contactId).toBe(onCallAt(rot(), world, new Date(h.start)).contactId);
     });
 
     it('a PENDING request does not change holders: one holder for the whole row', async () => {
