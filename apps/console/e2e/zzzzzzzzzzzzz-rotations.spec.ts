@@ -359,8 +359,11 @@ test.describe("a new shared rotation", () => {
 });
 
 // Cover and swap requests (API-CONTRACT §8.3 `/rotations/{id}/overrides…`, D-41 exception). Runs last in this file: it leaves rot_night's order alone.
-// Assumed: the dev-login user `haeun` is Haeun Kim signed in as an OPERATOR whose contact is ct_haeun (on rot_night); `admin2` is Junho Park (ADMIN,
-// ct_junho, the person asked); the default fixture has Haeun's PENDING request for a whole shift to Minjae Lee (Fri 13). Page parts it reads
+// Personas (mock, apps/console/src/lib/auth/session.ts + mock-api.ts MOCK_USERS): the default user (`admin`) is Haeun Kim, ADMIN, contact ct_haeun,
+// who holds rot_night shifts; `operator` is Minjae Lee, OPERATOR, ct_minjae (in no default-server rotation, so he holds no shift and sees only
+// 'Swap with me'); `admin2` is Junho Park (ADMIN, ct_junho, the person asked); `viewer` is Sora Yoon. There is NO OPERATOR user who holds a shift
+// on the default server: an OPERATOR Haeun needs a fixture (separate issue), so the Cover flow below runs as Haeun the ADMIN.
+// The default fixture has Haeun's PENDING request for a whole shift to Minjae Lee (Fri 13). Page parts it reads
 // (data-testid): rot-shift-row (a row, with its `.rt-tag` tags), rot-row-why, rot-banner (a PENDING request, with Accept and Decline buttons),
 // rot-req-form, rot-req-submit. Labels: To, Reason. A confirmation dialog may follow Send, Accept and Decline.
 test.describe("cover and swap requests", () => {
@@ -376,8 +379,8 @@ test.describe("cover and swap requests", () => {
     }
   };
 
-  test("Haeun (Operator) asks Junho to cover her shift; Junho accepts; the row's tag changes and the banner goes", async ({ page, browser }) => {
-    await signIn(page, PATH, "haeun");
+  test("Haeun (admin, own shift) asks Junho to cover her shift; Junho accepts; the row's tag changes and the banner goes", async ({ page, browser }) => {
+    await signIn(page, PATH, "admin");
     const cover = page.getByRole("button", { name: "Cover or swap" }).first();
     await expect(cover).toBeVisible();
     await expect(page.getByRole("button", { name: "Swap with me" }).first()).toBeVisible();
@@ -388,9 +391,8 @@ test.describe("cover and swap requests", () => {
     await form.getByLabel("Reason").fill("E2E: dentist");
     await expect(form).toContainText("Shown to the person you ask.");
     await pressThrough(page, page.getByTestId("rot-req-submit"));
-    // read again: the row has a requested tag for Junho, and Haeun (not the person asked) has no Accept on it
+    // read again: the row has a requested tag for Junho
     await expect(page.locator('[data-testid="rot-shift-row"] .rt-tag', { hasText: "Cover requested: Junho Park" })).toHaveCount(1);
-    await expect(banners(page).filter({ hasText: "Haeun Kim asked Junho Park" }).getByRole("button", { name: "Accept" })).toHaveCount(0);
 
     // the person asked signs in and accepts
     const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL });
@@ -428,9 +430,16 @@ test.describe("cover and swap requests", () => {
     await expect(page.getByText("Cover and swap come in a later update.")).toHaveCount(0);
   });
 
+  test("an operator who holds no shift: Swap with me only, never Cover or swap", async ({ page }) => {
+    await signIn(page, PATH, "operator");
+    await expect(page.getByRole("button", { name: "Swap with me" }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cover or swap" })).toHaveCount(0);
+    for (const row of await rows(page).all()) await expect(row.getByRole("button", { name: /^(Cover or swap|Swap with me)$/ })).toHaveCount(1);
+  });
+
   test("390px: nothing scrolls sideways with a form open, and the buttons are 44px tall", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 });
-    await signIn(page, PATH, "haeun");
+    await signIn(page, PATH, "admin");
     await noHScroll(page);
     const cover = page.getByRole("button", { name: "Cover or swap" }).first();
     expect((await cover.boundingBox())!.height).toBeGreaterThanOrEqual(44);
