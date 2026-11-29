@@ -13,14 +13,18 @@ import { fail, type ActionResult } from "@/lib/action-result";
  * call (which sends a 503 BUSY once more). The API checks again — all-customer range, the name, who may be a member, the version, the
  * preview hash — and what it answers wins. Reading is done by the page on the server, not here, so Viewer and Operator can read.
  */
-async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
+async function run<T>(fn: () => Promise<T>, o: { writes: boolean } = { writes: true }): Promise<ActionResult<T>> {
   try {
     await requireSession();
     await requireRole("ADMIN");
     const data = await fn();
-    revalidatePath("/call-order/rotations");
-    // the call order list and the panels show who is on shift and next
-    revalidatePath("/", "layout");
+    // Only a write changes what the pages show. A preview writes nothing: if it revalidated, the page props would be renewed under an
+    // editor that is open (a newer version made the panel start again, and the "Someone else changed this" check never saw the conflict).
+    if (o.writes) {
+      revalidatePath("/call-order/rotations");
+      // the call order list and the panels show who is on shift and next
+      revalidatePath("/", "layout");
+    }
     return { ok: true, data };
   } catch (e) {
     return fail(e);
@@ -75,7 +79,7 @@ export async function createRotation(input: unknown): Promise<ActionResult<Rotat
 
 /** POST /rotations/{id}/preview: nothing is written */
 export async function previewRotation(id: string, c: unknown): Promise<ActionResult<RotationPreview>> {
-  return run(async () => (await getApi()).previewRotation(assertId(id, "rotation"), change(c)));
+  return run(async () => (await getApi()).previewRotation(assertId(id, "rotation"), change(c)), { writes: false });
 }
 
 /** PATCH /rotations/{id}: `version` is the If-Match, `previewHash` the one of the preview of exactly this change */

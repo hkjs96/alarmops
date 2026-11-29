@@ -60,7 +60,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
 
   return (
     <div className="page">
-      <div className="ph"><div><h1 tabIndex={-1}>Call order</h1><div className="desc">Shared rotations</div></div></div>
+      <div className="ph"><div><h1 tabIndex={-1}>Rotations</h1><div className="desc">Call order · shared rotations</div></div></div>
       <SubNav />
       {failed ? (
         <Card accent="red" title="Could not load the rotations">

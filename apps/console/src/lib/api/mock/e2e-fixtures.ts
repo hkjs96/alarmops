@@ -67,7 +67,7 @@ export function applyRotationWritesFixture(customers: FxCustomer[], paging: FxPa
     paging.rotations.push(rotation);
   };
   desk("rot_e2e_stale", "Stale desk", ["ct_haeun", "ct_junho", "ct_jiwoo"]);
-  desk("rot_e2e_busy", "Busy desk", ["ct_taemin", "ct_eunji"]);
+  desk("rot_e2e_busy", "Busy desk", ["ct_taemin", "ct_eunji", "ct_minjae"]);
   desk("rot_e2e_spare", "Spare desk", ["ct_haeun"]);
   paging.rotationHooks.rot_e2e_stale = { afterFirstPreview: { contactId: "ct_minjae", kind: "COVER", status: "PENDING" } };
   paging.rotationHooks.rot_e2e_busy = { busyWrites: 2 };

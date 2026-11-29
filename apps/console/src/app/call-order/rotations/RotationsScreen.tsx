@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
-import { Card, ConfirmDialog, EmptyState } from "@alarmops/design-system";
+import { Card, clearSpot, ConfirmDialog, EmptyState } from "@alarmops/design-system";
 import type { RotationCadence, RotationPreview, RotationShifts, RotationSummary, RotationUsage, RotationUsageStep, StaffSummary } from "@/lib/api/types";
 import { hasRole, roleReason, useShell } from "@/components/ShellContext";
 import { callAction } from "@/lib/session-ended";
@@ -102,7 +102,7 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customers = [
 
       {selected ? (
         <RotationPanel key={`${selected.id}:${selected.version}`} selected={selected} usage={usage} shifts={shifts} staff={staff} admin={admin} roleWhy={roleWhy}
-          onSaved={(text, order) => say(text, selected.id, order)}
+          onSaved={(text, order) => say(text, selected.id, order)} onEditStart={() => setResult(null)}
           onDeleted={(text) => { say(text, null); router.push("/call-order/rotations"); router.refresh(); }} />
       ) : (
         <Card title="Order"><EmptyState title="No shared rotations yet" detail={admin ? "Create the first one with New shared rotation." : "An admin can create the first one."} /></Card>
@@ -149,9 +149,9 @@ export function RotationsScreen({ rotations, staff, usage, shifts, customers = [
 }
 
 /** One shared rotation: the read areas, and, for an admin who pressed Edit, the editor. Made again for every new version, so a saved rotation starts from the new props. */
-function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved, onDeleted }: {
+function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved, onEditStart, onDeleted }: {
   selected: RotationSummary; usage?: RotationUsage; shifts?: RotationShifts; staff: StaffSummary[]; admin: boolean; roleWhy: string;
-  onSaved: (text: string, order: string[]) => void; onDeleted: (text: string) => void;
+  onSaved: (text: string, order: string[]) => void; onEditStart: () => void; onDeleted: (text: string) => void;
 }) {
   const router = useRouter();
   const shell = useShell();
@@ -174,6 +174,7 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
   const [err, setErr] = useState<{ text: string; reload: boolean } | null>(null);
   const [inUse, setInUse] = useState<RotationUsage | null>(null);
   const errRef = useRef<HTMLDivElement>(null);
+  const touched = useRef(false);
   useEffect(() => { if (err) errRef.current?.focus({ preventScroll: true }); }, [err]);
 
   // only the "Used by" note reads this: it is what the page saw. The affected list and N come from the preview.
@@ -186,7 +187,23 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
   useEffect(() => {
     if (!editing || !admin) return;
     const c = buildChange(original, draft);
-    if (!c || Object.keys(draftProblems(draft)).length > 0) { setPreview({ status: "idle" }); return; }
+    if (!c || Object.keys(draftProblems(draft)).length > 0) {
+      setPreview({ status: "idle" });
+      // A draft that was changed and came back to what this page started from is "nothing changed" only if the rotation is still that
+      // one. Ask the server once more (the same people, in the same order) so that someone else's save in the meantime is seen now,
+      // not at the next Save.
+      if (!c && touched.current && Object.keys(draftProblems(draft)).length === 0) {
+        let gone = false;
+        const t = setTimeout(async () => {
+          const r = await callAction(() => previewRotation(selected.id, { members: original.members }));
+          if (gone || !r.ok || r.data.version === selected.version) return;
+          setPreview({ status: "error", key, message: VERSION_CONFLICT_TEXT });
+          setErr({ text: VERSION_CONFLICT_TEXT, reload: true });
+        }, 250);
+        return () => { gone = true; clearTimeout(t); };
+      }
+      return;
+    }
     setPreview({ status: "loading", key });
     let cancelled = false;
     const t = setTimeout(async () => {
@@ -217,9 +234,9 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
     return { enabled: true, reason: null };
   })();
 
-  const startEdit = () => { setDraft(original); setPreview({ status: "idle" }); setErr(null); setInUse(null); setEditing(true); };
+  const startEdit = () => { onEditStart(); touched.current = false; setDraft(original); setPreview({ status: "idle" }); setErr(null); setInUse(null); setEditing(true); };
   const stopEdit = () => { setEditing(false); setErr(null); setPreview({ status: "idle" }); setConfirm(false); };
-  const edit = (d: RotationDraft) => { setDraft(d); setErr(null); };
+  const edit = (d: RotationDraft) => { touched.current = true; setDraft(d); setErr(null); };
   const move = (i: number, by: -1 | 1) => {
     const m = [...draft.members];
     const j = i + by;
@@ -235,6 +252,9 @@ function RotationPanel({ selected, usage, shifts, staff, admin, roleWhy, onSaved
     setBusy(false);
     setConfirm(false);
     if (!r.ok) {
+      // nothing was saved: pressing Save and confirming again is a retry on purpose, not a double tap
+      // (the same-spot guard would swallow that press at the dialog's button when it comes within its window)
+      clearSpot();
       setErr({ text: rotationErrorText(r), reload: r.code === "VERSION_CONFLICT" });
       // a preview that no longer holds is asked again, by itself; the draft stays as it is
       if (r.code === "PREVIEW_STALE") setNonce((n) => n + 1);
