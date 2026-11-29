@@ -33,13 +33,13 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
   const shell = useShell();
   const me = shell.user;
   const base = useId();
-  // the clock starts at the server's "now" (frozen in mock mode) and only adds the time that has passed since
+  // serverNow is passed only in mock mode (dev/e2e), where the server clock is frozen: the screen then stays on it and does
+  // not tick. On a real server it is undefined and the screen uses the browser clock, re-read every minute.
   const [nowMs, setNowMs] = useState(() => serverNow ?? Date.now());
   useEffect(() => {
-    // offset: server clock minus this browser's, taken when the page was read; 0 on a real server
-    const offset = serverNow === undefined ? 0 : serverNow - Date.now();
-    if (serverNow !== undefined) setNowMs(serverNow);
-    const t = setInterval(() => setNowMs(Date.now() + offset), 60_000);
+    if (serverNow !== undefined) { setNowMs(serverNow); return; }
+    setNowMs(Date.now());
+    const t = setInterval(() => setNowMs(Date.now()), 60_000);
     return () => clearInterval(t);
   }, [serverNow]);
   const allRows = shifts?.rows ?? [];

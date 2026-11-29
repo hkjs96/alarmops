@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Card } from "@alarmops/design-system";
-import { getApi, nowMs } from "@/lib/api";
+import { getApi, isMock, nowMs } from "@/lib/api";
 import { isHidden } from "@/lib/api/client";
 import type { RotationShifts, RotationSummary, RotationUsage, StaffSummary } from "@/lib/api/types";
 import type { SP } from "@/lib/query";
@@ -27,7 +27,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   let shifts: RotationShifts | undefined;
   let customers: { id: string; slug: string; name: string }[] = [];
   let failed = false;
-  // the server's "now" (frozen in mock mode): the horizon and the screen read the same clock
+  // the server's "now" (frozen in mock mode; the real clock otherwise): the horizon is read from it. Only the frozen
+  // mock clock is passed to the screen; a real server leaves the browser clock to the screen
   const now = nowMs();
   try {
     const [shared, own, people] = await Promise.all([api.listRotations({ scope: "MSP" }), api.listRotations({ scope: "CUSTOMER" }), api.listStaff()]);
@@ -72,7 +73,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <div className="row"><Link className="btn" href={want ? `/call-order/rotations?r=${encodeURIComponent(want)}` : "/call-order/rotations"}>Retry</Link></div>
         </Card>
       ) : (
-        <RotationsScreen serverNow={now} rotations={rotations} staff={staff} usage={usage} shifts={shifts} customers={customers} />
+        <RotationsScreen serverNow={isMock() ? now : undefined} rotations={rotations} staff={staff} usage={usage} shifts={shifts} customers={customers} />
       )}
     </div>
   );
