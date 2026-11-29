@@ -64,6 +64,12 @@ export interface StoreFixture<R extends TickRepository = TickRepository> {
   rotationRow?(rotationId: string): Promise<{ version: number; anchorAt: Date; handoverDow: number; handoverMin: number; name: string; cadence: string } | null>;
   /** An Override row written after `make` (someone asked for cover while a preview was open). */
   addOverride?(o: { rotationId: string; contactId: string; startAt: Date; endAt: Date; status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED' }): Promise<void>;
+  /** Every Override row (all rotations) by startAt, id: id, rotationId, kind, status, contactId, fromContactId, startAt, endAt, requestedAt, expiresAt, respondedAt, respondedBy, pairId (null when the store has no such value). */
+  overrideRows?(): Promise<Array<Record<string, any>>>;
+  /** Delete the second row of a SWAP (the row whose pairId is `mainId`) directly in the store: a broken pair. */
+  deleteOverridePair?(mainId: string): Promise<void>;
+  /** A Leave row written after `make` (dates are KST calendar dates, both ends included). */
+  addLeave?(l: { contactId: string; replacementId: string; startDate: string; endDate: string }): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -120,7 +126,19 @@ export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture
       const r = (store.rotations.get(rotationId) as unknown as Record<string, any> | undefined);
       return r ? { version: r.version ?? 0, anchorAt: new Date(r.anchorAt), handoverDow: r.handoverDow ?? 1, handoverMin: r.handoverMin ?? 0, name: r.name, cadence: r.cadence } : null;
     },
-    async addOverride(o) { store.overrides.push({ ...o }); },
+    // Same as the SQL fixture (`ov_late_*`): a row written after `make` has a stable id, so shifts/accept/decline can name it.
+    async addOverride(o) { (store.overrides as unknown as Array<Record<string, unknown>>).push({ id: `ov_late_${Math.random().toString(36).slice(2)}`, ...o }); },
+    async overrideRows() {
+      const cols = ['id', 'rotationId', 'kind', 'status', 'contactId', 'fromContactId', 'startAt', 'endAt', 'requestedAt', 'expiresAt', 'respondedAt', 'respondedBy', 'pairId'];
+      const rows = (store as unknown as { overrides: Array<Record<string, any>> }).overrides.map((o) => Object.fromEntries(cols.map((c) => [c, o[c] ?? null])));
+      return structuredClone(rows).sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime() || String(a.id).localeCompare(String(b.id)));
+    },
+    async deleteOverridePair(mainId) {
+      const rows = (store as unknown as { overrides: Array<Record<string, any>> }).overrides;
+      const i = rows.findIndex((o) => o.pairId === mainId);
+      if (i >= 0) rows.splice(i, 1);
+    },
+    async addLeave(l) { store.leaves.push({ ...l }); },
     async close() { /* nothing to release */ },
   };
 }

@@ -607,8 +607,14 @@ AH의 `awsExternalId`, `ingestToken`은 각각 `CloudAccount.externalId`, `Integ
 | startAt, endAt | timestamptz | `[startAt, endAt)` |
 | reason, createdBy | |
 | kind | enum `COVER, SWAP` | D-28 유지 |
-| status | enum `PENDING, ACCEPTED, DECLINED, CANCELLED` | 해석에는 ACCEPTED만 |
+| status | enum `PENDING, ACCEPTED, DECLINED, CANCELLED` | 해석에는 ACCEPTED만. **`EXPIRED`는 저장하지 않고 계산한다**: 저장값 PENDING이고 `expiresAt` ≤ 지금이면 EXPIRED(옛 행은 `expiresAt` 없음 = 만료 없음) |
 | requestedAt, respondedAt | timestamptz? | |
+| fromContactId | FK Contact? ON DELETE CASCADE | 요청 시점의 당번(자리를 내주는 사람). 옛 행은 NULL(수락 불가, 거절만). 연락처 삭제는 이 값이 남아 있으면 `IN_USE`(상태 무관) |
+| expiresAt | timestamptz? | 생성 때 저장: min(구간별 한계(시작 전이면 startAt, 이미 시작했으면 endAt), requestedAt + 48시간). API-CONTRACT §8.3 |
+| pairId | FK Override? UNIQUE, ON DELETE CASCADE | SWAP의 두 번째 행이 주 행을 가리킨다. 주 행: contactId = 받는 사람, 범위 = 요청자 교대. 보조 행: contactId = 요청자(fromContactId = 받는 사람), 범위 = 받는 사람 교대 |
+| respondedBy | text? | 수락·거절한 User id(FK 없음, createdBy처럼) |
+
+CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override_pair_chk`). 수락하면 주·보조 행마다 `startAt := max(startAt, 수락 시각)`이다.
 
 ### Leave (휴가 대체, 모든 고객·로테이션, D-31 개정)
 | 필드 | 타입 | 비고 |

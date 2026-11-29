@@ -1,6 +1,6 @@
 /** Row ↔ domain mapping shared by the repositories. Column names are the Prisma field names (quoted identifiers). */
 import { randomBytes } from 'node:crypto';
-import type { Contact, DeliveryLog, GroupRow, IncidentEventInput, IncidentRow, NotificationJob } from '@alarmops/core';
+import type { Contact, DeliveryLog, GroupRow, IncidentEventInput, IncidentRow, NotificationJob, Override } from '@alarmops/core';
 import type { SqlRow } from './client.js';
 
 /** timestamptz arrives as a Date (drivers) or as an ISO string (inside jsonb aggregates). */
@@ -93,5 +93,14 @@ export function toLog(r: SqlRow): DeliveryLog & { id: string } {
     id: r.id, at: dReq(r.at), customerId: r.customerId ?? null, incidentId: r.incidentId, jobId: r.jobId ?? '', channel: r.channel, status: r.status,
     targetSummary: r.targetSummary, targetKind: r.targetKind, contactId: r.contactId ?? null, escalationStep: r.escalationStep ?? 0, attempt: r.attempt,
     providerMessageId: r.providerMessageId ?? null, error: r.error ?? null, errorCode: r.errorCode ?? null, warnings: r.warnings ?? [],
+  };
+}
+
+/** Override columns the rotation state and the request writes read (cover and swap requests, migration 0009). */
+export const OVERRIDE_COLS = '"id", "rotationId", "contactId", "fromContactId", "pairId", "startAt", "endAt", "reason", "createdBy", "kind", "status", "requestedAt", "expiresAt", "respondedAt", "respondedBy"';
+export function toOverride(o: SqlRow): Override {
+  return {
+    id: o.id, rotationId: o.rotationId, contactId: o.contactId, fromContactId: o.fromContactId ?? null, pairId: o.pairId ?? null, startAt: dReq(o.startAt), endAt: dReq(o.endAt),
+    status: o.status, kind: o.kind ?? null, reason: o.reason ?? null, createdBy: o.createdBy ?? null, requestedAt: d(o.requestedAt), expiresAt: d(o.expiresAt), respondedAt: d(o.respondedAt), respondedBy: o.respondedBy ?? null,
   };
 }
