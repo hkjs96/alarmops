@@ -363,6 +363,8 @@ export function createPagingApi(x: Ctx): PagingApi {
       return { contactId, version: ++cp.respondersVersion };
     },
     async listRotations(q = {}) {
+      // staff only (API-CONTRACT §8.3 /rotations: V, I): a portal user gets the same 404 as a route that is not there
+      if (x.me.kind === "CUSTOMER") throw notFound();
       return structuredClone(paging.rotations.filter((r) => (!q.scope || r.scope === q.scope) && (!q.customerId || r.scope === "MSP" || r.customerId === q.customerId)));
     },
     async listStaff(q): Promise<StaffSummary[]> {
