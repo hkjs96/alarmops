@@ -576,6 +576,70 @@ export function overridesContract(make: MakeFixture<Repo>): void {
     });
   });
 
+  // ---------------------------------------------------------------- review blockers: each test fails when the check it names is removed
+  describe('checks that only one branch of the code makes', () => {
+    const deactivate = async (contactId: string): Promise<void> => {
+      const r = await w.call(ADMIN, 'PATCH', `/contacts/${contactId}`, { body: { active: false } });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+    };
+
+    it('accept re-checks the person asked: Junho deactivated while the request is PENDING, so accept (by ADMIN too) is 400 on toContactId and nothing changes; decline still works', async () => {
+      await open();
+      const o = await mk(OPER);
+      await deactivate(B);
+      for (const who of [JUNHO, ADMIN]) {
+        const r = await frozen(() => accept(who, o.id));
+        expect([r.status, err(r).code], who.userId).toEqual([400, 'VALIDATION_FAILED']);
+        expect(hasField(r, 'toContactId')).toBe(true);
+      }
+      expect((await rowOf(o.id)).status).toBe('PENDING');
+      expect(await audits('override.accept')).toHaveLength(0);
+      expect((await decline(ADMIN, o.id)).status).toBe(200);
+    });
+
+    it('accept of a SWAP re-checks the person who asked too: Haeun deactivated, Junho\'s accept is 400 and both rows stay PENDING', async () => {
+      await open();
+      const o = await mk(OPER, swapBody());
+      await deactivate(A);
+      const r = await frozen(() => accept(JUNHO, o.id));
+      expect([r.status, err(r).code]).toEqual([400, 'VALIDATION_FAILED']);
+      expect((await w.fx.overrideRows!()).map((x) => x.status)).toEqual(['PENDING', 'PENDING']);
+    });
+
+    it('SWAP whose second range is held by somebody else than the person asked: 400 on swapStartAt only, no row', async () => {
+      await open();
+      const r = await frozen(() => post(OPER, swapBody({ swapStartAt: iso(SAT09), swapEndAt: iso(plus(SAT09, DAY)) }))); // Saturday is Minjae's, the person asked is Junho
+      expect([r.status, err(r).code]).toEqual([400, 'VALIDATION_FAILED']);
+      expect(fieldsOf(r)).toEqual(['swapStartAt']);
+    });
+
+    it('SWAP whose two ranges overlap: 400 names both swapStartAt and swapEndAt (the overlap check, not the holder check)', async () => {
+      await open();
+      const r = await frozen(() => post(OPER, swapBody({ swapStartAt: iso(plus(THU09, 12 * HOUR)), swapEndAt: iso(plus(FRI09, 12 * HOUR)) })));
+      expect([r.status, err(r).code]).toEqual([400, 'VALIDATION_FAILED']);
+      expect(hasField(r, 'swapStartAt')).toBe(true);
+      expect(hasField(r, 'swapEndAt')).toBe(true);
+    });
+
+    it('create: the SECOND range of a SWAP over an ACCEPTED request is 409 OVERRIDE_OVERLAP naming it (not a 400 about who is on shift)', async () => {
+      await open();
+      const fri = await mk(JUNHO, coverBody({ startAt: iso(FRI09), endAt: iso(SAT09), toContactId: C })); // Junho holds Friday; Minjae takes it
+      expect((await accept(ADMIN, fri.id)).status).toBe(200);
+      const r = await frozen(() => post(OPER, swapBody())); // Thursday (Haeun) for Friday (asked: Junho)
+      expect([r.status, err(r).code, err(r).details.overrideId]).toEqual([409, 'OVERRIDE_OVERLAP', fri.id]);
+    });
+
+    it('accept: the SECOND range of a SWAP over a request accepted meanwhile is 409 OVERRIDE_OVERLAP naming it (not SHIFT_CHANGED), and both rows stay PENDING', async () => {
+      await open();
+      const swap = await mk(OPER, swapBody());
+      const fri = await mk(JUNHO, coverBody({ startAt: iso(FRI09), endAt: iso(SAT09), toContactId: C }));
+      expect((await accept(ADMIN, fri.id)).status).toBe(200);
+      const r = await frozen(() => accept(JUNHO, swap.id));
+      expect([r.status, err(r).code, err(r).details.overrideId]).toEqual([409, 'OVERRIDE_OVERLAP', fri.id]);
+      expect((await rowOf(swap.id)).status).toBe('PENDING');
+    });
+  });
+
   describe('failed requests write nothing', () => {
     it('a 4xx on any of the three paths leaves the row counts (Override and AuditLog included) and the target row alone', async () => {
       await open();
