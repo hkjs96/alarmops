@@ -10,6 +10,7 @@ import { monitoringContract } from '../../api/test/contract/monitoringContract.j
 import { usersContract } from '../../api/test/contract/usersContract.js';
 import { templatesContract } from '../../api/test/contract/templatesContract.js';
 import { rotationsContract } from '../../api/test/contract/rotationsContract.js';
+import { overridesContract } from '../../api/test/contract/overridesContract.js';
 import { openTestDb, type TestDb } from './db.js';
 import { sqlFixture } from './sqlFixture.js';
 
@@ -28,4 +29,5 @@ describe(`api store contract: sql (${process.env.TEST_DATABASE_URL ? 'postgres' 
   monitoringContract((seed) => sqlFixture(db, seed));
   templatesContract((seed) => sqlFixture(db, seed));
   rotationsContract((seed) => sqlFixture(db, seed));
+  overridesContract((seed) => sqlFixture(db, seed));
 });
