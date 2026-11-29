@@ -96,6 +96,7 @@ export function planOverrideAnswer(w: OverrideWorld, main: Override, pair: Overr
   if (status !== 'PENDING') return { kind: 'NOT_PENDING', status: status as 'ACCEPTED' | 'DECLINED' | 'CANCELLED' | 'EXPIRED' };
   if (verb === 'decline') return { kind: 'DECLINE' };
   if (main.fromContactId == null) return { kind: 'SHIFT_CHANGED', range: 'PRIMARY' }; // an old row: who held the shift is not known, so it cannot be checked
+  if (main.kind === 'SWAP' && !pair) return { kind: 'SHIFT_CHANGED', range: 'SWAP' }; // the pair row is gone: never a one-way COVER
   const a = eff(main.startAt, main.endAt, now);
   const b = pair ? eff(pair.startAt, pair.endAt, now) : null;
   if (a.start.getTime() >= a.end.getTime() || (b && b.start.getTime() >= b.end.getTime())) return { kind: 'NOT_PENDING', status: 'EXPIRED' };
@@ -225,11 +226,12 @@ export async function createOverride(req: ApiRequest, deps: Deps, rotationId: st
 async function answer(req: ApiRequest, deps: Deps, rotationId: string, overrideId: string, verb: 'accept' | 'decline'): Promise<ApiResponse> {
   const auth = requireAuth(req);
   staffOnly(auth);
+  // the rotation gate first (portal 404, unknown/out-of-scope rotation 404): nothing about the override id is read before it, so an id that exists costs the same as one that does not
+  const g = await rotationGate(req, deps, rotationId);
+  const { rotation } = g;
   // the second row of a SWAP is not addressable: it is the same 404 as an id that does not exist
   const rec = await deps.repo.overrideRecord(rotationId, overrideId);
   if (!rec || rec.pairId !== null) throw notFound();
-  const g = await rotationGate(req, deps, rotationId);
-  const { rotation } = g;
   const contactId = await deps.repo.contactIdForUser(auth.userId);
   const receiver = contactId !== null && contactId === rec.contactId;
   if (rotation.scope === 'MSP' && narrowed(auth) && !receiver) throw forbidden();
