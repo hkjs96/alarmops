@@ -53,7 +53,7 @@ GET/POST `/rotations?scope=MSP|CUSTOMER&customerId=`, POST `/rotations/{id}/prev
 | VIEWER | 끔 (역할 문구) | 끔 (역할 문구) |
 | 로그인이 People의 사람에 연결되지 않음 (`/me contactId` null) | ADMIN만 켬 | 끔 "Your sign-in is not linked to a person in People, so you have no shifts here." |
 | 서버가 `holders`를 주지 않음(옛 서버) | 끔 "Cover and swap are not available right now." | 같음. 배너도 숨긴다 |
-- 꺼진 버튼은 `aria-disabled="true"`: 포커스를 받고, 눌러도 아무 일도 없다. 이유는 같은 행 안 버튼 바로 뒤(`rot-row-why`)에 있고 `aria-describedby`로 잇는다. 옛 서버(`holders` 없음)도 같다: `disabled` 속성은 쓰지 않는다(포커스와 이유가 남도록, 계획 기준 6·29).
+- 꺼진 버튼은 `aria-disabled="true"`: 포커스를 받고, 눌러도 아무 일도 없다. 이유는 같은 행 안 버튼 바로 뒤(`rot-row-why`)에 있고 `aria-describedby`로 잇는다. 옛 서버(`holders` 없음)도 같다: `disabled` 속성은 쓰지 않는다(포커스와 이유가 남도록).
 - 직원은 늘 전 고객 범위라 콘솔에서 "범위가 좁혀진 직원"은 없다. 서버가 403 `FORBIDDEN`을 주면 "You don't have access to change this rotation."을 보인다.
 
 **요청 폼 (행 아래).** Kind(Cover/Swap, Swap with me는 Swap 고정), When(holder 구간), To(활성 직원, 나와 요청자는 뺌), Swap이면 Their shift(To로 고른 사람의 62일 안 holder 구간. 구간이 없으면 보내기를 `aria-disabled`로 끄고 "{name} has no shift in the next 62 days to swap with you."), Reason(선택, 500자, 아래에 "Shown to the person you ask."). 보내기는 한 번이다. `fromContactId`는 보내지 않는다.
