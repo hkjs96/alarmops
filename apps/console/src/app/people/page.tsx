@@ -4,6 +4,7 @@ import { getApi, nowMs } from "@/lib/api";
 import { isHidden } from "@/lib/api/client";
 import type { RotationSummary } from "@/lib/api/types";
 import { SubNav } from "@/components/SubNav";
+import { ScopeEcho } from "@/components/ShellContext";
 import type { SP } from "@/lib/query";
 import { chipsOf, fromContact, fromStaff, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
 import { roleAtLeast } from "@/lib/roles";
@@ -44,6 +45,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     <div className="page">
       <div className="ph"><div><h1 tabIndex={-1}>People</h1><div className="desc">Everyone who is paged or notified</div></div></div>
       <SubNav />
+      <p className="sm mut">Showing <ScopeEcho />.</p>
       <Card title="MSP staff">
         <div className="pp-bar">
           <p data-testid="pp-count">{failed ? "The list could not be loaded." : `${rows.length} ${rows.length === 1 ? "person" : "people"}. ${admin ? "E-mail addresses and numbers are shown masked." : "Contact details are not shown to your role."}`}</p>
