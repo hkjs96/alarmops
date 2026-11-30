@@ -385,7 +385,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 | `이 계정은 이미 다른 연락처에 연결돼 있어 연결을 바꾸지 않았습니다` | 그 계정에 이미 본인 연락처가 있다 | 정상이다. 대타 요청은 그 연락처로 간다. 연결은 바뀌지 않는다 |
 | `Nothing was changed. To run this, type the chosen action again (seed or remove).` | `confirm`이 `action`과 다르다. 아무것도 바꾸지 않았다 | `confirm`에 `action`과 같은 값(`seed` 또는 `remove`)을 적어 다시 실행 |
 | `link: SLOT_IN_USE` | 연결 자리인 `demo_ct_4`를 담당자(Responders)·템플릿·연락 범위·배정·호출 순서 단계가 이미 가리킨다. 연결하면 그 계정에 알림이 가기 시작하므로 연결하지 않았다 | 해당 화면에서 `demo_ct_4`를 뺀 뒤 `seed`를 다시 실행(데이터는 들어갔다) |
-| `link: NOT_ACTIVE` | `link_email` 계정이 승인(ACTIVE) 상태가 아니다(대기 또는 비활성) | 콘솔 사용자 화면에서 계정을 승인한 뒤 `seed`를 다시 실행 |
+| `link: NOT_ACTIVE` | `link_email` 계정이 승인(ACTIVE) 상태가 아니다(대기 또는 비활성) | ADMIN이 콘솔 **Settings › Users**에서 그 계정의 **Activate…**(비활성이면 **Enable…**)를 누른 뒤 `seed`를 다시 실행. 로그인만으로는 활성화되지 않는다 |
 | `link: NOT_INTERNAL` | `link_email` 계정이 고객 계정이다. 데모 연결은 회사(내부) 계정만 된다 | 회사 계정 이메일로 `seed`를 다시 실행 |
 | `link: DEMO_SLOT_TAKEN` | `demo_ct_4`가 이미 다른 계정에 연결돼 있거나 비활성이다 | 연결된 계정이 의도한 것이면 그대로 둔다. 아니면 `remove` 뒤 `seed` |
 | `ERROR: 입력이 맞지 않아 아무것도 바꾸지 않았습니다` | `action`·`confirm`이 다르거나 이메일 모양이 틀렸다 | 값을 고쳐 다시 실행. DB는 그대로다 |
