@@ -245,8 +245,10 @@ export function userContactLinkListContract(make: MakeApiFixture): void {
       const expected = new Set(seeded.filter(want).map((s) => key(s.tuple)));
       expect(expected.size).toBeGreaterThan(0);
       const got = (await all(query)).map((i) => key(tupleOf(i)));
-      expect(got.length).toBeGreaterThan(0);
+      expect(new Set(got).size, `duplicate rows for ${JSON.stringify(query)}`).toBe(got.length);
+      // Both directions: nothing unexpected in the answer, and every matching seeded row is in it.
       for (const g of got) expect(expected.has(g), `unexpected ${g} for ${JSON.stringify(query)}`).toBe(true);
+      for (const e of expected) expect(got, `missing ${e} for ${JSON.stringify(query)}`).toContain(e);
       for (const s of seeded.filter((x) => !want(x))) expect(got, `${key(s.tuple)} does not match`).not.toContain(key(s.tuple));
     };
 
