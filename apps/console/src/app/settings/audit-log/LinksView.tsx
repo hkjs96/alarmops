@@ -3,7 +3,7 @@ import { Card, EmptyState } from "@alarmops/design-system";
 import type { ConsoleApi } from "@/lib/api/client";
 import type { UserContactLinkEntry } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
-import { linkErrorMessage, parseLinkQuery } from "@/lib/link-review";
+import { linkAccessDenied, linkErrorMessage, parseLinkQuery } from "@/lib/link-review";
 import type { SP } from "@/lib/query";
 import { SubNav } from "@/components/SubNav";
 import { AuditTabs } from "./AuditTabs";
@@ -28,11 +28,13 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
   let items: UserContactLinkEntry[] = [];
   let next: string | null = null;
   let error: string | null = null;
+  let denied = false;
   try {
     const r = await api.listUserContactLinks(query);
     items = r.items; next = r.nextCursor;
   } catch (e) {
-    error = linkErrorMessage(e);
+    denied = linkAccessDenied(e);
+    error = linkErrorMessage(e, denied ? (await api.me()).role : undefined);
   }
   const href = (cursor?: string) => {
     const p = new URLSearchParams({ view: "links" });
@@ -49,6 +51,7 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
       <SubNav />
       <AuditTabs current="links" />
       <Card title="Login ↔ staff links">
+        {denied ? null : (
         <RevealFilters label="Filter link changes" testId="ul-filters">
           <input type="hidden" name="view" value="links" />
           <label><span>Action</span>
@@ -63,7 +66,8 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
           <button type="submit" className="btn pri" data-testid="ul-apply">Apply</button>
           {filtered ? <Link className="btn" href={`${BASE}?view=links`} data-testid="ul-clear">Clear filters</Link> : null}
         </RevealFilters>
-        <p className="sm mut">Dates are KST days.</p>
+        )}
+        {denied ? null : <p className="sm mut">Dates are KST days.</p>}
         {rangeError ? <div className="co-err" role="alert" data-testid="ul-range">{rangeError}</div> : null}
         {error ? <div className="co-err" role="alert" data-testid="ul-error">{error}</div> : items.length === 0 ? (
           filtered

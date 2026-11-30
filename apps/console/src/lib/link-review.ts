@@ -1,5 +1,5 @@
 import { ApiError } from "./api/client";
-import type { UserContactLinkQuery } from "./api/types";
+import type { Role, UserContactLinkQuery } from "./api/types";
 import type { SP } from "./query";
 
 /**
@@ -46,11 +46,22 @@ export function parseLinkQuery(sp: SP): LinkQuery {
   return { api, ui: { action, fromDay, toDay }, rangeError };
 }
 
-/** The words for a failed read of the link log. Never says anything was sent; the log only records. */
-export function linkErrorMessage(e: unknown): string {
+const ROLE_LABEL: Record<Role, string> = { ADMIN: "Admin", OPERATOR: "Operator", VIEWER: "Viewer" };
+
+/** True when the read was refused for who the person is (403). Then the filters have nothing to filter and are not drawn. */
+export const linkAccessDenied = (e: unknown): boolean => e instanceof ApiError && e.status === 403;
+
+/**
+ * The words for a failed read of the link log: what is needed, who you are signed in as, and what to do next.
+ * Never says anything was sent; the log only records.
+ */
+export function linkErrorMessage(e: unknown, role?: Role): string {
   if (e instanceof ApiError) {
-    if (e.status === 403 && e.code === "ROLE_REQUIRED") return "The link log needs the Admin role.";
-    if (e.status === 403) return "The link log needs an Admin for all customers. Your access is limited to some customers.";
+    if (e.status === 403 && e.code === "ROLE_REQUIRED") {
+      const who = role ? ` You are signed in as ${ROLE_LABEL[role]}.` : "";
+      return `The link log needs the Admin role.${who} Ask an Admin to review link changes.`;
+    }
+    if (e.status === 403) return "The link log covers every customer; your access is limited to some customers. Ask an Admin with access to all customers.";
     if (e.status === 400) return "Some filters were not valid. Clear the filters and try again.";
   }
   return "Could not load the link log. Try again.";
