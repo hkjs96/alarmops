@@ -57,9 +57,9 @@ export function createLinkLogStore(): LinkLogStore {
   const add = (at: string, action: "LINK" | "UNLINK", actor: UserContactLinkEntry["actor"], user: Side, before: Side | null, after: Side | null) => {
     rows.push({ id: `ucl_seed_${String(++n).padStart(3, "0")}`, at, action, actor: { ...actor }, user, before, after });
   };
-  // 54 changes, one every 6 hours from 2026-10-20: link, replace, unlink in turn, by Haeun or Junho
-  for (let i = 0; i < 54; i++) {
-    const at = new Date(Date.parse("2026-10-20T00:00:00.000Z") + i * 6 * 3600_000 + (i % 7) * 1000 + (i % 5)).toISOString();
+  // 90 changes, one every 3 hours from 2026-10-20 (to 2026-10-31): link, replace, unlink in turn, by Haeun or Junho. 60 of them are LINK rows, so Action=LINK is more than one default page (50)
+  for (let i = 0; i < 90; i++) {
+    const at = new Date(Date.parse("2026-10-20T00:00:00.000Z") + i * 3 * 3600_000 + (i % 7) * 1000 + (i % 5)).toISOString();
     const u = side(logins[i % logins.length]!);
     const a = side(staff[i % staff.length]!), b = side(staff[(i + 1) % staff.length]!);
     const actor = i % 3 === 0 ? junho : haeun;
