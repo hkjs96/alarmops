@@ -13,6 +13,7 @@
 // The connection is DIRECT_URL (session connection). Nothing here prints a connection string, an e-mail address or a
 // User id; database error messages are not printed either (they can carry the host and user name).
 import { pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
 
 export const DEMO_IDS = Object.freeze({
   contacts: ['demo_ct_1', 'demo_ct_2', 'demo_ct_3', 'demo_ct_4'],
@@ -51,6 +52,27 @@ export class DemoDataError extends Error {
 }
 
 const rows = async (client, text, params) => (await client.query(text, params)).rows;
+
+/**
+ * One AuditLog row for a link change, shaped like the app's own (packages/store-sql/src/apiRepo.ts setUserContact: customerId NULL,
+ * targetType 'User', targetId = the User id, before/after { contactId }). The actor is the system (AuditActorType SYSTEM, no actor id):
+ * this script is not a signed-in person. The row carries ids only, never an e-mail address. It is not demo data: remove never deletes it.
+ */
+async function auditLink(client, userId, before, after) {
+  await client.query(
+    `INSERT INTO "AuditLog"("id","customerId","actorType","actorId","action","targetType","targetId","before","after")
+     VALUES ($1, NULL, 'SYSTEM'::"AuditActorType", NULL, $2, 'User', $3, $4::jsonb, $5::jsonb)`,
+    [`aud_${randomUUID().replace(/-/g, '')}`, after ? 'user.contact.link' : 'user.contact.unlink', userId, JSON.stringify({ contactId: before }), JSON.stringify({ contactId: after })]);
+}
+
+/** Rows that already make `contactId` receive pages or act for a customer: linking a real account to it would start paging that account. */
+const SLOT_USE_SQL = `
+  SELECT 1 FROM "Responder" WHERE "contactId" = $1
+  UNION ALL SELECT 1 FROM "ResponderTemplateMember" WHERE "contactId" = $1
+  UNION ALL SELECT 1 FROM "ContactScope" WHERE "contactId" = $1
+  UNION ALL SELECT 1 FROM "Assignment" WHERE "contactId" = $1
+  UNION ALL SELECT 1 FROM "EscalationStep" WHERE "targetType" = 'PERSON' AND "targetId" = $1
+  LIMIT 1`;
 
 /** Runs `fn` in one transaction. A failing statement rolls back and becomes DemoDataError DB_ERROR (its message is dropped on purpose). */
 async function inTransaction(client, fn) {
@@ -197,17 +219,24 @@ export async function seed(client, { linkEmail, now = new Date(), log = console.
     let link = 'SKIPPED';
     let userContact = null; // the Contact that stands for the signed-in account in the rotation, when there is one
     if (linkEmail) {
-      const [user] = await rows(client, `SELECT "id", "customerId" FROM "User" WHERE "email" = $1`, [linkEmail]);
+      const [user] = await rows(client, `SELECT "id", "customerId", "status"::text AS "status" FROM "User" WHERE "email" = $1`, [linkEmail]);
       if (!user) { link = 'NO_USER'; log(MESSAGES.noUser); }
       else if (user.customerId) link = 'NOT_INTERNAL';
+      else if (user.status !== 'ACTIVE') link = 'NOT_ACTIVE';
       else {
         const [own] = await rows(client, `SELECT "id" FROM "Contact" WHERE "userId" = $1`, [user.id]);
         if (own && own.id === DEMO_IDS.linkSlot) { link = 'ALREADY_LINKED'; userContact = own.id; }
-        else if (own) { link = 'USER_HAS_OTHER_CONTACT'; userContact = own.id; log(MESSAGES.otherContact); }
+        else if (own) { link = 'USER_HAS_OTHER_CONTACT'; log(MESSAGES.otherContact); } // the real Contact is not a demo member and gets no cover request
         else {
-          const done = await rows(client, `UPDATE "Contact" SET "userId" = $1, "updatedAt" = $2::timestamptz WHERE "id" = $3 AND "userId" IS NULL RETURNING "id"`, [user.id, nowIso, DEMO_IDS.linkSlot]);
-          if (done.length) { link = 'LINKED'; userContact = DEMO_IDS.linkSlot; }
-          else link = 'DEMO_SLOT_TAKEN';
+          // the API locks the Contact row before it links (setUserContact); so do we, then look at what already uses the slot
+          const [slot] = await rows(client, `SELECT "userId", "active" FROM "Contact" WHERE "id" = $1 FOR UPDATE`, [DEMO_IDS.linkSlot]);
+          if (!slot || slot.userId || !slot.active) link = 'DEMO_SLOT_TAKEN';
+          else if ((await rows(client, SLOT_USE_SQL, [DEMO_IDS.linkSlot])).length) link = 'SLOT_IN_USE';
+          else {
+            const done = await rows(client, `UPDATE "Contact" SET "userId" = $1, "updatedAt" = $2::timestamptz WHERE "id" = $3 AND "userId" IS NULL RETURNING "id"`, [user.id, nowIso, DEMO_IDS.linkSlot]);
+            if (done.length) { await auditLink(client, user.id, null, DEMO_IDS.linkSlot); link = 'LINKED'; userContact = DEMO_IDS.linkSlot; }
+            else link = 'DEMO_SLOT_TAKEN';
+          }
         }
       }
     }
@@ -283,6 +312,10 @@ export async function remove(client, { log = console.log } = {}) {
     // Same order as the API's rotation DELETE and override writes: Rotation lock, advisory lock, Override rows.
     await client.query(`SELECT "id" FROM "Rotation" WHERE "id" ${DEMO_LIKE} ORDER BY "id" FOR UPDATE`);
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('override:' || "id")) FROM "Rotation" WHERE "id" ${DEMO_LIKE}`);
+    // Then the demo Contact rows, in id order, before the blocker checks: the API takes Contact rows after the advisory lock and before the
+    // Override row (apiRepo.ts "Lock order": Rotation -> advisory -> Contact -> Override), and setUserContact locks a Contact row, so a
+    // concurrent link or override request waits here instead of seeing a half-removed demo set. Override rows come last, as in the API.
+    const demoContacts = await rows(client, `SELECT "id", "userId" FROM "Contact" WHERE "id" ${DEMO_LIKE} ORDER BY "id" FOR UPDATE`);
     await client.query(`SELECT "id" FROM "Override" WHERE "rotationId" IN ${DEMO_ROT} OR "id" ${DEMO_LIKE} ORDER BY "id" FOR UPDATE`);
 
     const blockers = [];
@@ -309,6 +342,8 @@ export async function remove(client, { log = console.log } = {}) {
     await del('ContactScope', demoContact);
     await del('ChannelVerification', demoContact);
     await del('Contact', `"id" ${DEMO_LIKE}`);
+    // a linked account loses its Contact: the same audit row the API writes on unlink (the locked rows above are what was deleted)
+    for (const c of demoContacts) if (c.userId) await auditLink(client, c.userId, c.id, null);
     return { ok: true, code: 'REMOVED', deleted };
   });
 }

@@ -23,9 +23,9 @@ on:
 permissions:
   contents: read
 
-# Shares the group with dev-db: a migration and a demo-data run never touch the database at the same time.
+# Its own group, so a demo run does not wait behind (or hold up) a migration. The script sets lock_timeout, so a clash on the database fails fast and rolls back.
 concurrency:
-  group: dev-db
+  group: dev-demo-data
   cancel-in-progress: false
 
 # The e-mail input is never written as an expression in this file (it would be pasted into a script or a step header).
