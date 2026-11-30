@@ -23,6 +23,9 @@ const rowOf = (page: Page, name: string) => rows(page).filter({ hasText: name })
 const STAFF = ["Haeun Kim", "Junho Park", "Minjae Lee", "Jiwoo Han", "Sora Yoon", "Dohyun Kang", "Taemin Jung", "Eunji Kwon"];
 const ADD_BUTTON = "Add staff member";
 const WHY = "Adding staff needs the Admin role.";
+// Customers per staff member, derived from the paging fixtures (paging-fixtures.ts SETUP direct staff + the responder templates' active members):
+// the number of customers the person is a Responder of. Page part: people-customers (the Customers cell of a row, its text is the count alone).
+const CUSTOMERS: Record<string, number> = { "Haeun Kim": 7, "Junho Park": 12, "Minjae Lee": 9, "Jiwoo Han": 2, "Sora Yoon": 1, "Dohyun Kang": 1, "Taemin Jung": 1, "Eunji Kwon": 0 };
 
 test.describe("People at 1440", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
@@ -36,7 +39,8 @@ test.describe("People at 1440", () => {
       await expect(r, name).toHaveCount(1);
       await expect(r).toContainText("Staff");
       await expect(r).toContainText(/•••|-••••-/);
-      await expect(r).toContainText(/\b\d+\b/); // the Customers count
+      // the Customers cell alone, against the count the fixtures give (a masked phone's digits cannot satisfy this)
+      await expect(r.getByTestId("people-customers"), `${name} Customers`).toHaveText(new RegExp(`^\\s*${CUSTOMERS[name]}\\s*$`));
     }
     // the masked Contact: an e-mail with •••, a phone with -••••-
     expect(await rows(page).filter({ hasText: /-••••-/ }).count()).toBeGreaterThan(0);

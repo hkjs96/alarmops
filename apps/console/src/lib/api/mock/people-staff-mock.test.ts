@@ -134,8 +134,12 @@ describe("GET /contacts?kind=INTERNAL", () => {
     const { items } = await listInternal(admin);
     expect(items.length).toBeGreaterThan(5);
     for (const i of items) { expect(Object.keys(i)).not.toContain("email"); expect(Object.keys(i)).not.toContain("phone"); }
-    expect(JSON.stringify(items)).not.toContain("taewoo.kang@");
-    expect(JSON.stringify(items)).not.toContain(FULL_PHONE);
+    // the whole payload, whatever key an implementation puts a raw value under: the address as typed and in lower case, the number as typed and bare digits
+    const json = JSON.stringify(items);
+    expect(json).not.toContain("Taewoo.Kang@msp.example");
+    expect(json.toLowerCase()).not.toContain("taewoo.kang@msp.example");
+    expect(json).not.toContain(FULL_PHONE);
+    expect(json.replace(/\D/g, "")).not.toContain(FULL_PHONE.replace(/\D/g, ""));
     expect(items.every((i) => i.kind === "INTERNAL")).toBe(true);
   });
 });
@@ -271,8 +275,14 @@ describe("the link is a permission input (D-35, D-50)", () => {
     }
     expect(jiwoosCustomers.has("cus_lumen")).toBe(true);
     const mine = await robin.listIncidents({ mine: true });
-    const seen = mine.items.map((i) => i.org.customer?.id).filter((v): v is string => Boolean(v));
-    for (const id of seen) expect(jiwoosCustomers.has(id), id).toBe(true);
+    expect(mine.items.length).toBeGreaterThan(0); // first: an empty list would pass the loop below
+    const seen = mine.items.map((i) => i.org.customer?.id);
+    for (const id of seen) expect(id !== undefined && jiwoosCustomers.has(id), String(id)).toBe(true);
+    // before the link Robin has no contact, so 'mine' is a different (smaller) set than after it
+    const unlinked = as(createStore(), "usr-nolink-op");
+    expect((await unlinked.me()).contactId).toBeNull();
+    const before = await unlinked.listIncidents({ mine: true });
+    expect(before.items.length).toBeLessThan(mine.items.length);
 
     // rotations: a shift Jiwoo holds alone is Robin's to give away; without the link the same request is NOT_PARTY
     const shifts = await robin.getRotationShifts("rot_night");
