@@ -23,9 +23,11 @@ const rowOf = (page: Page, name: string) => rows(page).filter({ hasText: name })
 const STAFF = ["Haeun Kim", "Junho Park", "Minjae Lee", "Jiwoo Han", "Sora Yoon", "Dohyun Kang", "Taemin Jung", "Eunji Kwon"];
 const ADD_BUTTON = "Add staff member";
 const WHY = "Adding staff needs the Admin role.";
-// Customers per staff member, derived from the paging fixtures (paging-fixtures.ts SETUP direct staff + the responder templates' active members):
-// the number of customers the person is a Responder of. Page part: people-customers (the Customers cell of a row, its text is the count alone).
-const CUSTOMERS: Record<string, number> = { "Haeun Kim": 7, "Junho Park": 12, "Minjae Lee": 9, "Jiwoo Han": 2, "Sora Yoon": 1, "Dohyun Kang": 1, "Taemin Jung": 1, "Eunji Kwon": 0 };
+// Who is a Responder of at least one customer in the paging fixtures (paging-fixtures.ts SETUP direct staff + the responder templates' active
+// members): everyone but Eunji Kwon. The exact count is not fixed here: the whole e2e run shares one mock store, and earlier specs
+// (Call order, Responders) add or remove Responders, so the count is read from the run itself. Page part: people-customers (the Customers
+// cell of a row: its text is the count alone, its title "Responder for N customers" says the same N).
+const RESPONDER: Record<string, boolean> = { "Haeun Kim": true, "Junho Park": true, "Minjae Lee": true, "Jiwoo Han": true, "Sora Yoon": true, "Dohyun Kang": true, "Taemin Jung": true, "Eunji Kwon": false };
 
 test.describe("People at 1440", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
@@ -39,8 +41,14 @@ test.describe("People at 1440", () => {
       await expect(r, name).toHaveCount(1);
       await expect(r).toContainText("Staff");
       await expect(r).toContainText(/•••|-••••-/);
-      // the Customers cell alone, against the count the fixtures give (a masked phone's digits cannot satisfy this)
-      await expect(r.getByTestId("people-customers"), `${name} Customers`).toHaveText(new RegExp(`^\\s*${CUSTOMERS[name]}\\s*$`));
+      // the Customers cell alone: a whole number (a masked phone's digits cannot satisfy this), the same number as its title, and at least 1
+      // for a person who is a Responder in the fixtures
+      const cell = r.getByTestId("people-customers");
+      await expect(cell, `${name} Customers`).toHaveText(/^\s*\d+\s*$/);
+      const n = Number((await cell.innerText()).trim());
+      expect(Number.isInteger(n), `${name} Customers is a whole number`).toBe(true);
+      await expect(cell, `${name} Customers title`).toHaveAttribute("title", `Responder for ${n} customers`);
+      expect(n, `${name} Customers`).toBeGreaterThanOrEqual(RESPONDER[name] ? 1 : 0);
     }
     // the masked Contact: an e-mail with •••, a phone with -••••-
     expect(await rows(page).filter({ hasText: /-••••-/ }).count()).toBeGreaterThan(0);
