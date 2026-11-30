@@ -146,7 +146,7 @@ export async function listIncidents(req: ApiRequest, deps: Deps): Promise<ApiRes
   if (assignee !== undefined) {
     if (assignee !== 'me') throw invalid('assignee', 'assignee accepts only "me".');
     // The session user, never an id from the client. No linked (active) contact → matches nothing (no NUL: Postgres text rejects it).
-    filter.assigneeContactId = (await deps.repo.contactIdForUser(auth.userId)) ?? '\u0001none';
+    filter.assigneeContactId = (await deps.repo.contactIdForUser(auth.userId)) || '\u0001none';
   }
   if (q(req, 'unmapped') === 'true' || q(req, 'unmapped') === '1') filter.unmappedOnly = true;
 

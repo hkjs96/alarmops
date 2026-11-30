@@ -12,6 +12,7 @@
 import { requireAuth, requireRole, type AuthContext, type Role } from './auth.js';
 import { ApiError, decodeCursor, encodeCursor, invalid, isCleanId, isIsoInstant, isRecord, limitOf, notFound, ok, q, validation, withoutUndefined, type ApiRequest, type ApiResponse } from './http.js';
 import { maskEmail } from './peopleApi.js';
+import { busy } from './templatesApi.js';
 import type { ApiRepository, UserContactLinkFilter, UserFilter, UserPatch, UserRecord, UserStatusValue } from './repo.js';
 
 interface Deps { repo: ApiRepository; now: () => Date }
@@ -159,6 +160,7 @@ async function patchUserContact(req: ApiRequest, deps: Deps, auth: AuthContext, 
   if (r === 'NOT_INTERNAL') throw invalid('contactId', 'Only MSP staff can be linked to a contact.');
   if (r === 'INVALID_CONTACT') throw invalid('contactId', CONTACT_UNUSABLE);
   if (r === 'CONTACT_TAKEN') throw new ApiError(409, 'ALREADY_EXISTS', 'This contact is linked to another user.');
+  if (r === 'BUSY') throw busy();
   return ok(userView(r));
 }
 

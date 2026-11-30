@@ -630,6 +630,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       });
     } catch (err) {
       if (isUniqueOn(err, 'Contact_userId_key')) return 'CONTACT_TAKEN'; // double defence; the locks above decide the race
+      if (isBusyError(err, [])) return 'BUSY'; // no race FK applies to a User link (a 23503 is a real fault, 500); deadlock, serialization, lock or statement timeout: rolled back, nothing written, retry-safe
       throw err;
     }
   }
