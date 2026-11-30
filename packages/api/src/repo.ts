@@ -393,8 +393,9 @@ export type UserWriteOutcome = UserRecord | 'NOT_FOUND' | 'LAST_ADMIN' | 'NO_SUC
 /**
  * setUserContact: 'NOT_FOUND' no such User; 'NOT_INTERNAL' the User is a portal user; 'INVALID_CONTACT' the Contact is unknown, a CUSTOMER one or inactive
  * (one answer, no probing); 'CONTACT_TAKEN' the Contact belongs to another User. Every check runs again inside the write.
+ * 'BUSY': a retry-safe database failure (deadlock, serialization, lock or statement timeout); rolled back, nothing written.
  */
-export type UserContactOutcome = UserRecord | 'NOT_FOUND' | 'NOT_INTERNAL' | 'INVALID_CONTACT' | 'CONTACT_TAKEN';
+export type UserContactOutcome = UserRecord | 'NOT_FOUND' | 'NOT_INTERNAL' | 'INVALID_CONTACT' | 'CONTACT_TAKEN' | 'BUSY';
 export type EnrolOutcome =
   | { user: UserRecord; created: boolean }
   /** Nothing created: DOMAIN_UNKNOWN (no customer has the domain), AMBIGUOUS (more than one), CUSTOMER_INACTIVE, FREE_MAIL, STAFF_EMAIL (an INTERNAL user has the address), OTHER_CUSTOMER (a portal user of another customer has it), USER_INACTIVE (a DISABLED or PENDING user of that customer has it: nothing is created or changed), INVALID_EMAIL. */

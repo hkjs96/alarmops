@@ -68,9 +68,11 @@ export function inactiveLinkContract(make: MakeApiFixture): void {
       await open();
       expect(await w.fx.repo.contactIdForUser('usr_haeun')).toBe('ct_haeun');
       expect(await me('usr_haeun')).toBe('ct_haeun');
+      expect((await w.fx.repo.sessionPrincipal('usr_haeun'))?.contactId).toBe('ct_haeun');
       await setActive('ct_haeun', false);
       expect(await w.fx.repo.contactIdForUser('usr_haeun')).toBeNull();
       expect(await me('usr_haeun')).toBeNull();
+      expect((await w.fx.repo.sessionPrincipal('usr_haeun'))?.contactId).toBeNull();
     });
 
     it('responderCustomerIds: cus_mirae before, gone after', async () => {
