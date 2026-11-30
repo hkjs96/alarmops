@@ -527,6 +527,19 @@ export interface ContactRevealEntry {
   notified: { contactId: string; name: string }[];
 }
 export interface ContactRevealQuery { mode?: "NORMAL" | "EMERGENCY"; customer?: string; actorUserId?: string; contactId?: string; from?: string; to?: string; cursor?: string }
+/** GET /user-contact-links item (D-35 ⑤, #221): who linked or unlinked a login and a staff member. Never a contact value. */
+export interface UserContactLinkSide { id: string; name: string | null }
+export interface UserContactLinkEntry {
+  id: string;
+  at: string;
+  action: "LINK" | "UNLINK";
+  /** kind is USER or SYSTEM; other values may come */
+  actor: { kind: string; id: string | null; name: string | null };
+  user: UserContactLinkSide;
+  before: UserContactLinkSide | null;
+  after: UserContactLinkSide | null;
+}
+export interface UserContactLinkQuery { action?: "LINK" | "UNLINK"; userId?: string; contactId?: string; actorUserId?: string; from?: string; to?: string; limit?: number; cursor?: string }
 /** Answer of the Responders writes: the new version of the list (§8.3) */
 export interface RespondersWriteResult { contactId: string; version: number }
 /**

@@ -5,6 +5,8 @@ import { getApi } from "@/lib/api";
 import { ApiError, isHidden } from "@/lib/api/client";
 import type { ContactRevealEntry, ContactRevealQuery } from "@/lib/api/types";
 import { RevealFilters } from "./RevealFilters";
+import { AuditTabs } from "./AuditTabs";
+import { LinksView } from "./LinksView";
 import { SubNav } from "@/components/SubNav";
 import { kstDateTime } from "@/lib/format";
 import { isSlug } from "@/lib/validate";
@@ -26,6 +28,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   const api = await getApi();
   const me = await api.me();
   if (me.kind === "CUSTOMER") notFound();
+  // the second view of this screen: who linked or unlinked a login and a staff member (?view=links). Any other value is the reveal log.
+  if (one(sp.view) === "links") return <LinksView sp={sp} api={api} />;
 
   const modeParam = one(sp.mode);
   const mode: ContactRevealQuery["mode"] | "ALL" = modeParam === "ALL" ? "ALL" : modeParam === "NORMAL" ? "NORMAL" : "EMERGENCY";
@@ -69,6 +73,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     <div className="page">
       <div className="ph"><div><h1 tabIndex={-1}>Audit log</h1><div className="desc">Who opened whose contact details, and why. The values themselves are never kept.</div></div></div>
       <SubNav />
+      <AuditTabs current="reveals" />
       <Card title={mode === "EMERGENCY" ? "Emergency reveals" : mode === "NORMAL" ? "Normal reveals" : "All reveals"}>
         <RevealFilters>
           <label><span>Show</span>

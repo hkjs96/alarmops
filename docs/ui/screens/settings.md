@@ -22,7 +22,7 @@
 | Suppression | flapping 창·임계, dedup 창, re-notify 간격 | GET/PUT `/settings/suppression` |
 | Integrations | 고객사 횡단 소스 목록 | (미결) |
 | Users | 가입 승인, 역할 | GET/PATCH `/users` |
-| Audit log | 전체 기록 + 보기 `Emergency reveals`(D-35): ADMIN 비상 연락처 열람 목록 — 누가 · 누구의 연락처 · 고객 · 사유 · 언제 · 알림 대상으로 기록된 주 Responder(열 `Told`; 발송은 #39 전까지 없음). 값 자체는 없다 | GET `/audit-logs`, GET `/contact-reveals?mode=EMERGENCY` |
+| Audit log | 전체 기록 + 보기 `Emergency reveals`(D-35): ADMIN 비상 연락처 열람 목록 — 누가 · 누구의 연락처 · 고객 · 사유 · 언제 · 알림 대상으로 기록된 주 Responder(열 `Told`; 발송은 #39 전까지 없음). 값 자체는 없다 | GET `/audit-logs`, GET `/contact-reveals?mode=EMERGENCY`. 보기 `Login ↔ staff links`(D-35 ⑤, `?view=links`, 상단 탭 `Contact reveals` / `Login ↔ staff links`): 로그인과 직원의 연결·해제 기록(시각 KST · LINK/UNLINK · 실행자 · 로그인 · 이전·이후 직원), 필터 Action·From·To(KST 날짜), `Older links`. 전 고객 범위 ADMIN만(그 외 안내 문구), 'recorded'만 말하고 발송·알림은 말하지 않는다(#39 전), 연락처 값 없음 / GET `/user-contact-links` |
 
 ## 상태
 | 상태 | 표시 |

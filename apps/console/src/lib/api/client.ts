@@ -4,7 +4,7 @@ import type {
   AddResponderInput, CallOrderListQuery, CallOrderListResponse, CustomerPersonRole, PagingConfig, PagingConfigInput, PagingHealth, PagingPath, PagingPathQuery,
   RespondersResponse, RotationSummary, RotationChange, RotationInput, RotationPreview, RotationSaveResult, RotationShifts, RotationUsage, OverrideRequestInput, OverrideResult, StaffSummary, ResponderWriteOptions, RespondersWriteResult, UndoResult,
   CustomerStatusChange, CustomerStatusInput, CustomerStatusResponse, Offboarding, OffboardStepKey,
-  Digest, LegalHold, PurgeLog, RevealChannel, RevealResult, ContactRevealEntry, ContactRevealQuery,
+  Digest, LegalHold, PurgeLog, RevealChannel, RevealResult, ContactRevealEntry, ContactRevealQuery, UserContactLinkEntry, UserContactLinkQuery,
   NewUserInput, UserItem, UserListQuery, UserPatchInput,
   CustomerRecord, ProjectRecord, ServiceRecord, AccountRecord, AccountStatus, NewAccountInput, AccountCapabilities, ContactRecord, NewContactInput, NewStaffContactInput, ContactListQuery,
   VerifyContactInput, VerifyContactResult, VerifyBulkResult, VerifyPeek, VerifyDone,
@@ -155,6 +155,8 @@ export interface ConsoleApi {
   revealContact(contactId: string, body: { channel: RevealChannel; reason?: string }): Promise<RevealResult>;
   /** GET /contact-reveals (D-35 review list), newest first */
   listContactReveals(q?: ContactRevealQuery): Promise<Paginated<ContactRevealEntry>>;
+  /** GET /user-contact-links (D-35 ⑤): login ↔ staff link changes, newest first. ADMIN with all customers only (portal 404, other staff 403 ROLE_REQUIRED, narrower ADMIN 403 FORBIDDEN). */
+  listUserContactLinks(q?: UserContactLinkQuery): Promise<Paginated<UserContactLinkEntry>>;
   /** GET /digests/latest (MSP staff; a portal user gets 404) */
   getLatestDigest(): Promise<Digest>;
 
@@ -303,6 +305,7 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     exportCsv: (id) => raw(`/customers/${enc(id)}/export.csv`),
     revealContact: (id, body) => call("POST", `/contacts/${enc(id)}/reveal`, body),
     listContactReveals: (q = {}) => call("GET", "/contact-reveals" + toQuery({ ...q })),
+    listUserContactLinks: (q = {}) => call("GET", "/user-contact-links" + toQuery({ ...q })),
     getLatestDigest: () => call("GET", "/digests/latest"),
     listUsers: (q = {}) => call("GET", "/users" + toQuery({ ...q })),
     createUser: (body) => call("POST", "/users", body),
