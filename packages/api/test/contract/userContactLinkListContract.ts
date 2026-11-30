@@ -255,19 +255,20 @@ export function userContactLinkListContract(make: MakeApiFixture): void {
     it('userId=usr_op', async () => { await open(); await check({ userId: 'usr_op' }, (s) => s.tuple[1] === 'usr_op'); });
     it('contactId=ct_free matches the Contact before or after', async () => { await open(); await check({ contactId: 'ct_free' }, (s) => s.tuple[2] === 'ct_free' || s.tuple[3] === 'ct_free'); });
     it('actorUserId=usr_root', async () => { await open(); await check({ actorUserId: 'usr_root' }, (s) => s.tuple[4] === 'USER' && s.tuple[5] === 'usr_root'); });
-    it('from and to (between rows, so no boundary is tested)', async () => {
+    it('from and to are inclusive on rows at exactly those instants', async () => {
       await open();
-      const lo = at(25); const hi = at(55);
-      await check({ from: lo.toISOString(), to: hi.toISOString() }, (s) => s.at >= lo && s.at < hi);
+      const lo = at(30); const hi = at(50); // both equal a seeded row's time
+      await check({ from: lo.toISOString(), to: hi.toISOString() }, (s) => s.at >= lo && s.at <= hi);
     });
-    it('from alone and to alone', async () => {
+    it('from alone and to alone are inclusive on an exact seeded instant', async () => {
       await open();
-      const mid = at(35);
+      const mid = at(30);
       const seeded = await seedHistory(w);
+      expect(seeded.some((s) => s.at.getTime() === mid.getTime())).toBe(true);
       const f = (await all({ from: mid.toISOString() })).map((i) => key(tupleOf(i)));
       for (const s of seeded) expect(f.includes(key(s.tuple)), `from: ${key(s.tuple)}`).toBe(s.at >= mid);
       const t = (await all({ to: mid.toISOString() })).map((i) => key(tupleOf(i)));
-      for (const s of seeded) expect(t.includes(key(s.tuple)), `to: ${key(s.tuple)}`).toBe(s.at < mid);
+      for (const s of seeded) expect(t.includes(key(s.tuple)), `to: ${key(s.tuple)}`).toBe(s.at <= mid);
     });
   });
 }
