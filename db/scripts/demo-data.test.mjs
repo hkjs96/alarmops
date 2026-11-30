@@ -5,7 +5,7 @@
 // The module contract these tests assume (the implementation must offer it):
 //   import { seed, remove, runCli, DemoDataError } from './demo-data.mjs'
 //   seed(client, { now: Date, linkEmail?: string, log?, errLog? })
-//        -> { ok, code: 'SEEDED' | <name conflict code>, inserted: { <table>: n }, request: 'CREATED'|'KEPT'|'REFRESHED', link?: 'LINKED'|'NO_USER'|'NOT_INTERNAL'|'USER_HAS_OTHER_CONTACT' }
+//        -> { ok, code: 'SEEDED' | <name conflict code>, inserted: { <table>: n }, request: 'CREATED'|'KEPT'|'REFRESHED', link?: 'LINKED'|'ALREADY_LINKED'|'NO_USER'|'NOT_INTERNAL'|'NOT_ACTIVE'|'USER_HAS_OTHER_CONTACT'|'SLOT_IN_USE'|'DEMO_SLOT_TAKEN' }
 //   remove(client, { log?, errLog? }) -> { ok, code: 'REMOVED', deleted: { <table>: n } } | { ok: false, code: 'BLOCKED', blockers: [{ table, column?, count }] }
 //   runCli({ env, connect, log, errLog }) -> exit code (0 ok, 1 blocked, 2 bad input, 3 DemoDataError / connection failure)
 //        env: DEMO_ACTION, DEMO_CONFIRM, DEMO_LINK_EMAIL (optional), DIRECT_URL. connect(url) -> client (a PGlite-like: query(text, params) -> { rows }).
@@ -249,7 +249,7 @@ test('a cover request that has expired (now past expiresAt) is refreshed with th
 
 test('linkEmail of an INTERNAL User without a Contact: LINKED, demo_ct_4.userId = that User, the request goes to demo_ct_4', async () => {
   const db = await openDb();
-  await q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin', now())`, [USER_ID]);
+  await q(db, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
   const r = await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
   assert.equal(r.code, 'SEEDED');
   assert.equal(r.link, 'LINKED');
@@ -264,7 +264,7 @@ test('linkEmail of an INTERNAL User without a Contact: LINKED, demo_ct_4.userId 
 
 test('linkEmail of a User that already has a non-demo Contact: USER_HAS_OTHER_CONTACT, nothing relinked, message logged', async () => {
   const db = await openDb();
-  await q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin', now())`, [USER_ID]);
+  await q(db, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
   await q(db, `INSERT INTO "Contact"("id","kind","userId","name","email","updatedAt") VALUES ('ct_real','INTERNAL',$1,'Real Person','real@corp.example', now())`, [USER_ID]);
   const [realBefore] = await q(db, `SELECT to_jsonb(c)::text AS j FROM "Contact" c WHERE "id" = 'ct_real'`);
   const out = capture();
@@ -285,7 +285,7 @@ test('linkEmail without a matching User: NO_USER, no Contact is linked, message 
 
   const db2 = await openDb();
   await q(db2, `INSERT INTO "Customer"("id","name","slug","updatedAt") VALUES ('cus_x','Customer X','customer-x', now())`);
-  await q(db2, `INSERT INTO "User"("id","email","name","customerId","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','cus_x', now())`, [USER_ID]);
+  await q(db2, `INSERT INTO "User"("id","email","name","customerId","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','cus_x','ACTIVE', now())`, [USER_ID]);
   const r2 = await seed(db2, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
   assert.equal(r2.link, 'NOT_INTERNAL');
   assert.equal((await q(db2, `SELECT count(*)::int AS n FROM "Contact" WHERE "userId" IS NOT NULL`))[0].n, 0);
@@ -295,19 +295,19 @@ test('no output and no return value carries the link e-mail (any case), the DIRE
   const out = capture();
   const returns = [];
   const db = await openDb();
-  await q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin', now())`, [USER_ID]);
+  await q(db, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
   returns.push(await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...out }));
   returns.push(await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...out }));
   returns.push(await remove(db, { ...out }));
   const db2 = await openDb();
   returns.push(await seed(db2, { now: NOW, linkEmail: 'nobody@corp.example', ...out }));
   const db3 = await openDb();
-  await q(db3, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin', now())`, [USER_ID]);
+  await q(db3, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
   await q(db3, `INSERT INTO "Contact"("id","kind","userId","name","updatedAt") VALUES ('ct_real','INTERNAL',$1,'Real', now())`, [USER_ID]);
   returns.push(await seed(db3, { now: NOW, linkEmail: LINK_EMAIL, ...out }));
   for (const action of ['seed', 'remove']) {
     const d = await openDb();
-    await q(d, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin', now())`, [USER_ID]);
+    await q(d, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
     const cli = capture();
     const code = await runCli({ env: { DEMO_ACTION: action, DEMO_CONFIRM: action, DEMO_LINK_EMAIL: LINK_EMAIL, DIRECT_URL }, connect: async () => keepOpen(d), log: cli.log, errLog: cli.errLog });
     returns.push({ code });
@@ -319,11 +319,154 @@ test('no output and no return value carries the link e-mail (any case), the DIRE
   }
 });
 
+// ───────────────────────────── link guards and audit (#213 review: B1, R1, R6) ─────────────────────────────
+
+const LINK_SLOT = 'demo_ct_4';
+const slotUser = async (db) => (await q(db, `SELECT "userId" FROM "Contact" WHERE "id" = $1`, [LINK_SLOT]))[0].userId;
+const linkAudits = async (db) => q(db, `SELECT *, to_jsonb(a)::text AS j FROM "AuditLog" a WHERE "action" LIKE 'user.contact.%' ORDER BY "at", "id"`);
+async function activeUser(db, status = 'ACTIVE') {
+  await q(db, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin',$2, now())`, [USER_ID, status]);
+}
+/** Seeded without a link (so demo_ct_4 exists and nobody is linked), plus an ACTIVE INTERNAL User for LINK_EMAIL and Customer cus_x. */
+async function slotDb() {
+  const db = await seeded();
+  await q(db, `INSERT INTO "Customer"("id","name","slug","updatedAt") VALUES ('cus_x','Customer X','customer-x', now())`);
+  await activeUser(db);
+  assert.equal(await slotUser(db), null);
+  return db;
+}
+
+// B1: a row that already makes demo_ct_4 receive pages / act for a customer would start paging the real account once it is linked.
+const SLOT_USES = [
+  { table: 'Responder', setup: (db) => q(db, `INSERT INTO "Responder"("customerId","contactId") VALUES ('cus_x',$1)`, [LINK_SLOT]) },
+  { table: 'ResponderTemplateMember', setup: async (db) => { await q(db, `INSERT INTO "ResponderTemplate"("id","name","updatedAt") VALUES ('rt_x','T', now())`); await q(db, `INSERT INTO "ResponderTemplateMember"("templateId","contactId") VALUES ('rt_x',$1)`, [LINK_SLOT]); } },
+  { table: 'ContactScope', setup: (db) => q(db, `INSERT INTO "ContactScope"("id","customerId","contactId","scopeType","scopeId","role") VALUES ('cs_slot','cus_x',$1,'CUSTOMER','cus_x','NOTIFY')`, [LINK_SLOT]) },
+  { table: 'Assignment', setup: (db) => q(db, `INSERT INTO "Assignment"("id","customerId","scopeType","scopeId","contactId","order") VALUES ('as_slot','cus_x','CUSTOMER','cus_x',$1,0)`, [LINK_SLOT]) },
+  { table: 'EscalationStep (PERSON)', setup: async (db) => { await pagingConfig(db); await q(db, `INSERT INTO "EscalationStep"("id","pagingConfigId","index","atMin","targetType","targetId") VALUES ('es_slot','pc_x',0,0,'PERSON',$1)`, [LINK_SLOT]); } },
+];
+for (const c of SLOT_USES) {
+  test(`B1: a ${c.table} row already points at demo_ct_4: link is SLOT_IN_USE, demo_ct_4 stays unlinked, no audit row`, async () => {
+    const db = await slotDb();
+    await c.setup(db);
+    const r = await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
+    assert.equal(r.code, 'SEEDED');
+    assert.equal(r.link, 'SLOT_IN_USE');
+    assert.equal(await slotUser(db), null);
+    assert.equal((await q(db, `SELECT count(*)::int AS n FROM "Contact" WHERE "userId" IS NOT NULL`))[0].n, 0);
+    assert.deepEqual(await linkAudits(db), []);
+  });
+}
+
+for (const status of ['PENDING', 'DISABLED']) {
+  test(`B1: a ${status} User is not linked (NOT_ACTIVE), demo_ct_4 stays unlinked, no audit row`, async () => {
+    const db = await openDb();
+    await activeUser(db, status);
+    const r = await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
+    assert.equal(r.code, 'SEEDED');
+    assert.equal(r.link, 'NOT_ACTIVE');
+    assert.equal(await slotUser(db), null);
+    assert.deepEqual(await linkAudits(db), []);
+  });
+}
+
+test('B1: demo_ct_4 with active = false is not linked, no audit row', async () => {
+  const db = await slotDb();
+  await q(db, `UPDATE "Contact" SET "active" = false WHERE "id" = $1`, [LINK_SLOT]);
+  const r = await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
+  assert.notEqual(r.link, 'LINKED');
+  assert.notEqual(r.link, 'ALREADY_LINKED');
+  assert.equal(await slotUser(db), null);
+  assert.deepEqual(await linkAudits(db), []);
+});
+
+test('R1: LINKED writes exactly one user.contact.link AuditLog row (User, no customer, contactId null -> demo_ct_4) without the e-mail', async () => {
+  const db = await openDb();
+  await activeUser(db);
+  const r = await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
+  assert.equal(r.link, 'LINKED');
+  const check = async () => {
+    const rows = await linkAudits(db);
+    assert.equal(rows.length, 1, JSON.stringify(rows.map((x) => x.action)));
+    const [a] = rows;
+    assert.equal(a.action, 'user.contact.link');
+    assert.equal(a.targetType, 'User');
+    assert.equal(a.customerId, null);
+    assert.deepEqual(a.before, { contactId: null });
+    assert.deepEqual(a.after, { contactId: LINK_SLOT });
+    const hay = a.j.toLowerCase();
+    for (const e of [LINK_EMAIL, 'dev.admin@corp.example']) assert.ok(!hay.includes(e.toLowerCase()), `audit row carries the e-mail: ${a.j}`);
+  };
+  await check();
+  // a second run finds the link already there (ALREADY_LINKED): nothing differs, so no second row
+  const again = await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
+  assert.equal(again.link, 'ALREADY_LINKED');
+  await check();
+});
+
+test('R1: remove that drops a linked demo_ct_4 writes one user.contact.unlink row (demo_ct_4 -> null); remove without a link writes none', async () => {
+  const db = await openDb();
+  await activeUser(db);
+  assert.equal((await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() })).link, 'LINKED');
+  const r = await remove(db, { ...capture() });
+  assert.equal(r.code, 'REMOVED');
+  const unlinks = (await linkAudits(db)).filter((a) => a.action === 'user.contact.unlink');
+  assert.equal(unlinks.length, 1);
+  assert.equal(unlinks[0].targetType, 'User');
+  assert.equal(unlinks[0].customerId, null);
+  assert.deepEqual(unlinks[0].before, { contactId: LINK_SLOT });
+  assert.deepEqual(unlinks[0].after, { contactId: null });
+  assert.ok(!unlinks[0].j.toLowerCase().includes('dev.admin@corp.example'), unlinks[0].j);
+  assert.equal((await linkAudits(db)).filter((a) => a.action === 'user.contact.link').length, 1, 'the link row stays');
+
+  const db2 = await seeded();
+  await remove(db2, { ...capture() });
+  assert.deepEqual(await linkAudits(db2), []);
+});
+
+test('R1: no audit row when nothing is linked (NO_USER, NOT_INTERNAL, USER_HAS_OTHER_CONTACT)', async () => {
+  const none = await openDb();
+  assert.equal((await seed(none, { now: NOW, linkEmail: LINK_EMAIL, ...capture() })).link, 'NO_USER');
+  assert.deepEqual(await linkAudits(none), []);
+
+  const cust = await openDb();
+  await q(cust, `INSERT INTO "Customer"("id","name","slug","updatedAt") VALUES ('cus_x','Customer X','customer-x', now())`);
+  await q(cust, `INSERT INTO "User"("id","email","name","customerId","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','cus_x','ACTIVE', now())`, [USER_ID]);
+  assert.equal((await seed(cust, { now: NOW, linkEmail: LINK_EMAIL, ...capture() })).link, 'NOT_INTERNAL');
+  assert.deepEqual(await linkAudits(cust), []);
+
+  const other = await openDb();
+  await activeUser(other);
+  await q(other, `INSERT INTO "Contact"("id","kind","userId","name","updatedAt") VALUES ('ct_real','INTERNAL',$1,'Real', now())`, [USER_ID]);
+  assert.equal((await seed(other, { now: NOW, linkEmail: LINK_EMAIL, ...capture() })).link, 'USER_HAS_OTHER_CONTACT');
+  assert.deepEqual(await linkAudits(other), []);
+});
+
+test('R6: USER_HAS_OTHER_CONTACT: the real Contact is not a demo member, not asked for the cover, and no demo row points at it', async () => {
+  const db = await openDb();
+  await activeUser(db);
+  await q(db, `INSERT INTO "Contact"("id","kind","userId","name","email","updatedAt") VALUES ('ct_real','INTERNAL',$1,'Real Person','real@corp.example', now())`, [USER_ID]);
+  const r = await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
+  assert.equal(r.code, 'SEEDED');
+  assert.equal(r.link, 'USER_HAS_OTHER_CONTACT');
+  assert.equal((await q(db, `SELECT count(*)::int AS n FROM "RotationMember" WHERE "rotationId" = 'demo_rot_1' AND "contactId" = 'ct_real'`))[0].n, 0);
+  const { ov } = await coverRow(db);
+  assert.notEqual(ov.contactId, 'ct_real');
+  assert.ok(startsDemo(ov.contactId), `the cover request goes to a demo Contact: ${ov.contactId}`);
+  assert.ok(startsDemo(ov.fromContactId), ov.fromContactId);
+  const pointing = await q(db, `
+    SELECT 'RotationMember' AS t FROM "RotationMember" WHERE "rotationId" LIKE 'demo\\_%' AND "contactId" = 'ct_real'
+    UNION ALL SELECT 'RotationPin' FROM "RotationPin" WHERE ("rotationId" LIKE 'demo\\_%' OR "id" LIKE 'demo\\_%') AND "contactId" = 'ct_real'
+    UNION ALL SELECT 'Override' FROM "Override" WHERE ("rotationId" LIKE 'demo\\_%' OR "id" LIKE 'demo\\_%') AND ("contactId" = 'ct_real' OR "fromContactId" = 'ct_real')
+    UNION ALL SELECT 'Contact' FROM "Contact" WHERE "id" LIKE 'demo\\_%' AND "userId" = $1`, [USER_ID]);
+  assert.deepEqual(pointing, []);
+  assertCoverRule(await coverRow(db), NOW);
+});
+
 // ───────────────────────────── remove ─────────────────────────────
 
 test('remove on seeded data: REMOVED, the demo rows are gone, the linked User row is untouched', async () => {
   const db = await openDb();
-  await q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin', now())`, [USER_ID]);
+  await q(db, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
   assert.equal((await seed(db, { now: NOW, linkEmail: LINK_EMAIL })).link, 'LINKED');
   const [userBefore] = await q(db, `SELECT to_jsonb(u)::text AS j FROM "User" u WHERE "id" = $1`, [USER_ID]);
   const r = await remove(db, { ...capture() });
@@ -608,6 +751,42 @@ test('the fixed messages are written word for word in docs/SETUP-SUPABASE.md', (
   for (const m of Object.values(MSG)) assert.ok(doc.includes(m), `missing in SETUP-SUPABASE.md: ${m}`);
 });
 
+/** The table rows (lines starting with `|`) of the "막혔을 때" subsection of SETUP-SUPABASE.md step 10 (dev-demo-data). */
+function demoTroubleRows() {
+  const lines = read('docs/SETUP-SUPABASE.md').split('\n');
+  const step = lines.findIndex((l) => /^##\s+10\.\s.*dev-demo-data/.test(l));
+  assert.ok(step >= 0, 'SETUP-SUPABASE.md has the step 10 dev-demo-data section');
+  let end = lines.length;
+  for (let i = step + 1; i < lines.length; i++) if (/^#{1,2}\s/.test(lines[i])) { end = i; break; }
+  const sec = lines.slice(step, end);
+  const at = sec.findIndex((l) => /^###\s+막혔을 때\s*$/.test(l));
+  assert.ok(at >= 0, 'step 10 has a "### 막혔을 때" subsection');
+  const out = [];
+  for (let i = at + 1; i < sec.length && !/^#{1,6}\s/.test(sec[i]); i++) if (/^\|/.test(sec[i])) out.push(sec[i]);
+  return out;
+}
+
+test('docs: the step 10 "막혔을 때" table has the confirm-mismatch line word for word and a row for each refusing link code', () => {
+  const rows = demoTroubleRows();
+  const confirm = 'Nothing was changed. To run this, type the chosen action again (seed or remove).';
+  assert.ok(rows.some((r) => r.includes(confirm)), `no 막혔을 때 row has: ${confirm}`);
+  for (const code of ['SLOT_IN_USE', 'NOT_ACTIVE', 'NOT_INTERNAL', 'DEMO_SLOT_TAKEN']) {
+    assert.ok(rows.some((r) => r.includes(code)), `no 막혔을 때 row for link: ${code}`);
+  }
+});
+
+test('docs: GO-LIVE.md adds no line for the demo data: the D-57 line is still line GOLIVE_D57_LINE_NO (infra/test/test_central_alerts.py)', () => {
+  const py = read('infra/test/test_central_alerts.py');
+  const no = Number(py.match(/^GOLIVE_D57_LINE_NO\s*=\s*(\d+)\s*$/m)?.[1]);
+  assert.equal(no, 596, 'GOLIVE_D57_LINE_NO as on main');
+  const lit = py.match(/^GOLIVE_D57_LINE\s*=\s*\(([\s\S]*?)\n\)/m);
+  assert.ok(lit, 'GOLIVE_D57_LINE literal');
+  const expected = [...lit[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]).join('');
+  assert.ok(expected.includes('D-57'), expected);
+  const lines = read('docs/GO-LIVE.md').split(/\r?\n/);
+  assert.equal(lines[no - 1], expected, `docs/GO-LIVE.md line ${no}`);
+});
+
 // ───────────────────────────── text checks ─────────────────────────────
 
 test('demo-data.mjs: no dialable phone and every e-mail literal ends with @example.com', () => {
@@ -670,10 +849,14 @@ test('workflow dev-demo-data.yml: manual only, dev environment, pinned runner, s
   assert.doesNotMatch(on, /\b(push|pull_request|pull_request_target|schedule|workflow_run|repository_dispatch)\b/);
   assert.match(y, /^\s+environment:\s*dev\s*$/m);
   assert.match(y, /^\s+runs-on:\s*ubuntu-24\.04\s*$/m);
-  assert.match(y, /^concurrency:\s*\n\s+group:\s*dev-db\s*\n\s+cancel-in-progress:\s*false\s*$/m);
+  // R4: its own group. Sharing dev-db made a demo run wait behind (and hold up) migrations; the group is dev-demo-data.
+  assert.match(y, /^concurrency:\s*\n\s+group:\s*dev-demo-data\s*\n\s+cancel-in-progress:\s*false\s*$/m);
+  assert.doesNotMatch(y, /^\s+group:\s*dev-db\s*$/m);
   assert.match(y, /^permissions:\s*\n\s+contents:\s*read\s*$/m);
-  assert.match(y, /uses:\s*actions\/checkout@v7\s*$/m);
-  assert.match(y, /uses:\s*actions\/setup-node@v7\s*$/m);
+  // @v7, or a 40-character commit SHA (optionally followed by a `# v7…` comment) once the actions are pinned (R3)
+  const ACTION_REF = String.raw`@(?:v7|[0-9a-f]{40}(?:\s+#.*)?)\s*$`;
+  assert.match(y, new RegExp(String.raw`uses:\s*actions\/checkout` + ACTION_REF, 'm'));
+  assert.match(y, new RegExp(String.raw`uses:\s*actions\/setup-node` + ACTION_REF, 'm'));
   assert.ok(!y.includes('${{ inputs.link_email'));
   assert.doesNotMatch(y, /\$\{\{\s*inputs\.link_email/);
 

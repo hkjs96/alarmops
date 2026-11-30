@@ -7,7 +7,7 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { register } from 'tsx/esm/api';
 import { seed } from './demo-data.mjs';
 
@@ -21,7 +21,7 @@ const COVER = 'demo_ov_cover_1';
 let planOverrideAnswer;
 before(async () => {
   register();
-  ({ planOverrideAnswer } = await import(path.join(repo, 'packages/api/src/overridesApi.ts')));
+  ({ planOverrideAnswer } = await import(pathToFileURL(path.join(repo, 'packages/api/src/overridesApi.ts')).href));
 });
 
 async function openDb() {
@@ -52,7 +52,7 @@ async function appAnswer(db, now) {
   return planOverrideAnswer({ rotation, overrides, leaves }, overrides.find((o) => o.id === COVER), null, 'accept', now);
 }
 const cover = async (db) => (await q(db, `SELECT * FROM "Override" WHERE "id" = $1`, [COVER]))[0];
-const person = async (db, id) => q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ($1,$2,'U', now())`, [id, `${id}@corp.example`]);
+const person = async (db, id) => q(db, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,$2,'U','ACTIVE', now())`, [id, `${id}@corp.example`]);
 
 test('the cover request of a fresh seed is accepted by the app rules', async () => {
   const db = await openDb();
@@ -77,15 +77,17 @@ test('link_email added after a run without it: the same request is re-addressed 
   assert.equal(third.request, 'KEPT');
 });
 
-test('the account turns out to have another Contact: the request goes there, not on to demo_ct_2', async () => {
+// R6 (#213 review): a real Contact is never pulled into the demo rotation; the request stays among the demo people.
+test('the account turns out to have another Contact: the request stays with a demo Contact (demo_ct_2), not the real one', async () => {
   const db = await openDb();
   await person(db, 'u_other');
   await seed(db, { now: NOW, ...quiet });
   await q(db, `INSERT INTO "Contact"("id","kind","userId","name","updatedAt") VALUES ('ct_own','INTERNAL','u_other','Own', now())`);
   const r = await seed(db, { now: NOW, linkEmail: 'u_other@corp.example', ...quiet });
   assert.equal(r.link, 'USER_HAS_OTHER_CONTACT');
-  assert.equal(r.request, 'REFRESHED');
-  assert.equal((await cover(db)).contactId, 'ct_own');
+  assert.equal(r.request, 'KEPT');
+  assert.equal((await cover(db)).contactId, 'demo_ct_2');
+  assert.equal((await q(db, `SELECT count(*)::int AS n FROM "RotationMember" WHERE "contactId" = 'ct_own'`))[0].n, 0);
   assert.equal((await appAnswer(db, NOW)).kind, 'ACCEPT');
 });
 
@@ -130,12 +132,18 @@ test('a Leave of the holder: the request does not name someone who is on leave',
   assert.ok(after.fromContactId !== before.fromContactId || after.startAt.getTime() !== before.startAt.getTime());
 });
 
-test('a Leave of one of the three demo people before any request is made', async () => {
+// The Leave is put on the holder of the very shift a leave-blind seed would pick, so ignoring Leaves fails this test.
+test('a Leave of the demo person whose shift would be chosen, before any request is made', async () => {
   const db = await openDb();
   await seed(db, { now: NOW, ...quiet });
+  const first = await cover(db);
   await q(db, `DELETE FROM "Override" WHERE "id" = $1`, [COVER]);
-  await q(db, `INSERT INTO "Leave"("id","contactId","replacementId","startDate","endDate","createdBy") VALUES ('lv_2','demo_ct_1','demo_ct_3',$1,$2,'u')`, [kst(NOW.getTime()), kst(NOW.getTime() + 5 * DAY)]);
+  const s = new Date(first.startAt).getTime();
+  const replacement = ['demo_ct_1', 'demo_ct_3', 'demo_ct_4'].find((c) => c !== first.fromContactId && c !== first.contactId);
+  await q(db, `INSERT INTO "Leave"("id","contactId","replacementId","startDate","endDate","createdBy") VALUES ('lv_2',$1,$2,$3,$4,'u')`, [first.fromContactId, replacement, kst(s - DAY), kst(s + 2 * DAY)]);
   const r = await seed(db, { now: NOW, ...quiet });
   assert.equal(r.request, 'CREATED');
-  assert.equal((await appAnswer(db, NOW)).kind, 'ACCEPT');
+  const after = await cover(db);
+  assert.ok(after.fromContactId !== first.fromContactId || new Date(after.startAt).getTime() !== s, 'the request does not name the person on leave for that shift');
+  assert.equal((await appAnswer(db, NOW)).kind, 'ACCEPT', JSON.stringify(after));
 });
