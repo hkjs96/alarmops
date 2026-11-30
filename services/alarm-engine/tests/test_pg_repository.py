@@ -359,6 +359,9 @@ def test_record_account_event_updates_only_the_matching_row_and_respects_the_60s
     assert times("acc_ev2") == (None, None)
     pg.record_account_event("cus_1", "acc_ev2", datetime.now(UTC) + timedelta(days=3))   # future is capped at now()
     f, last = times("acc_ev2")
-    assert f <= datetime.now(UTC) and last <= datetime.now(UTC)
+    # Timestamptz(3) rounds now() to the millisecond, so allow up to 1 ms above Python's clock.
+    upper = datetime.now(UTC) + timedelta(milliseconds=1)
+    assert f <= upper and last <= upper
+    assert last < datetime.now(UTC) + timedelta(seconds=5)                     # the +3 days really was capped
     pg.record_account_event("cus_1", "acc_ev3", None)                          # wrong customer again; None means now()
     assert times("acc_ev3") == (None, None)
