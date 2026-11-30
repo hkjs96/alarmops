@@ -101,10 +101,14 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     return [...m.values()];
   }
   async responderCustomerIds(userId: string) {
-    const contactId = this.users.get(userId)?.contactId;
+    const cid = this.users.get(userId)?.contactId;
+    const contactId = cid && this.contacts.get(cid)?.active ? cid : null;
     return contactId ? [...new Set(this.responders.filter((r) => r.contactId === contactId).map((r) => r.customerId))] : [];
   }
-  async contactIdForUser(userId: string) { return this.users.get(userId)?.contactId ?? null; }
+  async contactIdForUser(userId: string) {
+    const cid = this.users.get(userId)?.contactId;
+    return cid && this.contacts.get(cid)?.active ? cid : null;
+  }
   async userDirectory(ids: string[]) {
     const out = new Map<string, UserInfo>();
     for (const id of ids) {
@@ -881,7 +885,7 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     const subScopes = customerId && contactId ? this.contactScopes.filter((s) => s.contactId === contactId && s.role === 'PORTAL_USER' && s.scopeType !== 'CUSTOMER')
       .map((s) => (s.scopeType === 'PROJECT' ? { customerId, projectId: s.scopeId } : { customerId, projectId: this.services.get(s.scopeId)?.projectId, serviceId: s.scopeId }))
       .map((x) => (x.projectId === undefined ? { customerId: x.customerId, serviceId: (x as { serviceId: string }).serviceId } : x)) : [];
-    return { userId: u.id, email: u.email ?? `${u.id}@example.test`, name: u.name, customerId: customerId ?? null, role: u.role ?? (customerId ? 'VIEWER' : 'OPERATOR'), contactId, subScopes };
+    return { userId: u.id, email: u.email ?? `${u.id}@example.test`, name: u.name, customerId: customerId ?? null, role: u.role ?? (customerId ? 'VIEWER' : 'OPERATOR'), contactId: contact?.active ? contactId : null, subScopes };
   }
   async respondersState(customerId: string): Promise<RespondersState> {
     const name = (t: string, id: string) => (t === 'CUSTOMER' ? this.customers.get(id)?.name : t === 'PROJECT' ? this.projects.get(id)?.name : this.services.get(id)?.name) ?? id;

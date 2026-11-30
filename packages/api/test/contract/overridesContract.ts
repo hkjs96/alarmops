@@ -692,15 +692,16 @@ export function overridesContract(make: MakeFixture<Repo>): void {
       expect(r.status, JSON.stringify(r.body)).toBe(200);
     };
 
-    it('accept re-checks the person asked: Junho deactivated while the request is PENDING, so accept (by ADMIN too) is 400 on toContactId and nothing changes; decline still works', async () => {
+    it('accept re-checks the person asked: Junho deactivated while the request is PENDING, so accept is 403 NOT_PARTY for Junho and 400 on toContactId for ADMIN, and nothing changes; decline still works', async () => {
       await open();
       const o = await mk(OPER);
       await deactivate(B);
-      for (const who of [JUNHO, ADMIN]) {
-        const r = await frozen(() => accept(who, o.id));
-        expect([r.status, err(r).code], who.userId).toEqual([400, 'VALIDATION_FAILED']);
-        expect(hasField(r, 'toContactId')).toBe(true);
-      }
+      // Junho's own Contact is inactive: he is no party any more (403 NOT_PARTY); ADMIN still gets the 400 about the person asked
+      const asJunho = await frozen(() => accept(JUNHO, o.id));
+      expect([asJunho.status, err(asJunho).code]).toEqual([403, 'NOT_PARTY']);
+      const asAdmin = await frozen(() => accept(ADMIN, o.id));
+      expect([asAdmin.status, err(asAdmin).code]).toEqual([400, 'VALIDATION_FAILED']);
+      expect(hasField(asAdmin, 'toContactId')).toBe(true);
       expect((await rowOf(o.id)).status).toBe('PENDING');
       expect(await audits('override.accept')).toHaveLength(0);
       expect((await decline(ADMIN, o.id)).status).toBe(200);

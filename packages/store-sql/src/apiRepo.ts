@@ -77,10 +77,10 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
   }
 
   async responderCustomerIds(userId: string): Promise<string[]> {
-    return (await this.sql.query(`SELECT DISTINCT r."customerId" FROM "Contact" c JOIN "Responder" r ON r."contactId" = c."id" WHERE c."userId" = $1 ORDER BY 1`, [userId])).map((r) => r.customerId as string);
+    return (await this.sql.query(`SELECT DISTINCT r."customerId" FROM "Contact" c JOIN "Responder" r ON r."contactId" = c."id" WHERE c."userId" = $1 AND c."active" ORDER BY 1`, [userId])).map((r) => r.customerId as string);
   }
   async contactIdForUser(userId: string): Promise<string | null> {
-    const [r] = await this.sql.query(`SELECT "id" FROM "Contact" WHERE "userId" = $1`, [userId]);
+    const [r] = await this.sql.query(`SELECT "id" FROM "Contact" WHERE "userId" = $1 AND "active"`, [userId]);
     return r ? (r.id as string) : null;
   }
   async userDirectory(userIds: string[]): Promise<Map<string, UserInfo>> {
@@ -377,7 +377,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
    */
   async sessionPrincipal(userId: string): Promise<Principal | null> {
     const [u] = await this.sql.query(
-      `SELECT u."id", u."email"::text AS "email", u."name", u."customerId", u."role", c."id" AS "contactId" FROM "User" u LEFT JOIN "Contact" c ON c."userId" = u."id"
+      `SELECT u."id", u."email"::text AS "email", u."name", u."customerId", u."role", c."id" AS "contactId", c."active" AS "contactActive" FROM "User" u LEFT JOIN "Contact" c ON c."userId" = u."id"
         WHERE u."id" = $1 AND u."status" = 'ACTIVE'
           AND (u."customerId" IS NULL OR EXISTS (SELECT 1 FROM "Customer" cu WHERE cu."id" = u."customerId" AND cu."status" = 'ACTIVE'))
           AND (c."id" IS NULL OR c."kind" <> 'CUSTOMER' OR c."customerId" IS NOT DISTINCT FROM u."customerId")`, [userId]);
@@ -391,7 +391,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       subScopes = rows.map((r) => (r.scopeType === 'PROJECT' ? { customerId, projectId: r.scopeId as string }
         : r.projectId ? { customerId, projectId: r.projectId as string, serviceId: r.scopeId as string } : { customerId, serviceId: r.scopeId as string }));
     }
-    return { userId: u.id, email: u.email, name: u.name, customerId, role: u.role, contactId: (u.contactId ?? null) as string | null, subScopes };
+    return { userId: u.id, email: u.email, name: u.name, customerId, role: u.role, contactId: (u.contactId && u.contactActive ? u.contactId : null) as string | null, subScopes };
   }
 
   // ───────────────────────────── wizard: customer profile, projects, services (#69) ─────────────────────────────
