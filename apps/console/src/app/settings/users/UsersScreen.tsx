@@ -17,6 +17,8 @@ export interface UsersScreenProps {
   customers: { id: string; name: string; status: CustomerStatusValue }[];
   /** the MSP staff a login can be linked to (GET /contacts?kind=INTERNAL); empty when they could not be read */
   staff?: LinkContact[];
+  /** every staff login's link, read without the list filter (who a person is linked to does not depend on what the list shows) */
+  holders?: { id: string; name: string; contactId?: string | null }[];
   meId: string;
   /** ACTIVE staff ADMINs with all customers, counted without the list filter */
   activeAdmins: number;
@@ -31,7 +33,7 @@ type Ask = { type: "role" | "disable" | "enable" | "move" | "google" | "link" | 
 const OWN_LINK = "You can't link or unlink your own login. Ask another admin.";
 const ROLES: Role[] = ["ADMIN", "OPERATOR", "VIEWER"];
 
-export function UsersScreen({ users: loaded, customers, staff = [], meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
+export function UsersScreen({ users: loaded, customers, staff = [], holders, meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
   const router = useRouter();
   const cname = (id: string | null) => customers.find((c) => c.id === id)?.name ?? "a customer";
   // the text search never leaves the browser: it narrows the list already loaded (names and masked addresses), so no address fragment reaches the URL, history, proxy logs or Referer
@@ -112,7 +114,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], meId, active
   const self = (u: UserItem) => u.id === meId;
   const same = ask?.type === "role" && ask.user.role === roleSel;
   const target = ask?.user;
-  const linkOptions = buildLinkOptions({ contacts: staff, users: loaded, userId: target?.id });
+  const linkOptions = buildLinkOptions({ contacts: staff, users: loaded, holders, userId: target?.id });
   const picked = linkOptions.find((o) => o.id === linkSel);
   const movable = customers.filter((c) => c.id !== target?.customerId && c.status !== "TERMINATED");
 

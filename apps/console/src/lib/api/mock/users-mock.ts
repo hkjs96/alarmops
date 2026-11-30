@@ -31,7 +31,7 @@ export function createUsersStore(): UsersStore {
       row("usr_haeun", "Haeun Kim", "haeun@msp.example", "INTERNAL", "ADMIN", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-18T00:30:00Z", contactId: "ct_haeun" }),
       row("usr_junho", "Junho Park", "junho@msp.example", "INTERNAL", "ADMIN", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-17T08:10:00Z", contactId: "ct_junho" }),
       row("usr_minjae", "Minjae Lee", "minjae@msp.example", "INTERNAL", "OPERATOR", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-18T01:05:00Z", contactId: "ct_minjae" }),
-      row("usr_sora", "Sora Yoon", "sora@msp.example", "INTERNAL", "VIEWER", "ACTIVE"),
+      row("usr_sora", "Sora Yoon", "sora@msp.example", "INTERNAL", "VIEWER", "ACTIVE", { contactId: "ct_sora" }),
       row("usr_dana", "Dana Choi", "dana@msp.example", "INTERNAL", "OPERATOR", "DISABLED", { googleBound: true, lastLoginAt: "2026-09-02T05:00:00Z" }),
       // the login of the dev user `operator-nolink`: linked to nobody, so it is the one the link e2e works on (an OPERATOR: ACTIVE admins stay two)
       row("usr_nolink_op", "Robin Operator", "robin@msp.example", "INTERNAL", "OPERATOR", "ACTIVE"),

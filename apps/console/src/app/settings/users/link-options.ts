@@ -7,12 +7,13 @@ export interface LinkOption { id: string; name: string; label: string; disabled:
 export interface LinkContact { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean }
 export interface LinkUser { id: string; name: string; contactId?: string | null }
 
+/** `holders`: every staff login's link, read without the list filter (falls back to `users`) */
 /** `userId`: the login the dialog is for; its own current person is marked "(current)" and stays choosable (choosing it again changes nothing) */
-export function buildLinkOptions(o: { contacts: LinkContact[]; users: LinkUser[]; userId?: string }): LinkOption[] {
+export function buildLinkOptions(o: { contacts: LinkContact[]; users: LinkUser[]; holders?: LinkUser[]; userId?: string }): LinkOption[] {
   return o.contacts
     .filter((c) => c.kind === "INTERNAL" && c.active)
     .map((c) => {
-      const holder = o.users.find((u) => u.contactId === c.id);
+      const holder = (o.holders ?? o.users).find((u) => u.contactId === c.id);
       const current = holder !== undefined && holder.id === o.userId;
       const taken = holder !== undefined && !current;
       return { id: c.id, name: c.name, current, disabled: taken, label: taken ? `${c.name} (linked to ${holder.name})` : current ? `${c.name} (current)` : c.name };

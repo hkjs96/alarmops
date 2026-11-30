@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { getApi } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { requireRole } from "@/lib/auth/role";
+import { ApiError } from "@/lib/api/client";
 import { InvalidInputError } from "@/lib/validate";
 import type { ContactRecord, NewStaffContactInput } from "@/lib/api/types";
 import type { ActionResult } from "@/lib/action-result";
@@ -33,6 +34,12 @@ export async function addStaffContact(input: { name: string; email?: string; pho
     const email = text("email");
     const phone = text("phone");
     const slackUserId = text("slackUserId");
+    const bad: { field: string; message: string }[] = [];
+    for (const [field, v, max] of [["email", email, 254], ["phone", phone, 32], ["slackUserId", slackUserId, 32]] as const) {
+      if (v.length > max) bad.push({ field, message: `Use at most ${max} characters.` });
+      else if (CONTROL.test(v)) bad.push({ field, message: "Remove the control characters." });
+    }
+    if (bad.length > 0) throw new ApiError(400, "VALIDATION_FAILED", "Check the highlighted fields.", "", { fields: bad });
     if (!email && !phone && !slackUserId) throw new InvalidInputError("Enter an e-mail, a phone number or a Slack user id.");
     const body: NewStaffContactInput = { kind: "INTERNAL", name, ...(email ? { email } : {}), ...(phone ? { phone } : {}), ...(slackUserId ? { slackUserId } : {}) };
     const data = await (await getApi()).createContact(body);

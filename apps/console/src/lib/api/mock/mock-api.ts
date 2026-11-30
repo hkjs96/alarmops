@@ -104,8 +104,8 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
       if (q.project !== undefined || q.service !== undefined) throw notFound();
       if (!q.mine) return { active: false, inView: () => true, customerIds: null };
       const ids = myCustomerIds();
-      // unmapped accounts belong to nobody: an admin, who sorts them out, keeps them in "My customers"
-      const keepUnmapped = ME.role === "ADMIN";
+      // unmapped accounts belong to nobody: every MSP staff member (API-CONTRACT 8.4) keeps them in "My customers"; a portal user never sees them
+      const keepUnmapped = ME.kind !== "CUSTOMER";
       return { active: true, inView: (i) => (keepUnmapped && i.unmapped) || (i.org.customer !== null && ids.has(i.org.customer.id)), customerIds: ids };
     }
     if (![q.customer, q.project, q.service].every((v) => v === undefined || isSlug(v))) throw notFound();

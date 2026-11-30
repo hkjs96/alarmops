@@ -34,6 +34,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   let activeAdmins = 0;
   let customers: { id: string; name: string; status: "ACTIVE" | "SUSPENDED" | "TERMINATED" }[] = [];
   let error: string | null = null;
+  let holders: { id: string; name: string; contactId?: string | null }[] = [];
   let staff: { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean }[] = [];
   try {
     if (unavailable) throw new ApiError(403, "FORBIDDEN", "", "");
@@ -50,6 +51,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     if (unavailable) throw new Error("skip");
     customers = (await api.scopeTree()).customers.map((c) => ({ id: c.id, name: c.name, status: c.status ?? "ACTIVE" }));
   } catch { /* the filter and the portal-user form then have no customers; the list still shows */ }
+
+  try {
+    if (unavailable) throw new Error("skip");
+    holders = (await api.listUsers({ kind: "INTERNAL" })).items.map((u) => ({ id: u.id, name: u.name, contactId: u.contactId ?? null }));
+  } catch { /* without it the Link dialog falls back to the filtered list */ }
 
   try {
     if (unavailable) throw new Error("skip");
@@ -72,7 +78,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     <div className="page">
       <div className="ph"><div><h1 tabIndex={-1}>Users</h1><div className="desc">Who can sign in to AlarmOps, and what they may do. Only admins with access to all customers see this page.</div></div></div>
       <SubNav />
-      <UsersScreen users={users} customers={customers} staff={staff} meId={me.id} activeAdmins={activeAdmins} fenceDomains={staffFenceDomains()} error={error} filters={{ kind, customerId, status, role }} />
+      <UsersScreen users={users} customers={customers} staff={staff} holders={holders} meId={me.id} activeAdmins={activeAdmins} fenceDomains={staffFenceDomains()} error={error} filters={{ kind, customerId, status, role }} />
     </div>
   );
 }
