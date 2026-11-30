@@ -1,0 +1,88 @@
+name: dev-demo-data
+
+# Puts demo on-call data (4 demo people, 1 rotation, 1 pending cover request) into the dev database, or removes it.
+# Manual only. Guide: docs/SETUP-SUPABASE.md step 10. Script: db/scripts/demo-data.mjs (writes and deletes demo_* rows only).
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "seed = add the demo data, remove = delete it"
+        required: true
+        type: choice
+        options: [seed, remove]
+      confirm:
+        description: "Type the chosen action again (seed or remove)"
+        required: true
+        type: string
+      link_email:
+        description: "Optional (seed only): company sign-in e-mail to link to a demo person. It stays in the run record: no personal address."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Its own group, so a demo run does not wait behind (or hold up) a migration. The script sets lock_timeout, so a clash on the database fails fast and rolls back.
+concurrency:
+  group: dev-demo-data
+  cancel-in-progress: false
+
+# The e-mail input is never written as an expression in this file (it would be pasted into a script or a step header).
+# It is read from the event file with jq, in the first step to hide it in the log and in the last step to pass it on.
+# The `dev` environment must allow the `main` branch only and have a required reviewer (docs/SETUP-SUPABASE.md, step 4).
+jobs:
+  demo-data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: dev
+    steps:
+      - name: Hide the e-mail in the log
+        run: |
+          email=$(jq -r '.inputs.link_email // ""' "$GITHUB_EVENT_PATH")
+          if [ -n "$email" ]; then
+            echo "::add-mask::$email"
+            echo "::add-mask::$(printf '%s' "$email" | tr '[:upper:]' '[:lower:]')"
+          fi
+      - name: Check confirmation
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "$ACTION" ]; then
+            echo "::error::Nothing was changed. To run this, type the chosen action again (seed or remove)."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      # Fails the job when a secret is missing or is not a connection string. Runs before anything else could print one.
+      - name: Check the connection strings and hide them in the log
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/mask-db-urls.mjs
+      - run: npm ci
+      - name: Run demo-data
+        working-directory: db
+        env:
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+          DEMO_ACTION: ${{ inputs.action }}
+          DEMO_CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set +e
+          DEMO_LINK_EMAIL="$(jq -r '.inputs.link_email // ""' "$GITHUB_EVENT_PATH")" node scripts/demo-data.mjs 2>&1 | tee "$RUNNER_TEMP/demo-data.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          {
+            echo "### dev-demo-data: ${DEMO_ACTION}"
+            echo
+            echo "Exit code: ${code}"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/demo-data.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"

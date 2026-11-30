@@ -249,7 +249,7 @@ SESSION_SECRET=<3)에서 나온 한 줄>
 
 1. GitHub 저장소 → **Actions** → 왼쪽 **dev-db**.
 2. 맨 위 실행이 "Waiting"이면 열어서 **Review deployments** → `dev` 체크 → **Approve and deploy**.
-3. 확인: 초록 체크. 로그에 적용된 마이그레이션 이름이 나온다.
+3. 확인: 초록 체크. 로그에 적용된 마이그레이션 이름이 나온다. 교대표·대타 화면을 보려면 `dev-demo-data` 워크플로로 데모 데이터를 넣는다(`docs/SETUP-SUPABASE.md` 10단계). 확인은 콘솔 **Call order › Rotations**(`/call-order/rotations`).
 
 #### 1) 최신 코드 받기와 설치
 
