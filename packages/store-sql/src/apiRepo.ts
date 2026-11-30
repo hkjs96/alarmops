@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { handoverOf, incidentMute, type DigestData, type PurgeLogEntry, type Contact, type Leave, type Override, type Rotation, type AuditInput, type DeliveryLog, type IncidentEventInput, type IncidentRow, type MaintenanceWindow, type PagingConfig } from '@alarmops/core';
-import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
+import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, type UserContactOutcome, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
 import { OVERRIDE_RACE_FKS, PG, ROTATION_NAME_KEY, ROTATION_RACE_FKS, isBusyError, isUniqueOn, pgCode, type SqlExecutor } from './client.js';
 import { purgeLogOf } from './retentionSql.js';
 import { CONTACT_COLS, OVERRIDE_COLS, toContact, toOverride, Params, d, dReq, incidentCols, iso, js, newId, num, toEvent, toIncident, toLog } from './rows.js';
@@ -545,9 +545,9 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
 
   // ───────────────────────────── users (#69, D-55) ─────────────────────────────
 
-  private static readonly USER_SELECT = `SELECT u."id", u."email"::text AS "email", u."name", u."customerId", u."role", u."status", (u."googleSub" IS NOT NULL) AS "googleBound", u."lastLoginAt", u."createdAt" FROM "User" u`;
+  private static readonly USER_SELECT = `SELECT u."id", u."email"::text AS "email", u."name", u."customerId", u."role", u."status", (u."googleSub" IS NOT NULL) AS "googleBound", u."lastLoginAt", u."createdAt", c."id" AS "contactId", c."name" AS "contactName" FROM "User" u LEFT JOIN "Contact" c ON c."userId" = u."id"`;
   private static toUser(r: Record<string, any>): UserRecord { // eslint-disable-line @typescript-eslint/no-explicit-any
-    return { id: r.id, email: String(r.email).toLowerCase(), name: r.name, kind: r.customerId ? 'CUSTOMER' : 'INTERNAL', customerId: r.customerId ?? null, role: r.role, status: r.status, googleBound: !!r.googleBound, lastLoginAt: d(r.lastLoginAt), createdAt: dReq(r.createdAt) };
+    return { id: r.id, email: String(r.email).toLowerCase(), name: r.name, kind: r.customerId ? 'CUSTOMER' : 'INTERNAL', customerId: r.customerId ?? null, role: r.role, status: r.status, googleBound: !!r.googleBound, lastLoginAt: d(r.lastLoginAt), createdAt: dReq(r.createdAt), contactId: r.contactId ?? null, contactName: r.contactName ?? null };
   }
   async listUsers(f: UserFilter): Promise<UserRecord[]> {
     const p = new Params();
@@ -605,6 +605,33 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       const [u] = await tx.query(`${SqlApiStore.USER_SELECT} WHERE u."id" = $1`, [userId]);
       return SqlApiStore.toUser(u!);
     });
+  }
+  async setUserContact(userId: string, contactId: string | null, audit: AuditTemplate): Promise<UserContactOutcome> {
+    try {
+      return await this.sql.transaction(async (tx) => {
+        // Lock order: User, then Contact. The User lock serialises two requests for one User; the Contact lock two requests for one Contact.
+        const [u] = await tx.query(`SELECT "id", "customerId" FROM "User" WHERE "id" = $1 FOR UPDATE`, [userId]);
+        if (!u) return 'NOT_FOUND' as const;
+        if (u.customerId) return 'NOT_INTERNAL' as const;
+        const [curLink] = await tx.query(`SELECT "id" FROM "Contact" WHERE "userId" = $1`, [userId]);
+        const before = (curLink?.id ?? null) as string | null;
+        if (contactId !== null) {
+          const [c] = await tx.query(`SELECT "kind", "active", "userId" FROM "Contact" WHERE "id" = $1 FOR UPDATE`, [contactId]);
+          if (!c || c.kind !== 'INTERNAL' || !c.active) return 'INVALID_CONTACT' as const;
+          if (c.userId && c.userId !== userId) return 'CONTACT_TAKEN' as const;
+        }
+        if (before !== contactId) {
+          await tx.query(`UPDATE "Contact" SET "userId" = NULL, "updatedAt" = ${this.sql.now()} WHERE "userId" = $1 AND "id" IS DISTINCT FROM $2`, [userId, contactId]);
+          if (contactId !== null) await tx.query(`UPDATE "Contact" SET "userId" = $1, "updatedAt" = ${this.sql.now()} WHERE "id" = $2`, [userId, contactId]);
+          await insertAudit(tx, { ...audit, customerId: null, targetId: userId, action: contactId === null ? 'user.contact.unlink' : 'user.contact.link', before: { contactId: before }, after: { contactId } });
+        }
+        const [r] = await tx.query(`${SqlApiStore.USER_SELECT} WHERE u."id" = $1`, [userId]);
+        return SqlApiStore.toUser(r!);
+      });
+    } catch (err) {
+      if (isUniqueOn(err, 'Contact_userId_key')) return 'CONTACT_TAKEN'; // double defence; the locks above decide the race
+      throw err;
+    }
   }
   async touchLastLogin(userId: string, at: Date): Promise<void> {
     await this.sql.query(`UPDATE "User" SET "lastLoginAt" = $2::timestamptz WHERE "id" = $1`, [userId, iso(at)]);

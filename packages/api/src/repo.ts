@@ -377,6 +377,8 @@ export type UserStatusValue = 'PENDING' | 'ACTIVE' | 'DISABLED';
 export interface UserRecord {
   id: string; email: string; name: string; kind: 'INTERNAL' | 'CUSTOMER'; customerId: string | null; role: Role; status: UserStatusValue;
   googleBound: boolean; lastLoginAt: Date | null; createdAt: Date;
+  /** The Contact linked to this User (Contact.userId), null when none (portal users never have one here). */
+  contactId: string | null; contactName: string | null;
 }
 export interface UserFilter { kind?: 'INTERNAL' | 'CUSTOMER'; customerId?: string; status?: UserStatusValue; role?: Role; q?: string }
 /** `email` is already trimmed and lower-case. A CUSTOMER user is always VIEWER. */
@@ -388,6 +390,11 @@ export interface UserPatch { role?: Role; status?: UserStatusValue; customerId?:
  * 'CONTACT_LINKED': a portal user with a linked Contact cannot move to another customer. 'EMAIL_EXISTS': e-mail already used by another user.
  */
 export type UserWriteOutcome = UserRecord | 'NOT_FOUND' | 'LAST_ADMIN' | 'NO_SUCH_CUSTOMER' | 'CONTACT_LINKED' | 'EMAIL_EXISTS';
+/**
+ * setUserContact: 'NOT_FOUND' no such User; 'NOT_INTERNAL' the User is a portal user; 'INVALID_CONTACT' the Contact is unknown, a CUSTOMER one or inactive
+ * (one answer, no probing); 'CONTACT_TAKEN' the Contact belongs to another User. Every check runs again inside the write.
+ */
+export type UserContactOutcome = UserRecord | 'NOT_FOUND' | 'NOT_INTERNAL' | 'INVALID_CONTACT' | 'CONTACT_TAKEN';
 export type EnrolOutcome =
   | { user: UserRecord; created: boolean }
   /** Nothing created: DOMAIN_UNKNOWN (no customer has the domain), AMBIGUOUS (more than one), CUSTOMER_INACTIVE, FREE_MAIL, STAFF_EMAIL (an INTERNAL user has the address), OTHER_CUSTOMER (a portal user of another customer has it), USER_INACTIVE (a DISABLED or PENDING user of that customer has it: nothing is created or changed), INVALID_EMAIL. */
@@ -669,6 +676,8 @@ export interface ApiRepository {
   createUser(n: NewUser, audit: AuditTemplate): Promise<UserRecord | 'EMAIL_EXISTS' | 'NO_SUCH_CUSTOMER'>;
   /** ONE transaction: the ACTIVE all-range ADMIN rows are locked, the last-admin rule is re-checked on the locked rows, the change and `audit` are written. */
   updateUser(userId: string, patch: UserPatch, audit: AuditTemplate): Promise<UserWriteOutcome>;
+  /** Link (contactId) or unlink (null) the User's Contact in one transaction with its audit row; a previous link to another Contact is released. */
+  setUserContact(userId: string, contactId: string | null, audit: AuditTemplate): Promise<UserContactOutcome>;
   /** Sets `lastLoginAt` (no audit row; the console calls it after a successful sign-in). No-op for an unknown id. */
   touchLastLogin(userId: string, at: Date): Promise<void>;
   /** Login-domain enrolment (D-55 b). See EnrolOutcome. Idempotent and safe under parallel calls: one row per e-mail. */

@@ -22,3 +22,10 @@ test('numbers without + are caught, quoted or not, with or without separators', 
 test('no false positives on ids, timestamps or longer numbers', () => {
   assert.deepEqual(badSeedPhones(`id: 'ct_10_1234_5678', at: '2026-10-01T00:00:00Z', acct: '123410123456789', n: 1000`), []);
 });
+
+test('the real seed (prisma/seed.ts) has phone literals and every one of them is non-dialable', async () => {
+  const { readFileSync } = await import('node:fs');
+  const seed = readFileSync(new URL('../prisma/seed.ts', import.meta.url), 'utf8');
+  assert.ok(phoneLiterals(seed).length > 0);
+  assert.deepEqual(badSeedPhones(seed), []);
+});
