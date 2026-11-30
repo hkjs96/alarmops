@@ -25,7 +25,9 @@ const A = args || {}
 if (!A.issue || !A.area || !A.branch || !A.task) throw new Error('args: issue, area, branch, task 필요')
 const TEST_BRANCH = `${A.branch}-tests`
 const MAX_ROUNDS = 2
-const ENV = (A.env && A.env.length) ? `\n시험 환경(실데이터 없음, 자유롭게 써도 됨):\n- ${A.env.join('\n- ')}\n` : ''
+const TREE = '메인 작업 트리(/home/user/alarmops)에서 git checkout·switch·reset을 하지 마라(다른 에이전트와 허브가 그 트리를 main으로 읽는다). ' +
+  '브랜치 코드는 지금 너의 작업 폴더(격리 worktree)에서 git fetch 후 detach로 꺼내거나, 메인 트리에서는 git show <커밋>:<경로>·git diff만 써라. '
+const ENV = TREE + ((A.env && A.env.length) ? `\n시험 환경(실데이터 없음, 자유롭게 써도 됨):\n- ${A.env.join('\n- ')}\n` : '')
 
 const PLAN = { type: 'object', required: ['plan', 'criteria'], properties: {
   plan: { type: 'string' },
@@ -45,7 +47,7 @@ const VERIFY = { type: 'object', required: ['results'], properties: {
 const tagOf = c => (c.match(/^\s*\[(test|audit|deploy)\]/i) || [null, 'test'])[1].toLowerCase()
 const NARROW = prev => `재검수다. [차단]은 두 가지만 낸다: (1) 아래 이전 [차단] 중 해결 안 된 것, (2) 새로 생긴 보안 결함·명세 위반·` +
   `결함을 못 잡는 테스트(거짓 통과). 그 밖은 notes([권고])로만. 이전 [차단]:\n- ${prev.join('\n- ')}\n`
-const EVIDENCE = '[차단]마다 원문 파일:줄 근거를 붙여라(근거 없는 [차단]은 무효). '
+const EVIDENCE = '[차단]마다 원문 파일:줄 근거를 붙여라(근거 없는 [차단]은 무효). ' + TREE
 
 // 만든 쪽 → 검수 → 반려 시 고쳐서 다시(좁힌 재검수), 최대 MAX_ROUNDS. 넘으면 멈추고 허브에게.
 async function produceAndReview(phaseName, produce, review) {
@@ -73,7 +75,7 @@ const planned = (A.plan && A.criteria) ? (log('허브가 확정한 계획 사용
   (p, prev) => agent((prev ? NARROW(prev) : '') + `다른 에이전트가 쓴 계획이다. 틀렸다고 가정하고 검수하라. ${EVIDENCE}` +
     `명세(docs/specs)·결정(D-xx)과 어긋나는 점, 빠진 경우, 검사할 수 없는 기준, 태그가 틀린 기준을 [차단]으로. ` +
     `계획의 '반박:'이 원문으로 맞으면 그 지적은 다시 내지 마라.\n계획:\n${p.plan}\n수용 기준:\n- ${p.criteria.join('\n- ')}`,
-    { phase: 'Plan', schema: REVIEW, agentType: 'Plan' }))
+    { phase: 'Plan', schema: REVIEW, agentType: 'Plan', isolation: 'worktree' }))
 const criteria = planned.out.criteria
 const testCriteria = criteria.filter(c => tagOf(c) === 'test')
 const planNotes = (planned.review && planned.review.notes) || []
@@ -90,7 +92,7 @@ const tests = (A.testsBranch && A.testsCommit) ? (log('허브가 테스트를 �
     `git fetch 후 diff만 읽어라. 주의: 아직 구현 전이므로 **테스트가 실패하는 것은 정상**이다(실패 이유가 문법 오류가 아니라 단언·구현 부재여야 한다). ` +
     `[차단]: [test] 기준 중 테스트가 없는 것, 동어반복(구현 출력을 기대값으로 씀), 과도한 mock, 결함을 못 잡는 단언, CI에서 실행되지 않는 위치·형식. ` +
     `[audit]·[deploy] 기준은 이 단계 대상이 아니다.\n[test] 기준:\n- ${testCriteria.join('\n- ')}`,
-    { phase: 'Tests', schema: REVIEW, agentType: 'qa-ux' }))
+    { phase: 'Tests', schema: REVIEW, agentType: 'qa-ux', isolation: 'worktree' }))
 
 phase('Implement')
 const implPrompt = fix => ENV + `브랜치 ${tests.out.branch}(테스트 커밋 ${tests.out.commit})에서 시작해 ${A.branch}를 만들고(이미 있으면 git fetch 후 그 위에서) 구현하라. ` +
@@ -104,7 +106,7 @@ const reviewed = await produceAndReview('Review',
   async (b, prev) => {
     const [code, sec] = await parallel([
       () => agent((prev ? NARROW(prev) : '') + `브랜치 ${b.branch}(커밋 ${b.commit})의 diff(origin/main 대비)만 보고 검수하라. 작성자의 설명은 없다. 틀렸다고 가정하라. ${EVIDENCE}` +
-        `정확성·실패 처리·테넌트 조건·D-xx 위반·결함을 못 잡는 새 테스트를 [차단]으로.`, { phase: 'Review', schema: REVIEW }),
+        `정확성·실패 처리·테넌트 조건·D-xx 위반·결함을 못 잡는 새 테스트를 [차단]으로.`, { phase: 'Review', schema: REVIEW, isolation: 'worktree' }),
       () => agent((prev ? NARROW(prev) : '') + `브랜치 ${b.branch}(커밋 ${b.commit})의 diff(origin/main 대비)를 보안 검토하라. ${EVIDENCE}`,
         { phase: 'Review', schema: REVIEW, agentType: 'security' }),
     ])
@@ -117,7 +119,7 @@ phase('Mutate')
 const mutated = await agent(ENV + `브랜치 ${impl.branch}(커밋 ${impl.commit})를 새로 체크아웃해 변형 검사를 하라. 구현한 에이전트가 아니다. ` +
   `아래 [test] 기준이 지키려는 **핵심 조건**(권한·격리·필터·실패 처리) 3~5곳을 골라, 한 곳씩 일부러 망가뜨리고(조건 삭제·반전·범위 확대) 관련 테스트를 돌려라. ` +
   `각 변형마다 caught(테스트가 실패했는가)와 실패한 테스트 이름을 적고, 반드시 원복하라. 커밋·push하지 마라.\n[test] 기준:\n- ${testCriteria.join('\n- ')}`,
-  { phase: 'Mutate', schema: MUTATE })
+  { phase: 'Mutate', schema: MUTATE, isolation: 'worktree' })
 const uncaught = ((mutated && mutated.results) || []).filter(r => !r.caught)
 if (uncaught.length) log(`변형 검사: 잡히지 않은 변형 ${uncaught.length}건 - 허브가 테스트 보강 여부를 판단`)
 
@@ -125,7 +127,7 @@ phase('Verify')
 const verified = await agent(ENV + `검증할 브랜치: ${impl.branch}(커밋 ${impl.commit})\n` +
   `턴이 제한돼 있다. 직접 실행이 필요한 기준부터 확인하고, CI 테스트로 충분히 덮이는 기준은 해당 테스트를 돌려 PASS(test)로 적어라. 못 본 것은 NOT_CHECKED. ` +
   `[audit] 기준은 건너뛰고(허브 감사 대상), [deploy] 기준은 UNVERIFIABLE + 배포 후 확인 방법.\n수용 기준:\n- ${criteria.join('\n- ')}`,
-  { phase: 'Verify', schema: VERIFY, agentType: 'verifier' })
+  { phase: 'Verify', schema: VERIFY, agentType: 'verifier', isolation: 'worktree' })
 
 return { issue: A.issue, branch: impl.branch, commit: impl.commit, testsBranch: tests.out.branch, testsCommit: tests.out.commit,
   criteria, review: reviewed.review, mutation: mutated, uncaughtMutations: uncaught, verify: verified,
