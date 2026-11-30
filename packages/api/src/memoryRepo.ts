@@ -14,7 +14,7 @@ import type { ResponderTemplateView, TemplateAttachInput, TemplateAttachOutcome,
 import type { UserInfo } from './audience.js';
 import type { AlarmStateValue, ManagedAlarmFilter, ManagedAlarmRecord, MonitoringCursor, MonitoringOutside, MonitoringPage, MonitoringStateValue, ResourceFilter, ResourceRecord, ValueSourceValue } from './repo.js';
 import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome, UserContactOutcome } from './repo.js';
-import type { AccountPatch, AccountWriteOutcome, AuditTemplate, CloudAccountRecord, ContactPatch, ContactScopeInfo, ContactWriteOutcome, ContactsWorld, NewAccount, NewContact, VerificationIssue, VerificationLimits, IssueOutcome, VerificationLink, VerificationTaken, VerifyChannelValue, ExportIncidentRow, RetentionView, RevealLogFilter, RevealLogRow, RevealWrite, RevealWriteOutcome } from './repo.js';
+import type { AccountPatch, AccountWriteOutcome, AuditTemplate, CloudAccountRecord, ContactPatch, ContactScopeInfo, ContactWriteOutcome, ContactsWorld, NewAccount, NewContact, VerificationIssue, VerificationLimits, IssueOutcome, VerificationLink, VerificationTaken, VerifyChannelValue, ExportIncidentRow, RetentionView, RevealLogFilter, RevealLogRow, UserContactLinkFilter, UserContactLinkRow, RevealWrite, RevealWriteOutcome } from './repo.js';
 import { OFFBOARD_STEP_KEYS, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type MarkStepOutcome, type OffboardStepKey, type OffboardingState, type Principal, ResponderOp, ResponderWriteOutcome, RespondersState, RotationsWorld, AlertMemberRow, ApiRepository, IdempotentEntry, IncidentFilter, IncidentPage, NodeFilter, NotifiedPerson, OpenCounts, StatusCounts, UndoRecord } from './repo.js';
 
 /** Seed rows of the Monitoring API (memory store). The account is the tick store's account (`awsAccountId`); org position and capability flags are derived from it. */
@@ -68,6 +68,14 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
   /** Test switch: the next reveal-log writes fail (nothing is written, the call throws). */
   failRevealWrites = false;
   private revealSeq = 0;
+  /** Stable ids of audit rows (the AUDIT_EXPIRY purge re-creates the array, so an array position would move): a counter per store, kept per object. */
+  private auditIds = new WeakMap<object, string>();
+  private auditSeq = 0;
+  private auditIdOf(a: object): string {
+    let id = this.auditIds.get(a);
+    if (id === undefined) { id = `aud_m${String(++this.auditSeq).padStart(12, '0')}`; this.auditIds.set(a, id); }
+    return id;
+  }
   contactScopes: ContactScopeRow[] = [];
   resources = new Map<string, { id: string; name: string; customerId: string; serviceId: string | null }>();
   verifiedSlack = new Set<string>();
@@ -1306,5 +1314,26 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
       };
     });
     return { rows: page, hasMore: rows.length > f.limit };
+  }
+  async userContactLinkLog(f: UserContactLinkFilter): Promise<{ rows: UserContactLinkRow[]; hasMore: boolean }> {
+    const side = (v: unknown): string | null => (typeof v === 'object' && v !== null && typeof (v as { contactId?: unknown }).contactId === 'string' ? (v as { contactId: string }).contactId : null);
+    const rows = this.audits
+      .filter((a) => a.customerId === null && a.targetType === 'User' && (a.action === 'user.contact.link' || a.action === 'user.contact.unlink'))
+      .map((a) => ({ a, id: this.auditIdOf(a), before: side(a.before), after: side(a.after) })) // ids are given in array order, so a row written later has a higher id
+      .filter((r) => (!f.action || r.a.action === (f.action === 'LINK' ? 'user.contact.link' : 'user.contact.unlink'))
+        && (!f.userId || r.a.targetId === f.userId) && (!f.contactId || r.before === f.contactId || r.after === f.contactId)
+        && (!f.actorUserId || (r.a.actorType === 'USER' && r.a.actorId === f.actorUserId))
+        && (!f.from || r.a.at >= f.from) && (!f.to || r.a.at <= f.to))
+      .sort((x, y) => y.a.at.getTime() - x.a.at.getTime() || (x.id < y.id ? 1 : x.id > y.id ? -1 : 0))
+      .filter((r) => !f.after || r.a.at.toISOString() < f.after.t || (r.a.at.toISOString() === f.after.t && r.id < f.after.id));
+    const contact = (id: string | null): { id: string; name: string | null } | null => (id === null ? null : { id, name: this.contacts.get(id)?.name ?? null });
+    return {
+      hasMore: rows.length > f.limit,
+      rows: rows.slice(0, f.limit).map((r): UserContactLinkRow => ({
+        id: r.id, at: r.a.at, action: r.a.action === 'user.contact.link' ? 'LINK' : 'UNLINK', actorType: r.a.actorType, actorId: r.a.actorId,
+        actorName: r.a.actorId ? this.users.get(r.a.actorId)?.name ?? null : null, userId: r.a.targetId, userName: this.users.get(r.a.targetId)?.name ?? null,
+        beforeContact: contact(r.before), afterContact: contact(r.after),
+      })),
+    };
   }
 }

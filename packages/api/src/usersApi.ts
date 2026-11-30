@@ -10,10 +10,10 @@
  * carries `emailMasked` only.
  */
 import { requireAuth, requireRole, type AuthContext, type Role } from './auth.js';
-import { ApiError, invalid, isRecord, notFound, ok, q, validation, withoutUndefined, type ApiRequest, type ApiResponse } from './http.js';
+import { ApiError, decodeCursor, encodeCursor, invalid, isCleanId, isIsoInstant, isRecord, limitOf, notFound, ok, q, validation, withoutUndefined, type ApiRequest, type ApiResponse } from './http.js';
 import { maskEmail } from './peopleApi.js';
 import { busy } from './templatesApi.js';
-import type { ApiRepository, UserFilter, UserPatch, UserRecord, UserStatusValue } from './repo.js';
+import type { ApiRepository, UserContactLinkFilter, UserFilter, UserPatch, UserRecord, UserStatusValue } from './repo.js';
 
 interface Deps { repo: ApiRepository; now: () => Date }
 
@@ -162,4 +162,39 @@ async function patchUserContact(req: ApiRequest, deps: Deps, auth: AuthContext, 
   if (r === 'CONTACT_TAKEN') throw new ApiError(409, 'ALREADY_EXISTS', 'This contact is linked to another user.');
   if (r === 'BUSY') throw busy();
   return ok(userView(r));
+}
+
+// ───────────────────────────── GET /user-contact-links (D-35 ⑤) ─────────────────────────────
+
+interface LinkCursor { t: string; id: string }
+/** A filter id is the plain id of a User / Contact: letters, digits, `_` and `-` only (no space, slash or markup). */
+const isPlainId = (v: unknown): v is string => isCleanId(v) && /^[A-Za-z0-9_-]+$/.test(v);
+const isLinkCursor = (v: unknown): v is LinkCursor => isRecord(v) && isIsoInstant(v.t) && isCleanId(v.id);
+
+/** The link / unlink history of staff User <-> Contact. Read only; ids and names, never a Contact value. */
+export async function listUserContactLinks(req: ApiRequest, deps: Deps): Promise<ApiResponse> {
+  adminAll(req); // portal 404, VIEWER / OPERATOR 403 ROLE_REQUIRED, narrowed ADMIN 403 FORBIDDEN: all before the input is looked at
+  const limit = limitOf(req);
+  const after = decodeCursor(q(req, 'cursor'), isLinkCursor);
+  const f: UserContactLinkFilter = { limit };
+  if (after) f.after = after;
+  const action = q(req, 'action');
+  if (action !== undefined) { if (action !== 'LINK' && action !== 'UNLINK') throw invalid('action', 'action is LINK or UNLINK.'); f.action = action; }
+  for (const k of ['userId', 'contactId', 'actorUserId'] as const) {
+    const v = q(req, k);
+    if (v !== undefined) { if (!isPlainId(v)) throw invalid(k, `${k} is not valid.`); f[k] = v; }
+  }
+  const from = q(req, 'from'); const to = q(req, 'to');
+  if (from !== undefined) { if (!isIsoInstant(from)) throw invalid('from', 'from must be an ISO instant (…Z).'); f.from = new Date(from); }
+  if (to !== undefined) { if (!isIsoInstant(to)) throw invalid('to', 'to must be an ISO instant (…Z).'); f.to = new Date(to); }
+  const page = await deps.repo.userContactLinkLog(f);
+  const last = page.rows[page.rows.length - 1];
+  return ok({
+    items: page.rows.map((r) => ({
+      id: r.id, at: r.at.toISOString(), action: r.action,
+      actor: r.actorType === 'USER' ? { kind: 'USER', id: r.actorId, name: r.actorName } : r.actorType === 'SYSTEM' ? { kind: 'SYSTEM', id: null, name: null } : { kind: r.actorType, id: r.actorId, name: null },
+      user: { id: r.userId, name: r.userName }, before: r.beforeContact, after: r.afterContact,
+    })),
+    nextCursor: page.hasMore && last ? encodeCursor({ t: last.at.toISOString(), id: last.id } satisfies LinkCursor) : null,
+  }, { 'cache-control': 'private, no-store' });
 }

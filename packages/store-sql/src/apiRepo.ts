@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { handoverOf, incidentMute, type DigestData, type PurgeLogEntry, type Contact, type Leave, type Override, type Rotation, type AuditInput, type DeliveryLog, type IncidentEventInput, type IncidentRow, type MaintenanceWindow, type PagingConfig } from '@alarmops/core';
-import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, type UserContactOutcome, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
+import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type UserContactLinkFilter, type UserContactLinkRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, type UserContactOutcome, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
 import { OVERRIDE_RACE_FKS, PG, ROTATION_NAME_KEY, ROTATION_RACE_FKS, isBusyError, isUniqueOn, pgCode, type SqlExecutor } from './client.js';
 import { purgeLogOf } from './retentionSql.js';
 import { CONTACT_COLS, OVERRIDE_COLS, toContact, toOverride, Params, d, dReq, incidentCols, iso, js, newId, num, toEvent, toIncident, toLog } from './rows.js';
@@ -1436,6 +1436,35 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
         id: r.id, at: dReq(r.at), mode: r.mode, actorUserId: r.actorUserId, actorName: r.actorName, actorRole: r.actorRole, contactId: r.contactId, contactName: r.contactName,
         customer: r.cid ? { id: r.cid, name: r.cname, slug: r.cslug } : null, channel: r.channel, reason: r.reason ?? null,
         notified: (typeof r.notified === 'string' ? JSON.parse(r.notified) : r.notified) as Array<{ contactId: string; name: string }>,
+      })),
+    };
+  }
+
+  async userContactLinkLog(f: UserContactLinkFilter): Promise<{ rows: UserContactLinkRow[]; hasMore: boolean }> {
+    const p = new Params();
+    // The same three conditions as the memory store: no customer, targetType User, a link / unlink action.
+    const where: string[] = [`l."customerId" IS NULL`, `l."targetType" = 'User'`, `l."action" = ANY(${p.add(f.action ? [f.action === 'LINK' ? 'user.contact.link' : 'user.contact.unlink'] : ['user.contact.link', 'user.contact.unlink'])}::text[])`];
+    if (f.userId) where.push(`l."targetId" = ${p.add(f.userId)}`);
+    if (f.contactId) { const c = p.add(f.contactId); where.push(`(l."before"->>'contactId' = ${c} OR l."after"->>'contactId' = ${c})`); }
+    if (f.actorUserId) where.push(`(l."actorType" = 'USER' AND l."actorId" = ${p.add(f.actorUserId)})`);
+    if (f.from) where.push(`l."at" >= ${p.add(iso(f.from))}::timestamptz`);
+    if (f.to) where.push(`l."at" <= ${p.add(iso(f.to))}::timestamptz`);
+    if (f.after) { const t = p.add(f.after.t); const i = p.add(f.after.id); where.push(`(l."at" < ${t}::timestamptz OR (l."at" = ${t}::timestamptz AND l."id" < ${i}))`); }
+    const rows = await this.sql.query(
+      `SELECT l."id", l."at", l."action", l."actorType", l."actorId", au."name" AS "actorName", l."targetId" AS "userId", tu."name" AS "userName",
+              cb."name" AS "beforeName", ca."name" AS "afterName",
+              l."before"->>'contactId' AS "beforeRef", l."after"->>'contactId' AS "afterRef"
+         FROM "AuditLog" l LEFT JOIN "User" au ON au."id" = l."actorId" AND l."actorType" = 'USER' LEFT JOIN "User" tu ON tu."id" = l."targetId"
+         LEFT JOIN "Contact" cb ON cb."id" = l."before"->>'contactId' LEFT JOIN "Contact" ca ON ca."id" = l."after"->>'contactId'
+        WHERE ${where.join(' AND ')} ORDER BY l."at" DESC, l."id" DESC LIMIT ${p.add(f.limit + 1)}`, p.values);
+    // A Contact that is gone still shows its id (the reference is in the row), with a null name.
+    return {
+      hasMore: rows.length > f.limit,
+      rows: rows.slice(0, f.limit).map((r): UserContactLinkRow => ({
+        id: r.id, at: dReq(r.at), action: r.action === 'user.contact.link' ? 'LINK' : 'UNLINK', actorType: r.actorType, actorId: r.actorId ?? null, actorName: r.actorName ?? null,
+        userId: r.userId, userName: r.userName ?? null,
+        beforeContact: typeof r.beforeRef === 'string' ? { id: r.beforeRef, name: r.beforeName ?? null } : null,
+        afterContact: typeof r.afterRef === 'string' ? { id: r.afterRef, name: r.afterName ?? null } : null,
       })),
     };
   }

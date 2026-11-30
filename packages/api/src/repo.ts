@@ -311,6 +311,15 @@ export interface RevealLogFilter {
   mode?: RevealModeValue; actorUserId?: string; contactId?: string; from?: Date; to?: Date;
   after?: { t: string; id: string }; limit: number;
 }
+export interface UserContactLinkFilter {
+  action?: 'LINK' | 'UNLINK'; userId?: string; contactId?: string; actorUserId?: string; from?: Date; to?: Date;
+  after?: { t: string; id: string }; limit: number;
+}
+/** One link / unlink history row (AuditLog, customerId null, targetType User). Ids and names only, never a Contact value. */
+export interface UserContactLinkRow {
+  id: string; at: Date; action: 'LINK' | 'UNLINK'; actorType: string; actorId: string | null; actorName: string | null; userId: string; userName: string | null;
+  beforeContact: { id: string; name: string | null } | null; afterContact: { id: string; name: string | null } | null;
+}
 /** One ContactRevealLog row with the names the review list shows. Never a contact value. */
 export interface RevealLogRow {
   id: string; at: Date; mode: RevealModeValue; actorUserId: string; actorName: string; actorRole: string; contactId: string; contactName: string;
@@ -594,6 +603,8 @@ export interface ApiRepository {
   recordReveal(w: RevealWrite): Promise<RevealWriteOutcome>;
   /** Newest first (at, id), one more than `limit` is NOT fetched: `hasMore` says whether there is another page. */
   revealLog(f: RevealLogFilter): Promise<{ rows: RevealLogRow[]; hasMore: boolean }>;
+  /** GET /user-contact-links: AuditLog rows with customerId NULL, targetType 'User', action user.contact.link / unlink. Newest first (at, id); `hasMore` says whether there is another page. */
+  userContactLinkLog(f: UserContactLinkFilter): Promise<{ rows: UserContactLinkRow[]; hasMore: boolean }>;
 
 
   // ── onboarding: customers and accounts (D-07) ──

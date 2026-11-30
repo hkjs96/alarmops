@@ -19,7 +19,7 @@ import { createCustomer, listAccounts, createAccount, patchAccount, deleteAccoun
 import { listContacts, createContact, patchContact, deleteContact, verifyContact, verifyBulk, useVerifyLink, peekVerifyLink, type VerificationSender } from './contactsApi.js';
 import { createProject, createService, getCustomer, listCustomers, listProjects, listServices, patchCustomer, patchProject, patchService } from './orgApi.js';
 import { getResource, listManagedAlarms, listResources, postMonitoring } from './monitoringApi.js';
-import { createUser, getUser, listUsers, patchUser } from './usersApi.js';
+import { createUser, getUser, listUsers, listUserContactLinks, patchUser } from './usersApi.js';
 import { createTemplate, listTemplates, patchTemplate, previewCustomerTemplate, previewTemplate, putCustomerTemplate } from './templatesApi.js';
 import { acceptOverride, createOverride, declineOverride } from './overridesApi.js';
 import { createRotation, deleteRotation, getRotationShifts, getRotationUsage, patchRotation, previewRotation } from './rotationsApi.js';
@@ -122,6 +122,7 @@ export const ROUTES: Route[] = [
   // D-35. The reveal response carries a contact value: never stored for replay (security review SQL R-7), a second call runs and is logged again.
   route('POST', '/contacts/:id/reveal', (r, d, p) => revealContact(r, d, p[0]!), () => false),
   route('GET', '/contact-reveals', (r, d) => listContactReveals(r, d)),
+  route('GET', '/user-contact-links', (r, d) => listUserContactLinks(r, d)),
   // ── onboarding (#62): customer, AWS accounts, contacts, verification ──
   route('POST', '/customers', (r, d) => createCustomer(r, d)),
   // wizard (#69): customer profile, projects, services — MSP staff only
