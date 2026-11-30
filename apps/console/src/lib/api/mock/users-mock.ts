@@ -14,12 +14,13 @@
 import { ApiError } from "../client";
 import type { NewUserInput, Role, UserItem, UserListQuery, UserPatchInput } from "../types";
 import type { FxCustomer } from "./scope-fixtures";
+import type { FxPaging } from "./paging-fixtures";
 
-interface Row extends UserItem { email: string; contactLinked: boolean }
+interface Row extends Omit<UserItem, "contactName"> { email: string; contactLinked: boolean }
 export interface UsersStore { rows: Row[]; seq: number }
 
 const row = (id: string, name: string, email: string, kind: Row["kind"], role: Role, status: Row["status"], extra: Partial<Row> = {}): Row => ({
-  id, name, email, kind, customerId: null, role, status, emailMasked: mask(email), googleBound: false, lastLoginAt: null, createdAt: "2026-10-01T00:00:00Z", contactLinked: false, ...extra,
+  id, name, email, kind, customerId: null, role, status, emailMasked: mask(email), googleBound: false, lastLoginAt: null, createdAt: "2026-10-01T00:00:00Z", contactId: null, contactLinked: false, ...extra,
 });
 const mask = (e: string) => `${e[0]!.toLowerCase()}•••@${e.split("@").pop()}`;
 
@@ -27,11 +28,13 @@ export function createUsersStore(): UsersStore {
   return {
     seq: 0,
     rows: [
-      row("usr_haeun", "Haeun Kim", "haeun@msp.example", "INTERNAL", "ADMIN", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-18T00:30:00Z" }),
-      row("usr_junho", "Junho Park", "junho@msp.example", "INTERNAL", "ADMIN", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-17T08:10:00Z" }),
-      row("usr_minjae", "Minjae Lee", "minjae@msp.example", "INTERNAL", "OPERATOR", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-18T01:05:00Z" }),
+      row("usr_haeun", "Haeun Kim", "haeun@msp.example", "INTERNAL", "ADMIN", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-18T00:30:00Z", contactId: "ct_haeun" }),
+      row("usr_junho", "Junho Park", "junho@msp.example", "INTERNAL", "ADMIN", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-17T08:10:00Z", contactId: "ct_junho" }),
+      row("usr_minjae", "Minjae Lee", "minjae@msp.example", "INTERNAL", "OPERATOR", "ACTIVE", { googleBound: true, lastLoginAt: "2026-11-18T01:05:00Z", contactId: "ct_minjae" }),
       row("usr_sora", "Sora Yoon", "sora@msp.example", "INTERNAL", "VIEWER", "ACTIVE"),
       row("usr_dana", "Dana Choi", "dana@msp.example", "INTERNAL", "OPERATOR", "DISABLED", { googleBound: true, lastLoginAt: "2026-09-02T05:00:00Z" }),
+      // the login of the dev user `operator-nolink`: linked to nobody, so it is the one the link e2e works on (an OPERATOR: ACTIVE admins stay two)
+      row("usr_nolink_op", "Robin Operator", "robin@msp.example", "INTERNAL", "OPERATOR", "ACTIVE"),
       row("usr_portal", "Yuna Seo", "yuna@mirae.example", "CUSTOMER", "VIEWER", "ACTIVE", { customerId: "cus_mirae", googleBound: true, lastLoginAt: "2026-11-16T03:00:00Z", contactLinked: true }),
       row("usr_jiho", "Jiho Han", "jiho@daon.example", "CUSTOMER", "VIEWER", "ACTIVE", { customerId: "cus_daon", lastLoginAt: "2026-11-10T03:00:00Z" }),
       row("usr_mina", "Mina Oh", "mina@hanbit.example", "CUSTOMER", "VIEWER", "PENDING", { customerId: "cus_hanbit" }),
@@ -41,16 +44,20 @@ export function createUsersStore(): UsersStore {
 
 const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?=.{3,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const ROLES: readonly string[] = ["VIEWER", "OPERATOR", "ADMIN"];
-const view = (r: Row): UserItem => ({
+/** a portal user never has a contact (the API sends null whatever is stored) */
+const linkedId = (r: Row) => (r.kind === "INTERNAL" ? r.contactId : null);
+const makeView = (paging: FxPaging) => (r: Row): UserItem => ({
   id: r.id, name: r.name, kind: r.kind, customerId: r.customerId, role: r.kind === "CUSTOMER" ? "VIEWER" : r.role, status: r.status,
   emailMasked: r.emailMasked, googleBound: r.googleBound, lastLoginAt: r.lastLoginAt, createdAt: r.createdAt,
+  contactId: linkedId(r), contactName: linkedId(r) ? (paging.contacts[linkedId(r)!]?.name ?? null) : null,
 });
 
 export function createUsersApi(deps: {
-  store: UsersStore; customers: FxCustomer[]; terminated: () => Set<string>;
+  store: UsersStore; customers: FxCustomer[]; paging: FxPaging; terminated: () => Set<string>;
   me: { id: string; role: Role; kind?: "INTERNAL" | "CUSTOMER" }; now: () => string; err: (status: number, code: string, message: string, details?: Record<string, unknown>) => ApiError;
 }) {
   const { store, me, err } = deps;
+  const view = makeView(deps.paging);
   const invalid = (field: string, message: string) => err(400, "VALIDATION_FAILED", "Validation failed.", { fields: [{ field, message }] });
   /** portal 404, other staff 403 ROLE_REQUIRED (the mock user has no narrower ADMIN) */
   const adminAll = () => {
@@ -58,6 +65,22 @@ export function createUsersApi(deps: {
     if (me.role !== "ADMIN") throw err(403, "ROLE_REQUIRED", "This action needs the ADMIN role.", { role: "ADMIN" });
   };
   const liveCustomer = (id: string) => deps.customers.some((c) => c.id === id) && !deps.terminated().has(id);
+  /** PATCH { contactId }: link (a Contact id) or unlink (null), sent alone. The order of the checks is the contract's (직원-Contact 연결). */
+  const CANNOT_LINK = "This contact cannot be linked: it must be an active MSP staff member.";
+  function linkContact(cur: Row, body: Record<string, unknown>, keys: string[]): UserItem {
+    const v = body.contactId;
+    if (keys.length !== 1 || !(v === null || typeof v === "string")) throw invalid("contactId", "contactId must be a contact id or null, and sent alone.");
+    if (cur.kind !== "INTERNAL") throw invalid("contactId", "Portal users are not MSP staff and cannot be linked to a contact.");
+    if (v === cur.contactId) return structuredClone(view(cur));
+    if (cur.id === me.id) throw err(403, "FORBIDDEN", "You cannot link or unlink your own login.");
+    if (v !== null) {
+      const k = deps.paging.contacts[v];
+      if (!k || k.kind !== "STAFF" || k.active === false) throw invalid("contactId", CANNOT_LINK);
+      if (store.rows.some((r) => r.id !== cur.id && r.kind === "INTERNAL" && r.contactId === v)) throw err(409, "ALREADY_EXISTS", "This contact is already linked to another login.");
+    }
+    cur.contactId = v;
+    return structuredClone(view(cur));
+  }
   const activeAdmins = () => store.rows.filter((r) => r.kind === "INTERNAL" && r.role === "ADMIN" && r.status === "ACTIVE");
 
   return {
@@ -109,9 +132,10 @@ export function createUsersApi(deps: {
       if (!cur) throw err(404, "NOT_FOUND", "Not found.");
       const body = b as unknown as Record<string, unknown>;
       const keys = Object.keys(body).filter((k) => body[k] !== undefined);
-      const unknown = keys.filter((k) => !["role", "status", "customerId", "clearGoogleSub"].includes(k));
+      const unknown = keys.filter((k) => !["role", "status", "customerId", "clearGoogleSub", "contactId"].includes(k));
       if (unknown.length) throw err(400, "VALIDATION_FAILED", "Validation failed.", { fields: unknown.map((field) => ({ field, message: "Not accepted here." })) });
       if (keys.length === 0) throw invalid("body", "Nothing to change.");
+      if (keys.includes("contactId")) return linkContact(cur, body, keys);
       const patch: UserPatchInput = {};
       if ("role" in body) {
         if (!ROLES.includes(body.role as string)) throw invalid("role", "role is ADMIN, OPERATOR or VIEWER.");

@@ -101,3 +101,28 @@ export function userErrorText(f: Failure, ctx: UserErrorContext): string {
     default: return errorLine(f, { what: ctx.what });
   }
 }
+
+/**
+ * The words of the Link / Unlink confirmation (API-CONTRACT 직원-Contact 연결, D-35, D-50). A link is a permission input: an OPERATOR or ADMIN
+ * who acts as a person may open the contact numbers of the customers that person is a Responder of; a VIEWER never may (D-50), and the words
+ * must not promise it. An unlink says only that the standing ends.
+ */
+export function linkConfirmText(role: Role, userName: string, contactName: string): string {
+  const head = `${userName} will act as ${contactName}: ${contactName}'s shifts show as their own`;
+  return role === "VIEWER"
+    ? `${head}. As a Viewer they still cannot open contact numbers.`
+    : `${head}, and they can open the contact numbers of the customers ${contactName} is a responder for.`;
+}
+export function unlinkConfirmText(userName: string, contactName: string): string {
+  return `Unlink ${userName} from ${contactName}? ${userName} will no longer act as ${contactName}: their shifts and responder rights end on their next page load.`;
+}
+/** the words for what the API refused when linking (the dialog shows them where the focus goes) */
+export function linkErrorText(f: Failure): string {
+  switch (f.code) {
+    case "ALREADY_EXISTS": return "This person is already linked to another login. Nothing was changed.";
+    case "VALIDATION_FAILED": return "This person can't be linked (inactive or not MSP staff). Nothing was changed.";
+    case "FORBIDDEN": return "You can't link or unlink your own login. Ask another admin. Nothing was changed.";
+    case "NOT_FOUND": return "This user was not found any more. Reload the list.";
+    default: return errorLine(f, { what: "Linking a login" });
+  }
+}

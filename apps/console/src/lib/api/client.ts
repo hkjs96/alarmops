@@ -6,7 +6,7 @@ import type {
   CustomerStatusChange, CustomerStatusInput, CustomerStatusResponse, Offboarding, OffboardStepKey,
   Digest, LegalHold, PurgeLog, RevealChannel, RevealResult, ContactRevealEntry, ContactRevealQuery,
   NewUserInput, UserItem, UserListQuery, UserPatchInput,
-  CustomerRecord, ProjectRecord, ServiceRecord, AccountRecord, AccountStatus, NewAccountInput, AccountCapabilities, ContactRecord, NewContactInput,
+  CustomerRecord, ProjectRecord, ServiceRecord, AccountRecord, AccountStatus, NewAccountInput, AccountCapabilities, ContactRecord, NewContactInput, NewStaffContactInput, ContactListQuery,
   VerifyContactInput, VerifyContactResult, VerifyBulkResult, VerifyPeek, VerifyDone,
   ResponderTemplate, TemplateProposal, TemplatePreview, TemplateSaveResult, CustomerTemplatePreview, CustomerTemplateResult,
   ResourceListQuery, ResourceListResponse, ManagedAlarmListResponse, MonitoringAction, MonitoringCommandResult,
@@ -181,9 +181,10 @@ export interface ConsoleApi {
   /** POST /accounts/{id}/check -> 202 { commandId }. 429 RATE_LIMITED (`retryAfterSec`), 503 COMMANDS_UNAVAILABLE, 409 ACCOUNT_DISABLED. */
   checkAccount(accountId: string): Promise<{ commandId: string }>;
   getAccountStatus(accountId: string): Promise<AccountStatus>;
-  /** GET /contacts?kind=CUSTOMER&customerId= */
-  listContacts(q: { customerId: string; needsAction?: boolean }): Promise<{ items: ContactRecord[]; nextCursor: string | null }>;
-  createContact(body: NewContactInput): Promise<ContactRecord>;
+  /** GET /contacts?kind=CUSTOMER&customerId= , or GET /contacts?kind=INTERNAL (ADMIN: the MSP staff, values masked) */
+  listContacts(q: ContactListQuery): Promise<{ items: ContactRecord[]; nextCursor: string | null }>;
+  /** POST /contacts: a customer's person (customerId) or an MSP staff member (kind INTERNAL) */
+  createContact(body: NewContactInput | NewStaffContactInput): Promise<ContactRecord>;
   /** POST /contacts/{id}/verify. link: 202 LINK_SENT, 503 VERIFICATION_UNAVAILABLE / NOT_CONFIGURED when nothing can send; manual: 200 (ADMIN). */
   verifyContact(contactId: string, body: VerifyContactInput): Promise<VerifyContactResult>;
   /** POST /contacts/verify-bulk with `{ contactIds }` */
@@ -317,8 +318,8 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     patchAccount: (id, body) => call("PATCH", `/accounts/${enc(id)}`, body),
     checkAccount: (id) => call("POST", `/accounts/${enc(id)}/check`, {}),
     getAccountStatus: (id) => call("GET", `/accounts/${enc(id)}/status`),
-    listContacts: (q) => call("GET", "/contacts" + toQuery({ kind: "CUSTOMER", customerId: q.customerId, needsAction: q.needsAction ? true : undefined })),
-    createContact: (body) => call("POST", "/contacts", { kind: "CUSTOMER", ...body }),
+    listContacts: (q) => call("GET", "/contacts" + ("kind" in q ? toQuery({ kind: "INTERNAL" }) : toQuery({ kind: "CUSTOMER", customerId: q.customerId, needsAction: q.needsAction ? true : undefined }))),
+    createContact: (body) => call("POST", "/contacts", "kind" in body ? body : { kind: "CUSTOMER", ...body }),
     verifyContact: (id, body) => call("POST", `/contacts/${enc(id)}/verify`, body),
     verifyBulk: (contactIds) => call("POST", "/contacts/verify-bulk", { contactIds }),
     peekVerify: (token) => call("GET", `/verify/${enc(token)}`),

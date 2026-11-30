@@ -703,12 +703,14 @@ export type UserStatus = "PENDING" | "ACTIVE" | "DISABLED";
 export interface UserItem {
   id: string; name: string; kind: UserKind; customerId: string | null; role: Role; status: UserStatus;
   emailMasked: string; googleBound: boolean; lastLoginAt: string | null; createdAt: string;
+  /** the person (Contact) this login acts as; always null for a portal user, absent from an older server. Linking is an ADMIN action (API-CONTRACT 직원-Contact 연결, #209). */
+  contactId?: string | null; contactName?: string | null;
 }
 export interface UserListQuery { kind?: UserKind; customerId?: string; status?: UserStatus; role?: Role; q?: string }
 /** POST /users: staff = kind INTERNAL + role; portal user = kind CUSTOMER + customerId (role is always VIEWER). */
 export interface NewUserInput { email: string; name: string; kind: UserKind; role?: Role; customerId?: string }
 /** PATCH /users/{id}: at least one field. `clearGoogleSub` can only be true. */
-export interface UserPatchInput { role?: Role; status?: "ACTIVE" | "DISABLED"; customerId?: string; clearGoogleSub?: true }
+export interface UserPatchInput { role?: Role; status?: "ACTIVE" | "DISABLED"; customerId?: string; clearGoogleSub?: true; /** link (a staff Contact id) or unlink (null); sent alone */ contactId?: string | null }
 /* ----------------------------------------------------------------------------------------------------------------
  * Customer onboarding (API-CONTRACT 8.4 "구현 메모 #62 / #69", D-07, D-29, D-30, D-47, D-55)
  * ---------------------------------------------------------------------------------------------------------------- */
@@ -742,8 +744,14 @@ export interface ContactChannelInfo { status: ChannelState; via: string | null; 
 export interface ContactRecord {
   id: string; kind: "INTERNAL" | "CUSTOMER"; name: string; active: boolean; emailMasked: string | null; phoneMasked: string | null; hasSlack: boolean;
   channels: Record<ContactChannelKey, ContactChannelInfo>; needsAction: boolean; canReveal: boolean; revealRequiresReason: boolean;
+  /** kind INTERNAL only: the number of customers this person is a Responder of */
+  customerCount?: number;
 }
 export interface NewContactInput { customerId: string; name: string; email?: string; phone?: string }
+/** POST /contacts with kind INTERNAL (ADMIN with all customers). No customerId. At least one of email, phone, slackUserId. */
+export interface NewStaffContactInput { kind: "INTERNAL"; name: string; email?: string; phone?: string; slackUserId?: string }
+/** GET /contacts: one customer's people, or the MSP staff */
+export type ContactListQuery = { customerId: string; needsAction?: boolean } | { kind: "INTERNAL" };
 export interface VerifyContactInput { channel: VerifyChannel; method: "link" | "manual"; note?: string }
 /** 202 (link) or 200 (manual) */
 export interface VerifyContactResult { status?: "LINK_SENT"; verified?: boolean; channel: VerifyChannel; method: "link" | "manual"; expiresAt?: string }

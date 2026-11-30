@@ -6,14 +6,17 @@ import { Card, ConfirmDialog, EmptyState } from "@alarmops/design-system";
 import type { CustomerStatusValue, Role, UserItem, UserKind, UserStatus } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
 import { callAction } from "@/lib/session-ended";
-import { NAME_MAX, ROLE_HELP, ROLE_LABEL, STATUS_LABEL, STATUS_MARK, newUserProblems, normalizeEmail, outsideFence, rowRules, userErrorText } from "@/lib/users";
-import { addUserAccount, changeUserAccount } from "./actions";
+import { NAME_MAX, ROLE_HELP, ROLE_LABEL, STATUS_LABEL, STATUS_MARK, linkConfirmText, linkErrorText, newUserProblems, normalizeEmail, outsideFence, rowRules, unlinkConfirmText, userErrorText } from "@/lib/users";
+import { addUserAccount, changeUserAccount, linkUserContact } from "./actions";
+import { buildLinkOptions, type LinkContact } from "./link-options";
 import "./users.css";
 
 export interface UsersFilters { kind: UserKind | ""; customerId: string; status: UserStatus | ""; role: Role | "" }
 export interface UsersScreenProps {
   users: UserItem[];
   customers: { id: string; name: string; status: CustomerStatusValue }[];
+  /** the MSP staff a login can be linked to (GET /contacts?kind=INTERNAL); empty when they could not be read */
+  staff?: LinkContact[];
   meId: string;
   /** ACTIVE staff ADMINs with all customers, counted without the list filter */
   activeAdmins: number;
@@ -24,10 +27,11 @@ export interface UsersScreenProps {
   error?: string | null;
 }
 
-type Ask = { type: "role" | "disable" | "enable" | "move" | "google"; user: UserItem };
+type Ask = { type: "role" | "disable" | "enable" | "move" | "google" | "link" | "unlink"; user: UserItem };
+const OWN_LINK = "You can't link or unlink your own login. Ask another admin.";
 const ROLES: Role[] = ["ADMIN", "OPERATOR", "VIEWER"];
 
-export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
+export function UsersScreen({ users: loaded, customers, staff = [], meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
   const router = useRouter();
   const cname = (id: string | null) => customers.find((c) => c.id === id)?.name ?? "a customer";
   // the text search never leaves the browser: it narrows the list already loaded (names and masked addresses), so no address fragment reaches the URL, history, proxy logs or Referer
@@ -62,6 +66,7 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
   const [ask, setAsk] = useState<Ask | null>(null);
   const [roleSel, setRoleSel] = useState<Role>("VIEWER");
   const [custSel, setCustSel] = useState("");
+  const [linkSel, setLinkSel] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const errBox = useRef<HTMLDivElement>(null);
@@ -71,6 +76,7 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
     setErr(null); setResult("");
     setRoleSel(user.role);
     setCustSel(customers.find((c) => c.id !== user.customerId && c.status !== "TERMINATED")?.id ?? "");
+    setLinkSel(user.contactId ?? "");
     setAsk({ type, user });
   };
   const close = () => { if (!busy) setAsk(null); };
@@ -79,6 +85,16 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
     if (!ask || busy) return;
     const { type, user } = ask;
     setBusy(true); setErr(null);
+    if (type === "link" || type === "unlink") {
+      const person = type === "link" ? linkOptions.find((o) => o.id === linkSel) : undefined;
+      const lr = await callAction(() => linkUserContact(user.id, type === "link" ? linkSel : null));
+      setBusy(false);
+      if (!lr.ok) { setErr(linkErrorText(lr)); return; }
+      setAsk(null);
+      say(type === "link" ? `${user.name} now acts as ${person?.name ?? "this person"}. It applies from their next page load.` : `${user.name} is no longer linked to ${user.contactName ?? "a person"}.`);
+      router.refresh();
+      return;
+    }
     const patch = type === "role" ? { role: roleSel } : type === "disable" ? { status: "DISABLED" as const } : type === "enable" ? { status: "ACTIVE" as const }
       : type === "move" ? { customerId: custSel } : { clearGoogleSub: true as const };
     const r = await callAction(() => changeUserAccount(user.id, patch));
@@ -93,8 +109,11 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
     router.refresh();
   }
 
+  const self = (u: UserItem) => u.id === meId;
   const same = ask?.type === "role" && ask.user.role === roleSel;
   const target = ask?.user;
+  const linkOptions = buildLinkOptions({ contacts: staff, users: loaded, userId: target?.id });
+  const picked = linkOptions.find((o) => o.id === linkSel);
   const movable = customers.filter((c) => c.id !== target?.customerId && c.status !== "TERMINATED");
 
   return (
@@ -129,7 +148,7 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
           <table className="us-table" data-testid="us-table">
             <thead><tr>
               <th scope="col">Name</th><th scope="col">E-mail</th><th scope="col">Type</th><th scope="col">Role</th><th scope="col">Status</th>
-              <th scope="col">Last sign-in</th><th scope="col">Google linked</th><th scope="col">Actions</th>
+              <th scope="col">Acts as</th><th scope="col">Last sign-in</th><th scope="col">Google linked</th><th scope="col">Actions</th>
             </tr></thead>
             <tbody>
               {users.map((u) => {
@@ -143,6 +162,7 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
                     <td data-label="Type">{u.kind === "INTERNAL" ? "Staff" : `Portal · ${cname(u.customerId)}`}</td>
                     <td data-label="Role" data-testid="us-role">{ROLE_LABEL[u.role]}{u.kind === "CUSTOMER" ? " (read-only)" : ""}</td>
                     <td data-label="Status"><span className={`us-st ${u.status}`} data-testid="us-status"><span aria-hidden="true">{STATUS_MARK[u.status]}</span>{STATUS_LABEL[u.status]}</span></td>
+                    <td data-label="Acts as" data-testid="us-person">{u.kind === "CUSTOMER" ? "—" : u.contactName ?? (u.contactId ? "A person" : "Nobody yet")}</td>
                     <td data-label="Last sign-in">{u.lastLoginAt ? kstDateTime(u.lastLoginAt) : "Never"}</td>
                     <td data-label="Google linked" data-testid="us-google" id={`us-g-${u.id}`}><span aria-hidden="true">{u.googleBound ? "✓" : "–"}</span> {u.googleBound ? "Yes" : "No — links at first sign-in"}</td>
                     <td className="us-c-acts" data-label="Actions">
@@ -153,9 +173,20 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
                         {u.status === "ACTIVE"
                           ? <button type="button" className="btn" data-testid="us-act-disable" {...off(rules.status)} onClick={() => begin("disable", u)}>Disable…</button>
                           : <button type="button" className="btn" data-testid="us-act-enable" onClick={() => begin("enable", u)}>{u.status === "PENDING" ? "Activate…" : "Enable…"}</button>}
+                        {u.kind === "INTERNAL" ? (
+                          <>
+                            <button type="button" className="btn" data-testid="us-act-link" aria-disabled={self(u) ? "true" : undefined} aria-describedby={self(u) ? `us-l-${u.id}` : undefined}
+                              onClick={() => { if (!self(u)) begin("link", u); }}>{u.contactId ? "Change…" : "Link…"}</button>
+                            {u.contactId ? (
+                              <button type="button" className="btn" data-testid="us-act-unlink" aria-disabled={self(u) ? "true" : undefined} aria-describedby={self(u) ? `us-l-${u.id}` : undefined}
+                                onClick={() => { if (!self(u)) begin("unlink", u); }}>Unlink…</button>
+                            ) : null}
+                          </>
+                        ) : null}
                         <button type="button" className="btn" data-testid="us-act-google" {...off(rules.google, `us-g-${u.id}`)} onClick={() => begin("google", u)}>Clear Google link…</button>
                       </div>
                       {rules.notes.map((n) => <p key={n} className="us-note" id={noteId} data-testid="us-note">{n}</p>)}
+                      {u.kind === "INTERNAL" && self(u) ? <p className="us-note" id={`us-l-${u.id}`} data-testid="us-link-note">{OWN_LINK}</p> : null}
                     </td>
                   </tr>
                 );
@@ -169,11 +200,11 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
       <ConfirmDialog
         open={ask !== null}
         title={!target ? "" : ask!.type === "role" ? `Change the role of ${target.name}` : ask!.type === "disable" ? `Disable ${target.name}?` : ask!.type === "enable" ? `${target.status === "PENDING" ? "Activate" : "Enable"} ${target.name}?`
-          : ask!.type === "move" ? `Move ${target.name} to another customer` : `Clear the Google link of ${target.name}?`}
+          : ask!.type === "move" ? `Move ${target.name} to another customer` : ask!.type === "link" ? `${target.contactId ? "Change" : "Link"} the person ${target.name} acts as` : ask!.type === "unlink" ? `Unlink ${target.name}?` : `Clear the Google link of ${target.name}?`}
         confirmLabel={busy ? "Working…" : !target ? "" : ask!.type === "role" ? `Change role to ${ROLE_LABEL[roleSel]}` : ask!.type === "disable" ? `Disable ${target.name}` : ask!.type === "enable" ? `${target.status === "PENDING" ? "Activate" : "Enable"} ${target.name}`
-          : ask!.type === "move" ? `Move to ${cname(custSel)}` : "Clear Google link"}
-        cancelLabel="Cancel" danger={ask?.type === "disable" || ask?.type === "google"} busy={busy}
-        confirmDisabled={same || (ask?.type === "move" && !custSel)}
+          : ask!.type === "move" ? `Move to ${cname(custSel)}` : ask!.type === "link" ? (picked ? `Link to ${picked.name}` : "Link") : ask!.type === "unlink" ? `Unlink ${target.name}` : "Clear Google link"}
+        cancelLabel="Cancel" danger={ask?.type === "disable" || ask?.type === "google" || ask?.type === "unlink"} busy={busy}
+        confirmDisabled={same || (ask?.type === "move" && !custSel) || (ask?.type === "link" && (!linkSel || linkSel === (target?.contactId ?? "")))}
         onConfirm={() => { void confirm(); }} onCancel={close}
       >
         {target && ask ? (
@@ -210,6 +241,20 @@ export function UsersScreen({ users: loaded, customers, meId, activeAdmins, fenc
                 <p className="us-hint">Terminated customers are not listed. A suspended customer can be chosen, but its portal users cannot sign in until it is resumed. A portal user linked to a contact of {cname(target.customerId)} cannot be moved.</p>
               </>
             ) : null}
+            {ask.type === "link" ? (
+              <>
+                {/* a label around the select would make Playwright read an option's state from the select: the label sits beside it */}
+                <div className="us-dlg-sel"><label htmlFor="us-link-select" className="us-l b sm">Person (MSP staff)</label>
+                  <select id="us-link-select" className="inp" value={linkSel} onChange={(e) => setLinkSel(e.target.value)} data-testid="us-link-select">
+                    <option value="">Choose a person…</option>
+                    {linkOptions.map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>)}
+                  </select>
+                </div>
+                {picked ? <p data-testid="us-link-words">{linkConfirmText(target.role, target.name, picked.name)}</p> : <p className="us-hint">Choose the staff member this login acts as. Only active MSP staff who have no login yet can be chosen.{target.role === "VIEWER" ? " As a Viewer, they still cannot open contact numbers." : ""}</p>}
+                {staff.length === 0 ? <p className="us-hint" role="status">The people could not be read. Reload the page to try again.</p> : null}
+              </>
+            ) : null}
+            {ask.type === "unlink" ? <p data-testid="us-unlink-words">{unlinkConfirmText(target.name, target.contactName ?? "this person")}</p> : null}
             {ask.type === "google" ? (
               <>
                 <p>AlarmOps remembers the Google account that first signed in as this user, and only that account can sign in. Clearing the link lets the <b>next</b> sign-in with this e-mail address link a new Google account.</p>

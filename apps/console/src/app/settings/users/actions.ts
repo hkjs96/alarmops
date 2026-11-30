@@ -6,6 +6,7 @@ import { requireRole } from "@/lib/auth/role";
 import { assertId, InvalidInputError } from "@/lib/validate";
 import type { NewUserInput, UserItem, UserPatchInput } from "@/lib/api/types";
 import { fail, type ActionResult } from "@/lib/action-result";
+import { failFields } from "@/lib/field-failure";
 import { NAME_MAX, normalizeEmail } from "@/lib/users";
 
 /**
@@ -67,4 +68,24 @@ export async function changeUserAccount(userId: string, patch: UserPatchInput): 
     else { if (o.clearGoogleSub !== true) throw new InvalidInputError("Invalid input."); body.clearGoogleSub = true; }
     return (await getApi()).patchUser(id, body);
   });
+}
+
+/**
+ * PATCH /users/{id} { contactId }: link a login to an MSP staff Contact, or unlink (null). A permission input (D-35, D-50): the API repeats
+ * every rule (your own login 403, a portal user or an inactive / customer Contact 400, a Contact another login has 409). Sent alone.
+ * A failure carries only `fields` entries about contactId.
+ */
+export async function linkUserContact(userId: string, contactId: string | null): Promise<ActionResult<UserItem>> {
+  try {
+    await requireSession();
+    await requireRole("ADMIN");
+    const id = assertId(userId, "user");
+    const contact = contactId === null ? null : assertId(contactId, "person");
+    const user = await (await getApi()).patchUser(id, { contactId: contact });
+    revalidatePath("/settings/users");
+    revalidatePath("/people");
+    return { ok: true, data: user };
+  } catch (e) {
+    return failFields(e, ["contactId"]);
+  }
 }

@@ -66,6 +66,8 @@ export interface FxPaging {
   /** e2e variants only (e2e-fixtures.ts): what a rotation does at a given moment. Empty by default. */
   rotationHooks: Record<string, RotationHook>;
   byCustomer: Record<string, FxCustomerPaging>;
+  /** Slack user ids given when a staff member was added through POST /contacts (id -> contact id), for the ALREADY_EXISTS check. The fixtures hold none. */
+  staffSlack: Record<string, string>;
 }
 
 const S: Record<string, ChannelState> = { ok: "VERIFIED", exp: "EXPIRED", unv: "UNVERIFIED", sent: "LINK_SENT", none: "NOT_SET" };
@@ -188,7 +190,7 @@ export function createPaging(customers: FxCustomer[] = customers34): FxPaging {
     };
   });
   return {
-    contacts, rotations, byCustomer, rotationPlans: {},
+    contacts, rotations, byCustomer, rotationPlans: {}, staffSlack: {},
     // Haeun Kim has asked Minjae Lee to cover her whole shift of Wed Nov 11 (PENDING, runs out 48 h after it was asked)
     rotationOverrides: [{
       // Minjae Lee (the dev login `operator`) holds Jiwoo Han's shift of Fri Nov 13 (09:00 KST on) as an accepted cover: an OPERATOR who is on shift ahead

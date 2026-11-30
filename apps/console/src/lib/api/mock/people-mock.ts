@@ -1,0 +1,101 @@
+/**
+ * Mock of API-CONTRACT 8.4 "구현 메모 #62": GET /contacts?kind=INTERNAL and POST /contacts with kind INTERNAL (the MSP staff, #209, D-35, D-41).
+ * Read and write: ADMIN with all customers only (other staff 403 ROLE_REQUIRED, a portal user 404). The values are never in an answer, only
+ * the masked ones. The order of the checks of POST is the one of packages/api contactsApi.ts: role, body object, unknown keys, kind, name,
+ * formats (email '' is a 400, phone and Slack '' are "not given"), one channel at least, customerId (INTERNAL has none), Slack id taken (409).
+ * A new person is a STAFF contact of the same store GET /staff, the templates, the rotations and Settings › Users read; every channel starts UNVERIFIED.
+ */
+import type { ApiError } from "../client";
+import type { ChannelState, ContactChannelInfo, ContactChannelKey, ContactRecord, NewStaffContactInput, Role } from "../types";
+import { directoryOf } from "./paging-mock";
+import { revealRule, type RevealMe } from "./reveal-mock";
+import type { FxContact, FxPaging } from "./paging-fixtures";
+import type { FxCustomer } from "./scope-fixtures";
+
+const KEYS: ContactChannelKey[] = ["SLACK", "EMAIL", "SMS", "VOICE"];
+const RANK: Record<Role, number> = { VIEWER: 0, OPERATOR: 1, ADMIN: 2 };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^\+?[0-9][0-9 -]{6,18}$/;
+const SLACK_RE = /^[UW][A-Z0-9]{8,20}$/;
+const maskEmail = (e: string) => { const [l, d] = e.split("@"); return `${l![0]!.toLowerCase()}•••@${d}`; };
+const maskPhone = (p: string) => `010-••••-${p.replace(/\D/g, "").slice(-4).padStart(4, "0")}`;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+export function createPeopleApi(x: {
+  customers: FxCustomer[]; paging: FxPaging; me: RevealMe;
+  err: (status: number, code: string, message: string, details?: Record<string, unknown>) => ApiError;
+}) {
+  const { paging, me, err } = x;
+  const invalid = (field: string, message: string) => err(400, "VALIDATION_FAILED", "Validation failed.", { fields: [{ field, message }] });
+  /** portal 404, other staff 403 ROLE_REQUIRED (the mock user has no narrower ADMIN) */
+  const adminAll = () => {
+    if (me.kind === "CUSTOMER") throw err(404, "NOT_FOUND", "Not found.");
+    if (RANK[me.role] < RANK.ADMIN) throw err(403, "ROLE_REQUIRED", "This action needs the ADMIN role.", { role: "ADMIN" });
+  };
+
+  const view = (k: FxContact): ContactRecord => {
+    const channels = Object.fromEntries(KEYS.map((key) => {
+      const status: ChannelState = k.channels[key] ?? "NOT_SET";
+      const info: ContactChannelInfo = { status, via: null, at: null, expiresAt: null };
+      return [key, info];
+    })) as Record<ContactChannelKey, ContactChannelInfo>;
+    const mine = x.customers.filter((c) => directoryOf(paging, c).staff.some((s) => s.contactId === k.id));
+    const rules = mine.map((c) => revealRule({ me, directory: (cc) => directoryOf(paging, cc) }, c, k));
+    return {
+      id: k.id, kind: "INTERNAL", name: k.name, active: k.active !== false, emailMasked: k.emailMasked ?? null, phoneMasked: k.phoneMasked ?? null,
+      hasSlack: k.channels.SLACK !== undefined && k.channels.SLACK !== "NOT_SET", channels,
+      needsAction: KEYS.some((key) => { const s = k.channels[key]; return s !== undefined && s !== "NOT_SET" && s !== "VERIFIED"; }),
+      canReveal: rules.some((r) => r.ok && !r.reason), revealRequiresReason: false, customerCount: mine.length,
+    };
+  };
+
+  return {
+    async listStaffContacts(): Promise<{ items: ContactRecord[]; nextCursor: string | null }> {
+      adminAll();
+      const items = Object.values(paging.contacts).filter((k) => k.kind === "STAFF").sort((a, b) => a.name.localeCompare(b.name)).map(view);
+      return { items, nextCursor: null };
+    },
+
+    async createStaffContact(input: NewStaffContactInput): Promise<ContactRecord> {
+      adminAll();
+      if (input === null || typeof input !== "object" || Array.isArray(input)) throw invalid("body", "A JSON object is required.");
+      const b = input as unknown as Record<string, unknown>;
+      const unknown = Object.keys(b).filter((k) => !["kind", "name", "email", "phone", "slackUserId", "customerId"].includes(k) && b[k] !== undefined);
+      if (unknown.length) throw err(400, "VALIDATION_FAILED", "Validation failed.", { fields: unknown.map((field) => ({ field, message: "Not accepted here." })) });
+      if (b.kind !== "INTERNAL") throw invalid("kind", "kind is INTERNAL or CUSTOMER.");
+      const name = typeof b.name === "string" ? b.name.trim() : "";
+      if (!name || name.length > 80 || CONTROL.test(name)) throw invalid("name", "name is required (1-80 characters).");
+
+      const fields: { field: string; message: string }[] = [];
+      let email: string | null = null;
+      let phone: string | null = null;
+      let slack: string | null = null;
+      if (b.email !== undefined && b.email !== null) {
+        const v = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
+        if (v && v.length <= 254 && EMAIL_RE.test(v)) email = v; else fields.push({ field: "email", message: "email is not valid." });
+      }
+      if (b.phone !== undefined && b.phone !== null) {
+        const v = typeof b.phone === "string" ? b.phone.trim() : null;
+        if (v === null || (v !== "" && !PHONE_RE.test(v))) fields.push({ field: "phone", message: "phone is not valid." }); else phone = v || null;
+      }
+      if (b.slackUserId !== undefined && b.slackUserId !== null) {
+        const v = typeof b.slackUserId === "string" ? b.slackUserId.trim() : null;
+        if (v === null || (v !== "" && !SLACK_RE.test(v))) fields.push({ field: "slackUserId", message: "slackUserId is not valid." }); else slack = v || null;
+      }
+      if (fields.length) throw err(400, "VALIDATION_FAILED", "Validation failed.", { fields });
+      if (!email && !phone && !slack) throw invalid("email", "An e-mail, a phone number or a Slack id is required.");
+      if (b.customerId !== undefined && b.customerId !== null) throw invalid("customerId", "MSP staff are not tied to a customer.");
+      if (slack && paging.staffSlack[slack]) throw err(409, "ALREADY_EXISTS", "This Slack user is already a contact.");
+
+      const unv: ChannelState = "UNVERIFIED";
+      const id = `ct_staff_new_${Object.keys(paging.contacts).filter((k) => k.startsWith("ct_staff_new_")).length + 1}`;
+      paging.contacts[id] = {
+        id, kind: "STAFF", name, title: "MSP staff",
+        channels: { ...(slack ? { SLACK: unv } : {}), ...(email ? { EMAIL: unv } : {}), ...(phone ? { SMS: unv, VOICE: unv } : {}) },
+        ...(email ? { emailMasked: maskEmail(email) } : {}), ...(phone ? { phoneMasked: maskPhone(phone) } : {}),
+      };
+      if (slack) paging.staffSlack[slack] = id;
+      return view(paging.contacts[id]!);
+    },
+  };
+}
