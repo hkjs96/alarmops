@@ -79,20 +79,11 @@ test.describe("Audit log › Login ↔ staff links at 1440", () => {
   });
 
   test("Older links: another page, and the filters stay in the address", async ({ page }) => {
-    test.setTimeout(900_000);
     const olderOf = (p: Page) => p.getByTestId("ul-older").or(p.getByRole("link", { name: "Older links" })).or(p.getByRole("button", { name: "Older links" })).first();
-    // The Action=LINK view must itself hold more than one default page (50 rows) of LINK rows, so grow the history with Robin's link/unlink
-    // changes (an even number, so he ends unlinked as he began). Setup only; the assertions below are unconditional.
+    // The seed alone holds more than one default page (50 rows) of LINK rows, so no setup is needed and 'Older links' must be there.
     // "to" is tomorrow in KST, computed from the clock: the mock stamps new rows with the real time, so a fixed date would expire.
     const to = new Date(Date.now() + 33 * 3600_000).toISOString().slice(0, 10);
     const from = "2020-01-01";
-    await signIn(page, `${LINKS}&action=LINK&from=${from}&to=${to}`);
-    if ((await olderOf(page).count()) === 0) {
-      await signIn(page, "/settings/users");
-      for (let i = 0; i < 120; i++) {
-        if (i % 2 === 0) await linkRobin(page, "Jiwoo Han"); else await unlinkRobin(page);
-      }
-    }
     await signIn(page, `${LINKS}&from=${from}&to=${to}`);
     const older = olderOf(page);
     await expect(older).toBeVisible();

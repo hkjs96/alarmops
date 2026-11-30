@@ -138,6 +138,18 @@ describe("what is in the rows", () => {
   });
 });
 
+describe("action filter", () => {
+  it.each<["LINK" | "UNLINK", "LINK" | "UNLINK"]>([["LINK", "UNLINK"], ["UNLINK", "LINK"]])("action=%s: no %s row is shown, and no matching row is missing", async (want, other) => {
+    const api = as(createStore(), "usr-haeun");
+    const everything = await all(api);
+    const filtered = await all(api, { action: want });
+    expect(everything.some((i) => i.action === want)).toBe(true);
+    expect(everything.some((i) => i.action === other)).toBe(true);
+    expect(filtered.every((i) => i.action === want)).toBe(true);
+    expect(filtered.map((i) => i.id)).toEqual(everything.filter((i) => i.action === want).map((i) => i.id));
+  });
+});
+
 describe("KST day edges", () => {
   // 2026-11-30 00:00 KST = 2026-11-29T15:00:00.000Z; 2026-12-01 00:00 KST = 2026-11-30T15:00:00.000Z
   const LAST_MS = Date.parse("2026-11-30T14:59:59.999Z");
