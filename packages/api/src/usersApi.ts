@@ -44,6 +44,7 @@ export function userView(u: UserRecord) {
     id: u.id, name: u.name, kind: u.kind, customerId: u.customerId,
     role: u.kind === 'CUSTOMER' ? 'VIEWER' : u.role, status: u.status, emailMasked: maskEmail(u.email) ?? '', googleBound: u.googleBound,
     lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null, createdAt: u.createdAt.toISOString(),
+    contactId: u.kind === 'INTERNAL' ? u.contactId : null, contactName: u.kind === 'INTERNAL' ? u.contactName : null, // a portal user's own Contact is not a staff link
   };
 }
 
@@ -103,9 +104,10 @@ export async function patchUser(req: ApiRequest, deps: Deps, id: string): Promis
   if (!cur) throw notFound();
   if (!isRecord(req.body)) throw invalid('body', 'Body must be a JSON object.');
   const b = withoutUndefined(req.body);
-  const unknown = Object.keys(b).filter((k) => !['role', 'status', 'customerId', 'clearGoogleSub'].includes(k));
+  const unknown = Object.keys(b).filter((k) => !['role', 'status', 'customerId', 'clearGoogleSub', 'contactId'].includes(k));
   if (unknown.length) throw validation(unknown.map((field) => ({ field, message: 'Not accepted here.' })));
   if (Object.keys(b).length === 0) throw invalid('body', 'Nothing to change.');
+  if ('contactId' in b) return patchUserContact(req, deps, auth, cur, b);
   const patch: UserPatch = {};
   if ('role' in b) {
     if (!(ROLES as readonly unknown[]).includes(b.role)) throw invalid('role', 'role is ADMIN, OPERATOR or VIEWER.');
@@ -139,5 +141,23 @@ export async function patchUser(req: ApiRequest, deps: Deps, id: string): Promis
   if (r === 'NO_SUCH_CUSTOMER') throw invalid('customerId', 'No such customer.');
   if (r === 'CONTACT_LINKED') throw new ApiError(409, 'CONTACT_LINKED', 'This portal user is linked to a contact of the current customer; it cannot move to another customer.');
   if (r === 'EMAIL_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', 'Conflict.');
+  return ok(userView(r));
+}
+
+const CONTACT_UNUSABLE = 'This contact cannot be linked: it must be an active internal contact.';
+
+/** PATCH { contactId } (alone): link, move or unlink the staff User's Contact. The link is a permission input (Responder), so nobody changes their own. */
+async function patchUserContact(req: ApiRequest, deps: Deps, auth: AuthContext, cur: UserRecord, b: Record<string, unknown>): Promise<ApiResponse> {
+  if (Object.keys(b).length > 1) throw invalid('contactId', 'contactId must be sent alone.');
+  const want = b.contactId;
+  if (want !== null && (typeof want !== 'string' || !want)) throw invalid('contactId', 'contactId must be a contact id or null.');
+  if (cur.kind !== 'INTERNAL') throw invalid('contactId', 'Only MSP staff can be linked to a contact.');
+  if (want === cur.contactId) return ok(userView(cur)); // nothing differs: no write, no audit row
+  if (cur.id === auth.userId) throw new ApiError(403, 'FORBIDDEN', 'You cannot change your own contact link (another ADMIN does).');
+  const r = await deps.repo.setUserContact(cur.id, want, { at: deps.now(), actorType: 'USER', actorId: auth.userId, action: want === null ? 'user.contact.unlink' : 'user.contact.link', targetType: 'User', before: { contactId: cur.contactId }, after: { contactId: want }, requestId: req.requestId });
+  if (r === 'NOT_FOUND') throw notFound();
+  if (r === 'NOT_INTERNAL') throw invalid('contactId', 'Only MSP staff can be linked to a contact.');
+  if (r === 'INVALID_CONTACT') throw invalid('contactId', CONTACT_UNUSABLE);
+  if (r === 'CONTACT_TAKEN') throw new ApiError(409, 'ALREADY_EXISTS', 'This contact is linked to another user.');
   return ok(userView(r));
 }
