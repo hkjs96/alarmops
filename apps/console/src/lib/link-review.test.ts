@@ -92,3 +92,21 @@ describe("linkErrorMessage", () => {
     expect(linkErrorMessage(cases[0]![1])).toMatch(/admin/i);
   });
 });
+
+describe("linkErrorMessage: the role and the next step", () => {
+  const e = (status: number, code: string) => new ApiError(status, code, "m", "req_1", {});
+  it.each([["OPERATOR", "Operator"], ["VIEWER", "Viewer"]])("403 ROLE_REQUIRED as %s names the signed-in role and says who to ask", (role, label) => {
+    const w = linkErrorMessage(e(403, "ROLE_REQUIRED"), role as "OPERATOR" | "VIEWER");
+    expect(w).toContain("The link log needs the Admin role.");
+    expect(w).toContain(`You are signed in as ${label}.`);
+    expect(w).toContain("Ask an Admin");
+    expect(w).not.toMatch(/sent|notified|emailed/i);
+  });
+  it("403 FORBIDDEN says the log covers every customer and who to ask", () => {
+    const w = linkErrorMessage(e(403, "FORBIDDEN"), "ADMIN");
+    expect(w).toContain("every customer");
+    expect(w).toContain("limited to some customers");
+    expect(w).toContain("Ask an Admin with access to all customers");
+    expect(w).not.toMatch(/sent|notified|emailed/i);
+  });
+});

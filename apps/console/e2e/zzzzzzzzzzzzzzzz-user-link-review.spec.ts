@@ -150,6 +150,18 @@ test.describe("Audit log › Login ↔ staff links by role", () => {
       await signIn(page, LINKS, as);
       await expect(page.getByTestId("ul-error")).toContainText(/admin/i);
       await expect(rows(page)).toHaveCount(0);
+      const who = as === "viewer" ? "Viewer" : "Operator";
+      const msg = await page.getByTestId("ul-error").innerText();
+      expect(msg).toContain("The link log needs the Admin role.");
+      expect(msg).toContain(`You are signed in as ${who}.`);
+      expect(msg).toContain("Ask an Admin");
+      expect(msg).not.toMatch(/\b(sent|notified|emailed)\b/i);
+      // no way to filter what you cannot read
+      await expect(page.getByTestId("ul-filters")).toHaveCount(0);
+      await expect(page.getByLabel("Action")).toHaveCount(0);
+      await expect(page.getByLabel("From", { exact: true })).toHaveCount(0);
+      await expect(page.getByLabel("To", { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /apply/i })).toHaveCount(0);
     });
   }
   test("the reveal tab of a viewer and of an operator is as it was", async ({ page }) => {
