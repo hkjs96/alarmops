@@ -6,7 +6,9 @@
  *   loadPeopleRows(api, admin: boolean): Promise<PersonRow[]>            in app/people/load-people.ts   (an ADMIN reads every page of /contacts?kind=INTERNAL, active only)
  *   loadLinkStaff(api): Promise<{ staff: LinkContact[]; truncated: boolean }>   in app/settings/users/load-staff.ts
  * Expected counts are the store's own number of active staff, not what the readers return. In the store a missing `active` means active (only `active === false` is not).
- * The mock must page for real (limit 50, opaque cursor): the tests spy on listContacts and require every page to be read.
+ * The mock's listStaffContacts answers everyone at once (nextCursor null), so a reader that reads the first page only would pass on it.
+ * The readers here are given a paging wrapper instead: the store's real staff list (what the mock answers) cut into pages of 50 with an
+ * opaque cursor, every other method the mock api's own. The mock's own paging is fixed separately (people-paging.test.ts).
  */
 import { describe, expect, it, vi } from "vitest";
 import { MOCK_USERS, createMockApi, createStore } from "@/lib/api/mock/mock-api";
@@ -31,33 +33,62 @@ async function bigStore() {
 }
 const as = (store: ReturnType<typeof createStore>, who: string) => createMockApi(store, undefined, MOCK_USERS[who]!);
 
-/** records the reader's listContacts calls and each answer's nextCursor, so that the cursor chain can be checked */
-function spyContacts(api: Api) {
+const PAGE = 50;
+
+/**
+ * Pages the mock for real: listContacts({ kind: "INTERNAL" }) takes the store's whole staff list from the mock api and answers it 50 at a time,
+ * cursor "p<offset>" = "start after <offset> people". A customer's contacts query goes to the mock untouched. Records every staff call and
+ * each answer's nextCursor, so that the cursor chain can be checked.
+ */
+function pagedContacts(api: Api) {
   const calls: Q[] = [];
   const nexts: (string | null)[] = [];
+  let any = 0;
   const orig = api.listContacts.bind(api);
   (api as unknown as { listContacts: unknown }).listContacts = async (q: Q) => {
+    any++;
+    if (!("kind" in q)) return orig(q as Parameters<typeof orig>[0]);
     calls.push({ ...q });
-    const r = await orig(q as Parameters<typeof orig>[0]);
-    nexts.push((r as { nextCursor: string | null }).nextCursor);
-    return r;
+    const all = (await orig(q as Parameters<typeof orig>[0])).items;
+    const from = q.cursor === undefined ? 0 : Number(q.cursor.slice(1));
+    const next = from + PAGE < all.length ? `p${from + PAGE}` : null;
+    nexts.push(next);
+    return { items: all.slice(from, from + PAGE), nextCursor: next };
   };
-  return { calls, nexts };
+  return { calls, nexts, anyCalls: () => any };
 }
-function expectAllPagesRead(s: ReturnType<typeof spyContacts>, activeCount: number) {
+function expectAllPagesRead(s: ReturnType<typeof pagedContacts>, activeCount: number) {
   expect(activeCount).toBeGreaterThan(60);
   // more than 50 people cannot come in one page of 50: a reader that stops after the first page fails here
-  expect(s.calls.length).toBeGreaterThanOrEqual(Math.ceil(activeCount / 50));
+  expect(s.calls.length).toBeGreaterThanOrEqual(2);
+  expect(s.calls.length).toBeGreaterThanOrEqual(Math.ceil(activeCount / PAGE));
   expect(s.calls[0]!.cursor).toBeUndefined();
+  expect(s.calls[1]!.cursor).toBe(s.nexts[0]);
   for (let i = 1; i < s.calls.length; i++) expect(s.calls[i]!.cursor).toBe(s.nexts[i - 1]);
   expect(s.nexts[s.nexts.length - 1]).toBeNull();
 }
+
+describe("the paging wrapper (the loader tests stand on it)", () => {
+  it("answers 50 at a time: a first-page-only reader would get fewer than the active staff and miss the last one added", async () => {
+    const { store, last, activeCount } = await bigStore();
+    const api = as(store, "usr-haeun");
+    const s = pagedContacts(api);
+    // what a reader that stops after the first page would return
+    const firstPageOnly = async () => (await api.listContacts({ kind: "INTERNAL", limit: PAGE } as Parameters<Api["listContacts"]>[0])).items.filter((c) => c.active);
+    const one = await firstPageOnly();
+    expect(s.calls).toHaveLength(1);
+    expect(s.nexts[0]).not.toBeNull();
+    expect(one.length).toBeLessThanOrEqual(PAGE);
+    expect(one.length).toBeLessThan(activeCount);
+    expect(one.map((c) => c.id)).not.toContain(last.id);
+  });
+});
 
 describe("People loader", () => {
   it("an ADMIN gets one row per active staff member, reading every page, including the last one added", async () => {
     const { store, last, activeCount } = await bigStore();
     const api = as(store, "usr-haeun");
-    const spy = spyContacts(api);
+    const spy = pagedContacts(api);
     const rows = await loadPeopleRows(api, true);
     expectAllPagesRead(spy, activeCount);
     expect(rows).toHaveLength(activeCount);
@@ -68,9 +99,9 @@ describe("People loader", () => {
     const { store, last, activeCount } = await bigStore();
     for (const who of ["usr-minjae", "usr-sora"]) {
       const api = as(store, who);
-      const spy = spyContacts(api);
+      const spy = pagedContacts(api);
       const rows = await loadPeopleRows(api, false);
-      expect(spy.calls).toHaveLength(0);
+      expect(spy.anyCalls()).toBe(0);
       expect(rows).toHaveLength(activeCount);
       expect(rows.map((r) => r.id)).toContain(last.id);
     }
@@ -81,7 +112,7 @@ describe("Users › Link loader", () => {
   it("the Link choices are as many as the active staff, reading every page, including the last one added", async () => {
     const { store, last, activeCount } = await bigStore();
     const api = as(store, "usr-haeun");
-    const spy = spyContacts(api);
+    const spy = pagedContacts(api);
     const r = await loadLinkStaff(api);
     expectAllPagesRead(spy, activeCount);
     expect(r.truncated).toBe(false);
