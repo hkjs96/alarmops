@@ -478,14 +478,20 @@ test('remove that fails on its last statement throws DemoDataError DB_ERROR and 
 
 // ───────────────────────────── runCli ─────────────────────────────
 
-async function cli(env, db, { failAt } = {}) {
+async function cli(env, db, { failAt, connectError } = {}) {
   const out = capture();
   let connects = 0;
   const code = await runCli({
     env: { DIRECT_URL, ...env }, log: out.log, errLog: out.errLog,
-    connect: async () => { connects += 1; return db ? (failAt ? wrapFailing(db, failAt).client : keepOpen(db)) : (() => { throw new Error('connect refused'); })(); },
+    connect: async () => { connects += 1; return db ? (failAt ? wrapFailing(db, failAt).client : keepOpen(db)) : (() => { throw new Error(connectError ?? 'connect refused'); })(); },
   });
   return { code, connects, text: out.text() };
+}
+function assertNoLeak(text) {
+  const hay = text.toLowerCase();
+  for (const secret of [DIRECT_URL, 'pw-s3cr3t-probe', 'db.leakprobe.example', 'svc_probe', LINK_EMAIL, 'dev.admin@corp.example', USER_ID]) {
+    assert.ok(!hay.includes(secret.toLowerCase()), `leaked ${secret}: ${text}`);
+  }
 }
 const MSG = {
   seeded: 'OK: 데모 데이터를 넣었습니다',
@@ -530,6 +536,13 @@ test('runCli: wrong action, mismatching confirmation or a malformed e-mail is ex
     assert.equal(r.code, 2, JSON.stringify(env));
     assert.equal(r.connects, 0, JSON.stringify(env));
     assert.ok(r.text.includes(MSG.input), r.text);
+    const hay = r.text.toLowerCase();
+    assert.ok(!hay.includes(DIRECT_URL.toLowerCase()) && !hay.includes('pw-s3cr3t-probe') && !hay.includes('db.leakprobe.example'), `leaked DIRECT_URL: ${r.text}`);
+    if (env.DEMO_LINK_EMAIL) {
+      for (const part of [env.DEMO_LINK_EMAIL, 'not-an-email', 'a b@corp.example', 'b@corp.example', 'corp.example']) {
+        if (env.DEMO_LINK_EMAIL.includes(part)) assert.ok(!hay.includes(part.toLowerCase()), `echoed input e-mail (${part}): ${r.text}`);
+      }
+    }
   }
   assert.equal((await q(db, `SELECT count(*)::int AS n FROM "Contact"`))[0].n, 0);
 });
@@ -538,14 +551,19 @@ test('runCli: a DemoDataError (statement failure) and a connection failure are e
   const last = await countStatements(async () => {}, (c) => seed(c, { now: NOW }));
   const db = await openDb();
   const before = await dump(db);
-  const e = await cli({ DEMO_ACTION: 'seed', DEMO_CONFIRM: 'seed' }, db, { failAt: last });
+  const e = await cli({ DEMO_ACTION: 'seed', DEMO_CONFIRM: 'seed', DEMO_LINK_EMAIL: LINK_EMAIL }, db, { failAt: last });
   assert.equal(e.code, 3);
   assert.ok(e.text.includes(MSG.db), e.text);
   assert.deepEqual(await dump(db), before);
+  assertNoLeak(e.text);
 
-  const c = await cli({ DEMO_ACTION: 'seed', DEMO_CONFIRM: 'seed' }, null);
-  assert.equal(c.code, 3);
-  assert.ok(!c.text.includes(DIRECT_URL));
+  // A real pg error can carry the connection string, host and user; the CLI must not print it.
+  const msgs = [`connect ECONNREFUSED ${DIRECT_URL}`, `getaddrinfo ENOTFOUND db.leakprobe.example (user svc_probe, password pw-s3cr3t-probe, ${LINK_EMAIL})`];
+  for (const connectError of msgs) {
+    const c = await cli({ DEMO_ACTION: 'seed', DEMO_CONFIRM: 'seed', DEMO_LINK_EMAIL: LINK_EMAIL }, null, { connectError });
+    assert.equal(c.code, 3);
+    assertNoLeak(c.text);
+  }
 });
 
 test('the fixed messages are written word for word in docs/SETUP-SUPABASE.md', () => {
@@ -562,29 +580,35 @@ test('demo-data.mjs: no dialable phone and every e-mail literal ends with @examp
   for (const e of emails) assert.ok(e.toLowerCase().endsWith('@example.com'), e);
 });
 
-/** The section (heading to the next heading of the same or a higher level) that holds the first line matching `re`. */
-function sectionOf(md, re) {
+/** Every section (heading to the next heading of the same or a higher level) with a line matching `re`, each once. */
+function sectionsOf(md, re) {
   const lines = md.split('\n');
-  const at = lines.findIndex((l) => re.test(l));
-  if (at < 0) return '';
-  let start = at;
-  while (start >= 0 && !/^#{1,6}\s/.test(lines[start])) start -= 1;
-  if (start < 0) return '';
-  const level = lines[start].match(/^#+/)[0].length;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) { const m = lines[i].match(/^(#{1,6})\s/); if (m && m[1].length <= level) { end = i; break; } }
-  return lines.slice(start, end).join('\n');
+  const seen = new Set();
+  const out = [];
+  lines.forEach((l, i) => {
+    if (!re.test(l)) return;
+    let start = i;
+    while (start >= 0 && !/^#{1,6}\s/.test(lines[start])) start -= 1;
+    if (start < 0 || seen.has(start)) return;
+    seen.add(start);
+    const level = lines[start].match(/^#+/)[0].length;
+    let end = lines.length;
+    for (let j = start + 1; j < lines.length; j++) { const m = lines[j].match(/^(#{1,6})\s/); if (m && m[1].length <= level) { end = j; break; } }
+    out.push(lines.slice(start, end).join('\n'));
+  });
+  return out;
 }
 
 test('docs: the new demo data section and GO-LIVE lines name Call order › Rotations, never On-call › Rotations', () => {
-  const sec = sectionOf(read('docs/SETUP-SUPABASE.md'), /dev-demo-data/);
-  assert.ok(sec, 'SETUP-SUPABASE.md has a section about the dev-demo-data workflow');
-  assert.ok(sec.includes('Call order › Rotations'));
-  assert.ok(sec.includes('/call-order/rotations'));
-  assert.ok(!sec.includes('On-call › Rotations'));
+  const secs = sectionsOf(read('docs/SETUP-SUPABASE.md'), /dev-demo-data/);
+  assert.ok(secs.length > 0, 'SETUP-SUPABASE.md has a section about the dev-demo-data workflow');
+  // Whichever section mentions the workflow first, none of them may use the old menu name, and one must give the new path.
+  for (const sec of secs) assert.ok(!sec.includes('On-call › Rotations'), sec.split('\n')[0]);
+  assert.ok(secs.some((s) => s.includes('Call order › Rotations') && s.includes('/call-order/rotations')), 'no dev-demo-data section names Call order › Rotations and /call-order/rotations');
   const goLive = read('docs/GO-LIVE.md').split('\n').filter((l) => /dev-demo-data|demo-data/i.test(l));
   assert.ok(goLive.length > 0, 'GO-LIVE.md mentions the demo data workflow');
   for (const l of goLive) assert.ok(!l.includes('On-call › Rotations'), l);
+  assert.ok(goLive.some((l) => l.includes('Call order › Rotations') && l.includes('/call-order/rotations')), 'no GO-LIVE demo-data line names Call order › Rotations and /call-order/rotations');
 });
 
 test('console nav: Call order has the child Rotations at /call-order/rotations', () => {
