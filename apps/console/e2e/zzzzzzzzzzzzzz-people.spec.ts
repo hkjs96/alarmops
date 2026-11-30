@@ -77,8 +77,9 @@ test.describe("People at 1440", () => {
       await expect(page.locator(`[id="${why}"]`)).toHaveText(WHY);
       await expect(page.locator(`[id="${why}"]`)).toBeVisible();
       expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await add.click();
-      await expect(page.getByLabel("Name")).toHaveCount(0);
+      // Playwright counts aria-disabled as not enabled and would wait: force the real press, which must do nothing
+      await add.click({ force: true });
+      await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: /^Add .+ to MSP staff$/ })).toHaveCount(0);
     });
   }
@@ -93,7 +94,7 @@ test.describe("People at 1440", () => {
     await signIn(page, "/people");
     const before = await rows(page).count();
     await page.getByRole("button", { name: ADD_BUTTON }).click();
-    await page.getByLabel("Name").fill("Taewoo Kang");
+    await page.getByLabel("Name", { exact: true }).fill("Taewoo Kang");
     await page.getByLabel("Phone").fill("010-1234-5678");
     const submit = page.getByRole("button", { name: "Add Taewoo Kang to MSP staff" });
     await expect(submit).toBeVisible();

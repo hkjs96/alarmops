@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type ConsoleApi } from "../client";
 import { MOCK_USERS, createMockApi, createStore } from "./mock-api";
+import { orgOf } from "./scope-fixtures";
 
 type Store = ReturnType<typeof createStore>;
 const as = (store: Store, who: keyof typeof MOCK_USERS = "usr-haeun"): ConsoleApi => createMockApi(store, undefined, MOCK_USERS[who]!);
@@ -262,7 +263,14 @@ describe("the link is a permission input (D-35, D-50)", () => {
     expect([r.status, r.code]).toEqual([403, "ROLE_REQUIRED"]);
   });
   it("one contactId everywhere: incidents 'mine', rotations and cover requests read the same ct_jiwoo", async () => {
-    const store = createStore();
+    // the shared fixtures have no active incident on Jiwoo's customers (and other tests count them), so this store gets one:
+    // a copy of an open incident moved to Lumen Bank, a customer where Jiwoo is a staff Responder
+    const withLumenIncident = (s: Store) => {
+      const open = s.incidents.find((i) => i.status === "TRIGGERED")!;
+      s.incidents.push({ ...structuredClone(open), id: "inc-test-lumen-jiwoo", number: 99001, key: "INC-TEST-LUMEN-JIWOO", org: orgOf("lumen", "Main", "Core banking") });
+      return s;
+    };
+    const store = withLumenIncident(createStore());
     const admin = as(store);
     await link(admin, ROBIN, "ct_jiwoo");
     const robin = as(store, "usr-nolink-op");
@@ -279,7 +287,7 @@ describe("the link is a permission input (D-35, D-50)", () => {
     const seen = mine.items.map((i) => i.org.customer?.id);
     for (const id of seen) expect(id !== undefined && jiwoosCustomers.has(id), String(id)).toBe(true);
     // before the link Robin has no contact, so 'mine' is a different (smaller) set than after it
-    const unlinked = as(createStore(), "usr-nolink-op");
+    const unlinked = as(withLumenIncident(createStore()), "usr-nolink-op");
     expect((await unlinked.me()).contactId).toBeNull();
     const before = await unlinked.listIncidents({ mine: true });
     expect(before.items.length).toBeLessThan(mine.items.length);

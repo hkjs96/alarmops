@@ -62,7 +62,8 @@ test.describe("Settings › Users › Link at 1440", () => {
     const btn = mine.getByTestId("us-act-link");
     await expect(btn).toHaveAttribute("aria-disabled", "true");
     await expect(mine).toContainText(/You can.t link or unlink your own login\. Ask another admin\./);
-    await btn.click();
+    // Playwright counts aria-disabled as not enabled and would wait: force the real press, which must do nothing
+    await btn.click({ force: true });
     await expect(dialog(page)).toHaveCount(0);
   });
 
