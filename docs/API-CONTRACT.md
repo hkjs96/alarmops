@@ -76,7 +76,7 @@ Slack ──▶ POST /api/slack/interactive        문자·음성 업체 ──�
 | 422 | `IDEMPOTENCY_KEY_REUSED` | 같은 `Idempotency-Key`를 다른 요청(메서드·경로·`If-Match`·본문)에 사용 |
 | 422 | `CROSS_CUSTOMER`, `NOT_PAGEABLE` | 단계 대상이 다른 고객의 사람·로테이션 / Notify-only 사람 |
 | 429 | `RATE_LIMITED` | **응답 헤더 `Retry-After: <초>`**와 같은 값의 `details.retryAfterSec`. 현재 쓰임: 수동 Escalate(인시던트당 60초에 1회), 콘솔 `GET /auth/session`(주소당 120회·세션당 30회 / 60초, 인스턴스별 메모리 카운터) |
-| 503 | `BUSY` | 템플릿 변경·연결·해제, 그리고 로테이션 생성·수정·삭제, 오버라이드 요청·수락·거절 중 DB 교착·직렬화 실패·잠금 대기 초과(55P03)·문장 시간 초과(57014)·외래 키 경합(23503 중 `Responder_contactId_fkey`·`ResponderTemplateMember_contactId_fkey`만, 저장 중 연락처가 지워짐. 로테이션 쓰기는 `RotationMember_contactId_fkey`·`RotationPin_contactId_fkey`만, 오버라이드 쓰기(요청·수락·거절)는 `Override_contactId_fkey`·`Override_fromContactId_fkey`만. 다른 제약의 23503은 다시 보내도 같으므로 500)(D-64). 쓴 것 없음(롤백), `Retry-After: 1`, 같은 요청을 다시 보낸다 |
+| 503 | `BUSY` | 템플릿 변경·연결·해제, 그리고 로테이션 생성·수정·삭제, 오버라이드 요청·수락·거절, 직원-Contact 연결·해제(`PATCH /users/{id} { contactId }`) 중 DB 교착·직렬화 실패·잠금 대기 초과(55P03)·문장 시간 초과(57014)·외래 키 경합(23503 중 `Responder_contactId_fkey`·`ResponderTemplateMember_contactId_fkey`만, 저장 중 연락처가 지워짐. 로테이션 쓰기는 `RotationMember_contactId_fkey`·`RotationPin_contactId_fkey`만, 오버라이드 쓰기(요청·수락·거절)는 `Override_contactId_fkey`·`Override_fromContactId_fkey`만. 다른 제약의 23503은 다시 보내도 같으므로 500)(D-64). 쓴 것 없음(롤백), `Retry-After: 1`, 같은 요청을 다시 보낸다 |
 | 503 | `NOT_CONFIGURED` | 필수 비밀 미설정(fail-closed, org-tenant 새 구현 1, oncall R4-8) |
 
 메시지는 영어(D-01).
