@@ -12,6 +12,7 @@ import { templatesContract } from '../../api/test/contract/templatesContract.js'
 import { rotationsContract } from '../../api/test/contract/rotationsContract.js';
 import { overridesContract } from '../../api/test/contract/overridesContract.js';
 import { userContactLinkContract } from '../../api/test/contract/userContactLinkContract.js';
+import { userContactLinkListContract } from '../../api/test/contract/userContactLinkListContract.js';
 import { inactiveLinkContract } from '../../api/test/contract/inactiveLinkContract.js';
 import { openTestDb, type TestDb } from './db.js';
 import { sqlFixture } from './sqlFixture.js';
@@ -33,5 +34,6 @@ describe(`api store contract: sql (${process.env.TEST_DATABASE_URL ? 'postgres' 
   rotationsContract((seed) => sqlFixture(db, seed));
   overridesContract((seed) => sqlFixture(db, seed));
   userContactLinkContract((seed) => sqlFixture(db, seed));
+  userContactLinkListContract((seed) => sqlFixture(db, seed));
   inactiveLinkContract((seed) => sqlFixture(db, seed));
 });
