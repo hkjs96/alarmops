@@ -1,6 +1,6 @@
 // Settings › Users › Link a login to a person (#209 PR-B; API-CONTRACT 직원-Contact 연결 PATCH /users/{id} { contactId }, D-35, D-50, D-55).
 // Runs last: it links and unlinks staff in the shared mock store and puts back what it changes. Mock people: Haeun Kim (you, ADMIN, linked to
-// Haeun Kim), Junho Park (second admin, linked to Junho Park), Minjae Lee, Sora Yoon (VIEWER, linked to Sora Yoon), Dana Choi (disabled),
+// Haeun Kim), Junho Park (second admin, linked to Junho Park), Minjae Lee, Sora Yoon (VIEWER, linked to Sora Yoon: me().contactId ct_sora, plan §6), Dana Choi (disabled),
 // Robin Operator (`operator-nolink`, linked to nobody), Jiwoo Han and Eunji Kwon (staff people with no login).
 // Page parts it reads (data-testid): us-row, us-name, us-act-link (Link… / Change…), us-act-unlink (Unlink…), us-g-<user id> (the reason a
 // button is off), confirm-dialog with a select (combobox) of the people to link and the confirm button [data-role="confirm"],

@@ -167,8 +167,10 @@ describe("PATCH /users/{id} { contactId }", () => {
   });
   it("unlinking a user who has no link: 200 and the store is unchanged", async () => {
     const store = createStore();
+    // Robin (usr_nolink_op) is the fixture's login with no link; Sora is linked to ct_sora (plan §6)
+    expect((await as(store, "usr-nolink-op").me()).contactId).toBeNull();
     const before = JSON.stringify(store.users);
-    await link(as(store), SORA, null);
+    await link(as(store), ROBIN, null);
     expect(JSON.stringify(store.users)).toBe(before);
   });
   it("your own link: 403 FORBIDDEN, link or unlink", async () => {
@@ -202,6 +204,40 @@ describe("PATCH /users/{id} { contactId }", () => {
     const store = createStore();
     expect((await refusal(link(as(store, "usr-minjae"), SORA, "ct_jiwoo"))).status).toBe(403);
     expect((await refusal(link(as(store, "usr-portal"), SORA, "ct_jiwoo"))).status).toBe(404);
+  });
+});
+
+describe("the dev viewer's own link (plan §6: sora = ct_sora)", () => {
+  it("Sora (VIEWER): me().contactId is ct_sora, and the Users list says the same", async () => {
+    const store = createStore();
+    expect((await as(store, "usr-sora").me()).contactId).toBe("ct_sora");
+    const row = (await as(store).listUsers({ kind: "INTERNAL" })).items.find((u) => u.id === SORA) as unknown as { contactId: unknown };
+    expect(row.contactId).toBe("ct_sora");
+  });
+});
+
+describe("'mine' incidents and the unmapped accounts (API-CONTRACT: unmapped incidents go to INTERNAL users, with no scope filter and with mine=1)", () => {
+  const unmappedIds = async (store: Store) => {
+    const all = await as(store).listIncidents({});
+    const ids = all.items.filter((i) => i.unmapped === true && i.org.customer === null).map((i) => i.id);
+    expect(ids.length, "the fixtures have an unmapped incident").toBeGreaterThan(0);
+    return ids;
+  };
+  it.each([
+    ["usr-minjae", "OPERATOR, linked"],
+    ["usr-nolink-op", "OPERATOR with no link (Robin)"],
+    ["usr-sora", "VIEWER"],
+  ] as const)("%s (%s): listIncidents({ mine: true }) holds every unmapped incident", async (who, _what) => {
+    const store = createStore();
+    const expected = await unmappedIds(store);
+    const mine = (await as(store, who).listIncidents({ mine: true })).items.map((i) => i.id);
+    for (const id of expected) expect(mine, id).toContain(id);
+  });
+  it("a portal user: listIncidents({ mine: true }) holds no unmapped incident", async () => {
+    const store = createStore();
+    await unmappedIds(store);
+    const mine = (await as(store, "usr-portal").listIncidents({ mine: true })).items;
+    expect(mine.filter((i) => i.unmapped === true || i.org.customer === null)).toEqual([]);
   });
 });
 
@@ -284,8 +320,12 @@ describe("the link is a permission input (D-35, D-50)", () => {
     expect(jiwoosCustomers.has("cus_lumen")).toBe(true);
     const mine = await robin.listIncidents({ mine: true });
     expect(mine.items.length).toBeGreaterThan(0); // first: an empty list would pass the loop below
-    const seen = mine.items.map((i) => i.org.customer?.id);
-    for (const id of seen) expect(id !== undefined && jiwoosCustomers.has(id), String(id)).toBe(true);
+    // each item is one of Jiwoo's customers or an unmapped account's (customer null): API-CONTRACT shows unmapped incidents to INTERNAL users with mine=1
+    for (const i of mine.items) {
+      const id = i.org.customer?.id;
+      expect(id === undefined ? i.org.customer === null && i.unmapped === true : jiwoosCustomers.has(id), i.id).toBe(true);
+    }
+    expect(mine.items.some((i) => i.org.customer?.id === "cus_lumen")).toBe(true);
     // before the link Robin has no contact, so 'mine' is a different (smaller) set than after it
     const unlinked = as(withLumenIncident(createStore()), "usr-nolink-op");
     expect((await unlinked.me()).contactId).toBeNull();

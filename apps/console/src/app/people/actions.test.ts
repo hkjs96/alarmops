@@ -122,3 +122,35 @@ describe("a failure carries one thing in details: fields, each from the action's
     expect(Object.keys(r.details ?? {}).filter((k) => k !== "fields")).toEqual([]);
   });
 });
+
+describe("addStaffContact: lengths and control characters are refused before the API (security review)", () => {
+  const refusedOn = async (o: Record<string, string>, field: string) => {
+    const r = await add(o);
+    expect(r).toMatchObject({ ok: false, code: "VALIDATION_FAILED" });
+    expect(((r.details?.fields ?? []) as { field: string }[]).map((f) => f.field), JSON.stringify(r)).toContain(field);
+    expect(state.calls).toEqual([]);
+  };
+  const email254 = `${"a".repeat(242)}@msp.example`; // 254 characters
+  it.each([
+    ["email of 255 characters", { email: `a${email254}` }, "email"],
+    ["phone of 33 characters", { phone: `010-${"1".repeat(29)}` }, "phone"],
+    ["slackUserId of 33 characters", { slackUserId: `U${"A".repeat(32)}` }, "slackUserId"],
+    ["email with a control character", { email: "tae\u0007woo@msp.example" }, "email"],
+    ["email with a line break inside", { email: "taewoo@msp.example\nBcc: x@evil.example" }, "email"],
+    ["phone with a control character", { phone: "010-1234\u0000-5678" }, "phone"],
+    ["phone with DEL", { phone: "010-1234-\u007f5678" }, "phone"],
+    ["slackUserId with a control character", { slackUserId: "U0AB\u001bCD" }, "slackUserId"],
+    ["slackUserId with a tab inside", { slackUserId: "U0AB\tCD" }, "slackUserId"],
+  ] as const)("%s: 400 VALIDATION_FAILED on that field, the API is not called", async (_n, o, field) => {
+    await refusedOn(o as Record<string, string>, field);
+  });
+  it("at the limits (email 254, phone 32, slackUserId 32 characters): the API is called", async () => {
+    expect(email254).toHaveLength(254);
+    const phone32 = `010-${"1".repeat(28)}`;
+    const slack32 = `U${"A".repeat(31)}`;
+    expect([phone32.length, slack32.length]).toEqual([32, 32]);
+    const r = await add({ email: email254, phone: phone32, slackUserId: slack32 });
+    expect(r.ok).toBe(true);
+    expect(state.calls).toHaveLength(1);
+  });
+});

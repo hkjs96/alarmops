@@ -4,7 +4,8 @@
  * person is a Responder of; a VIEWER may not (D-50), and the words must not promise it. An unlink says only that the link ends.
  *
  * Assumed names: linkConfirmText(role, userName, contactName) and unlinkConfirmText(userName, contactName) in lib/users.ts;
- * buildLinkOptions({ contacts, users }) in app/settings/users/link-options.ts (the choice the page used to build inline). The people it
+ * buildLinkOptions({ contacts, users, holders?, userId? }) in app/settings/users/link-options.ts (the choice the page used to build inline);
+ * `holders` = every staff login's link, read without the list filter (the 'linked to …' answer does not depend on what the list shows). The people it
  * takes are what GET /contacts?kind=INTERNAL and GET /users answer; the data below is the mock store's own (rotations-mock.test.ts and
  * templates-mock.test.ts set active=false on store.paging.contacts the same way).
  */
@@ -65,5 +66,33 @@ describe("the choice of contacts to link", () => {
     const free = optionOf(opts, store.paging.contacts["ct_eunji"]!.name)!; // staff with no login of their own in the fixture
     expect(free.disabled).toBe(false);
     expect(free.label).not.toContain("linked to");
+  });
+});
+
+describe("the choice does not follow the list filter", () => {
+  // Settings › Users filtered (e.g. role=OPERATOR): Sora (VIEWER, linked to Jiwoo) is not in the list, but Jiwoo is still taken
+  const contacts = [
+    { id: "ct_jiwoo", name: "Jiwoo Han", kind: "INTERNAL" as const, active: true },
+    { id: "ct_eunji", name: "Eunji Kwon", kind: "INTERNAL" as const, active: true },
+  ];
+  const all = [
+    { id: "usr_sora", name: "Sora Yoon", contactId: "ct_jiwoo" },
+    { id: "usr_nolink_op", name: "Robin Operator", contactId: null },
+  ];
+  const shown = all.filter((u) => u.id === "usr_nolink_op"); // what the filtered list holds
+
+  it("a person linked to a login the filter hides: still disabled, 'linked to <that login>'", () => {
+    const opts = buildLinkOptions({ contacts, users: shown, holders: all, userId: "usr_nolink_op" } as Parameters<typeof buildLinkOptions>[0]);
+    const jiwoo = opts.find((o) => o.id === "ct_jiwoo")!;
+    expect(jiwoo.disabled).toBe(true);
+    expect(jiwoo.label).toContain("linked to Sora Yoon");
+    const eunji = opts.find((o) => o.id === "ct_eunji")!;
+    expect(eunji.disabled).toBe(false);
+    expect(eunji.label).not.toContain("linked to");
+  });
+  it("the same answer as with the unfiltered list", () => {
+    const filtered = buildLinkOptions({ contacts, users: shown, holders: all, userId: "usr_nolink_op" } as Parameters<typeof buildLinkOptions>[0]);
+    const unfiltered = buildLinkOptions({ contacts, users: all, holders: all, userId: "usr_nolink_op" } as Parameters<typeof buildLinkOptions>[0]);
+    expect(filtered).toEqual(unfiltered);
   });
 });
