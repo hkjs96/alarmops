@@ -25,12 +25,14 @@ export function TopNav({ openCount, userName, role, readOnly = false, scopeQuery
       ) : null}
     </Link>
   );
+  // a portal user has no People page (404): the entry is not drawn
+  const menu = readOnly ? NAV.filter((s) => !s.staffOnly) : NAV;
   const settings = NAV.find((s) => s.key === "settings")!;
   return (
     <>
       <header className="top">
         <Link href={"/incidents" + scopeQuery} className="logo" aria-label="AlarmOps home"><i />AlarmOps</Link>
-        <nav className="nav hide-m" aria-label="Main">{NAV.map((s) => item(s))}</nav>
+        <nav className="nav hide-m" aria-label="Main">{menu.map((s) => item(s))}</nav>
         <div className="top-r">
           {readOnly ? <span className="ro-badge" data-testid="read-only-badge" title="You are signed in as a customer user. You can look at everything for your customer, but nothing can be changed here."><span aria-hidden="true" className="ro-ic">◇</span><span className="hide-m">Read-only view</span><span className="show-m-inline">Read-only</span></span> : null}
           <span className="health">PIPELINE OK · TICK 12s</span>
@@ -46,7 +48,7 @@ export function TopNav({ openCount, userName, role, readOnly = false, scopeQuery
           <AccountMenu name={userName} role={role} />
         </div>
       </header>
-      <nav className="bnav" aria-label="Main (mobile)">{NAV.filter((s) => s.key !== "settings").map((s) => item(s, true))}</nav>
+      <nav className="bnav" aria-label="Main (mobile)">{menu.filter((s) => s.key !== "settings").map((s) => item(s, true))}</nav>
     </>
   );
 }

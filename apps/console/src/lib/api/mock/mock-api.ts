@@ -6,6 +6,7 @@ import * as fx from "./fixtures";
 import { customers14, customers34, type FxCustomer } from "./scope-fixtures";
 import { createPaging, type FxPaging } from "./paging-fixtures";
 import { applyBlockedSavesFixture, applyOverrideScenariosFixture, applyRotationWritesFixture, BLOCKED_SAVES, fixtureVariant } from "./e2e-fixtures";
+import { createPeopleApi } from "./people-mock";
 import { createPagingApi, directoryOf, hasOwnSteps, healthOf } from "./paging-mock";
 import { createStatusApi, createStatusStore, type StatusStore } from "./status-mock";
 import { createRevealApi, createRevealStore, type RevealStore } from "./reveal-mock";
@@ -69,6 +70,13 @@ export function createStore(opts: { customers?: 14 | 34 } = {}): Store {
   };
 }
 
+/** the contact a login acts as: a portal user none; a staff login with a row in Users, what an admin linked (null = none); one without a row keeps the fixture's */
+function resolveContactId(store: Store, u: MockUser): string {
+  if (u.kind === "CUSTOMER") return "";
+  const row = store.users.rows.find((r) => r.id === u.id);
+  return row && row.kind === "INTERNAL" ? row.contactId ?? "" : u.contactId;
+}
+
 let reqSeq = 0;
 const notFound = () => new ApiError(404, "NOT_FOUND", "Not found.", `req_mock_${++reqSeq}`);
 
@@ -77,7 +85,11 @@ const notFound = () => new ApiError(404, "NOT_FOUND", "Not found.", `req_mock_${
  * counts on the same filter basis, If-Match version checks (409 VERSION_CONFLICT),
  * bulk preview → execute → undoToken (5 min).
  */
-export function createMockApi(store: Store = createStore(), clock: () => number = () => Date.parse(fx.MOCK_NOW), ME: MockUser = MOCK_USERS["usr-haeun"]!): ConsoleApi {
+export function createMockApi(store: Store = createStore(), clock: () => number = () => Date.parse(fx.MOCK_NOW), SIGNED_IN: MockUser = MOCK_USERS["usr-haeun"]!): ConsoleApi {
+  // the person this login acts as is read from the store on every request (the next request of a user an admin just linked or unlinked sees it)
+  const ME: MockUser = { ...SIGNED_IN, contactId: resolveContactId(store, SIGNED_IN) };
+  /** "My customers": those whose Responders include the person this login acts as. Every INTERNAL staff member keeps the unmapped accounts there (API-CONTRACT 8.4), not only an admin. */
+  const myCustomerIds = () => new Set(store.customers.filter((c) => ME.contactId !== "" && directoryOf(store.paging, c).staff.some((s) => s.contactId === ME.contactId)).map((c) => c.id));
   const find = (id: string) => store.incidents.find((i) => i.id === id);
   /** after "can you see it" (404), before the version and the state: 403 ROLE_REQUIRED */
   const need = (role: Role) => { if (RANK[ME.role] < RANK[role]) throw new ApiError(403, "ROLE_REQUIRED", `This action needs the ${role} role.`, `req_mock_${++reqSeq}`, { role }); };
@@ -91,9 +103,10 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     if (q.customer === undefined) {
       if (q.project !== undefined || q.service !== undefined) throw notFound();
       if (!q.mine) return { active: false, inView: () => true, customerIds: null };
-      const ids = new Set(store.customers.filter((c) => c.mine).map((c) => c.id));
-      // unmapped accounts belong to nobody, so they stay visible in "My customers"
-      return { active: true, inView: (i) => i.unmapped || (i.org.customer !== null && ids.has(i.org.customer.id)), customerIds: ids };
+      const ids = myCustomerIds();
+      // unmapped accounts belong to nobody: every MSP staff member (API-CONTRACT 8.4) keeps them in "My customers"; a portal user never sees them
+      const keepUnmapped = ME.kind !== "CUSTOMER";
+      return { active: true, inView: (i) => (keepUnmapped && i.unmapped) || (i.org.customer !== null && ids.has(i.org.customer.id)), customerIds: ids };
     }
     if (![q.customer, q.project, q.service].every((v) => v === undefined || isSlug(v))) throw notFound();
     const c = store.customers.find((x) => x.slug === q.customer);
@@ -155,6 +168,7 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
 
   const pagingApi = createPagingApi({
     customers: store.customers, paging: store.paging, me: ME, now: nowIso,
+    isMine: (c) => myCustomerIds().has(c.id),
     openCustomerIds: () => new Set(store.incidents.filter(isOpen).map((i) => i.org.customer?.id).filter((v): v is string => Boolean(v))),
     err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
   });
@@ -188,8 +202,13 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
   });
 
+  const peopleApi = createPeopleApi({
+    customers: store.customers, paging: store.paging, me: ME,
+    err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
+  });
+
   const usersApi = createUsersApi({
-    store: store.users, customers: store.customers, terminated: () => new Set(Object.entries(store.customerStatus.status).filter(([, s]) => s.status === "TERMINATED").map(([id]) => id)),
+    store: store.users, customers: store.customers, paging: store.paging, terminated: () => new Set(Object.entries(store.customerStatus.status).filter(([, s]) => s.status === "TERMINATED").map(([id]) => id)),
     me: ME, now: nowIso, err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
   });
 
@@ -199,7 +218,7 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
   });
 
   const monitoringApi = createMonitoringApi({
-    store: store.monitoring, customers: store.customers, me: ME, need, mineIds: () => new Set(store.customers.filter((c) => c.mine).map((c) => c.id)),
+    store: store.monitoring, customers: store.customers, me: ME, need, mineIds: myCustomerIds,
     err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
   });
 
@@ -213,7 +232,10 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     ...usersApi,
     ...onboardingApi,
     ...monitoringApi,
-    async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}), contactId: ME.contactId || null }; },
+    // customer people (onboarding) or the MSP staff (kind INTERNAL, #209)
+    async listContacts(q) { return "kind" in q ? peopleApi.listStaffContacts() : onboardingApi.listContacts(q); },
+    async createContact(b) { return "kind" in b ? peopleApi.createStaffContact(b) : onboardingApi.createContact(b); },
+    async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}), contactId: ME.kind === "CUSTOMER" ? null : ME.contactId || null }; },
     async listIncidents(q = {}) {
       const scope = scopeOf(q);
       const base = store.incidents.filter((i) => scope.inView(i) && matchesBaseFilters(i, q, ME.contactId));
@@ -327,7 +349,7 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
       const n = (f: (i: IncidentListItem) => boolean) => open.filter(f).length;
       return {
         customers: store.customers.map((c) => ({
-          id: c.id, slug: c.slug, name: c.name, mine: c.mine, callHealth: healthOf(store.paging, c).level, status: store.customerStatus.status[c.id]?.status ?? "ACTIVE",
+          id: c.id, slug: c.slug, name: c.name, mine: myCustomerIds().has(c.id), callHealth: healthOf(store.paging, c).level, status: store.customerStatus.status[c.id]?.status ?? "ACTIVE",
           openIncidents: n((i) => i.org.customer?.id === c.id),
           projects: c.projects.map((p) => ({
             id: p.id, slug: p.slug, name: p.name, ownSteps: hasOwnSteps(store.paging, c.id, "PROJECT", p.id),

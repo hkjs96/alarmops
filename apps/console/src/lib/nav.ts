@@ -5,6 +5,8 @@ export interface NavSection {
   /** short label for the phone bottom bar */
   short?: string;
   href: string;
+  /** a portal user has no such page (404): the menu entry is not drawn for them */
+  staffOnly?: boolean;
   /** first path segments that belong to this section */
   match: string[];
   sub: { label: string; href: string; /** a portal user has no such page (404): the tab is not drawn for them */ staffOnly?: boolean }[];
@@ -31,7 +33,7 @@ export const NAV: NavSection[] = [
       { label: "Templates", href: "/call-order/templates", staffOnly: true },
     ],
   },
-  { key: "people", label: "People", href: "/people", match: ["people"], sub: [] },
+  { key: "people", label: "People", href: "/people", match: ["people"], sub: [], staffOnly: true },
   { key: "maintenance", label: "Maintenance", short: "Maint.", href: "/maintenance", match: ["maintenance"], sub: [] },
   // D-26: Customers is a top-level menu. The list is a stub for now; it lives in the shell like the others.
   { key: "customers", label: "Customers", href: "/customers", match: ["customers"], sub: [] },

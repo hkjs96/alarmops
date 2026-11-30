@@ -24,7 +24,7 @@
  */
 import { ApiError, type ConsoleApi } from "../client";
 import type {
-  AccountCapabilities, AccountRecord, AccountRoleKey, AccountRoleStatus, AccountStatus, ChannelState, ContactChannelInfo, ContactChannelKey, ContactRecord, CustomerRecord,
+  AccountCapabilities, AccountRecord, AccountRoleKey, AccountRoleStatus, AccountStatus, ChannelState, ContactChannelInfo, ContactChannelKey, ContactRecord, CustomerRecord, NewContactInput,
   ProjectRecord, Role, ServiceRecord, VerifyChannel,
 } from "../types";
 import { slugify } from "../../scope";
@@ -101,7 +101,11 @@ interface Ctx {
 }
 
 type OnboardingApi = Pick<ConsoleApi, "createCustomer" | "getCustomer" | "listProjects" | "createProject" | "listServices" | "createService" | "listAccounts" | "createAccount"
-  | "patchAccount" | "checkAccount" | "getAccountStatus" | "listContacts" | "createContact" | "verifyContact" | "verifyBulk" | "peekVerify" | "confirmVerify">;
+  | "patchAccount" | "checkAccount" | "getAccountStatus" | "verifyContact" | "verifyBulk" | "peekVerify" | "confirmVerify"> & {
+  /** a customer's people; the MSP staff (kind INTERNAL) are answered by people-mock.ts */
+  listContacts(q: { customerId: string; needsAction?: boolean }): ReturnType<ConsoleApi["listContacts"]>;
+  createContact(b: NewContactInput): ReturnType<ConsoleApi["createContact"]>;
+};
 
 const maskEmail = (e: string) => { const [l, d] = e.split("@"); return `${l![0]}•••@${d}`; };
 const maskPhone = (p: string) => `010-••••-${p.replace(/\D/g, "").slice(-4).padStart(4, "0")}`;
