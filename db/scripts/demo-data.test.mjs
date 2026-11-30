@@ -476,6 +476,43 @@ test('remove that fails on its last statement throws DemoDataError DB_ERROR and 
   assert.deepEqual(await dump(db), before);
 });
 
+// A failing SQL statement leaves Postgres in an aborted transaction, where COMMIT acts like ROLLBACK, so the two tests above
+// cannot tell the two apart. These make seed throw from JavaScript (NO_SHIFT: no future shift is held by a demo person) after it
+// has already written rows; only a real ROLLBACK leaves the DB as it was.
+const demoCount = async (db, table, col = 'id') => (await q(db, `SELECT count(*)::int AS n FROM "${table}" WHERE "${col}" LIKE 'demo\\_%' ESCAPE '\\'`))[0].n;
+
+test('seed with every future shift pinned to a non-demo Contact: DemoDataError NO_SHIFT after Contact / RotationMember inserts, all rolled back', async () => {
+  const db = await openDb();
+  await outsiders(db);
+  // the demo rotation exists already (empty), and one non-demo person is pinned on it far beyond the seed's search window
+  await q(db, `INSERT INTO "Rotation"("id","scope","name","cadence","handoverDow","handoverMin","anchorAt","timezone") VALUES ('demo_rot_1','MSP','데모 교대 (demo)','DAILY',0,540,'2026-11-01T00:00:00Z','Asia/Seoul')`);
+  await q(db, `INSERT INTO "RotationPin"("id","rotationId","contactId","startAt","endAt") VALUES ('pin_block','demo_rot_1','ct_user','2026-11-01T00:00:00Z','2028-01-01T00:00:00Z')`);
+  assert.equal(await demoCount(db, 'Contact'), 0);
+  const before = await dump(db);
+  await assert.rejects(() => seed(db, { now: NOW, ...capture() }), (e) => e instanceof DemoDataError && e.code === 'NO_SHIFT');
+  assert.equal(await demoCount(db, 'Contact'), 0, 'the demo Contact inserts are rolled back');
+  assert.equal(await demoCount(db, 'RotationMember', 'rotationId'), 0, 'the RotationMember inserts are rolled back');
+  assert.equal(await demoCount(db, 'Override'), 0);
+  assert.deepEqual(await dump(db), before);
+});
+
+test('seed with every demo person on leave to a non-demo replacement: DemoDataError NO_SHIFT after Rotation / RotationMember inserts, all rolled back', async () => {
+  const db = await openDb();
+  await outsiders(db);
+  // the demo Contacts exist already (no rotation yet); each is on leave, replaced by a non-demo person, beyond the search window
+  for (let i = 1; i <= 4; i++) {
+    await q(db, `INSERT INTO "Contact"("id","kind","name","updatedAt") VALUES ($1,'INTERNAL',$2, now())`, [`demo_ct_${i}`, `demo ${i}`]);
+    await q(db, `INSERT INTO "Leave"("id","contactId","replacementId","startDate","endDate","createdBy") VALUES ($1,$2,'ct_user','2026-11-01','2027-12-31','u')`, [`lv_block_${i}`, `demo_ct_${i}`]);
+  }
+  assert.equal(await demoCount(db, 'Rotation'), 0);
+  const before = await dump(db);
+  await assert.rejects(() => seed(db, { now: NOW, ...capture() }), (e) => e instanceof DemoDataError && e.code === 'NO_SHIFT');
+  assert.equal(await demoCount(db, 'Rotation'), 0, 'the demo Rotation insert is rolled back');
+  assert.equal(await demoCount(db, 'RotationMember', 'rotationId'), 0, 'the RotationMember inserts are rolled back');
+  assert.equal(await demoCount(db, 'Override'), 0);
+  assert.deepEqual(await dump(db), before);
+});
+
 // ───────────────────────────── runCli ─────────────────────────────
 
 async function cli(env, db, { failAt, connectError } = {}) {
