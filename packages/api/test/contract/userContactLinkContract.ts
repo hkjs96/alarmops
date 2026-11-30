@@ -50,8 +50,8 @@ const patch = (w: CWorld, who: AuthContext, id: string, b: unknown) => w.call(wh
 const getUser = async (w: CWorld, id: string) => body(await w.call(ROOT, 'GET', `/users/${id}`));
 const linkAudits = async (w: CWorld) => (await w.fx.audits()).filter((a) => a.action === 'user.contact.link' || a.action === 'user.contact.unlink');
 const owner = (w: CWorld, contactId: string) => w.fx.contactUserId!(contactId);
-const fields = (r: { body: any }) => (r.body.error.details.fields as Array<{ field: string }>).map((f) => f.field);
-const sameError = (r: { status: number; body: any }) => ({ status: r.status, error: { ...r.body.error, requestId: '' } });
+const fields = (r: { body?: any }) => (r.body.error.details.fields as Array<{ field: string }>).map((f) => f.field);
+const sameError = (r: { status: number; body?: any }) => ({ status: r.status, error: { ...r.body.error, requestId: '' } });
 
 export function userContactLinkContract(make: MakeApiFixture): void {
   let w: CWorld;
