@@ -79,18 +79,20 @@ test.describe("Audit log › Login ↔ staff links at 1440", () => {
   });
 
   test("Older links: another page, and the filters stay in the address", async ({ page }) => {
-    test.setTimeout(300_000);
-    // make sure there is a second page: the history grows by Robin's link and unlink (an even number of changes, so he ends unlinked as he began)
-    await signIn(page, LINKS);
-    if ((await page.getByTestId("ul-older").count()) === 0 && (await page.getByRole("link", { name: "Older links" }).count()) === 0 && (await page.getByRole("button", { name: "Older links" }).count()) === 0) {
+    test.setTimeout(900_000);
+    const olderOf = (p: Page) => p.getByTestId("ul-older").or(p.getByRole("link", { name: "Older links" })).or(p.getByRole("button", { name: "Older links" })).first();
+    // The Action=LINK view must itself hold more than one default page (50 rows) of LINK rows, so grow the history with Robin's link/unlink
+    // changes (an even number, so he ends unlinked as he began). Setup only; the assertions below are unconditional.
+    await signIn(page, `${LINKS}&action=LINK&from=2020-01-01&to=2026-12-31`);
+    if ((await olderOf(page).count()) === 0) {
       await signIn(page, "/settings/users");
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 120; i++) {
         if (i % 2 === 0) await linkRobin(page, "Jiwoo Han"); else await unlinkRobin(page);
       }
     }
     const from = "2020-01-01", to = "2026-12-31";
     await signIn(page, `${LINKS}&from=${from}&to=${to}`);
-    const older = page.getByRole("link", { name: "Older links" }).or(page.getByRole("button", { name: "Older links" })).first();
+    const older = olderOf(page);
     await expect(older).toBeVisible();
     const first = await rows(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText));
     await older.click();
@@ -106,11 +108,17 @@ test.describe("Audit log › Login ↔ staff links at 1440", () => {
     expect(second.some((r) => !first.includes(r))).toBe(true);
     // the same filter with an Action kept in the address
     await signIn(page, `${LINKS}&action=LINK&from=${from}&to=${to}`);
-    const olderL = page.getByRole("link", { name: "Older links" }).or(page.getByRole("button", { name: "Older links" })).first();
-    if (await olderL.count()) {
-      await olderL.click();
-      expect(new URL(page.url()).searchParams.get("action")).toBe("LINK");
-    }
+    const olderL = olderOf(page);
+    await expect(olderL).toBeVisible();
+    await olderL.click();
+    await expect(page).toHaveURL(/cursor=/);
+    const url2 = new URL(page.url());
+    expect(url2.searchParams.get("view")).toBe("links");
+    expect(url2.searchParams.get("action")).toBe("LINK");
+    expect(url2.searchParams.get("from")).toBe(from);
+    expect(url2.searchParams.get("to")).toBe(to);
+    await expect(rows(page).first()).toBeVisible();
+    expect((await actions(page)).every((k) => k === "link")).toBe(true);
   });
 
   test("a change on the Users screen shows at the top of the record, and is put back", async ({ page }) => {

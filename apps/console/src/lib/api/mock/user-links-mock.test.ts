@@ -37,7 +37,6 @@ async function churn(s: Store, n: number, t0: number, step: number) {
   const api = as(s, "usr-haeun", () => t);
   for (let i = 0; i < n; i++) { await api.patchUser("usr_nolink_op", { contactId: i % 2 === 0 ? "ct_jiwoo" : null }); t += step; }
 }
-const natural = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
 
 describe("who may ask, before the filters", () => {
   const BAD = { limit: "0", action: "foo", from: "yesterday", to: "x", cursor: "!!bad", userId: "a b" };
@@ -109,7 +108,7 @@ describe("paging", () => {
     for (let i = 1; i < whole.length; i++) {
       const [a, b] = [Date.parse(whole[i - 1]!.at), Date.parse(whole[i]!.at)];
       expect(a).toBeGreaterThanOrEqual(b);
-      if (a === b) expect(natural(whole[i - 1]!.id, whole[i]!.id)).toBeGreaterThan(0);
+      if (a === b) expect(whole[i - 1]!.id > whole[i]!.id).toBe(true); // plain string compare, as the backend contract test
     }
     expect((await api.listUserContactLinks({ limit: 200 })).nextCursor).toBeNull();
     const last = await (async () => { let c: string | null = null, r!: Page; do { r = await api.listUserContactLinks({ limit: 7, ...(c ? { cursor: c } : {}) }); c = r.nextCursor; } while (c); return r; })();
