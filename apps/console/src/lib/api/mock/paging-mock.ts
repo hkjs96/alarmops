@@ -21,6 +21,8 @@ interface Ctx {
   paging: FxPaging;
   me: { name: string; role: Role; id?: string; contactId?: string; email?: string; kind?: "INTERNAL" | "CUSTOMER" };
   now: () => string;
+  /** "My customers" for the login (the customers whose Responders include the person it acts as) */
+  isMine?: (c: FxCustomer) => boolean;
   /** customers with an open incident, for onlyProblems */
   openCustomerIds: () => Set<string>;
   err: (status: number, code: string, message: string, details?: Record<string, unknown>) => ApiError;
@@ -153,7 +155,7 @@ export function createPagingApi(x: Ctx): PagingApi {
       const open = x.openCustomerIds();
       const rank = { UNREACHABLE: 0, AT_RISK: 1, OK: 2 } as const;
       const list = x.customers
-        .filter((c) => (at ? c.id === at.c.id : !q.mine || c.mine))
+        .filter((c) => (at ? c.id === at.c.id : !q.mine || (x.isMine ? x.isMine(c) : c.mine)))
         .map((c) => ({ c, h: healthOf(paging, c) }))
         .filter(({ c, h }) => !q.onlyProblems || h.level !== "OK" || open.has(c.id))
         .sort((a, b) => rank[a.h.level] - rank[b.h.level]);
@@ -368,6 +370,8 @@ export function createPagingApi(x: Ctx): PagingApi {
       return structuredClone(paging.rotations.filter((r) => (!q.scope || r.scope === q.scope) && (!q.customerId || r.scope === "MSP" || r.customerId === q.customerId)));
     },
     async listStaff(q): Promise<StaffSummary[]> {
+      // GET /staff is for MSP staff (D-41): a portal user gets the same 404 as a route that is not there
+      if (x.me.kind === "CUSTOMER") throw notFound();
       const needle = q?.trim().toLowerCase();
       return Object.values(paging.contacts).filter((k) => k.kind === "STAFF" && (!needle || k.name.toLowerCase().includes(needle)))
         .map((k) => ({ contactId: k.id, name: k.name, title: k.title, channels: { ...k.channels } }));
