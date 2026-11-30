@@ -26,10 +26,14 @@ async function bigStore() {
   const store = createStore();
   const api = createMockApi(store, undefined, MOCK_USERS["usr-haeun"]!) as unknown as { createContact(b: unknown): Promise<{ id: string; name: string }> };
   let last = { id: "", name: "" };
-  for (let i = 0; i < EXTRA; i++) last = await api.createContact({ kind: "INTERNAL", name: `Bulk Person ${String(i).padStart(3, "0")}`, email: `bulk${i}@msp.example` });
+  const made: { id: string; name: string }[] = [];
+  for (let i = 0; i < EXTRA; i++) { last = await api.createContact({ kind: "INTERNAL", name: `Bulk Person ${String(i).padStart(3, "0")}`, email: `bulk${i}@msp.example` }); made.push(last); }
+  // deactivated people, spread over the first and the later pages (the list is answered by name): they must be in no row and no Link choice
+  const inactive = [made[2]!, made[30]!, made[EXTRA - 3]!].map((c) => c.id);
+  for (const id of inactive) store.paging.contacts[id]!.active = false;
   // a missing `active` means active (paging-fixtures.ts), only `active === false` is a deactivated person
   const activeCount = Object.values(store.paging.contacts).filter((c) => c.kind === "STAFF" && c.active !== false).length;
-  return { store, last, activeCount };
+  return { store, last, activeCount, inactive };
 }
 const as = (store: ReturnType<typeof createStore>, who: string) => createMockApi(store, undefined, MOCK_USERS[who]!);
 
@@ -70,7 +74,7 @@ function expectAllPagesRead(s: ReturnType<typeof pagedContacts>, activeCount: nu
 
 describe("the paging wrapper (the loader tests stand on it)", () => {
   it("answers 50 at a time: a first-page-only reader would get fewer than the active staff and miss the last one added", async () => {
-    const { store, last, activeCount } = await bigStore();
+    const { store, last, activeCount, inactive } = await bigStore();
     const api = as(store, "usr-haeun");
     const s = pagedContacts(api);
     // what a reader that stops after the first page would return
@@ -86,17 +90,18 @@ describe("the paging wrapper (the loader tests stand on it)", () => {
 
 describe("People loader", () => {
   it("an ADMIN gets one row per active staff member, reading every page, including the last one added", async () => {
-    const { store, last, activeCount } = await bigStore();
+    const { store, last, activeCount, inactive } = await bigStore();
     const api = as(store, "usr-haeun");
     const spy = pagedContacts(api);
     const rows = await loadPeopleRows(api, true);
     expectAllPagesRead(spy, activeCount);
     expect(rows).toHaveLength(activeCount);
     expect(rows.map((r) => r.id)).toContain(last.id);
+    for (const id of inactive) expect(rows.map((r) => r.id)).not.toContain(id);
   });
 
   it("an OPERATOR or VIEWER reads /staff only: no listContacts call, one row per active staff member", async () => {
-    const { store, last, activeCount } = await bigStore();
+    const { store, last, activeCount, inactive } = await bigStore();
     for (const who of ["usr-minjae", "usr-sora"]) {
       const api = as(store, who);
       const spy = pagedContacts(api);
@@ -104,13 +109,14 @@ describe("People loader", () => {
       expect(spy.anyCalls()).toBe(0);
       expect(rows).toHaveLength(activeCount);
       expect(rows.map((r) => r.id)).toContain(last.id);
+      for (const id of inactive) expect(rows.map((r) => r.id)).not.toContain(id);
     }
   });
 });
 
 describe("Users › Link loader", () => {
   it("the Link choices are as many as the active staff, reading every page, including the last one added", async () => {
-    const { store, last, activeCount } = await bigStore();
+    const { store, last, activeCount, inactive } = await bigStore();
     const api = as(store, "usr-haeun");
     const spy = pagedContacts(api);
     const r = await loadLinkStaff(api);
@@ -119,6 +125,7 @@ describe("Users › Link loader", () => {
     const options = buildLinkOptions({ contacts: r.staff, users: [] });
     expect(options).toHaveLength(activeCount);
     expect(options.map((o) => o.id)).toContain(last.id);
+    for (const id of inactive) expect(options.map((o) => o.id)).not.toContain(id);
   });
 
   it("more than 1000 staff: stops after 20 pages with 1000 people and truncated=true", async () => {

@@ -1,6 +1,6 @@
 /**
  * GET /contacts?kind=INTERNAL paging (API-CONTRACT 8.4 #62: default limit 50, max 200, name-ordered opaque cursor) and the order of checks:
- * who may ask (403 ROLE_REQUIRED, portal 404) comes before the input is looked at (400 VALIDATION_FAILED).
+ * who may ask (403 ROLE_REQUIRED, portal without grant 403 PORTAL_GRANT_REQUIRED) comes before the input is looked at (400 VALIDATION_FAILED).
  */
 import { describe, expect, it } from 'vitest';
 import { body, USERS, world, type World } from './helpers.js';
@@ -69,11 +69,19 @@ describe('who may ask comes before the input check', () => {
     }
   });
 
-  it('a portal user: 404, also with a bad cursor', async () => {
+  it('a portal user without a grant: 403 PORTAL_GRANT_REQUIRED, also with a bad cursor (a list GET takes no id, so no 404)', async () => {
     const w = await bigWorld();
     for (const query of [{ kind: 'INTERNAL' }, { kind: 'INTERNAL', cursor: '!!bad' }]) {
       const r = await get(w, USERS.yuna, query);
-      expect(r.status, JSON.stringify(query)).toBe(404);
+      expect([r.status, body(r).error.code], JSON.stringify(query)).toEqual([403, 'PORTAL_GRANT_REQUIRED']);
     }
+  });
+
+  it('a portal user with the contacts grant: never sees INTERNAL contacts (0 items)', async () => {
+    const w = await bigWorld();
+    (w.store as unknown as { portalGrantsOf: Map<string, string[]> }).portalGrantsOf.set('cus_mirae', ['contacts']);
+    const r = await get(w, USERS.yuna, { kind: 'INTERNAL' });
+    expect(r.status).toBe(200);
+    expect(body(r).items).toHaveLength(0);
   });
 });
