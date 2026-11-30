@@ -7,6 +7,7 @@ export const meta = {
     { title: 'Tests', detail: '[test] 기준만 테스트로, 구현 전 red가 정상' },
     { title: 'Implement', detail: '테스트 브랜치에서 구현(worktree), 테스트 파일 수정 금지' },
     { title: 'Review', detail: '코드 검수 + 보안, [차단]이면 구현자가 고치고 좁힌 재검수(최대 2회)' },
+    { title: 'Retest', detail: '구현 단계에서 바뀐 테스트 파일만 test 검수자가 다시 본다(바뀐 게 없으면 changed=false)' },
     { title: 'Mutate', detail: '다른 에이전트가 핵심 조건을 일부러 망가뜨려 테스트가 잡는지 확인' },
     { title: 'Verify', detail: '구현을 모르는 verifier가 실제 실행으로 확인' },
   ],
@@ -14,6 +15,7 @@ export const meta = {
 // args: { issue, area: 'backend'|'console'|'infra', branch, task,
 //         plan?, criteria?, planNotes?      허브가 확정한 계획이면 Plan 건너뜀
 //         testsBranch?, testsCommit?, testNotes?  허브가 테스트를 통과로 판정했으면 Tests 건너뜀
+//                                    (이때 testsBranch에는 origin/main 위의 test 커밋만 둔다. docs 커밋은 구현 브랜치에서 test 뒤에)
 //         hints?, testHints?                허브 판정(반려 사유에 대한)
 //         env?: ['ALARM_ENGINE_TEST_PG_URL=...']  에이전트에게 줄 시험 환경(로컬 DB 등) }
 // 기준 태그: 문장 앞에 [test] [audit] [deploy]. 태그가 없으면 [test].
@@ -39,6 +41,9 @@ const BRANCH = { type: 'object', required: ['branch', 'commit'], properties: {
 const MUTATE = { type: 'object', required: ['results'], properties: {
   results: { type: 'array', items: { type: 'object', required: ['mutation', 'caught'], properties: {
     mutation: { type: 'string' }, caught: { type: 'boolean' }, failingTests: { type: 'array', items: { type: 'string' } } } } } } }
+const RETEST = { type: 'object', required: ['changed', 'blocking', 'notes'], properties: {
+  changed: { type: 'boolean' }, files: { type: 'array', items: { type: 'string' } },
+  blocking: { type: 'array', items: { type: 'string' } }, notes: { type: 'array', items: { type: 'string' } } } }
 const VERIFY = { type: 'object', required: ['results'], properties: {
   results: { type: 'array', items: { type: 'object', required: ['criterion', 'status', 'evidence'], properties: {
     criterion: { type: 'string' }, status: { enum: ['PASS', 'FAIL', 'UNVERIFIABLE', 'NOT_CHECKED'] }, evidence: { type: 'string' } } } },
@@ -47,6 +52,12 @@ const VERIFY = { type: 'object', required: ['results'], properties: {
 const tagOf = c => (c.match(/^\s*\[(test|audit|deploy)\]/i) || [null, 'test'])[1].toLowerCase()
 const NARROW = prev => `재검수다. [차단]은 두 가지만 낸다: (1) 아래 이전 [차단] 중 해결 안 된 것, (2) 새로 생긴 보안 결함·명세 위반·` +
   `결함을 못 잡는 테스트(거짓 통과). 그 밖은 notes([권고])로만. 이전 [차단]:\n- ${prev.join('\n- ')}\n`
+// 이 워크플로가 만드는 커밋 순서: test 커밋(Tests 단계) → docs 커밋(계약·결정 문서, 있으면) → 구현 커밋 → (검수 [차단] 수정 커밋).
+// 수용 기준의 커밋 순서 문장은 이 순서와 같게 쓴다(지킬 수 없는 순서를 기준에 넣지 않는다).
+const ORDER = '커밋 순서는 이 워크플로가 정한다: test 커밋(Tests 단계) → docs 커밋(docs/API-CONTRACT.md·DECISIONS.md 등, 문서 변경이 있을 때만) → 구현 커밋 → ' +
+  '(코드 검수 [차단]이 있었으면) 수정 커밋. 수정 커밋에는 [차단]을 잡는 새 테스트나 문서 수정이 들어갈 수 있고 그 테스트 변경은 Retest 단계가 검수한다. ' +
+  '커밋 순서 [audit] 기준은 이 흐름에서 지킬 수 있는 형태로만 써라. 예: "[audit] 구현 커밋보다 test 커밋이 먼저이고(문서 변경이 있으면 docs 커밋도 구현보다 먼저), ' +
+  'Tests 단계 뒤 커밋은 기존 테스트의 단언을 지우거나 완화하지 않는다". "구현 커밋에 테스트 파일이 없다"처럼 수정 라운드에서 깨지는 문장은 쓰지 마라. '
 const EVIDENCE = '[차단]마다 원문 파일:줄 근거를 붙여라(근거 없는 [차단]은 무효). ' + TREE
 
 // 만든 쪽 → 검수 → 반려 시 고쳐서 다시(좁힌 재검수), 최대 MAX_ROUNDS. 넘으면 멈추고 허브에게.
@@ -68,12 +79,12 @@ const planned = (A.plan && A.criteria) ? (log('허브가 확정한 계획 사용
   { out: { plan: A.plan, criteria: A.criteria }, review: { blocking: [], notes: A.planNotes || [] } }) : await produceAndReview('Plan',
   fix => agent(`이슈 #${A.issue}: ${A.task}\n담당 영역: ${A.area}. docs/specs·DECISIONS.md를 읽고 계획과 수용 기준을 써라. ` +
     `수용 기준은 검사 가능한 문장으로 쓰고 앞에 태그를 붙인다: [test] 테스트로 확인, [audit] git diff·log로 확인(커밋 순서·권한 추가분·하드코딩 등), ` +
-    `[deploy] 실제 배포 후에만 확인. 권한·격리·실패·되돌리기 경우를 빠뜨리지 마라.` +
+    `[deploy] 실제 배포 후에만 확인. 권한·격리·실패·되돌리기 경우를 빠뜨리지 마라. ` + ORDER +
     (A.hints ? `\n허브 판정(반드시 반영):\n- ${A.hints.join('\n- ')}` : '') +
     (fix ? `\n검수자의 반려 사유다. 검수자도 틀릴 수 있다. 원문을 직접 확인해 맞으면 고치고, 틀리면 고치지 말고 plan 끝에 '반박:'으로 근거를 적어라:\n- ${fix.join('\n- ')}` : ''),
     { phase: 'Plan', schema: PLAN }),
   (p, prev) => agent((prev ? NARROW(prev) : '') + `다른 에이전트가 쓴 계획이다. 틀렸다고 가정하고 검수하라. ${EVIDENCE}` +
-    `명세(docs/specs)·결정(D-xx)과 어긋나는 점, 빠진 경우, 검사할 수 없는 기준, 태그가 틀린 기준을 [차단]으로. ` +
+    `명세(docs/specs)·결정(D-xx)과 어긋나는 점, 빠진 경우, 검사할 수 없는 기준, 태그가 틀린 기준, 아래 흐름에서 지킬 수 없는 커밋 순서 기준을 [차단]으로. ${ORDER}` +
     `계획의 '반박:'이 원문으로 맞으면 그 지적은 다시 내지 마라.\n계획:\n${p.plan}\n수용 기준:\n- ${p.criteria.join('\n- ')}`,
     { phase: 'Plan', schema: REVIEW, agentType: 'Plan', isolation: 'worktree' }))
 const criteria = planned.out.criteria
@@ -98,6 +109,7 @@ phase('Implement')
 const implPrompt = fix => ENV + `브랜치 ${tests.out.branch}(테스트 커밋 ${tests.out.commit})에서 시작해 ${A.branch}를 만들고(이미 있으면 git fetch 후 그 위에서) 구현하라. ` +
   `worktree는 main에서 갈라지므로 반드시 git fetch origin ${tests.out.branch} 후 그 커밋에서 시작하라. ` +
   (planNotes.length ? `계획 검수의 [권고](가능하면 반영):\n- ${planNotes.join('\n- ')}\n` : '') +
+  `계획에 문서 변경(docs/API-CONTRACT.md·DECISIONS.md 등)이 있으면 구현 전에 그 문서만 담은 docs 커밋을 먼저 만들고, 구현은 그다음 커밋에 넣어라(구현 커밋에 문서를 섞지 마라). ` +
   `테스트 파일은 수정하지 마라. 테스트가 틀렸다고 판단되면 고치지 말고 summary에 이유를 적어라. 테스트·린트·타입 검사를 실제로 돌려 통과시킨 뒤 push하라. ` +
   `summary에는 실행한 명령과 결과 끝 몇 줄을 원문으로 적어라.\n계획:\n${planned.out.plan}` +
   (fix ? `\n코드 검수 [차단]을 고쳐라(각 [차단]을 잡는 테스트를 추가해도 된다 — 그 테스트는 재검수를 받는다):\n- ${fix.join('\n- ')}` : '')
@@ -115,6 +127,16 @@ const reviewed = await produceAndReview('Review',
   })
 const impl = reviewed.out
 
+phase('Retest')
+// 코드 검수 [차단]을 고치며 구현 쪽에서 테스트 파일이 바뀌었으면, 그 변경분만 test 검수자가 다시 본다(D-60 "테스트가 틀린 경우").
+// 반려해도 루프를 돌지 않는다: 결과를 허브에게 넘기고 허브가 판단한다.
+const retest = await agent(`브랜치 ${impl.branch}(커밋 ${impl.commit})에서 git fetch origin ${impl.branch} 후 ` +
+  `git log --no-merges --name-only --format= ${tests.out.commit}..${impl.commit}로 구현 쪽 커밋(병합 커밋 제외)이 바꾼 테스트 파일(pr_risk.py와 같은 목록: *.test.*·*.spec.*, test_*.py·*_test.py, services/*/tests/ 아래 전부(conftest·fixtures 같은 지원 파일 포함), packages/*/test/, infra/test/, apps/console/e2e/ 아래)이 있는지 보라. ` +
+  `하나도 없으면 changed=false로 끝내라. 바뀌었으면 그 파일의 diff만 검수하라(다른 에이전트가 썼고 틀렸다고 가정). ${EVIDENCE}` +
+  `[차단]: 기존 단언 삭제·완화·skip, 기준을 바꾸는 변경, 결함을 못 잡는 새 단언(거짓 통과). 강화·보강은 notes에 적어라.\n[test] 기준:\n- ${testCriteria.join('\n- ')}`,
+  { phase: 'Retest', schema: RETEST, agentType: 'qa-ux', isolation: 'worktree' })
+if (retest && retest.changed && retest.blocking.length) log(`Retest: 구현 뒤 테스트 변경에 [차단] ${retest.blocking.length}건 - 허브 판단`)
+
 phase('Mutate')
 const mutated = await agent(ENV + `브랜치 ${impl.branch}(커밋 ${impl.commit})를 새로 체크아웃해 변형 검사를 하라. 구현한 에이전트가 아니다. ` +
   `아래 [test] 기준이 지키려는 **핵심 조건**(권한·격리·필터·실패 처리) 3~5곳을 골라, 한 곳씩 일부러 망가뜨리고(조건 삭제·반전·범위 확대) 관련 테스트를 돌려라. ` +
@@ -130,5 +152,5 @@ const verified = await agent(ENV + `검증할 브랜치: ${impl.branch}(커밋 $
   { phase: 'Verify', schema: VERIFY, agentType: 'verifier', isolation: 'worktree' })
 
 return { issue: A.issue, branch: impl.branch, commit: impl.commit, testsBranch: tests.out.branch, testsCommit: tests.out.commit,
-  criteria, review: reviewed.review, mutation: mutated, uncaughtMutations: uncaught, verify: verified,
-  next: '허브: PR 열기(gate:needs-ci) → CI 대기 → pr-auditor(기준↔테스트↔CI↔검증, [audit] 기준은 git으로) → 판정 근거 댓글 → gate:ready 또는 gate:blocked/needs-human-step → 사용자 병합 승인' }
+  criteria, review: reviewed.review, retest, mutation: mutated, uncaughtMutations: uncaught, verify: verified,
+  next: '허브: PR 열기(gate:needs-ci) → 검수 이력(review·retest·mutation·verify)을 PR 댓글로 → CI 대기 → pr-auditor(기준↔테스트↔CI↔검증, [audit] 기준은 git으로) → 판정 근거 댓글 → gate:ready 또는 gate:blocked/needs-human-step → 사용자 병합 승인' }
