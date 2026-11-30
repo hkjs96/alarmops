@@ -50,7 +50,7 @@ describe('PATCH /users/{id} { contactId }: retry-safe failures are BUSY', () => 
   it.each([
     ['40P01', LOCK_CONTACT], ['40001', LOCK_CONTACT], ['55P03', LOCK_CONTACT], ['57014', LOCK_CONTACT],
     ['40P01', LINK_NEW], ['40001', LINK_NEW], ['55P03', LINK_NEW], ['57014', LINK_NEW],
-    ['40P01', UNLINK_OLD],
+    ['40P01', UNLINK_OLD], ['40001', UNLINK_OLD], ['55P03', UNLINK_OLD], ['57014', UNLINK_OLD],
   ] as const)('%s at %s is 503 BUSY with Retry-After: 1 and nothing is written', async (code, when) => {
     const r = await attempt(code, when);
     expect([r.status, body(r).error.code, header(r, 'retry-after')]).toEqual([503, 'BUSY', '1']);
@@ -58,6 +58,11 @@ describe('PATCH /users/{id} { contactId }: retry-safe failures are BUSY', () => 
 
   it('an unrelated error (23503 on another constraint) is a 500, nothing is written', async () => {
     expect((await attempt('23503', LINK_NEW, 'Some_other_fkey')).status).toBe(500);
+  });
+  // The template/responder race constraints are retry-safe for template writes only; a User link never touches them, so a 23503 there is a real fault.
+  it.each(['ResponderTemplateMember_contactId_fkey', 'Responder_contactId_fkey'])('a 23503 on %s is a 500, not BUSY, and nothing is written', async (constraint) => {
+    const r = await attempt('23503', LINK_NEW, constraint);
+    expect([r.status, header(r, 'retry-after')]).toEqual([500, undefined]);
   });
   it('any other error code is a 500', async () => {
     expect((await attempt('22P02', LINK_NEW)).status).toBe(500);
