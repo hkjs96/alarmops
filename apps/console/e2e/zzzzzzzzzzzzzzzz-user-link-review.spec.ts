@@ -68,8 +68,8 @@ test.describe("Audit log › Login ↔ staff links at 1440", () => {
     await signIn(page, LINKS);
     await expect(rows(page).first()).toBeVisible();
     const day = kstDay(await rows(page).first().getByTestId("ul-time").innerText());
-    await page.getByLabel("From").fill(day);
-    await page.getByLabel("To").fill(day);
+    await page.getByLabel("From", { exact: true }).fill(day);
+    await page.getByLabel("To", { exact: true }).fill(day);
     await page.getByRole("button", { name: /apply/i }).click();
     await expect(page).toHaveURL(new RegExp(`from=${day}`));
     await expect(rows(page).first()).toBeVisible();
@@ -83,14 +83,16 @@ test.describe("Audit log › Login ↔ staff links at 1440", () => {
     const olderOf = (p: Page) => p.getByTestId("ul-older").or(p.getByRole("link", { name: "Older links" })).or(p.getByRole("button", { name: "Older links" })).first();
     // The Action=LINK view must itself hold more than one default page (50 rows) of LINK rows, so grow the history with Robin's link/unlink
     // changes (an even number, so he ends unlinked as he began). Setup only; the assertions below are unconditional.
-    await signIn(page, `${LINKS}&action=LINK&from=2020-01-01&to=2026-12-31`);
+    // "to" is tomorrow in KST, computed from the clock: the mock stamps new rows with the real time, so a fixed date would expire.
+    const to = new Date(Date.now() + 33 * 3600_000).toISOString().slice(0, 10);
+    const from = "2020-01-01";
+    await signIn(page, `${LINKS}&action=LINK&from=${from}&to=${to}`);
     if ((await olderOf(page).count()) === 0) {
       await signIn(page, "/settings/users");
       for (let i = 0; i < 120; i++) {
         if (i % 2 === 0) await linkRobin(page, "Jiwoo Han"); else await unlinkRobin(page);
       }
     }
-    const from = "2020-01-01", to = "2026-12-31";
     await signIn(page, `${LINKS}&from=${from}&to=${to}`);
     const older = olderOf(page);
     await expect(older).toBeVisible();
