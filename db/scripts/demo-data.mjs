@@ -70,28 +70,97 @@ async function inTransaction(client, fn) {
 
 // ───────────────────────────── seed ─────────────────────────────
 
-/** members[(shift number) mod N], shifts counted from anchorAt (no pin, as the demo rotation has none). */
-function holderAt(rot, members, at) {
-  const len = rot.cadence === 'DAILY' ? DAY : 7 * DAY;
-  const idx = Math.floor((at - new Date(rot.anchorAt).getTime()) / len);
+// Who holds the rotation, the way the app computes it (packages/core/src/paging.ts: onCallAt, holdersBetween, changeCandidates):
+// pin -> members[shift mod N] -> ACCEPTED Override (latest start wins) -> Leave replacement chain. This file runs on plain Node
+// (no TypeScript build), so the rules are written out here; db/scripts/demo-data.core.test.mjs checks the result against the
+// real core function planOverrideAnswer, so the two cannot drift apart unnoticed.
+const lenOf = (rot) => (rot.cadence === 'DAILY' ? DAY : 7 * DAY);
+const orderKey = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : Infinity);
+const kstDate = (ms) => new Date(ms + 9 * HOUR).toISOString().slice(0, 10);
+
+function scheduledAt(world, ms) {
+  const pin = world.pins.find((p) => p.startMs <= ms && ms < p.endMs);
+  if (pin) return pin.contactId;
+  const members = [...world.members].sort((a, b) => (orderKey(a.order) - orderKey(b.order)) || (a.contactId < b.contactId ? -1 : a.contactId > b.contactId ? 1 : 0));
   const n = members.length;
+  if (!n) return null;
+  const idx = Math.floor((ms - world.anchorMs) / lenOf(world.rot));
   return members[((idx % n) + n) % n].contactId;
+}
+function activeLeave(world, contactId, ms) {
+  const d = kstDate(ms);
+  return world.leaves.find((l) => l.contactId === contactId && l.startDate <= d && d <= l.endDate);
+}
+function onCallAt(world, ms) {
+  let id = scheduledAt(world, ms);
+  const ov = world.accepted.filter((o) => o.startMs <= ms && ms < o.endMs).sort((a, b) => b.startMs - a.startMs)[0];
+  if (ov) id = ov.contactId;
+  if (id) {
+    const seen = new Set();
+    for (let l = activeLeave(world, id, ms); l && !seen.has(id); l = activeLeave(world, id, ms)) { seen.add(id); id = l.replacementId; }
+  }
+  return id;
+}
+/** Everyone who holds the rotation at some moment of [fromMs, toMs): at the start and at every moment where an input changes. */
+function holdersBetween(world, fromMs, toMs) {
+  const cand = new Set([fromMs]);
+  const add = (t) => { if (t > fromMs && t < toMs) cand.add(t); };
+  const len = lenOf(world.rot);
+  for (let k = Math.floor((fromMs - world.anchorMs) / len) + 1, n = 0; world.anchorMs + k * len < toMs && n < 5000; k++, n++) add(world.anchorMs + k * len);
+  for (const p of world.pins) { add(p.startMs); add(p.endMs); }
+  for (const o of world.accepted) { add(o.startMs); add(o.endMs); }
+  for (const l of world.leaves) { add(Date.parse(`${l.startDate}T00:00:00+09:00`)); add(Date.parse(`${l.endDate}T00:00:00+09:00`) + DAY); }
+  const out = [];
+  for (const t of [...cand].sort((x, y) => x - y)) { const id = onCallAt(world, t); if (!out.includes(id)) out.push(id); }
+  return out;
+}
+const acceptedOverlaps = (world, startMs, endMs) => world.accepted.some((o) => o.startMs < endMs && startMs < o.endMs);
+/** True when `fromContactId` alone holds all of [startMs, endMs) and no ACCEPTED Override overlaps it (what create and accept check in the app). */
+const shiftIsFree = (world, fromContactId, startMs, endMs) => {
+  if (acceptedOverlaps(world, startMs, endMs)) return false;
+  const h = holdersBetween(world, startMs, endMs);
+  return h.length === 1 && h[0] === fromContactId;
+};
+
+/** Reads the rotation's pins, ACCEPTED Overrides (not the demo cover row itself: it is about to be replaced) and Leaves, as the app sees them. */
+async function loadWorld(client, rot, members) {
+  const pins = await rows(client, `SELECT "contactId", "startAt", "endAt" FROM "RotationPin" WHERE "rotationId" = $1`, [DEMO_IDS.rotation]);
+  const accepted = await rows(client, `SELECT "contactId", "startAt", "endAt" FROM "Override" WHERE "rotationId" = $1 AND "status" = 'ACCEPTED' AND "id" <> $2`, [DEMO_IDS.rotation, DEMO_IDS.cover]);
+  const leaves = await rows(client, `SELECT "contactId", "replacementId", to_char("startDate", 'YYYY-MM-DD') AS "startDate", to_char("endDate", 'YYYY-MM-DD') AS "endDate" FROM "Leave" WHERE "cancelledAt" IS NULL`);
+  const ms = (v) => new Date(v).getTime();
+  return {
+    rot, members, anchorMs: ms(rot.anchorAt), leaves,
+    pins: pins.map((p) => ({ contactId: p.contactId, startMs: ms(p.startAt), endMs: ms(p.endAt) })),
+    accepted: accepted.map((o) => ({ contactId: o.contactId, startMs: ms(o.startAt), endMs: ms(o.endAt) })),
+  };
 }
 
 /**
- * The first shift that starts at least an hour from now and is held by a demo person other than `target`.
- * Returns { fromContactId, startAt, endAt } or null.
+ * The first shift that starts at least an hour from now, is held by one demo person other than `target` for its whole length
+ * (pins, ACCEPTED Overrides and Leaves counted) and has no ACCEPTED Override on it. Returns { fromContactId, startAt, endAt } or null.
  */
-function pickShift(rot, members, target, nowMs) {
-  const len = rot.cadence === 'DAILY' ? DAY : 7 * DAY;
-  const anchor = new Date(rot.anchorAt).getTime();
-  const first = Math.ceil((nowMs + HOUR - anchor) / len);
-  for (let k = first; k < first + members.length * 2 + 2; k++) {
-    const startMs = anchor + k * len;
-    const holder = holderAt(rot, members, startMs);
-    if (holder !== target && isDemoId(holder)) return { fromContactId: holder, startAt: new Date(startMs), endAt: new Date(startMs + len) };
+function pickShift(world, target, nowMs) {
+  const len = lenOf(world.rot);
+  const first = Math.ceil((nowMs + HOUR - world.anchorMs) / len);
+  for (let k = first; k < first + world.members.length * 2 + 62; k++) {
+    const startMs = world.anchorMs + k * len;
+    const holder = onCallAt(world, startMs);
+    if (holder && holder !== target && isDemoId(holder) && shiftIsFree(world, holder, startMs, startMs + len)) {
+      return { fromContactId: holder, startAt: new Date(startMs), endAt: new Date(startMs + len) };
+    }
   }
   return null;
+}
+
+/**
+ * An existing cover request is left alone only when it is still what a fresh one would be: PENDING, not expired, asked of `target`
+ * (the linked account may have appeared or changed since the last run) and its shift is still held by the person named in it.
+ */
+function keepable(cur, world, target, nowMs) {
+  if (cur.status !== 'PENDING' || (cur.expiresAt && new Date(cur.expiresAt).getTime() <= nowMs)) return false;
+  if (cur.rotationId !== DEMO_IDS.rotation || cur.contactId !== target || !cur.fromContactId) return false;
+  const startMs = new Date(cur.startAt).getTime();
+  return startMs > nowMs && shiftIsFree(world, cur.fromContactId, startMs, new Date(cur.endAt).getTime());
 }
 
 export async function seed(client, { linkEmail, now = new Date(), log = console.log } = {}) {
@@ -153,13 +222,14 @@ export async function seed(client, { linkEmail, now = new Date(), log = console.
       [DEMO_IDS.rotation, memberIds, memberIds.map((_, i) => i)]);
 
     // the cover request: the account's Contact (else demo_ct_2) is asked to take a shift that a demo person holds
-    const members = await rows(client, `SELECT "contactId" FROM "RotationMember" WHERE "rotationId" = $1 ORDER BY "order", "contactId"`, [DEMO_IDS.rotation]);
+    const members = await rows(client, `SELECT "contactId", "order" FROM "RotationMember" WHERE "rotationId" = $1 ORDER BY "order", "contactId"`, [DEMO_IDS.rotation]);
     const target = userContact ?? DEMO_IDS.contacts[1];
-    const shift = pickShift(rot, members, target, nowMs);
+    const world = await loadWorld(client, rot, members);
+    const shift = pickShift(world, target, nowMs);
     if (!shift) throw new DemoDataError('NO_SHIFT', 'no demo shift found');
     const expiresAt = new Date(Math.min(shift.startAt.getTime(), nowMs + 48 * HOUR));
 
-    const [cur] = await rows(client, `SELECT "status"::text AS "status", "expiresAt" FROM "Override" WHERE "id" = $1 FOR UPDATE`, [DEMO_IDS.cover]);
+    const [cur] = await rows(client, `SELECT "status"::text AS "status", "expiresAt", "rotationId", "contactId", "fromContactId", "startAt", "endAt" FROM "Override" WHERE "id" = $1 FOR UPDATE`, [DEMO_IDS.cover]);
     const params = [DEMO_IDS.cover, DEMO_IDS.rotation, target, shift.fromContactId, shift.startAt.toISOString(), shift.endAt.toISOString(), nowIso, expiresAt.toISOString()];
     let request = 'KEPT';
     let createdOverride = 0;
@@ -169,7 +239,7 @@ export async function seed(client, { linkEmail, now = new Date(), log = console.
          VALUES ($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,'데모 대타 요청 (demo)','demo_seed','COVER','PENDING',$7::timestamptz,$8::timestamptz,NULL)`, params);
       request = 'CREATED';
       createdOverride = 1;
-    } else if (cur.status !== 'PENDING' || (cur.expiresAt && new Date(cur.expiresAt).getTime() <= nowMs)) {
+    } else if (!keepable(cur, world, target, nowMs)) {
       await client.query(
         `UPDATE "Override" SET "rotationId"=$2,"contactId"=$3,"fromContactId"=$4,"startAt"=$5::timestamptz,"endAt"=$6::timestamptz,"reason"='데모 대타 요청 (demo)',
                 "createdBy"='demo_seed',"kind"='COVER',"status"='PENDING',"requestedAt"=$7::timestamptz,"expiresAt"=$8::timestamptz,"respondedAt"=NULL,"respondedBy"=NULL,"pairId"=NULL
