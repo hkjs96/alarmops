@@ -88,7 +88,7 @@ const notFound = () => new ApiError(404, "NOT_FOUND", "Not found.", `req_mock_${
 export function createMockApi(store: Store = createStore(), clock: () => number = () => Date.parse(fx.MOCK_NOW), SIGNED_IN: MockUser = MOCK_USERS["usr-haeun"]!): ConsoleApi {
   // the person this login acts as is read from the store on every request (the next request of a user an admin just linked or unlinked sees it)
   const ME: MockUser = { ...SIGNED_IN, contactId: resolveContactId(store, SIGNED_IN) };
-  /** "My customers": those whose Responders include the person this login acts as. An admin also keeps the unmapped accounts there. */
+  /** "My customers": those whose Responders include the person this login acts as. Every INTERNAL staff member keeps the unmapped accounts there (API-CONTRACT 8.4), not only an admin. */
   const myCustomerIds = () => new Set(store.customers.filter((c) => ME.contactId !== "" && directoryOf(store.paging, c).staff.some((s) => s.contactId === ME.contactId)).map((c) => c.id));
   const find = (id: string) => store.incidents.find((i) => i.id === id);
   /** after "can you see it" (404), before the version and the state: 403 ROLE_REQUIRED */

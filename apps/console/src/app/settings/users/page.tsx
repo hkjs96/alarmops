@@ -8,6 +8,7 @@ import { isId } from "@/lib/validate";
 import { staffFenceDomains } from "@/lib/users";
 import type { SP } from "@/lib/query";
 import { UsersScreen } from "./UsersScreen";
+import { readLinkHolders, type LinkUser } from "./link-options";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 const pick = <T extends string>(v: string | undefined, allowed: readonly T[]): T | "" => (allowed as readonly string[]).includes(v ?? "") ? (v as T) : "";
@@ -34,7 +35,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   let activeAdmins = 0;
   let customers: { id: string; name: string; status: "ACTIVE" | "SUSPENDED" | "TERMINATED" }[] = [];
   let error: string | null = null;
-  let holders: { id: string; name: string; contactId?: string | null }[] = [];
   let staff: { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean }[] = [];
   try {
     if (unavailable) throw new ApiError(403, "FORBIDDEN", "", "");
@@ -52,10 +52,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     customers = (await api.scopeTree()).customers.map((c) => ({ id: c.id, name: c.name, status: c.status ?? "ACTIVE" }));
   } catch { /* the filter and the portal-user form then have no customers; the list still shows */ }
 
-  try {
-    if (unavailable) throw new Error("skip");
-    holders = (await api.listUsers({ kind: "INTERNAL" })).items.map((u) => ({ id: u.id, name: u.name, contactId: u.contactId ?? null }));
-  } catch { /* without it the Link dialog falls back to the filtered list */ }
+  // without it (undefined) the Link dialog falls back to the filtered list
+  const holders: LinkUser[] | undefined = unavailable ? undefined : await readLinkHolders(api);
 
   try {
     if (unavailable) throw new Error("skip");

@@ -20,3 +20,15 @@ export function buildLinkOptions(o: { contacts: LinkContact[]; users: LinkUser[]
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/**
+ * Every staff login's link, read without the list filter. A failed read (rejected or thrown) is `undefined`, never `[]`:
+ * buildLinkOptions then falls back to the filtered `users`, so a person linked to a shown login stays disabled.
+ */
+export async function readLinkHolders(api: { listUsers(q: { kind: "INTERNAL" }): Promise<{ items: { id: string; name: string; contactId?: string | null }[] }> }): Promise<LinkUser[] | undefined> {
+  try {
+    return (await api.listUsers({ kind: "INTERNAL" })).items.map((u) => ({ id: u.id, name: u.name, contactId: u.contactId ?? null }));
+  } catch {
+    return undefined;
+  }
+}
