@@ -70,6 +70,10 @@ export interface StoreFixture<R extends TickRepository = TickRepository> {
   deleteOverridePair?(mainId: string): Promise<void>;
   /** A Leave row written after `make` (dates are KST calendar dates, both ends included). */
   addLeave?(l: { contactId: string; replacementId: string; startDate: string; endDate: string }): Promise<void>;
+  /** (MemoryApiStore / SqlApiStore only) The User that a Contact is linked to (Contact.userId), null when none. */
+  contactUserId?(contactId: string): Promise<string | null>;
+  /** (MemoryApiStore / SqlApiStore only) A stamp of the User row's and its linked Contact row's updatedAt; '' when the store keeps none. */
+  linkStamp?(userId: string): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -139,6 +143,11 @@ export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture
       if (i >= 0) rows.splice(i, 1);
     },
     async addLeave(l) { store.leaves.push({ ...l }); },
+    async contactUserId(contactId) {
+      const users = (store as unknown as { users?: Map<string, { id: string; contactId: string | null }> }).users;
+      return [...(users?.values() ?? [])].find((u) => u.contactId === contactId)?.id ?? null;
+    },
+    async linkStamp() { return ''; },
     async close() { /* nothing to release */ },
   };
 }

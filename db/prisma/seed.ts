@@ -47,6 +47,10 @@ async function main(): Promise<void> {
          VALUES ($1, 'INTERNAL', $2, $3, $4, $5, $6, ${V}, ${V}, ${V}, 'admin:seed', 'admin:seed', 'admin:seed', now()) ON CONFLICT DO NOTHING`,
         [cid, name, email, `+8210000000${10 + (cid.length % 90)}`, `U_${cid.toUpperCase()}`, uid]);
     }
+    // Link check data (#209): a staff User without a Contact (link ct_oncall to it via PATCH /users/usr_dev_engineer { contactId }) and an
+    // inactive INTERNAL Contact that cannot be linked. No phone on the retired one. Console login shortcut for engineer is not part of this.
+    await q(`INSERT INTO "User"("id", "email", "name", "role", "status", "updatedAt") VALUES ('usr_dev_engineer', 'engineer@msp.example', 'Demo Field Engineer', 'OPERATOR'::"ConsoleRole", 'ACTIVE', now()) ON CONFLICT DO NOTHING`);
+    await q(`INSERT INTO "Contact"("id", "kind", "name", "active", "updatedAt") VALUES ('ct_dev_retired', 'INTERNAL', 'Retired Engineer', false, now()) ON CONFLICT DO NOTHING`);
     // SEED PHONES: every seed phone is +82 10-0000-00NN. The 010-0000 exchange is never issued in KR, so these cannot reach a real
     // person. db/scripts/check.mjs fails if a seed phone leaves that pattern. Tick senders (SMS/voice, when added) MUST refuse
     // any number matching /^\+82100000/ and any contact whose phoneVerifiedVia is 'admin:seed'.

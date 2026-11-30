@@ -13,7 +13,7 @@ import { attachBlocking, planTemplateAttach, planTemplateChange, templateBlockin
 import type { ResponderTemplateView, TemplateAttachInput, TemplateAttachOutcome, TemplateAttachWrite, TemplateCreate, TemplateImpactInput, TemplatePaging, TemplateRef, TemplateUpdate, TemplateUpdateOutcome } from './repo.js';
 import type { UserInfo } from './audience.js';
 import type { AlarmStateValue, ManagedAlarmFilter, ManagedAlarmRecord, MonitoringCursor, MonitoringOutside, MonitoringPage, MonitoringStateValue, ResourceFilter, ResourceRecord, ValueSourceValue } from './repo.js';
-import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome } from './repo.js';
+import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome, UserContactOutcome } from './repo.js';
 import type { AccountPatch, AccountWriteOutcome, AuditTemplate, CloudAccountRecord, ContactPatch, ContactScopeInfo, ContactWriteOutcome, ContactsWorld, NewAccount, NewContact, VerificationIssue, VerificationLimits, IssueOutcome, VerificationLink, VerificationTaken, VerifyChannelValue, ExportIncidentRow, RetentionView, RevealLogFilter, RevealLogRow, RevealWrite, RevealWriteOutcome } from './repo.js';
 import { OFFBOARD_STEP_KEYS, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type MarkStepOutcome, type OffboardStepKey, type OffboardingState, type Principal, ResponderOp, ResponderWriteOutcome, RespondersState, RotationsWorld, AlertMemberRow, ApiRepository, IdempotentEntry, IncidentFilter, IncidentPage, NodeFilter, NotifiedPerson, OpenCounts, StatusCounts, UndoRecord } from './repo.js';
 
@@ -759,6 +759,7 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     return {
       id: u.id, email: (u.email ?? `${u.id}@example.test`).toLowerCase(), name: u.name, kind: customerId ? 'CUSTOMER' : 'INTERNAL', customerId,
       role: u.role ?? (customerId ? 'VIEWER' : 'OPERATOR'), status: u.status ?? 'ACTIVE', googleBound: !!u.googleSub, lastLoginAt: u.lastLoginAt ?? null, createdAt: u.createdAt ?? new Date(0),
+      contactId: u.contactId ?? null, contactName: u.contactId ? (this.contacts.get(u.contactId)?.name ?? null) : null,
     };
   }
   private emailTaken(email: string, exceptId?: string): boolean {
@@ -802,6 +803,21 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     u.role = role; u.status = status;
     if (patch.clearGoogleSub) u.googleSub = null;
     this.audits.push({ ...audit, customerId: u.customerId ?? null, targetId: userId });
+    return this.userRecord(u);
+  }
+  async setUserContact(userId: string, contactId: string | null, audit: AuditTemplate): Promise<UserContactOutcome> {
+    const u = this.users.get(userId);
+    if (!u) return 'NOT_FOUND';
+    if (u.customerId) return 'NOT_INTERNAL';
+    const before = u.contactId ?? null;
+    if (contactId !== null) {
+      const c = this.contacts.get(contactId);
+      if (!c || c.kind !== 'INTERNAL' || !c.active) return 'INVALID_CONTACT';
+      if ([...this.users.values()].some((x) => x.id !== userId && x.contactId === contactId)) return 'CONTACT_TAKEN';
+    }
+    if (before === contactId) return this.userRecord(u);
+    u.contactId = contactId;
+    this.audits.push({ ...audit, customerId: null, targetId: userId, action: contactId === null ? 'user.contact.unlink' : 'user.contact.link', before: { contactId: before }, after: { contactId } });
     return this.userRecord(u);
   }
   async touchLastLogin(userId: string, at: Date): Promise<void> {

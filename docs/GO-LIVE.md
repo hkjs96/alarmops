@@ -269,7 +269,7 @@ npm ci
 node --env-file=.env --import tsx db/prisma/seed.ts
 ```
 
-- 들어가는 것: 데모 고객 2곳, 데모 직원 3명(admin·operator·viewer), 열린 인시던트 3건.
+- 들어가는 것: 데모 고객 2곳, 데모 직원 4명(admin·operator·viewer, usr_dev_engineer는 직원-Contact 연결 확인용이고 로그인 단축 `as=`는 아직 없다), 열린 인시던트 3건.
 - 확인: 오류 없이 끝난다. 여러 번 실행해도 데이터가 중복되지 않는다.
 - `DATABASE_URL is not set.`이 나오면 `.env`가 비어 있거나 루트가 아닌 곳에서 실행한 것이다.
 
@@ -302,7 +302,7 @@ http://localhost:3107/auth/dev-login?as=admin
 - Incidents에 열린 인시던트 3건이 보인다.
 - 왼쪽 고객 목록과 Customers에 `Acme Demo`, `Birch Retail`이 보인다.
 - 인시던트 하나를 Acknowledge 하고 새로 고침해도 상태가 남아 있다. DB에 저장됐다는 뜻이다.
-- Settings › Users에 데모 직원 3명이 보인다.
+- Settings › Users에 데모 직원 4명이 보인다(Demo Field Engineer 포함, 연결 확인용).
 
 끝나면 터미널에서 `Ctrl+C`로 콘솔을 끈다.
 

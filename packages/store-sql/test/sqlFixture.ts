@@ -251,6 +251,12 @@ export async function sqlFixture(db: TestDb, seed: MemoryTickStore): Promise<Sql
       await q(`CREATE TRIGGER test_fail_reveal BEFORE INSERT ON "ContactRevealLog" FOR EACH ROW EXECUTE FUNCTION test_fail_reveal()`);
       broken = true;
     },
+    async contactUserId(contactId) { return ((await q(`SELECT "userId" FROM "Contact" WHERE "id" = $1`, [contactId]))[0]?.userId as string | null | undefined) ?? null; },
+    async linkStamp(userId) {
+      const u = await q(`SELECT "updatedAt" FROM "User" WHERE "id" = $1`, [userId]);
+      const c = await q(`SELECT "id", "updatedAt" FROM "Contact" WHERE "userId" = $1 ORDER BY "id"`, [userId]);
+      return JSON.stringify([u.map((r) => String(r.updatedAt)), c.map((r) => [r.id, String(r.updatedAt)])]);
+    },
     async close() { if (broken) await q(`DROP TRIGGER IF EXISTS test_fail_reveal ON "ContactRevealLog"`); void d; },
   };
 }
