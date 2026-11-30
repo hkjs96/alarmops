@@ -14,6 +14,7 @@ import { rotationsContract } from './contract/rotationsContract.js';
 import { usersContract } from './contract/usersContract.js';
 import { overridesContract } from './contract/overridesContract.js';
 import { userContactLinkContract } from './contract/userContactLinkContract.js';
+import { inactiveLinkContract } from './contract/inactiveLinkContract.js';
 
 describe('api store contract: memory', () => {
   apiContract(async (seed) => memoryFixture(seed as MemoryApiStore));
@@ -28,4 +29,5 @@ describe('api store contract: memory', () => {
   rotationsContract(async (seed) => memoryFixture(seed as MemoryApiStore));
   overridesContract(async (seed) => memoryFixture(seed as MemoryApiStore));
   userContactLinkContract(async (seed) => memoryFixture(seed as MemoryApiStore));
+  inactiveLinkContract(async (seed) => memoryFixture(seed as MemoryApiStore));
 });
