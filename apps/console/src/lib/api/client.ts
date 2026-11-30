@@ -318,7 +318,7 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     patchAccount: (id, body) => call("PATCH", `/accounts/${enc(id)}`, body),
     checkAccount: (id) => call("POST", `/accounts/${enc(id)}/check`, {}),
     getAccountStatus: (id) => call("GET", `/accounts/${enc(id)}/status`),
-    listContacts: (q) => call("GET", "/contacts" + ("kind" in q ? toQuery({ kind: "INTERNAL" }) : toQuery({ kind: "CUSTOMER", customerId: q.customerId, needsAction: q.needsAction ? true : undefined }))),
+    listContacts: (q) => call("GET", "/contacts" + ("kind" in q ? toQuery({ kind: "INTERNAL", limit: q.limit, cursor: q.cursor }) : toQuery({ kind: "CUSTOMER", customerId: q.customerId, needsAction: q.needsAction ? true : undefined }))),
     createContact: (body) => call("POST", "/contacts", "kind" in body ? body : { kind: "CUSTOMER", ...body }),
     verifyContact: (id, body) => call("POST", `/contacts/${enc(id)}/verify`, body),
     verifyBulk: (contactIds) => call("POST", "/contacts/verify-bulk", { contactIds }),

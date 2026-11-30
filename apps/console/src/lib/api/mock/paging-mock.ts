@@ -370,10 +370,10 @@ export function createPagingApi(x: Ctx): PagingApi {
       return structuredClone(paging.rotations.filter((r) => (!q.scope || r.scope === q.scope) && (!q.customerId || r.scope === "MSP" || r.customerId === q.customerId)));
     },
     async listStaff(q): Promise<StaffSummary[]> {
-      // GET /staff is for MSP staff (D-41): a portal user gets the same 404 as a route that is not there
+      // GET /staff: active MSP staff only (API-CONTRACT 8.3), for MSP staff (D-41): a portal user gets the same 404 as a route that is not there
       if (x.me.kind === "CUSTOMER") throw notFound();
       const needle = q?.trim().toLowerCase();
-      return Object.values(paging.contacts).filter((k) => k.kind === "STAFF" && (!needle || k.name.toLowerCase().includes(needle)))
+      return Object.values(paging.contacts).filter((k) => k.kind === "STAFF" && k.active !== false && (!needle || k.name.toLowerCase().includes(needle)))
         .map((k) => ({ contactId: k.id, name: k.name, title: k.title, channels: { ...k.channels } }));
     },
   };

@@ -17,6 +17,8 @@ export interface UsersScreenProps {
   customers: { id: string; name: string; status: CustomerStatusValue }[];
   /** the MSP staff a login can be linked to (GET /contacts?kind=INTERNAL); empty when they could not be read */
   staff?: LinkContact[];
+  /** the staff list was cut at 1000 people: the Link dialog says so */
+  staffTruncated?: boolean;
   /** every staff login's link, read without the list filter (who a person is linked to does not depend on what the list shows) */
   holders?: { id: string; name: string; contactId?: string | null }[];
   meId: string;
@@ -33,7 +35,7 @@ type Ask = { type: "role" | "disable" | "enable" | "move" | "google" | "link" | 
 const OWN_LINK = "You can't link or unlink your own login. Ask another admin.";
 const ROLES: Role[] = ["ADMIN", "OPERATOR", "VIEWER"];
 
-export function UsersScreen({ users: loaded, customers, staff = [], holders, meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
+export function UsersScreen({ users: loaded, customers, staff = [], staffTruncated = false, holders, meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
   const router = useRouter();
   const cname = (id: string | null) => customers.find((c) => c.id === id)?.name ?? "a customer";
   // the text search never leaves the browser: it narrows the list already loaded (names and masked addresses), so no address fragment reaches the URL, history, proxy logs or Referer
@@ -253,6 +255,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], holders, meI
                   </select>
                 </div>
                 {picked ? <p data-testid="us-link-words">{linkConfirmText(target.role, target.name, picked.name)}</p> : <p className="us-hint">Choose the staff member this login acts as. Only active MSP staff who have no login yet can be chosen.{target.role === "VIEWER" ? " As a Viewer, they still cannot open contact numbers." : ""}</p>}
+                {staffTruncated ? <p className="us-hint" role="status" data-testid="us-link-truncated">Only the first 1000 staff records could be listed; a person after them cannot be chosen here yet.</p> : null}
                 {staff.length === 0 ? <p className="us-hint" role="status">The people could not be read. Reload the page to try again.</p> : null}
               </>
             ) : null}

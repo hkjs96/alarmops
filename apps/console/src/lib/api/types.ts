@@ -751,7 +751,7 @@ export interface NewContactInput { customerId: string; name: string; email?: str
 /** POST /contacts with kind INTERNAL (ADMIN with all customers). No customerId. At least one of email, phone, slackUserId. */
 export interface NewStaffContactInput { kind: "INTERNAL"; name: string; email?: string; phone?: string; slackUserId?: string }
 /** GET /contacts: one customer's people, or the MSP staff */
-export type ContactListQuery = { customerId: string; needsAction?: boolean } | { kind: "INTERNAL" };
+export type ContactListQuery = { customerId: string; needsAction?: boolean } | { kind: "INTERNAL"; limit?: number; cursor?: string };
 export interface VerifyContactInput { channel: VerifyChannel; method: "link" | "manual"; note?: string }
 /** 202 (link) or 200 (manual) */
 export interface VerifyContactResult { status?: "LINK_SENT"; verified?: boolean; channel: VerifyChannel; method: "link" | "manual"; expiresAt?: string }

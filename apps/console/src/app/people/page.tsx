@@ -6,8 +6,9 @@ import type { RotationSummary } from "@/lib/api/types";
 import { SubNav } from "@/components/SubNav";
 import { ScopeEcho } from "@/components/ShellContext";
 import type { SP } from "@/lib/query";
-import { chipsOf, fromContact, fromStaff, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
+import { chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
 import { roleAtLeast } from "@/lib/roles";
+import { loadPeople } from "./load-people";
 import { AddStaff } from "./AddStaff";
 import "./people.css";
 
@@ -27,12 +28,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   let rows: PersonRow[] = [];
   let rotations: RotationSummary[] = [];
   let failed = false;
+  let truncated = false;
   try {
     const [people, rot] = await Promise.all([
-      admin ? api.listContacts({ kind: "INTERNAL" }).then((r) => r.items.filter((c) => c.active).map(fromContact)) : api.listStaff().then((r) => r.map(fromStaff)),
+      loadPeople(api, admin),
       api.listRotations().catch(() => [] as RotationSummary[]),
     ]);
-    rows = people.sort((a, b) => a.name.localeCompare(b.name));
+    rows = people.rows;
+    truncated = people.truncated;
     rotations = rot;
   } catch (e) {
     if (isHidden(e)) notFound();
@@ -48,9 +51,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       <p className="sm mut">Showing <ScopeEcho />.</p>
       <Card title="MSP staff">
         <div className="pp-bar">
-          <p data-testid="pp-count">{failed ? "The list could not be loaded." : `${rows.length} ${rows.length === 1 ? "person" : "people"}. ${admin ? "E-mail addresses and numbers are shown masked." : "Contact details are not shown to your role."}`}</p>
+          <p data-testid="pp-count">{failed ? "The list could not be loaded." : `${truncated ? `Showing ${rows.length} people (list cut at 1000 records)` : `${rows.length} ${rows.length === 1 ? "person" : "people"}`}. ${admin ? "E-mail addresses and numbers are shown masked." : "Contact details are not shown to your role."}`}</p>
           <AddStaff canAdd={admin} reason="Adding staff needs the Admin role." />
         </div>
+        {truncated && !failed ? (
+          <p className="pp-note" role="status" data-testid="pp-truncated">This list shows the first 1000 staff records only; more exist. Search and filters come in a later change.</p>
+        ) : null}
         {unfiltered ? null : (
           <p className="pp-note" role="status" data-testid="pp-unfiltered">This list is not filtered yet: it shows all MSP staff. Filtering People by customer comes in a later change.</p>
         )}
