@@ -8,6 +8,7 @@ import { isId } from "@/lib/validate";
 import { staffFenceDomains } from "@/lib/users";
 import type { SP } from "@/lib/query";
 import { UsersScreen } from "./UsersScreen";
+import { loadLinkStaff } from "./load-staff";
 import { readLinkHolders, type LinkUser } from "./link-options";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
@@ -35,6 +36,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   let activeAdmins = 0;
   let customers: { id: string; name: string; status: "ACTIVE" | "SUSPENDED" | "TERMINATED" }[] = [];
   let error: string | null = null;
+  let staffTruncated = false;
   let staff: { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean }[] = [];
   try {
     if (unavailable) throw new ApiError(403, "FORBIDDEN", "", "");
@@ -57,7 +59,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
 
   try {
     if (unavailable) throw new Error("skip");
-    staff = (await api.listContacts({ kind: "INTERNAL" })).items.map((c) => ({ id: c.id, name: c.name, kind: c.kind, active: c.active }));
+    const r = await loadLinkStaff(api);
+    staff = r.staff;
+    staffTruncated = r.truncated;
   } catch { /* the Link dialog then says the people could not be read; the list still shows */ }
 
   if (unavailable) {
@@ -76,7 +80,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     <div className="page">
       <div className="ph"><div><h1 tabIndex={-1}>Users</h1><div className="desc">Who can sign in to AlarmOps, and what they may do. Only admins with access to all customers see this page.</div></div></div>
       <SubNav />
-      <UsersScreen users={users} customers={customers} staff={staff} holders={holders} meId={me.id} activeAdmins={activeAdmins} fenceDomains={staffFenceDomains()} error={error} filters={{ kind, customerId, status, role }} />
+      <UsersScreen users={users} customers={customers} staff={staff} staffTruncated={staffTruncated} holders={holders} meId={me.id} activeAdmins={activeAdmins} fenceDomains={staffFenceDomains()} error={error} filters={{ kind, customerId, status, role }} />
     </div>
   );
 }
