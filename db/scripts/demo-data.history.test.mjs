@@ -221,6 +221,9 @@ test('every new AuditLog / ContactRevealLog / User row has a demo_ id; the only 
   const db = await openDb();
   await seed(db, { now: NOW, ...capture() });
   for (const t of ['AuditLog', 'ContactRevealLog', 'User']) assert.equal(await count(db, t, notD('id')), 0, t);
+  assert.equal(await count(db, 'AuditLog', D('id')), 120);
+  assert.equal(await count(db, 'ContactRevealLog', D('id')), 60);
+  assert.equal(await count(db, 'User', D('id')), 2);
 
   const db2 = await openDb();
   await q(db2, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
@@ -267,7 +270,9 @@ test('the 60 link rows: customerId NULL, targetType User, SYSTEM actor without i
 });
 
 test('chain 1: before.contactId differs from after.contactId; link rows have an after, unlink rows have a before and no after', async () => {
-  for (const r of await lkRows(await shared())) {
+  const rows = await lkRows(await shared());
+  assert.equal(rows.length, 60);
+  for (const r of rows) {
     assert.notEqual(cid(r.before), cid(r.after), r.id);
     if (r.action === 'user.contact.link') assert.notEqual(cid(r.after), null, r.id);
     else {
@@ -291,6 +296,7 @@ test('chain 2: per User by (at, id) the first before is null, each before is the
 
 test('chain 3: replayed in time order the two Users never hold the same Contact at once; only demo_ct_1..3 appear', async () => {
   const rows = await lkRows(await shared());
+  assert.equal(rows.length, 60);
   const cur = { demo_usr_1: null, demo_usr_2: null };
   const used = new Set();
   for (const r of rows) {
@@ -335,6 +341,7 @@ test('every reveal row has exactly one contact.reveal AuditLog pair with the sam
   const db = await shared();
   const crl = await crlRows(db);
   const audits = await rvAudits(db);
+  assert.equal(crl.length, 60);
   assert.equal(audits.length, crl.length);
   for (const r of crl) {
     const pair = audits.filter((a) => a.after && a.after.revealLogId === r.id);
@@ -367,6 +374,7 @@ test('every demo row is within [now - 30 days, now]; the last 24 hours have EMER
 
 test('per author no 60 s window holds more than 30 reveals and no 3600 s window more than 10 EMERGENCY reveals (REVEAL_LIMITS)', async () => {
   const crl = await crlRows(await shared());
+  assert.equal(crl.length, 60);
   const by = {};
   for (const r of crl) (by[r.actorUserId] ??= []).push(r);
   for (const [actor, rows] of Object.entries(by)) {
