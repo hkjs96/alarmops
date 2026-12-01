@@ -41,7 +41,7 @@ export const MESSAGES = Object.freeze({
   historySeeded: 'OK: 데모 이력을 넣었습니다',
   historyNeedsSeed: 'BLOCKED: 데모 기본 데이터가 없어 이력을 넣지 않았습니다. 먼저 seed를 실행하세요',
   userConflict: 'BLOCKED: 데모 계정과 같은 이메일의 다른 계정이 있어 아무것도 넣지 않았습니다',
-  demoUserActive: 'BLOCKED: 데모 계정(demo_usr_*)이 비활성이 아니어서 아무것도 넣지 않았습니다',
+  demoUserActive: 'BLOCKED: 데모 계정(demo_usr_*)이 비활성 상태가 아니거나 VIEWER 권한이 아니어서 아무것도 넣지 않았습니다',
   nameConflict: 'BLOCKED: 같은 이름의 데모가 아닌 로테이션이 있어 아무것도 넣지 않았습니다',
   noUser: '먼저 그 계정으로 한 번 로그인하세요',
   otherContact: '이 계정은 이미 다른 연락처에 연결돼 있어 연결을 바꾸지 않았습니다',
@@ -153,12 +153,12 @@ export function revealRows(nowMs) {
   return out;
 }
 
-/** Refuses (returns a code, writes nothing) when a demo User cannot be written as it is: someone else holds its e-mail, or it was activated. */
+/** Refuses (returns a code, writes nothing) when a demo User cannot be written as it is: someone else holds its e-mail, or it was activated or given a role other than VIEWER (re-enabling it would then widen access). */
 async function historyConflict(client) {
   const taken = await rows(client, `SELECT 1 FROM "User" WHERE "email" = ANY($1::text[]::citext[]) AND "id" NOT ${DEMO_LIKE} LIMIT 1`, [DEMO_USERS.map((u) => u.email)]);
   if (taken.length) return 'USER_CONFLICT';
-  const cur = await rows(client, `SELECT "id", "email"::text AS "email", "customerId", "googleSub", "status"::text AS "status" FROM "User" WHERE "id" = ANY($1::text[])`, [DEMO_USERS.map((u) => u.id)]);
-  const active = cur.some((u) => u.status !== 'DISABLED' || u.googleSub !== null || u.customerId !== null || u.email.toLowerCase() !== DEMO_USERS.find((d) => d.id === u.id).email);
+  const cur = await rows(client, `SELECT "id", "email"::text AS "email", "customerId", "googleSub", "status"::text AS "status", "role"::text AS "role" FROM "User" WHERE "id" = ANY($1::text[])`, [DEMO_USERS.map((u) => u.id)]);
+  const active = cur.some((u) => u.status !== 'DISABLED' || u.role !== 'VIEWER' || u.googleSub !== null || u.customerId !== null || u.email.toLowerCase() !== DEMO_USERS.find((d) => d.id === u.id).email);
   return active ? 'DEMO_USER_ACTIVE' : null;
 }
 
