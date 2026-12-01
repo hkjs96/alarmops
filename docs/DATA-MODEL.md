@@ -18,7 +18,7 @@
 | 동시성 | 경합하는 상태 행(`Alert`, `AlertGroup`, `Incident`, `ManagedAlarm`)은 `version int`를 두고 `UPDATE ... WHERE id=? AND version=?`로 쓴다. 충돌 시 재읽기 최대 3회 | grouping I-7, fingerprint F-4, known-bugs 3-2 |
 | 중복 흡수 | 생성 경합은 `INSERT ... ON CONFLICT`(Prisma `upsert`/P2002 흡수)로 처리. 상태 전이는 상태 조건 `updateMany` | fingerprint F-7, known-bugs 1-6 |
 | 부분 갱신 | 빈약한 후속 페이로드는 이미 아는 필드를 null로 덮지 않는다(`COALESCE` 갱신) | known-bugs 1-5 |
-| 추가만 | `RawEvent`, `IncidentEvent`, `ThresholdChange`, `AuditLog`, `ContactRevealLog`, `NotificationLog`는 INSERT만. 예외: dev DB 데모 데이터(id가 `demo_`로 시작, `db/scripts/demo-data.mjs remove`)만 예외로 지운다 — 12/1 사용자 결정. 실제 기록은 지우지 않는다. | fingerprint F-3, D-08 |
+| 추가만 | `RawEvent`, `IncidentEvent`, `ThresholdChange`, `AuditLog`, `ContactRevealLog`, `NotificationLog`는 INSERT만. 예외: `AuditLog`·`ContactRevealLog`에 한해 dev DB 데모 데이터(id가 `demo_`로 시작, `db/scripts/demo-data.mjs remove`)만 예외로 지운다 — 12/1 사용자 결정. 실제 기록은 지우지 않는다. | fingerprint F-3, D-08 |
 | 비밀값 | 토큰·서명 비밀은 평문 저장 금지. 수집 토큰은 SHA-256 해시 + 접두 4자만 저장. Slack 웹훅 URL 등 발송 비밀은 미결(아래 Q-DM-09) | org-tenant R5-1 |
 
 ## 1. 조직 · 사람 · 권한

@@ -340,7 +340,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 넣는 것은 두 동작으로 나뉜다. 순서대로 실행한다.
 
 - `seed`: 데모 사람 4명, 교대표 1개, 대타 요청 1건. 이것만 있으면 교대표·대타 화면이 보인다.
-- `seed-history`: 데모 로그인 계정 2명, 연결 기록 60건, 열람 기록 60건(같은 수의 `contact.reveal` 감사 행 포함). **`seed`를 먼저 실행해야 한다.** 데모 사람(`demo_ct_1`~`demo_ct_3`)이 없으면 아무것도 넣지 않고 멈춘다. `link_email`은 받지 않는다(적어도 무시한다).
+- `seed-history`: 데모 로그인 계정 2명, 연결 기록 60건, 열람 기록 60건(같은 수의 `contact.reveal` 감사 행 포함). **`seed`를 먼저 실행해야 한다.** 데모 사람(`demo_ct_1`~`demo_ct_3`)이 없으면 아무것도 넣지 않고 멈춘다. `link_email`은 받지 않는다. 넣어도 무시한다.
 
 모두 id가 `demo_`로 시작하고 이름에 `(demo)`가 붙는다. 전화번호는 걸 수 없는 번호(`+82 10-0000-00NN`)이고 이메일은 `@example.com`뿐이다(데모 로그인 계정은 `demo-reviewer-1@example.com`, `demo-reviewer-2@example.com`). 알림은 나가지 않는다.
 
@@ -352,6 +352,8 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
   - 연결 기록의 **By**가 `System`이다.
 
 ### 넣기
+
+> **먼저 확인** 지금 `dev-demo-data`의 `action` 선택지는 `seed`와 `remove`뿐이다. `seed-history`는 #234(워크플로 선택지 추가)가 병합된 뒤에 고를 수 있다. 그 전에는 `seed-history` 단계(5번, 7번)를 건너뛴다.
 
 1. 저장소의 **Actions** 탭 왼쪽 목록에서 **dev-demo-data**를 고른다.
 2. 오른쪽 **Run workflow**를 누른다.
@@ -370,8 +372,6 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
    - **Login ↔ staff links** 탭: **Action**을 `All`, **Period**를 `Last 30 days`로 고르고 **Apply**를 누른다. **Older links** 버튼이 보인다.
    - 기본값(Emergency reveals only, Last 24 hours)에서는 최근 24시간의 일부만 보인다.
 8. 다 봤으면 아래 "지우기"로 `remove`를 실행한다.
-
-> **참고** Actions에서 `seed-history`를 고르려면 #234(워크플로 선택지 추가)가 병합돼 있어야 한다. 이 문서의 5번은 그 PR 이후에 실행한다.
 
 같은 값으로 다시 실행해도 안전하다. 이미 있는 행은 그대로 두고, 대타 요청만 수락·거절·만료됐거나, 받는 사람이 바뀌었거나(`link_email`을 나중에 넣은 경우 포함), 콘솔에서 건 고정(pin)·수락된 대타·휴가 때문에 담당자가 달라졌을 때 새 요청으로 되돌린다(`request: REFRESHED`).
 
@@ -403,7 +403,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 | `BLOCKED: 같은 이름의 데모가 아닌 로테이션이 있어 아무것도 넣지 않았습니다` | `데모 교대 (demo)`라는 이름의 다른 교대표가 있다 | 그 교대표 이름을 바꾼 뒤 다시 `seed` |
 | `BLOCKED: 데모 기본 데이터가 없어 이력을 넣지 않았습니다. 먼저 seed를 실행하세요` | `seed-history`를 `seed`보다 먼저 실행했거나, 데모 사람(`demo_ct_1`~`demo_ct_3`)이 지워졌다. 아무것도 넣지 않았다 | `seed`를 실행한 뒤 `seed-history`를 다시 실행 |
 | `BLOCKED: 데모 계정과 같은 이메일의 다른 계정이 있어 아무것도 넣지 않았습니다` | 데모 로그인 계정이 쓰는 이메일(`demo-reviewer-N@example.com`, 대소문자 무관)을 가진 다른 계정이 있다. 아무것도 넣지 않았다 | **Settings › Users**에서 그 이메일의 계정을 확인하고 허브에 알린다 |
-| `BLOCKED: 데모 계정(demo_usr_*)이 비활성 상태가 아니거나 VIEWER 권한이 아니어서 아무것도 넣지 않았습니다` | 콘솔에서 데모 로그인 계정을 활성화했거나 역할을 VIEWER가 아닌 것으로 바꿨다(다시 활성화하면 권한이 넓어지므로 막는다). 아무것도 넣지 않았다 | **Settings › Users**에서 `Demo reviewer` 계정을 **Disable…** 한 뒤 `seed-history` |
+| `BLOCKED: 데모 계정(demo_usr_*)이 비활성 상태가 아니거나 VIEWER 권한이 아니어서 아무것도 넣지 않았습니다` | 콘솔에서 데모 로그인 계정을 활성화했거나 역할을 VIEWER가 아닌 것으로 바꿨다(다시 활성화하면 권한이 넓어지므로 막는다). 아무것도 넣지 않았다 | 역할이 바뀌었으면 **Settings › Users**에서 `Demo reviewer` 계정의 역할을 Viewer로 되돌리고(**Change role…**), 상태가 Disabled인지 확인한다(Active면 **Disable…**). 그 뒤 `seed-history`. `googleSub`나 고객이 붙은 경우는 콘솔로 고칠 수 없으니 허브(개발 담당)에 알린다 |
 | **Audit log**에서 **Older reveals**·**Older links** 버튼이 안 보임 | `seed-history`를 실행한 시점 기준으로 30일이 지나 기록이 Period 밖으로 밀렸거나, **Customer** 필터를 골랐다(데모 행은 고객이 없다) | **Customer**를 `All customers`로 두거나, `seed-history` 재실행은 이미 있는 id라 0건이므로 `remove` → `seed` → `seed-history` 순서로 다시 넣는다 |
 | `먼저 그 계정으로 한 번 로그인하세요` | `link_email`의 계정이 아직 콘솔에 로그인한 적이 없다 | 그 계정으로 로그인한 뒤 `seed`를 다시 실행(연결만 건너뛰고 데이터는 들어갔다) |
 | `이 계정은 이미 다른 연락처에 연결돼 있어 연결을 바꾸지 않았습니다` | 그 계정에 이미 본인 연락처가 있다 | 연결은 바뀌지 않는다. 그 계정의 실제 연락처는 데모 교대표에 넣지 않고, 대타 요청은 데모 직원에게 간다. 그래서 이 계정으로는 대타 요청 배너가 보이지 않는다. 배너를 보려면 다른 계정의 `link_email`로 다시 실행하거나, 콘솔에서 이 계정의 연결을 확인한다 |
