@@ -7,7 +7,9 @@
 //   (a) Contact, Rotation, Override whose id starts with demo_ (the match is `LIKE 'demo\_%' ESCAPE '\'`: the underscore is
 //       not a wildcard, so demoX1 or demo-1 are not demo rows);
 //   (b) RotationMember, RotationPin, Override whose rotationId is a demo rotation (rows the console added there too);
-//   (c) ContactScope and ChannelVerification of a demo Contact.
+//   (c) ContactScope and ChannelVerification of a demo Contact;
+//   (d) ContactRevealLog and AuditLog rows whose id starts with demo_ (the audit history sample, see "audit history" below).
+// The two demo Users (demo_usr_1, demo_usr_2) are written but never deleted: users are not deleted (docs/API-CONTRACT.md), they stay DISABLED.
 // Everything else is left as it is. remove refuses (BLOCKED) when a row outside that range points at demo data.
 //
 // The connection is DIRECT_URL (session connection). Nothing here prints a connection string, an e-mail address or a
@@ -37,6 +39,8 @@ export const MESSAGES = Object.freeze({
   removed: 'OK: 데모 데이터를 지웠습니다',
   blocked: 'BLOCKED: 데모 데이터가 다른 곳에서 쓰이고 있어 아무것도 지우지 않았습니다',
   nameConflict: 'BLOCKED: 같은 이름의 데모가 아닌 로테이션이 있어 아무것도 넣지 않았습니다',
+  userConflict: 'BLOCKED: 데모 계정과 같은 이메일의 다른 계정이 있어 아무것도 넣지 않았습니다',
+  demoUserActive: 'BLOCKED: 데모 계정(demo_usr_*)이 비활성이 아니어서 아무것도 넣지 않았습니다',
   noUser: '먼저 그 계정으로 한 번 로그인하세요',
   otherContact: '이 계정은 이미 다른 연락처에 연결돼 있어 연결을 바꾸지 않았습니다',
   input: 'ERROR: 입력이 맞지 않아 아무것도 바꾸지 않았습니다',
@@ -88,6 +92,100 @@ async function inTransaction(client, fn) {
     if (err instanceof DemoDataError) throw err;
     throw new DemoDataError('DB_ERROR', 'database statement failed');
   }
+}
+
+// ───────────────────────────── audit history ─────────────────────────────
+// Sample rows for Settings > Audit log (Contact reveals, Login <-> staff links). They are display samples, not what the app would write:
+// customerId is NULL on all of them, EMERGENCY reveals sit on staff Contacts, nobody is notified, and the link rows are written by SYSTEM.
+// Every time is a fixed function of `now` inside [now - 29 days, now - 1 minute].
+const MIN = 60_000;
+export const DEMO_USERS = Object.freeze([
+  { id: 'demo_usr_1', name: 'Demo reviewer 1 (demo)', email: 'demo-user-1@example.invalid' },
+  { id: 'demo_usr_2', name: 'Demo reviewer 2 (demo)', email: 'demo-user-2@example.invalid' },
+]);
+const REVEAL_CONTACTS = DEMO_IDS.contacts.slice(0, 3); // demo_ct_4 is the slot of a real account
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/**
+ * The 60 link rows, oldest first. demo_usr_1 uses {demo_ct_1, demo_ct_2} (link, replace, unlink; 10 times), demo_usr_2 uses {demo_ct_3}
+ * (link, unlink; 15 times), so the two never hold the same Contact. Each User's last row is an unlink and every row has before != after.
+ */
+export function linkChain(nowMs) {
+  const seqOf = (cycle, times) => {
+    const out = [];
+    let cur = null;
+    for (let i = 0; i < times; i++) for (const next of cycle) { out.push({ before: cur, after: next }); cur = next; }
+    return out;
+  };
+  const perUser = [seqOf(['demo_ct_1', 'demo_ct_2', null], 10), seqOf(['demo_ct_3', null], 15)];
+  const next = [0, 0];
+  const out = [];
+  for (let g = 0; g < 60; g++) {
+    const u = g % 2;
+    const step = perUser[u][next[u]++];
+    const atMs = g >= 54 ? nowMs - 2 * MIN - (59 - g) * 3 * HOUR : nowMs - 26 * HOUR - (53 - g) * 12 * HOUR;
+    out.push({
+      id: `demo_aud_lk_${pad2(g + 1)}`, atMs, userId: DEMO_USERS[u].id,
+      action: step.after ? 'user.contact.link' : 'user.contact.unlink', before: { contactId: step.before }, after: { contactId: step.after },
+    });
+  }
+  return out;
+}
+
+/** The 60 reveal rows (20 EMERGENCY, 40 NORMAL), alternating between the two demo Users; the same author is at least 26 hours apart. */
+export function revealRows(nowMs) {
+  const out = [];
+  for (let k = 0; k < 60; k++) {
+    const recent = k < 8;
+    const emergency = recent ? k % 3 === 0 : (k - 8) % 3 === 1;
+    const atMs = recent ? nowMs - MIN - k * 170 * MIN : nowMs - 25 * HOUR - (k - 8) * 13 * HOUR - ((k * 7) % 50) * MIN;
+    const ci = k % 3;
+    out.push({
+      id: `demo_crl_${pad2(k + 1)}`, auditId: `demo_aud_rv_${pad2(k + 1)}`, atMs, actorUserId: DEMO_USERS[k % 2].id,
+      actorRole: emergency ? 'ADMIN' : 'OPERATOR', contactId: REVEAL_CONTACTS[ci], contactName: CONTACT_NAMES[ci],
+      channel: (k >> 1) % 2 ? 'PHONE' : 'EMAIL', mode: emergency ? 'EMERGENCY' : 'NORMAL',
+      reason: emergency ? 'demo data — sample emergency reveal (demo)' : 'demo data — sample reveal (demo)',
+    });
+  }
+  return out;
+}
+
+/** Refuses (returns a code, writes nothing) when a demo User cannot be written as it is: someone else holds its e-mail, or it was activated. */
+async function historyConflict(client) {
+  const taken = await rows(client, `SELECT 1 FROM "User" WHERE "email" = ANY($1::text[]::citext[]) AND "id" NOT ${DEMO_LIKE} LIMIT 1`, [DEMO_USERS.map((u) => u.email)]);
+  if (taken.length) return 'USER_CONFLICT';
+  const cur = await rows(client, `SELECT "id", "email"::text AS "email", "customerId", "googleSub", "status"::text AS "status" FROM "User" WHERE "id" = ANY($1::text[])`, [DEMO_USERS.map((u) => u.id)]);
+  const active = cur.some((u) => u.status !== 'DISABLED' || u.googleSub !== null || u.customerId !== null || u.email.toLowerCase() !== DEMO_USERS.find((d) => d.id === u.id).email);
+  return active ? 'DEMO_USER_ACTIVE' : null;
+}
+
+/** Inserts the demo Users, then the reveal rows, then the AuditLog rows, all by fixed id (ON CONFLICT DO NOTHING: nothing is updated). */
+async function seedHistory(client, nowMs) {
+  const iso = (ms) => new Date(ms).toISOString();
+  const users = await rows(client,
+    `INSERT INTO "User"("id","email","name","customerId","role","status","updatedAt")
+     SELECT v.id, v.email, v.name, NULL, 'VIEWER'::"ConsoleRole", 'DISABLED'::"UserStatus", $4::timestamptz
+       FROM unnest($1::text[], $2::text[], $3::text[]) AS v(id, name, email)
+     ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
+    [DEMO_USERS.map((u) => u.id), DEMO_USERS.map((u) => u.name), DEMO_USERS.map((u) => u.email), iso(nowMs)]);
+  const rev = revealRows(nowMs);
+  const crl = await rows(client,
+    `INSERT INTO "ContactRevealLog"("id","at","actorUserId","actorRole","contactId","contactName","customerId","channel","mode","reason","notifiedContactIds")
+     SELECT v."id", v."at", v."actorUserId", v."actorRole", v."contactId", v."contactName", NULL, v."channel"::"RevealChannel", v."mode"::"RevealMode", v."reason", ARRAY[]::text[]
+       FROM jsonb_to_recordset($1::jsonb) AS v("id" text, "at" timestamptz, "actorUserId" text, "actorRole" text, "contactId" text, "contactName" text, "channel" text, "mode" text, "reason" text)
+     ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
+    [JSON.stringify(rev.map((r) => ({ ...r, at: iso(r.atMs) })))]);
+  const audits = [
+    ...linkChain(nowMs).map((r) => ({ id: r.id, at: iso(r.atMs), actorType: 'SYSTEM', actorId: null, action: r.action, targetType: 'User', targetId: r.userId, before: r.before, after: r.after })),
+    ...rev.map((r) => ({ id: r.auditId, at: iso(r.atMs), actorType: 'USER', actorId: r.actorUserId, action: 'contact.reveal', targetType: 'Contact', targetId: r.contactId, before: null, after: { revealLogId: r.id, mode: r.mode } })),
+  ];
+  const aud = await rows(client,
+    `INSERT INTO "AuditLog"("id","at","customerId","actorType","actorId","action","targetType","targetId","before","after")
+     SELECT v."id", v."at", NULL, v."actorType"::"AuditActorType", v."actorId", v."action", v."targetType", v."targetId", v."before", v."after"
+       FROM jsonb_to_recordset($1::jsonb) AS v("id" text, "at" timestamptz, "actorType" text, "actorId" text, "action" text, "targetType" text, "targetId" text, "before" jsonb, "after" jsonb)
+     ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
+    [JSON.stringify(audits)]);
+  return { User: users.length, ContactRevealLog: crl.length, AuditLog: aud.length };
 }
 
 // ───────────────────────────── seed ─────────────────────────────
@@ -196,6 +294,11 @@ export async function seed(client, { linkEmail, now = new Date(), log = console.
       log(MESSAGES.nameConflict);
       return { ok: false, code: 'NAME_CONFLICT' };
     }
+    const refused = await historyConflict(client);
+    if (refused) { // still nothing written
+      log(refused === 'USER_CONFLICT' ? MESSAGES.userConflict : MESSAGES.demoUserActive);
+      return { ok: false, code: refused };
+    }
 
     // Lock order of the overrides API (packages/store-sql/src/apiRepo.ts, "Lock order"):
     // Rotation FOR SHARE -> advisory lock 'override:<rotation id>' -> Contact rows -> Override row FOR UPDATE.
@@ -276,9 +379,11 @@ export async function seed(client, { linkEmail, now = new Date(), log = console.
       request = 'REFRESHED';
     }
 
+    const history = await seedHistory(client, nowMs);
+
     return {
       ok: true, code: 'SEEDED',
-      inserted: { Contact: insContacts.length, Rotation: insRot.length, RotationMember: insMembers.length, Override: createdOverride },
+      inserted: { Contact: insContacts.length, Rotation: insRot.length, RotationMember: insMembers.length, Override: createdOverride, ...history },
       link, request,
     };
   });
@@ -341,6 +446,9 @@ export async function remove(client, { log = console.log } = {}) {
     await del('Rotation', `"id" ${DEMO_LIKE}`);
     await del('ContactScope', demoContact);
     await del('ChannelVerification', demoContact);
+    // the audit history sample; the demo Users stay (users are not deleted), and rows that do not start with demo_ stay even if they point at demo data
+    await del('ContactRevealLog', `"id" ${DEMO_LIKE}`);
+    await del('AuditLog', `"id" ${DEMO_LIKE}`);
     await del('Contact', `"id" ${DEMO_LIKE}`);
     // a linked account loses its Contact: the same audit row the API writes on unlink (the locked rows above are what was deleted)
     for (const c of demoContacts) if (c.userId) await auditLink(client, c.userId, c.id, null);
