@@ -1,49 +1,33 @@
 import { ApiError } from "./api/client";
 import type { Role, UserContactLinkQuery } from "./api/types";
+import { CURSOR, parseAuditRange, type AuditRange } from "./audit-range";
 import type { SP } from "./query";
 
 /**
  * Input and error words of Settings › Audit log › "Login ↔ staff links" (GET /user-contact-links, D-35 ⑤, #221).
- * The address holds KST days (`from=2026-11-30`); the API wants exact instants with milliseconds, so a day becomes its
- * first and last millisecond in KST. The cursor is the API's opaque base64url value and is only passed on.
+ * The Period comes from lib/audit-range.ts (shared with the reveal view). The cursor is the API's opaque base64url value and is only passed on.
  */
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
-
-/** `YYYY-MM-DD` that is a real calendar day, else undefined */
-const realDay = (v: string | undefined): string | undefined => {
-  if (!v || !DAY.test(v)) return undefined;
-  const d = new Date(`${v}T00:00:00.000Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v) ? v : undefined;
-};
 
 export interface LinkQuery {
   api: UserContactLinkQuery;
-  ui: { action: "LINK" | "UNLINK" | undefined; fromDay: string | undefined; toDay: string | undefined };
+  ui: { action: "LINK" | "UNLINK" | undefined; range: AuditRange; fromDay: string | undefined; toDay: string | undefined; asof: string | undefined };
   rangeError: string | undefined;
 }
 
-export function parseLinkQuery(sp: SP): LinkQuery {
+export function parseLinkQuery(sp: SP, now: number = Date.now()): LinkQuery {
   const a = one(sp.action);
   const action = a === "LINK" || a === "UNLINK" ? a : undefined;
-  let fromDay = realDay(one(sp.from));
-  let toDay = realDay(one(sp.to));
-  let rangeError: string | undefined;
-  if (fromDay && toDay && fromDay > toDay) {
-    rangeError = "From is later than To. Pick a From date that is on or before the To date.";
-    fromDay = undefined;
-    toDay = undefined;
-  }
+  const p = parseAuditRange(sp, now);
   const c = one(sp.cursor);
   const cursor = c && CURSOR.test(c) ? c : undefined;
   const api: UserContactLinkQuery = {
     ...(action ? { action } : {}),
-    ...(fromDay ? { from: new Date(`${fromDay}T00:00:00.000+09:00`).toISOString() } : {}),
-    ...(toDay ? { to: new Date(`${toDay}T23:59:59.999+09:00`).toISOString() } : {}),
+    ...(p.apiFrom ? { from: p.apiFrom } : {}),
+    ...(p.apiTo ? { to: p.apiTo } : {}),
     ...(cursor ? { cursor } : {}),
   };
-  return { api, ui: { action, fromDay, toDay }, rangeError };
+  return { api, ui: { action, range: p.range, fromDay: p.fromDay, toDay: p.toDay, asof: p.asof }, rangeError: p.rangeError };
 }
 
 const ROLE_LABEL: Record<Role, string> = { ADMIN: "Admin", OPERATOR: "Operator", VIEWER: "Viewer" };

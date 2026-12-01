@@ -2,6 +2,7 @@ import { ApiError, type ConsoleApi } from "../client";
 import type { ContactRevealEntry, ContactRevealQuery, Paginated, RevealChannel, RevealResult, Role } from "../types";
 import type { Directory } from "../../call-order/model";
 import { isSlug } from "../../validate";
+import { decodeLinkCursor, encodeLinkCursor } from "./link-log-mock";
 import type { FxContact, FxPaging } from "./paging-fixtures";
 import type { FxCustomer } from "./scope-fixtures";
 
@@ -46,6 +47,20 @@ export function createRevealStore(customers: FxCustomer[]): RevealStore {
   add(3, "2026-11-07T09:05:00Z", "NORMAL", ["usr_haeun", "Haeun Kim"], ["ct_yuna", "Yuna Seo"], "mirae", "EMAIL", "Sending the post-incident note", []);
   add(4, "2026-11-08T01:20:00Z", "EMERGENCY", ["usr_haeun", "Haeun Kim"], ["ct_soyeon", "Soyeon Choi"], "daon", "PHONE", "Customer asked for a call back about the checkout outage ticket.", [["ct_junho", "Junho Park"]]);
   log.reverse();
+  // Rows relative to the moment the store is made, so the default "Last 24 hours" and "Last 7 days" always have something to show (#229).
+  // (A dev server left running for days moves them out of the window.) lumen gets none: the Operator checks say Lumen is never in their list.
+  const HOUR = 3_600_000;
+  const t0 = Date.now();
+  const rel = (n: string, ago: number, mode: "NORMAL" | "EMERGENCY", contact: [string, string], slug: string, channel: RevealChannel, reason: string | null, notified: [string, string][]) => {
+    const c = customers.find((x) => x.slug === slug);
+    if (!c) return;
+    log.push({ id: `crl_seed_${n}`, at: new Date(t0 - ago).toISOString(), mode, actor: { id: "usr_haeun", name: "Haeun Kim" }, contact: { id: contact[0], name: contact[1] }, org: { customer: { id: c.id, name: c.name, slug: c.slug } }, channel, reason, notified: notified.map(([contactId, name]) => ({ contactId, name })) });
+  };
+  rel("r1", 2 * HOUR, "EMERGENCY", ["ct_eunbi", "Eunbi Song"], "hanbit", "PHONE", "Paged twice with no answer; checking the on-call lead directly.", [["ct_junho", "Junho Park"]]);
+  rel("r2", 5 * HOUR, "NORMAL", ["ct_yuna", "Yuna Seo"], "mirae", "EMAIL", "Sending the shift handover note", []);
+  rel("r3", 8 * HOUR, "NORMAL", ["ct_soyeon", "Soyeon Choi"], "daon", "PHONE", null, []);
+  // 2 to 6 days ago: more than one page (50) in "Last 7 days" with All reveals
+  for (let i = 0; i < 60; i++) rel(`w${String(i).padStart(2, "0")}`, 2 * 86_400_000 + i * 2 * HOUR + (i % 7) * 1000, "NORMAL", ["ct_yuna", "Yuna Seo"], "mirae", "EMAIL", "Weekly report delivery", []);
   return { log, hits: new Map(), seq: 0 };
 }
 
@@ -149,9 +164,20 @@ export function createRevealApi(ctx: RevealCtx): RevealApi {
         if (q.contactId && e.contact.id !== q.contactId) return false;
         const t = Date.parse(e.at);
         return (from === null || t >= from) && (to === null || t <= to);
-      }).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-      const start = q.cursor ? Math.max(0, Number(q.cursor) || 0) : 0;
-      return structuredClone({ items: items.slice(start, start + 50), nextCursor: start + 50 < items.length ? String(start + 50) : null });
+      });
+      // newest first: at desc, then id desc (the backend's keyset); the cursor is opaque base64url JSON {t,id}
+      items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+      let start = 0;
+      if (q.cursor !== undefined && q.cursor !== "") {
+        const after = /^[A-Za-z0-9_-]{1,512}$/.test(q.cursor) ? decodeLinkCursor(q.cursor) : null;
+        if (!after) throw ctx.err(400, "VALIDATION_FAILED", "Invalid cursor.", { fields: [{ field: "cursor", message: "cursor is not valid." }] });
+        const t = Date.parse(after.t);
+        start = items.findIndex((e) => Date.parse(e.at) < t || (Date.parse(e.at) === t && e.id < after.id));
+        if (start < 0) start = items.length;
+      }
+      const page = items.slice(start, start + 50);
+      const last = page[page.length - 1];
+      return structuredClone({ items: page, nextCursor: last && start + 50 < items.length ? encodeLinkCursor(new Date(last.at).toISOString(), last.id) : null });
     },
   };
 }
