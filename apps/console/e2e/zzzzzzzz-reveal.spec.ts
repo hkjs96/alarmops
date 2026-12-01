@@ -171,6 +171,7 @@ test.describe("review list filters, QA fixes", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, "/settings/audit-log");
     await page.getByTestId("rr-mode").selectOption("ALL");
+    await page.getByLabel("Period").selectOption("custom");
     await page.getByTestId("rr-from").fill("2026-11-07");
     await page.getByTestId("rr-to").fill("2026-11-07");
     await page.getByTestId("rr-apply").click();

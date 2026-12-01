@@ -68,6 +68,7 @@ test.describe("Audit log › Login ↔ staff links at 1440", () => {
     await signIn(page, LINKS);
     await expect(rows(page).first()).toBeVisible();
     const day = kstDay(await rows(page).first().getByTestId("ul-time").innerText());
+    await page.getByLabel("Period").selectOption("custom");
     await page.getByLabel("From", { exact: true }).fill(day);
     await page.getByLabel("To", { exact: true }).fill(day);
     await page.getByRole("button", { name: /apply/i }).click();
