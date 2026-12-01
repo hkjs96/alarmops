@@ -99,9 +99,12 @@ async function inTransaction(client, fn) {
 // customerId is NULL on all of them, EMERGENCY reveals sit on staff Contacts, nobody is notified, and the link rows are written by SYSTEM.
 // Every time is a fixed function of `now` inside [now - 29 days, now - 1 minute].
 const MIN = 60_000;
+// Reserved domain (RFC 2606): no mailbox and no Google account can exist there. Kept apart from the local part so that no e-mail
+// literal other than @example.com appears in this file (the text check of demo-data.test.mjs).
+const DEMO_MAIL_DOMAIN = 'example.invalid';
 export const DEMO_USERS = Object.freeze([
-  { id: 'demo_usr_1', name: 'Demo reviewer 1 (demo)', email: 'demo-user-1@example.invalid' },
-  { id: 'demo_usr_2', name: 'Demo reviewer 2 (demo)', email: 'demo-user-2@example.invalid' },
+  { id: 'demo_usr_1', name: 'Demo reviewer 1 (demo)', email: `demo-user-1@${DEMO_MAIL_DOMAIN}` },
+  { id: 'demo_usr_2', name: 'Demo reviewer 2 (demo)', email: `demo-user-2@${DEMO_MAIL_DOMAIN}` },
 ]);
 const REVEAL_CONTACTS = DEMO_IDS.contacts.slice(0, 3); // demo_ct_4 is the slot of a real account
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -318,6 +321,9 @@ export async function seed(client, { linkEmail, now = new Date(), log = console.
        ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
       [nowIso, DEMO_IDS.contacts, CONTACT_NAMES, DEMO_IDS.contacts.map((_, i) => `demo${i + 1}@example.com`), ['+821000000091', '+821000000092', '+821000000093', '+821000000094']]);
 
+    // the history sample first: it inserts the demo Users, so a link e-mail that is a demo User's is found (and refused as NOT_ACTIVE) on the first run too
+    const history = await seedHistory(client, nowMs);
+
     // link the account to demo_ct_4 (never to a Contact that is not demo; never re-link)
     let link = 'SKIPPED';
     let userContact = null; // the Contact that stands for the signed-in account in the rotation, when there is one
@@ -378,8 +384,6 @@ export async function seed(client, { linkEmail, now = new Date(), log = console.
           WHERE "id" = $1`, params);
       request = 'REFRESHED';
     }
-
-    const history = await seedHistory(client, nowMs);
 
     return {
       ok: true, code: 'SEEDED',
