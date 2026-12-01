@@ -493,8 +493,8 @@ const summary = (obj) => Object.entries(obj).map(([k, v]) => `${k}: ${v}`).join(
 export async function runCli({ env, connect = defaultConnect, log = console.log, errLog = console.error }) {
   const action = env.DEMO_ACTION;
   const email = (env.DEMO_LINK_EMAIL ?? '').trim();
-  // seed-history takes no link e-mail: DEMO_LINK_EMAIL is ignored there (not even validated)
-  const usesEmail = action === 'seed';
+  // only seed-history ignores DEMO_LINK_EMAIL (not even validated); seed and remove validate it like main
+  const usesEmail = action !== 'seed-history';
   if ((action !== 'seed' && action !== 'seed-history' && action !== 'remove') || env.DEMO_CONFIRM !== action || !env.DIRECT_URL || (usesEmail && email && !validEmail(email))) {
     errLog(MESSAGES.input);
     return 2;
