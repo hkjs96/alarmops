@@ -1,6 +1,7 @@
-// Tests of the demo audit history in db/scripts/demo-data.mjs: two demo Users (demo_usr_1, demo_usr_2), 60 contact.reveal /
-// ContactRevealLog pairs and 60 user.contact.link / unlink AuditLog rows, so that Settings > Audit log (Contact reveals, Login <-> staff
-// links) has something to list. `npm test -w @alarmops/db` runs them.
+// Tests of the demo audit history in db/scripts/demo-data.mjs. The history is its own action (`seed-history`, export seedHistory), not part
+// of `seed`: two demo Users (demo_usr_1, demo_usr_2), 60 contact.reveal / ContactRevealLog pairs and 60 user.contact.link / unlink AuditLog
+// rows, so that Settings > Audit log (Contact reveals, Login <-> staff links) has something to list. `seed` itself writes none of it.
+// `npm test -w @alarmops/db` runs them.
 // Written from the acceptance criteria, before the implementation: every expected value comes from the criteria
 // (counts, ids, shapes, windows, the chain rules), never from what the implementation returns.
 // The helpers up to the "history tests" line are copied from demo-data.test.mjs (importing that file would run its tests a second time).
@@ -9,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { seed, remove, runCli, DemoDataError } from './demo-data.mjs';
+import { seed, seedHistory, remove, runCli, MESSAGES, DemoDataError } from './demo-data.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
@@ -85,9 +86,17 @@ function wrapFailing(db, failAt = Infinity) {
 /** A client that passes everything through and ignores close / end, so the test can look at the DB afterwards. */
 const keepOpen = (db) => wrapFailing(db).client;
 
-async function seeded(opts = {}) {
+/** seed only (the base demo data, no history). */
+async function seededBase(opts = {}) {
   const db = await openDb();
   const r = await seed(db, { now: NOW, ...opts });
+  assert.equal(r.code, 'SEEDED');
+  return db;
+}
+/** seed, then seed-history. */
+async function seeded(opts = {}) {
+  const db = await seededBase(opts);
+  const r = await seedHistory(db, { now: NOW, ...capture() });
   assert.equal(r.code, 'SEEDED');
   return db;
 }
@@ -198,14 +207,20 @@ let cached;
 /** One seeded DB shared by the read-only tests (seed is deterministic for a given now). */
 async function shared() { return (cached ??= seeded()); }
 
-test('seed on an empty DB: SEEDED with inserted User 2, ContactRevealLog 60, AuditLog 120 and the demo_aud_lk_ / demo_aud_rv_ / demo_crl_ ids', async () => {
+test('seed alone writes no history: no User, ContactRevealLog or AuditLog row and no history key in inserted', async () => {
   const db = await openDb();
   const r = await seed(db, { now: NOW, ...capture() });
+  assert.equal(r.code, 'SEEDED');
+  assert.deepEqual(Object.keys(r.inserted).sort(), ['Contact', 'Override', 'Rotation', 'RotationMember']);
+  for (const t of ['User', 'ContactRevealLog', 'AuditLog']) assert.equal(await count(db, t), 0, t);
+});
+
+test('seed-history after seed: SEEDED with inserted User 2, ContactRevealLog 60, AuditLog 120 and the demo_aud_lk_ / demo_aud_rv_ / demo_crl_ ids', async () => {
+  const db = await seededBase();
+  const r = await seedHistory(db, { now: NOW, ...capture() });
   assert.equal(r.ok, true);
   assert.equal(r.code, 'SEEDED');
-  assert.equal(r.inserted.User, 2);
-  assert.equal(r.inserted.ContactRevealLog, 60);
-  assert.equal(r.inserted.AuditLog, 120);
+  assert.deepEqual(r.inserted, { User: 2, ContactRevealLog: 60, AuditLog: 120 });
   assert.equal((await lkRows(db)).length, 60);
   assert.equal((await rvAudits(db)).length, 60);
   assert.equal((await crlRows(db)).length, 60);
@@ -217,9 +232,47 @@ test('seed on an empty DB: SEEDED with inserted User 2, ContactRevealLog 60, Aud
   assert.ok((await rvAudits(db)).every((x) => x.action === 'contact.reveal'));
 });
 
-test('every new AuditLog / ContactRevealLog / User row has a demo_ id; the only other row a seed writes is the aud_ link row of LINKED', async () => {
+test('seed-history without the demo base data is BLOCKED (NO_DEMO_BASE, MESSAGES.historyNeedsSeed) and changes nothing; so is a base missing one of demo_ct_1..3', async () => {
   const db = await openDb();
-  await seed(db, { now: NOW, ...capture() });
+  const before = await dump(db);
+  const out = capture();
+  const r = await seedHistory(db, { now: NOW, ...out });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'NO_DEMO_BASE');
+  assert.ok(out.text().includes(MESSAGES.historyNeedsSeed), out.text());
+  assert.ok(MESSAGES.historyNeedsSeed.startsWith('BLOCKED:'));
+  assert.deepEqual(await dump(db), before);
+
+  const c = await cliRun({ DEMO_ACTION: 'seed-history', DEMO_CONFIRM: 'seed-history' }, db);
+  assert.equal(c.code, 1, c.text);
+  assert.ok(c.text.includes(MESSAGES.historyNeedsSeed), c.text);
+  assert.ok(!c.text.includes(DB_ERROR_LINE), c.text);
+  assert.deepEqual(await dump(db), before);
+
+  for (const missing of DEMO_CONTACTS) {
+    const d = await seededBase();
+    await q(d, `DELETE FROM "RotationMember" WHERE "contactId" = $1`, [missing]);
+    await q(d, `DELETE FROM "Contact" WHERE "id" = $1`, [missing]);
+    const b = await dump(d);
+    const x = await seedHistory(d, { now: NOW, ...capture() });
+    assert.equal(x.code, 'NO_DEMO_BASE', missing);
+    assert.deepEqual(await dump(d), b, missing);
+  }
+});
+
+test('seed, seed-history, remove: no demo_ history row is left and the demo Users stay DISABLED', async () => {
+  const db = await seeded();
+  const r = await remove(db, { ...capture() });
+  assert.equal(r.code, 'REMOVED');
+  assert.equal(await count(db, 'AuditLog', D('id')), 0);
+  assert.equal(await count(db, 'ContactRevealLog', D('id')), 0);
+  assert.equal(await count(db, 'Contact', D('id')), 0);
+  const users = await q(db, `SELECT "id", "status" FROM "User" ORDER BY "id"`);
+  assert.deepEqual(users, [{ id: 'demo_usr_1', status: 'DISABLED' }, { id: 'demo_usr_2', status: 'DISABLED' }]);
+});
+
+test('every new AuditLog / ContactRevealLog / User row has a demo_ id; the only other row a seed writes is the aud_ link row of LINKED', async () => {
+  const db = await seeded();
   for (const t of ['AuditLog', 'ContactRevealLog', 'User']) assert.equal(await count(db, t, notD('id')), 0, t);
   assert.equal(await count(db, 'AuditLog', D('id')), 120);
   assert.equal(await count(db, 'ContactRevealLog', D('id')), 60);
@@ -229,6 +282,7 @@ test('every new AuditLog / ContactRevealLog / User row has a demo_ id; the only 
   await q(db2, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
   const r = await seed(db2, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
   assert.equal(r.link, 'LINKED');
+  assert.equal((await seedHistory(db2, { now: NOW, ...capture() })).code, 'SEEDED');
   const extra = await q(db2, `SELECT * FROM "AuditLog" WHERE ${notD('id')}`);
   assert.equal(extra.length, 1);
   assert.ok(extra[0].id.startsWith('aud_'), extra[0].id);
@@ -237,7 +291,7 @@ test('every new AuditLog / ContactRevealLog / User row has a demo_ id; the only 
   assert.deepEqual((await q(db2, `SELECT "id" FROM "User" WHERE ${notD('id')}`)).map((u) => u.id), [USER_ID]);
 });
 
-test('the demo Users are exactly demo_usr_1 and demo_usr_2: DISABLED, no customer, no googleSub, never signed in, @example.invalid, (demo) in the name', async () => {
+test('the demo Users are exactly demo_usr_1 and demo_usr_2: DISABLED, no customer, no googleSub, never signed in, @example.com with the demo-reviewer- prefix, (demo) in the name', async () => {
   const db = await shared();
   const users = await q(db, `SELECT * FROM "User" ORDER BY "id"`);
   assert.deepEqual(users.map((u) => u.id), DEMO_USERS);
@@ -246,7 +300,7 @@ test('the demo Users are exactly demo_usr_1 and demo_usr_2: DISABLED, no custome
     assert.equal(u.customerId, null);
     assert.equal(u.googleSub, null);
     assert.equal(u.lastLoginAt, null);
-    assert.ok(u.email.endsWith('@example.invalid'), u.email);
+    assert.match(u.email, /^demo-reviewer-[12]@example\.com$/);
     assert.ok(u.name.includes('(demo)'), u.name);
   }
 });
@@ -331,6 +385,7 @@ test('reveal rows: actorUserId is demo_usr_1 or demo_usr_2 only, never a linked 
   await q(db, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
   const r = await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...capture() });
   assert.equal(r.link, 'LINKED');
+  assert.equal((await seedHistory(db, { now: NOW, ...capture() })).code, 'SEEDED');
   const actors = (await q(db, `SELECT DISTINCT "actorUserId" FROM "ContactRevealLog"`)).map((x) => x.actorUserId);
   assert.ok(actors.length > 0);
   for (const a of actors) assert.ok(DEMO_USERS.includes(a), a);
@@ -412,18 +467,15 @@ test('the app list queries read the rows: revealLog (customerIds null, limit 50)
   assert.ok(links.slice(0, limit).every((r) => r.userName && r.userName.includes('(demo)')));
 });
 
-test('seed twice with the same now: every inserted count is 0 and the dump is identical; a later now keeps 120 / 60 / 2 demo rows', async () => {
+test('seed-history twice with the same now: every inserted count is 0 and the dump is identical; a later now keeps 120 / 60 / 2 demo rows', async () => {
   const db = await seeded();
   const before = await dump(db);
-  const again = await seed(db, { now: NOW, ...capture() });
+  const again = await seedHistory(db, { now: NOW, ...capture() });
   assert.equal(again.code, 'SEEDED');
-  assert.ok(Object.values(again.inserted).every((n) => n === 0), JSON.stringify(again.inserted));
-  assert.equal(again.inserted.User, 0);
-  assert.equal(again.inserted.ContactRevealLog, 0);
-  assert.equal(again.inserted.AuditLog, 0);
+  assert.deepEqual(again.inserted, { User: 0, ContactRevealLog: 0, AuditLog: 0 });
   assert.deepEqual(await dump(db), before);
 
-  const later = await seed(db, { now: new Date(NOW.getTime() + 3 * DAY), ...capture() });
+  const later = await seedHistory(db, { now: new Date(NOW.getTime() + 3 * DAY), ...capture() });
   assert.equal(later.code, 'SEEDED');
   assert.equal(await count(db, 'AuditLog', D('id')), 120);
   assert.equal(await count(db, 'ContactRevealLog', D('id')), 60);
@@ -439,27 +491,27 @@ async function cliRun(env, db) {
 }
 const DB_ERROR_LINE = 'ERROR: DB 작업이 실패해 되돌렸습니다';
 
-test('USER_CONFLICT (same address): a non-demo User holding demo-user-1@example.invalid makes seed return { ok: false, code: USER_CONFLICT }, log BLOCKED, change nothing', async () => {
-  const db = await openDb();
-  await q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ('u_squat','demo-user-1@example.invalid','Squatter', now())`);
+test('USER_CONFLICT (same address): a non-demo User holding demo-reviewer-1@example.com makes seed-history return { ok: false, code: USER_CONFLICT }, log BLOCKED, change nothing', async () => {
+  const db = await seededBase();
+  await q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ('u_squat','demo-reviewer-1@example.com','Squatter', now())`);
   const before = await dump(db);
   const out = capture();
-  const r = await seed(db, { now: NOW, ...out });
+  const r = await seedHistory(db, { now: NOW, ...out });
   assert.equal(r.ok, false);
   assert.equal(r.code, 'USER_CONFLICT');
   assert.ok(out.text().includes('BLOCKED'), out.text());
   assert.deepEqual(await dump(db), before);
 });
 
-test('USER_CONFLICT (case only): DEMO-USER-1@EXAMPLE.INVALID on a non-demo User is USER_CONFLICT, not DB_ERROR; runCli exits 1 without a DB error line; nothing changes', async () => {
-  const db = await openDb();
-  await q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ('u_squat','DEMO-USER-1@EXAMPLE.INVALID','Squatter', now())`);
+test('USER_CONFLICT (case only): DEMO-REVIEWER-1@EXAMPLE.COM on a non-demo User is USER_CONFLICT, not DB_ERROR; runCli exits 1 without a DB error line; nothing changes', async () => {
+  const db = await seededBase();
+  await q(db, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ('u_squat','DEMO-REVIEWER-1@EXAMPLE.COM','Squatter', now())`);
   const before = await dump(db);
-  const r = await seed(db, { now: NOW, ...capture() });
+  const r = await seedHistory(db, { now: NOW, ...capture() });
   assert.equal(r.ok, false);
   assert.equal(r.code, 'USER_CONFLICT');
   assert.deepEqual(await dump(db), before);
-  const c = await cliRun({ DEMO_ACTION: 'seed', DEMO_CONFIRM: 'seed' }, db);
+  const c = await cliRun({ DEMO_ACTION: 'seed-history', DEMO_CONFIRM: 'seed-history' }, db);
   assert.equal(c.code, 1, c.text);
   assert.ok(!c.text.includes(DB_ERROR_LINE), c.text);
   assert.deepEqual(await dump(db), before);
@@ -471,29 +523,31 @@ const ACTIVATIONS = [
   { name: 'customerId set', sql: `UPDATE "User" SET "customerId" = 'cus_x' WHERE "id" = 'demo_usr_1'`, prep: `INSERT INTO "Customer"("id","name","slug","updatedAt") VALUES ('cus_x','Customer X','customer-x', now())` },
 ];
 for (const a of ACTIVATIONS) {
-  test(`DEMO_USER_ACTIVE: demo_usr_1 with ${a.name} makes seed refuse; runCli exits 1; nothing changes`, async () => {
+  test(`DEMO_USER_ACTIVE: demo_usr_1 with ${a.name} makes seed-history refuse; runCli exits 1; nothing changes`, async () => {
     const db = await seeded();
     if (a.prep) await q(db, a.prep);
     await q(db, a.sql);
     const before = await dump(db);
-    const r = await seed(db, { now: NOW, ...capture() });
+    const r = await seedHistory(db, { now: NOW, ...capture() });
     assert.equal(r.ok, false);
     assert.equal(r.code, 'DEMO_USER_ACTIVE');
     assert.deepEqual(await dump(db), before);
-    const c = await cliRun({ DEMO_ACTION: 'seed', DEMO_CONFIRM: 'seed' }, db);
+    const c = await cliRun({ DEMO_ACTION: 'seed-history', DEMO_CONFIRM: 'seed-history' }, db);
     assert.equal(c.code, 1, c.text);
     assert.deepEqual(await dump(db), before);
   });
 }
 
-test('a statement of seed that fails (any position) is DemoDataError DB_ERROR and the whole dump, User / AuditLog / ContactRevealLog included, is as before', async () => {
-  const last = await countStatements(async () => {}, (c) => seed(c, { now: NOW }));
+test('a statement of seed-history that fails (any position) is DemoDataError DB_ERROR and the whole dump, User / AuditLog / ContactRevealLog included, is as before', async () => {
+  const base = async (db) => { await seed(db, { now: NOW, ...capture() }); };
+  const last = await countStatements(base, (c) => seedHistory(c, { now: NOW }));
   const db = await openDb();
+  await base(db);
   const before = await dump(db);
   const positions = new Set([1, 2, Math.floor(last / 4), Math.floor(last / 2), Math.floor((3 * last) / 4), last - 1, last].filter((n) => n >= 1));
   for (const n of positions) {
     const { client } = wrapFailing(db, n);
-    await assert.rejects(() => seed(client, { now: NOW, ...capture() }), (e) => e instanceof DemoDataError && e.code === 'DB_ERROR', `failAt ${n}`);
+    await assert.rejects(() => seedHistory(client, { now: NOW, ...capture() }), (e) => e instanceof DemoDataError && e.code === 'DB_ERROR', `failAt ${n}`);
     assert.deepEqual(await dump(db), before, `failAt ${n}`);
   }
 });
@@ -511,7 +565,7 @@ test('remove on seeded data is REMOVED: deleted ContactRevealLog 60 and AuditLog
   assert.equal(await count(db, 'ContactRevealLog', D('id')), 0);
 });
 
-test('remove keeps the demo Users byte for byte; seeding again is SEEDED with inserted User 0', async () => {
+test('remove keeps the demo Users byte for byte; seed and seed-history again is SEEDED with inserted User 0 and the history back', async () => {
   const db = await seeded();
   const users = async () => (await q(db, `SELECT to_jsonb(x)::text AS j FROM "User" x ORDER BY "id"`)).map((r) => r.j);
   const before = await users();
@@ -519,9 +573,10 @@ test('remove keeps the demo Users byte for byte; seeding again is SEEDED with in
   const r = await remove(db, { ...capture() });
   assert.equal(r.code, 'REMOVED');
   assert.deepEqual(await users(), before);
-  const s = await seed(db, { now: NOW, ...capture() });
+  assert.equal((await seed(db, { now: NOW, ...capture() })).code, 'SEEDED');
+  const s = await seedHistory(db, { now: NOW, ...capture() });
   assert.equal(s.code, 'SEEDED');
-  assert.equal(s.inserted.User, 0);
+  assert.deepEqual(s.inserted, { User: 0, ContactRevealLog: 60, AuditLog: 120 });
 });
 
 test('remove leaves AuditLog / ContactRevealLog rows whose id is not demo_, even when they point at demo Users or Contacts', async () => {
@@ -571,41 +626,62 @@ for (const c of BLOCKERS) {
 
 // ───────────────────────────── output and link ─────────────────────────────
 
-test('no output or return value of seed, remove or runCli carries a demo User e-mail (any case), the link e-mail, the DIRECT_URL or the User id', async () => {
+test('no output or return value of seed, seed-history, remove or runCli carries a demo User e-mail (any case), the link e-mail, the DIRECT_URL or the User id', async () => {
   const out = capture();
   const returns = [];
   const db = await openDb();
   await q(db, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
   returns.push(await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...out }));
-  returns.push(await seed(db, { now: NOW, linkEmail: LINK_EMAIL, ...out }));
-  returns.push(await seed(db, { now: NOW, linkEmail: 'DEMO-USER-1@EXAMPLE.INVALID', ...out }));
+  returns.push(await seedHistory(db, { now: NOW, ...out }));
+  returns.push(await seedHistory(db, { now: NOW, ...out }));
+  returns.push(await seed(db, { now: NOW, linkEmail: 'DEMO-REVIEWER-1@EXAMPLE.COM', ...out }));
   returns.push(await remove(db, { ...out }));
-  for (const email of ['demo-user-1@example.invalid', 'DEMO-USER-1@EXAMPLE.INVALID']) {
-    const d = await openDb();
+  returns.push(await seedHistory(await openDb(), { now: NOW, ...out })); // BLOCKED: no base
+  for (const email of ['demo-reviewer-1@example.com', 'DEMO-REVIEWER-1@EXAMPLE.COM']) {
+    const d = await seededBase();
     await q(d, `INSERT INTO "User"("id","email","name","updatedAt") VALUES ('u_squat',$1,'Squatter', now())`, [email]);
-    returns.push(await seed(d, { now: NOW, ...out }));
-    const c = await cliRun({ DEMO_ACTION: 'seed', DEMO_CONFIRM: 'seed' }, d);
+    returns.push(await seedHistory(d, { now: NOW, ...out }));
+    const c = await cliRun({ DEMO_ACTION: 'seed-history', DEMO_CONFIRM: 'seed-history' }, d);
     returns.push({ code: c.code });
     out.lines.push(c.text);
   }
   const d2 = await seeded();
   await q(d2, `UPDATE "User" SET "status" = 'ACTIVE' WHERE "id" = 'demo_usr_1'`);
-  returns.push(await seed(d2, { now: NOW, ...out }));
-  for (const action of ['seed', 'remove']) {
+  returns.push(await seedHistory(d2, { now: NOW, ...out }));
+  for (const action of ['seed', 'seed-history', 'remove']) {
     const d = await openDb();
     await q(d, `INSERT INTO "User"("id","email","name","status","updatedAt") VALUES ($1,'dev.admin@corp.example','Dev Admin','ACTIVE', now())`, [USER_ID]);
+    if (action !== 'seed') await seed(d, { now: NOW, ...capture() });
     const c = await cliRun({ DEMO_ACTION: action, DEMO_CONFIRM: action, DEMO_LINK_EMAIL: LINK_EMAIL }, d);
     returns.push({ code: c.code });
     out.lines.push(c.text);
   }
   const hay = (out.text() + '\n' + JSON.stringify(returns)).toLowerCase();
-  for (const secret of ['demo-user-1@example.invalid', 'demo-user-2@example.invalid', LINK_EMAIL, 'dev.admin@corp.example', DIRECT_URL, 'pw-s3cr3t-probe', 'db.leakprobe.example', USER_ID]) {
+  for (const secret of ['demo-reviewer-1@example.com', 'demo-reviewer-2@example.com', LINK_EMAIL, 'dev.admin@corp.example', DIRECT_URL, 'pw-s3cr3t-probe', 'db.leakprobe.example', USER_ID, 'demo_usr_']) {
     assert.ok(!hay.includes(secret.toLowerCase()), `leaked: ${secret}`);
   }
 });
 
-test('linkEmail of a demo User e-mail: link is NOT_ACTIVE and demo_ct_4 stays unlinked', async () => {
-  for (const email of ['demo-user-1@example.invalid', 'Demo-User-2@Example.Invalid']) {
+test('runCli seed-history: DEMO_CONFIRM must be seed-history; DEMO_LINK_EMAIL is ignored (not validated, no link); output has counts only', async () => {
+  const db = await seededBase();
+  const before = await dump(db);
+  for (const confirm of ['seed', 'remove', '', undefined]) {
+    const c = await cliRun({ DEMO_ACTION: 'seed-history', DEMO_CONFIRM: confirm }, db);
+    assert.equal(c.code, 2, String(confirm));
+    assert.deepEqual(await dump(db), before);
+  }
+  const c = await cliRun({ DEMO_ACTION: 'seed-history', DEMO_CONFIRM: 'seed-history', DEMO_LINK_EMAIL: 'not an e-mail' }, db);
+  assert.equal(c.code, 0, c.text);
+  assert.ok(c.text.includes(MESSAGES.historySeeded), c.text);
+  assert.ok(/User: 2/.test(c.text) && /ContactRevealLog: 60/.test(c.text) && /AuditLog: 120/.test(c.text), c.text);
+  assert.equal(await count(db, 'Contact', `"userId" IS NOT NULL`), 0);
+  const again = await cliRun({ DEMO_ACTION: 'seed-history', DEMO_CONFIRM: 'seed-history' }, db);
+  assert.equal(again.code, 0, again.text);
+  assert.ok(/User: 0/.test(again.text) && /ContactRevealLog: 0/.test(again.text) && /AuditLog: 0/.test(again.text), again.text);
+});
+
+test('linkEmail of a demo User e-mail: link is NOT_ACTIVE and demo_ct_4 stays unlinked; before seed-history the same e-mail is NO_USER', async () => {
+  for (const email of ['demo-reviewer-1@example.com', 'Demo-Reviewer-2@Example.Com']) {
     const db = await seeded();
     const r = await seed(db, { now: NOW, linkEmail: email, ...capture() });
     assert.equal(r.code, 'SEEDED');
@@ -613,8 +689,8 @@ test('linkEmail of a demo User e-mail: link is NOT_ACTIVE and demo_ct_4 stays un
     assert.equal((await q(db, `SELECT "userId" FROM "Contact" WHERE "id" = 'demo_ct_4'`))[0].userId, null);
   }
   const fresh = await openDb();
-  const r = await seed(fresh, { now: NOW, linkEmail: 'demo-user-1@example.invalid', ...capture() });
-  assert.equal(r.link, 'NOT_ACTIVE');
+  const r = await seed(fresh, { now: NOW, linkEmail: 'demo-reviewer-1@example.com', ...capture() });
+  assert.equal(r.link, 'NO_USER');
   assert.equal(await count(fresh, 'Contact', `"userId" IS NOT NULL`), 0);
 });
 
