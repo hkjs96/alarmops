@@ -49,6 +49,21 @@ test.describe("Audit log › Period at 1440", () => {
     expect(text).not.toMatch(/recorded yet/i);
   });
 
+  test("a filtered empty list still names the Period and the way out (reveals and links)", async ({ page }) => {
+    // a Customer filter over days long before any seeded reveal; the default Show is Emergency only
+    await signIn(page, `${AUDIT}?customer=hanbit&range=custom&from=2020-01-01&to=2020-01-02`);
+    await expect(reveals(page)).toHaveCount(0);
+    const main = page.locator("main");
+    await expect(main).toContainText("from 2020-01-01 to 2020-01-02 (KST)");
+    await expect(main).toContainText("Showing emergency reveals only.");
+    await expect(main).toContainText("Choose a longer Period");
+    await signIn(page, `${LINKS}&action=LINK&range=custom&from=2020-01-01&to=2020-01-02`);
+    await expect(links(page)).toHaveCount(0);
+    await expect(main).toContainText("from 2020-01-01 to 2020-01-02 (KST)");
+    await expect(main).toContainText("Choose a longer Period");
+    await expect(main).toContainText(/change or clear the filters/i);
+  });
+
   test("Custom with a reversed pair, then Last 7 days and Apply: range=7d, no from or to", async ({ page }) => {
     await signIn(page, LINKS);
     await page.getByLabel("Period").selectOption("custom");

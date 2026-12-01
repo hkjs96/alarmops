@@ -77,3 +77,25 @@ describe("LinksView, an empty 24-hour window", () => {
     expect(text).not.toMatch(/recorded yet/i);
   });
 });
+
+describe("LinksView, an empty list with a filter", () => {
+  const emptyStore = () => { const s = createStore(); s.links.rows.length = 0; return s; };
+  it("Action filter, Last 24 hours: names the Period and the way out", async () => {
+    const { container } = await mount("usr-haeun", { action: "LINK" }, emptyStore());
+    const text = container.textContent ?? "";
+    expect(text).toContain("No link changes match these filters in the last 24 hours");
+    expect(text).toContain("Choose a longer Period");
+    expect(text).toMatch(/change or clear the filters/i);
+  });
+  it("Action filter, Last 30 days: names 30 days", async () => {
+    const { container } = await mount("usr-haeun", { action: "UNLINK", range: "30d" }, emptyStore());
+    expect(container.textContent).toContain("No link changes match these filters in the last 30 days");
+  });
+  it("Custom days: names the KST days and the way out", async () => {
+    const { container } = await mount("usr-haeun", { range: "custom", from: "2020-01-01", to: "2020-01-02" });
+    const text = container.textContent ?? "";
+    expect(text).toContain("from 2020-01-01 to 2020-01-02 (KST)");
+    expect(text).toContain("Choose a longer Period");
+    expect(text).not.toMatch(/sent|notified|emailed/i);
+  });
+});
