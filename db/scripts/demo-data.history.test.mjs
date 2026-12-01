@@ -695,6 +695,16 @@ test('runCli seed-history: DEMO_CONFIRM must be seed-history; DEMO_LINK_EMAIL is
   assert.ok(/User: 0/.test(again.text) && /ContactRevealLog: 0/.test(again.text) && /AuditLog: 0/.test(again.text), again.text);
 });
 
+test('runCli remove: a malformed DEMO_LINK_EMAIL is refused with exit 2 like main and nothing changes', async () => {
+  const db = await seeded();
+  const before = await dump(db);
+  for (const bad of ['not an e-mail', 'a@b', '@x.example']) {
+    const c = await cliRun({ DEMO_ACTION: 'remove', DEMO_CONFIRM: 'remove', DEMO_LINK_EMAIL: bad }, db);
+    assert.equal(c.code, 2, `${bad}: ${c.text}`);
+    assert.deepEqual(await dump(db), before);
+  }
+});
+
 test('linkEmail of a demo User e-mail: link is NOT_ACTIVE and demo_ct_4 stays unlinked; before seed-history the same e-mail is NO_USER', async () => {
   for (const email of ['demo-reviewer-1@example.com', 'Demo-Reviewer-2@Example.Com']) {
     const db = await seeded();
