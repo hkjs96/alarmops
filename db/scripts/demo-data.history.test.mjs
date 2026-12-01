@@ -538,6 +538,21 @@ for (const a of ACTIVATIONS) {
   });
 }
 
+test('DEMO_USER_ACTIVE: demo_usr_1 still DISABLED but with role ADMIN (not VIEWER) makes seed-history refuse; runCli exits 1; nothing changes', async () => {
+  const db = await seeded();
+  await q(db, `UPDATE "User" SET "role" = 'ADMIN' WHERE "id" = 'demo_usr_1'`);
+  const before = await dump(db);
+  const out = capture();
+  const r = await seedHistory(db, { now: NOW, ...out });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'DEMO_USER_ACTIVE');
+  assert.ok(out.text().includes('BLOCKED'), out.text());
+  assert.deepEqual(await dump(db), before);
+  const c = await cliRun({ DEMO_ACTION: 'seed-history', DEMO_CONFIRM: 'seed-history' }, db);
+  assert.equal(c.code, 1, c.text);
+  assert.deepEqual(await dump(db), before);
+});
+
 test('a statement of seed-history that fails (any position) is DemoDataError DB_ERROR and the whole dump, User / AuditLog / ContactRevealLog included, is as before', async () => {
   const base = async (db) => { await seed(db, { now: NOW, ...capture() }); };
   const last = await countStatements(base, (c) => seedHistory(c, { now: NOW }));
