@@ -1,22 +1,22 @@
 name: dev-demo-data
 
-# Puts demo on-call data (4 demo people, 1 rotation, 1 pending cover request) into the dev database, or removes it.
+# Puts demo on-call data (4 demo people, 1 rotation, 1 pending cover request) or demo audit history into the dev database, or removes it.
 # Manual only. Guide: docs/SETUP-SUPABASE.md step 10. Script: db/scripts/demo-data.mjs (writes and deletes demo_* rows only).
 
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: "seed = add the demo data, remove = delete it"
+        description: "seed = demo people/rotation/cover, seed-history = demo audit history for Settings › Audit log paging (needs seed first), remove = delete demo data"
         required: true
         type: choice
-        options: [seed, remove]
+        options: [seed, seed-history, remove]
       confirm:
-        description: "Type the chosen action again (seed or remove)"
+        description: "Type the chosen action again (seed, seed-history or remove)"
         required: true
         type: string
       link_email:
-        description: "Optional (seed only): company sign-in e-mail to link to a demo person. It stays in the run record: no personal address."
+        description: "Optional (seed only; not used by seed-history): company sign-in e-mail to link to a demo person. It stays in the run record: no personal address."
         required: false
         type: string
 
@@ -50,7 +50,7 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           if [ "$CONFIRM" != "$ACTION" ]; then
-            echo "::error::Nothing was changed. To run this, type the chosen action again (seed or remove)."
+            echo "::error::Nothing was changed. To run this, type the chosen action again (seed, seed-history or remove)."
             exit 1
           fi
       - uses: actions/checkout@v7
@@ -73,7 +73,12 @@ jobs:
           DEMO_CONFIRM: ${{ inputs.confirm }}
         run: |
           set +e
-          DEMO_LINK_EMAIL="$(jq -r '.inputs.link_email // ""' "$GITHUB_EVENT_PATH")" node scripts/demo-data.mjs 2>&1 | tee "$RUNNER_TEMP/demo-data.log"
+          # seed-history takes no e-mail: it is not passed on.
+          link_email=""
+          if [ "$DEMO_ACTION" != "seed-history" ]; then
+            link_email="$(jq -r '.inputs.link_email // ""' "$GITHUB_EVENT_PATH")"
+          fi
+          DEMO_LINK_EMAIL="$link_email" node scripts/demo-data.mjs 2>&1 | tee "$RUNNER_TEMP/demo-data.log"
           code=${PIPESTATUS[0]}
           set -e
           {
