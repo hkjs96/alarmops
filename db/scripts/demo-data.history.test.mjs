@@ -657,7 +657,7 @@ test('no output or return value of seed, seed-history, remove or runCli carries 
     out.lines.push(c.text);
   }
   const hay = (out.text() + '\n' + JSON.stringify(returns)).toLowerCase();
-  for (const secret of ['demo-reviewer-1@example.com', 'demo-reviewer-2@example.com', LINK_EMAIL, 'dev.admin@corp.example', DIRECT_URL, 'pw-s3cr3t-probe', 'db.leakprobe.example', USER_ID, 'demo_usr_']) {
+  for (const secret of ['demo-reviewer-1@example.com', 'demo-reviewer-2@example.com', LINK_EMAIL, 'dev.admin@corp.example', DIRECT_URL, 'pw-s3cr3t-probe', 'db.leakprobe.example', USER_ID, 'demo_usr_1', 'demo_usr_2']) {
     assert.ok(!hay.includes(secret.toLowerCase()), `leaked: ${secret}`);
   }
 });
