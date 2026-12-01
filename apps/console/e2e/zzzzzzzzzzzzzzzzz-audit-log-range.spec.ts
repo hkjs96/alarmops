@@ -133,7 +133,7 @@ test.describe("Audit log › Period at 1440", () => {
     // links (custom days, an Action) → reveals: from and to stay; view and action go
     await signIn(page, `${LINKS}&action=LINK&from=2026-11-01&to=2026-11-30`);
     await page.getByRole("link", { name: "Contact reveals" }).click();
-    await expect(page).toHaveURL(/from=2026-11-01/);
+    await expect(page).not.toHaveURL(/view=links/);
     p = params(page);
     expect(p.get("from")).toBe("2026-11-01");
     expect(p.get("to")).toBe("2026-11-30");

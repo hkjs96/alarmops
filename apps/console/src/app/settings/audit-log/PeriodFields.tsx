@@ -9,7 +9,14 @@ const OPTIONS: AuditRange[] = ["24h", "7d", "30d", "custom"];
  * days (KST). From and To only count for Custom, so otherwise they are hidden and disabled (so they are neither checked nor sent with the form).
  * To cannot be set before From (min / max); a reversed pair that arrives in the address gets the rule sentence tied to To.
  */
-export function PeriodFields({ range, fromDay, toDay, tab = "rr", rangeError }: { range: AuditRange; fromDay?: string; toDay?: string; tab?: "rr" | "ul"; rangeError?: string }) {
+type Props = { range: AuditRange; fromDay?: string; toDay?: string; tab?: "rr" | "ul"; rangeError?: string };
+
+/** Keyed by the Period in the address, so a new address (Clear filters, Back) resets the local state to what was actually loaded. */
+export function PeriodFields(props: Props) {
+  return <PeriodFieldsInner key={`${props.range}|${props.fromDay ?? ""}|${props.toDay ?? ""}`} {...props} />;
+}
+
+function PeriodFieldsInner({ range, fromDay, toDay, tab = "rr", rangeError }: Props) {
   const [r, setR] = useState<AuditRange>(range);
   const [from, setFrom] = useState(fromDay ?? "");
   const [to, setTo] = useState(toDay ?? "");
