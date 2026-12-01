@@ -15,6 +15,7 @@ import { ApiError } from "../client";
 import type { NewUserInput, Role, UserItem, UserListQuery, UserPatchInput } from "../types";
 import type { FxCustomer } from "./scope-fixtures";
 import type { FxPaging } from "./paging-fixtures";
+import { recordLinkChange, type LinkLogStore } from "./link-log-mock";
 
 interface Row extends Omit<UserItem, "contactName"> { email: string; contactLinked: boolean }
 export interface UsersStore { rows: Row[]; seq: number }
@@ -54,7 +55,9 @@ const makeView = (paging: FxPaging) => (r: Row): UserItem => ({
 
 export function createUsersApi(deps: {
   store: UsersStore; customers: FxCustomer[]; paging: FxPaging; terminated: () => Set<string>;
-  me: { id: string; role: Role; kind?: "INTERNAL" | "CUSTOMER" }; now: () => string; err: (status: number, code: string, message: string, details?: Record<string, unknown>) => ApiError;
+  me: { id: string; name?: string; role: Role; kind?: "INTERNAL" | "CUSTOMER" }; now: () => string;
+  /** the login/staff link record GET /user-contact-links reads, and the full-precision clock its rows are stamped with */
+  links?: { store: LinkLogStore; at: () => string }; err: (status: number, code: string, message: string, details?: Record<string, unknown>) => ApiError;
 }) {
   const { store, me, err } = deps;
   const view = makeView(deps.paging);
@@ -78,7 +81,10 @@ export function createUsersApi(deps: {
       if (!k || k.kind !== "STAFF" || k.active === false) throw invalid("contactId", CANNOT_LINK);
       if (store.rows.some((r) => r.id !== cur.id && r.kind === "INTERNAL" && r.contactId === v)) throw err(409, "ALREADY_EXISTS", "This contact is already linked to another login.");
     }
+    const side = (id: string | null) => (id ? { id, name: deps.paging.contacts[id]?.name ?? null } : null);
+    const before = cur.contactId;
     cur.contactId = v;
+    if (deps.links) recordLinkChange(deps.links.store, deps.links.at(), { id: me.id, name: me.name ?? me.id }, { id: cur.id, name: cur.name }, side(before ?? null), side(v));
     return structuredClone(view(cur));
   }
   const activeAdmins = () => store.rows.filter((r) => r.kind === "INTERNAL" && r.role === "ADMIN" && r.status === "ACTIVE");

@@ -11,6 +11,7 @@ import { createPagingApi, directoryOf, hasOwnSteps, healthOf } from "./paging-mo
 import { createStatusApi, createStatusStore, type StatusStore } from "./status-mock";
 import { createRevealApi, createRevealStore, type RevealStore } from "./reveal-mock";
 import { createRetentionApi, createRetentionStore, type RetentionStore } from "./retention-mock";
+import { createLinkLogApi, createLinkLogStore, type LinkLogStore } from "./link-log-mock";
 import { createUsersApi, createUsersStore, type UsersStore } from "./users-mock";
 import { createOnboardingApi, createOnboardingStore, type OnboardingStore } from "./onboarding-mock";
 import { createRotationsApi, createRotationsStore, type RotationsStore } from "./rotations-mock";
@@ -27,13 +28,14 @@ interface Store {
   reveals: RevealStore;
   retention: RetentionStore;
   users: UsersStore;
+  links: LinkLogStore;
   onboarding: OnboardingStore;
   monitoring: MonitoringStore;
   templates: TemplatesStore;
   rotationHooks: RotationsStore;
 }
 
-export interface MockUser { id: string; contactId: string; name: string; email: string; role: Role; kind?: "INTERNAL" | "CUSTOMER" }
+export interface MockUser { id: string; contactId: string; name: string; email: string; role: Role; kind?: "INTERNAL" | "CUSTOMER"; /** an ADMIN whose range is narrower than all customers (vitest) */ scoped?: boolean }
 /**
  * The people who can sign in to the mock (/auth/dev-login?as=…), by session subject. Changing who gets called is an
  * ADMIN action in the contract (§8.3), acknowledging an OPERATOR one, so the default user is an admin and the other
@@ -47,6 +49,8 @@ export const MOCK_USERS: Record<string, MockUser> = {
   /** staff whose login is linked to no person in People (GET /me contactId null): they hold no shift, so they only see what an admin may do for others */
   "usr-nolink-admin": { id: "usr_nolink_admin", contactId: "", name: "Rowan Admin", email: "rowan@msp.example", role: "ADMIN" },
   "usr-nolink-op": { id: "usr_nolink_op", contactId: "", name: "Robin Operator", email: "robin@msp.example", role: "OPERATOR" },
+  /** an ADMIN with a range narrower than all customers: the staff-link record is for ADMINs of all customers only (403 FORBIDDEN) */
+  "usr-narrow-admin": { id: "usr_narrow_admin", contactId: "", name: "Nara Scoped", email: "nara@msp.example", role: "ADMIN", scoped: true },
   /** a portal (customer) user: VIEWER, and the customer-status routes do not exist for them (404, D-36) */
   "usr-portal": { id: "usr_portal", contactId: "", name: "Yuna Seo", email: "yuna@mirae.example", role: "VIEWER", kind: "CUSTOMER" },
 };
@@ -59,7 +63,7 @@ export function createStore(opts: { customers?: 14 | 34 } = {}): Store {
   const paging = createPaging(customers);
   if (fixtureVariant() === BLOCKED_SAVES) { applyBlockedSavesFixture(customers, paging); applyRotationWritesFixture(customers, paging); applyOverrideScenariosFixture(paging); } // e2e only, off unless E2E_FIXTURE is set
   return {
-    customers, paging, customerStatus: createStatusStore(), reveals: createRevealStore(customers), retention: createRetentionStore(), users: createUsersStore(),
+    customers, paging, customerStatus: createStatusStore(), reveals: createRevealStore(customers), retention: createRetentionStore(), users: createUsersStore(), links: createLinkLogStore(),
     onboarding: createOnboardingStore(),
     monitoring: createMonitoringStore(customers),
     templates: createTemplatesStore(),
@@ -85,7 +89,9 @@ const notFound = () => new ApiError(404, "NOT_FOUND", "Not found.", `req_mock_${
  * counts on the same filter basis, If-Match version checks (409 VERSION_CONFLICT),
  * bulk preview → execute → undoToken (5 min).
  */
-export function createMockApi(store: Store = createStore(), clock: () => number = () => Date.parse(fx.MOCK_NOW), SIGNED_IN: MockUser = MOCK_USERS["usr-haeun"]!): ConsoleApi {
+/** the default clock is a fixed moment for the incident fixtures; the staff-link record is stamped with the real time then, so rows made one after the other are told apart */
+const FIXED_NOW = () => Date.parse(fx.MOCK_NOW);
+export function createMockApi(store: Store = createStore(), clock: () => number = FIXED_NOW, SIGNED_IN: MockUser = MOCK_USERS["usr-haeun"]!): ConsoleApi {
   // the person this login acts as is read from the store on every request (the next request of a user an admin just linked or unlinked sees it)
   const ME: MockUser = { ...SIGNED_IN, contactId: resolveContactId(store, SIGNED_IN) };
   /** "My customers": those whose Responders include the person this login acts as. Every INTERNAL staff member keeps the unmapped accounts there (API-CONTRACT 8.4), not only an admin. */
@@ -209,7 +215,12 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
 
   const usersApi = createUsersApi({
     store: store.users, customers: store.customers, paging: store.paging, terminated: () => new Set(Object.entries(store.customerStatus.status).filter(([, s]) => s.status === "TERMINATED").map(([id]) => id)),
-    me: ME, now: nowIso, err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
+    me: ME, now: nowIso, links: { store: store.links, at: () => new Date(clock === FIXED_NOW ? Date.now() : clock()).toISOString() }, err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
+  });
+
+  const linkLogApi = createLinkLogApi({
+    store: store.links, me: ME,
+    err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
   });
 
   const onboardingApi = createOnboardingApi({
@@ -230,6 +241,7 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     ...statusApi,
     ...retentionApi,
     ...usersApi,
+    ...linkLogApi,
     ...onboardingApi,
     ...monitoringApi,
     // customer people (onboarding) or the MSP staff (kind INTERNAL, #209)
