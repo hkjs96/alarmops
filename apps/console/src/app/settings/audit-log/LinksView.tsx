@@ -3,7 +3,7 @@ import { Card, EmptyState } from "@alarmops/design-system";
 import type { ConsoleApi } from "@/lib/api/client";
 import type { UserContactLinkEntry } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
-import { rangePhrase } from "@/lib/audit-range";
+import { WIDEN, periodPhrase, rangePhrase } from "@/lib/audit-range";
 import { linkAccessDenied, linkErrorMessage, parseLinkQuery } from "@/lib/link-review";
 import type { SP } from "@/lib/query";
 import { SubNav } from "@/components/SubNav";
@@ -28,6 +28,7 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
   const { api: query, ui, rangeError } = parseLinkQuery(sp);
   const filtered = Boolean(ui.action || ui.range !== "24h");
   const phrase = rangePhrase(ui.range);
+  const when = periodPhrase(ui.range, ui.fromDay, ui.toDay);
   let items: UserContactLinkEntry[] = [];
   let next: string | null = null;
   let error: string | null = null;
@@ -75,9 +76,9 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
         )}
         {denied ? null : <p className="sm mut">Dates are KST days.</p>}
         {error ? <div className="co-err" role="alert" data-testid="ul-error">{error}</div> : rangeError ? null : items.length === 0 ? (
-          phrase && !ui.action
-            ? <EmptyState title={`No link changes ${phrase}`} detail="Choose a longer Period to see older changes." />
-            : <EmptyState title="No link changes match these filters." detail="Change or clear the filters to see more." />
+          ui.action
+            ? <EmptyState title={`No link changes match these filters${when ? ` ${when}` : ""}`} detail={`${WIDEN}, or change or clear the filters, to see more.`} />
+            : <EmptyState title={`No link changes${when ? ` ${when}` : ""}`} detail={`${WIDEN} to see older changes.`} />
         ) : (
           <>
             <p className="sm mut" data-testid="ul-count">{items.length} {items.length === 1 ? "change" : "changes"}{next ? " on this page" : ""}{phrase ? ` ${phrase}` : ""}, newest first. Each change is recorded with who made it.</p>

@@ -4,7 +4,7 @@ import { Card, EmptyState } from "@alarmops/design-system";
 import { getApi } from "@/lib/api";
 import { ApiError, isHidden } from "@/lib/api/client";
 import type { ContactRevealEntry, ContactRevealQuery } from "@/lib/api/types";
-import { CURSOR, parseAuditRange, rangePhrase } from "@/lib/audit-range";
+import { CURSOR, WIDEN, parseAuditRange, periodPhrase, rangePhrase } from "@/lib/audit-range";
 import { PeriodFields } from "./PeriodFields";
 import { RevealFilters } from "./RevealFilters";
 import { AuditTabs } from "./AuditTabs";
@@ -40,6 +40,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   const cursor = c && CURSOR.test(c) ? c : undefined;
   const filtered = mode !== "EMERGENCY" || Boolean(customer) || range !== "24h";
   const phrase = rangePhrase(range);
+  const when = periodPhrase(range, fromDay, toDay);
 
   let items: ContactRevealEntry[] = [];
   let next: string | null = null;
@@ -101,9 +102,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
         </RevealFilters>
         {range === "custom" ? <p className="sm mut">Dates are KST days.</p> : null}
         {error ? <div className="co-err" role="alert" data-testid="rr-error">{error}</div> : rangeError ? null : items.length === 0 ? (
-          phrase && !customer
-            ? <EmptyState title={`No ${mode === "EMERGENCY" ? "emergency reveals" : mode === "NORMAL" ? "normal reveals" : "reveals"} ${phrase}`} detail="Choose a longer Period to see older reveals." />
-            : <EmptyState title="No reveals match" detail="Change or clear the filters to see more." />
+          customer
+            ? <EmptyState title={`No reveals match${when ? ` ${when}` : ""}`} detail={`${mode === "EMERGENCY" ? "Showing emergency reveals only. " : ""}${WIDEN}, or change or clear the filters, to see more.`} />
+            : <EmptyState title={`No ${mode === "EMERGENCY" ? "emergency reveals" : mode === "NORMAL" ? "normal reveals" : "reveals"}${when ? ` ${when}` : ""}`} detail={`${WIDEN} to see older reveals.`} />
         ) : (
           <>
             <p className="sm mut" data-testid="rr-count">{items.length} {items.length === 1 ? "reveal" : "reveals"}{next ? " on this page" : ""}{phrase ? ` ${phrase}` : ""}, newest first. “Told” is who is recorded to be told, the primary Responder; nothing is sent yet. A dash means nobody (a normal reveal).</p>

@@ -12,7 +12,20 @@ export const RANGE_LABEL: Record<AuditRange, string> = { "24h": "Last 24 hours",
 /** "in the last 24 hours" for a preset, else undefined */
 export const rangePhrase = (r: AuditRange): string | undefined => (r === "custom" ? undefined : `in the ${RANGE_LABEL[r].replace(/^Last/, "last")}`);
 
-const DAY_MS = 86_400_000;
+/**
+ * The Period in words for an empty answer: a preset as `in the last 7 days`, Custom as `from 2026-11-01 to 2026-11-30 (KST)`
+ * (one end open: `from …` / `up to …`); Custom with neither day is no limit, so there is nothing to say (undefined).
+ */
+export function periodPhrase(r: AuditRange, fromDay?: string, toDay?: string): string | undefined {
+  if (r !== "custom") return rangePhrase(r);
+  if (fromDay && toDay) return `from ${fromDay} to ${toDay} (KST)`;
+  if (fromDay) return `from ${fromDay} (KST)`;
+  if (toDay) return `up to ${toDay} (KST)`;
+  return undefined;
+}
+export const WIDEN = "Choose a longer Period";
+
+const DAY_MS =86_400_000;
 const SPAN: Record<Exclude<AuditRange, "custom">, number> = { "24h": DAY_MS, "7d": 7 * DAY_MS, "30d": 30 * DAY_MS };
 /** the oldest "now" a page may be pinned to: the longest window plus a day */
 const ASOF_MAX_AGE = 31 * DAY_MS;
