@@ -18,7 +18,7 @@
 | 동시성 | 경합하는 상태 행(`Alert`, `AlertGroup`, `Incident`, `ManagedAlarm`)은 `version int`를 두고 `UPDATE ... WHERE id=? AND version=?`로 쓴다. 충돌 시 재읽기 최대 3회 | grouping I-7, fingerprint F-4, known-bugs 3-2 |
 | 중복 흡수 | 생성 경합은 `INSERT ... ON CONFLICT`(Prisma `upsert`/P2002 흡수)로 처리. 상태 전이는 상태 조건 `updateMany` | fingerprint F-7, known-bugs 1-6 |
 | 부분 갱신 | 빈약한 후속 페이로드는 이미 아는 필드를 null로 덮지 않는다(`COALESCE` 갱신) | known-bugs 1-5 |
-| 추가만 | `RawEvent`, `IncidentEvent`, `ThresholdChange`, `AuditLog`, `ContactRevealLog`, `NotificationLog`는 INSERT만 | fingerprint F-3, D-08 |
+| 추가만 | `RawEvent`, `IncidentEvent`, `ThresholdChange`, `AuditLog`, `ContactRevealLog`, `NotificationLog`는 INSERT만. 예외: dev DB 데모 데이터(id가 `demo_`로 시작, `db/scripts/demo-data.mjs remove`)만 예외로 지운다 — 12/1 사용자 결정. 실제 기록은 지우지 않는다. | fingerprint F-3, D-08 |
 | 비밀값 | 토큰·서명 비밀은 평문 저장 금지. 수집 토큰은 SHA-256 해시 + 접두 4자만 저장. Slack 웹훅 URL 등 발송 비밀은 미결(아래 Q-DM-09) | org-tenant R5-1 |
 
 ## 1. 조직 · 사람 · 권한
@@ -811,6 +811,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 | requestId, ip, userAgent | |
 
 - IX(customerId, at desc), IX(targetType, targetId).
+- 예외: dev DB 데모 데이터(id가 `demo_`로 시작, `db/scripts/demo-data.mjs remove`)만 예외로 지운다 — 12/1 사용자 결정. 실제 기록은 지우지 않는다.
 - **보관·삭제 주의(이슈 #25, D-45 구현 메모):** 두 버전은 이 테이블의 **행 수**다 — 고객 상태 버전 = `targetType='CustomerStatus'` 행 수, Responders 버전 = `targetType='Responders'` 행 수(고객별). 보관 기간 삭제가 이 행들을 지우면 버전이 줄어 이전 `If-Match`가 다시 맞을 수 있다. **`targetType IN ('CustomerStatus','Responders')`인 행은 보관 삭제 대상에서 뺀다**(또는 삭제 전에 버전을 컬럼으로 옮긴다). 지금은 컬럼을 두지 않았다.
 
 ### ContactRevealLog (연락처 열람 기록, 추가만, D-35)
@@ -834,6 +835,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 - AuditLog에도 한 줄(`action: contact.reveal`, targetType `Contact`, `after: { revealLogId, mode }`) — 전체 감사 기록에서 보이게.
 - IX(customerId, at desc), IX(mode, at desc) — 검토 보기 `Emergency reveals`, IX(actorUserId, at desc), IX(contactId, at desc).
 - "주 Responder"의 정의는 미결(API-CONTRACT Q-API-14). 현재: 고객 단계 PagingConfig 1단계의 첫 대상(로테이션이면 지금 당번).
+- 예외: dev DB 데모 데이터(id가 `demo_`로 시작, `db/scripts/demo-data.mjs remove`)만 예외로 지운다 — 12/1 사용자 결정. 실제 기록은 지우지 않는다.
 
 ### TickClaim (분 단위 틱 선점, API-CONTRACT §5)
 | 필드 | 비고 |
