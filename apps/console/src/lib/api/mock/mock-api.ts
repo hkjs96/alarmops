@@ -190,7 +190,9 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
   });
 
   const revealApi = createRevealApi({
-    paging: store.paging, customers: store.customers, me: ME, store: store.reveals, now: nowIso,
+    paging: store.paging, customers: store.customers, me: ME, store: store.reveals,
+    // like the staff-link record: the real time (milliseconds included) on the default clock, so a reveal made now is inside "the last 24 hours"
+    now: () => new Date(clock === FIXED_NOW ? Date.now() : clock()).toISOString(),
     directory: (c) => directoryOf(store.paging, c),
     err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
   });

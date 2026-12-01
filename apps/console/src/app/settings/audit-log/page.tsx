@@ -4,6 +4,8 @@ import { Card, EmptyState } from "@alarmops/design-system";
 import { getApi } from "@/lib/api";
 import { ApiError, isHidden } from "@/lib/api/client";
 import type { ContactRevealEntry, ContactRevealQuery } from "@/lib/api/types";
+import { CURSOR, parseAuditRange, rangePhrase } from "@/lib/audit-range";
+import { PeriodFields } from "./PeriodFields";
 import { RevealFilters } from "./RevealFilters";
 import { AuditTabs } from "./AuditTabs";
 import { LinksView } from "./LinksView";
@@ -13,8 +15,6 @@ import { isSlug } from "@/lib/validate";
 import type { SP } from "@/lib/query";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const day = (v: string | undefined) => (v && DAY.test(v) && !Number.isNaN(Date.parse(v)) ? v : undefined);
 const CHANNEL: Record<ContactRevealEntry["channel"], string> = { PHONE: "Phone", EMAIL: "Email", SLACK: "Slack" };
 
 /**
@@ -34,10 +34,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   const modeParam = one(sp.mode);
   const mode: ContactRevealQuery["mode"] | "ALL" = modeParam === "ALL" ? "ALL" : modeParam === "NORMAL" ? "NORMAL" : "EMERGENCY";
   const customer = isSlug(one(sp.customer)) ? one(sp.customer) : undefined;
-  const from = day(one(sp.from));
-  const to = day(one(sp.to));
-  const cursor = /^\d{1,6}$/.test(one(sp.cursor) ?? "") ? one(sp.cursor) : undefined;
-  const filtered = mode !== "EMERGENCY" || Boolean(customer || from || to);
+  const period = parseAuditRange(sp);
+  const { range, fromDay, toDay, rangeError } = period;
+  const c = one(sp.cursor);
+  const cursor = c && CURSOR.test(c) ? c : undefined;
+  const filtered = mode !== "EMERGENCY" || Boolean(customer) || range !== "24h";
+  const phrase = rangePhrase(range);
 
   let items: ContactRevealEntry[] = [];
   let next: string | null = null;
@@ -48,11 +50,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   } else {
     try {
       customers = (await api.scopeTree()).customers.map((c) => ({ slug: c.slug, name: c.name }));
+      // a reversed From / To is not sent: the list is still asked for (without a period or page), so who may look is decided first (403 / 404 as for any period)
       const r = await api.listContactReveals({
         ...(mode !== "ALL" ? { mode } : {}), ...(customer ? { customer } : {}),
-        ...(from ? { from: `${from}T00:00:00+09:00` } : {}), ...(to ? { to: `${to}T23:59:59+09:00` } : {}), ...(cursor ? { cursor } : {}),
+        ...(rangeError ? {} : { ...(period.apiFrom ? { from: period.apiFrom } : {}), ...(period.apiTo ? { to: period.apiTo } : {}), ...(cursor ? { cursor } : {}) }),
       });
-      items = r.items; next = r.nextCursor;
+      if (!rangeError) { items = r.items; next = r.nextCursor; }
     } catch (e) {
       if (isHidden(e) && !(e instanceof ApiError && e.status === 403)) notFound();
       error = e instanceof ApiError && e.status === 403 ? "You do not have access to the reveal log." : "Could not load the reveal log. Try again.";
@@ -62,8 +65,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     const p = new URLSearchParams();
     if (modeParam) p.set("mode", mode);
     if (customer) p.set("customer", customer);
-    if (from) p.set("from", from);
-    if (to) p.set("to", to);
+    p.set("range", range);
+    if (range === "custom") {
+      if (fromDay) p.set("from", fromDay);
+      if (toDay) p.set("to", toDay);
+    }
     for (const [k, v] of Object.entries(extra)) p.set(k, v);
     const s = p.toString();
     return s ? `?${s}` : "";
@@ -73,7 +79,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     <div className="page">
       <div className="ph"><div><h1 tabIndex={-1}>Audit log</h1><div className="desc">Who opened whose contact details, and why. The values themselves are never kept.</div></div></div>
       <SubNav />
-      <AuditTabs current="reveals" />
+      <AuditTabs current="reveals" range={range} fromDay={fromDay} toDay={toDay} />
       <Card title={mode === "EMERGENCY" ? "Emergency reveals" : mode === "NORMAL" ? "Normal reveals" : "All reveals"}>
         <RevealFilters>
           <label><span>Show</span>
@@ -89,16 +95,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
               {customers.map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
             </select>
           </label>
-          <label><span>From (KST)</span><input className="inp" type="date" name="from" defaultValue={from ?? ""} data-testid="rr-from" /></label>
-          <label><span>To (KST)</span><input className="inp" type="date" name="to" defaultValue={to ?? ""} data-testid="rr-to" /></label>
+          <PeriodFields tab="rr" range={range} fromDay={fromDay} toDay={toDay} rangeError={rangeError} />
           <button type="submit" className="btn pri" data-testid="rr-apply">Apply filters</button>
           {filtered ? <Link className="btn" href="/settings/audit-log" data-testid="rr-clear">Clear filters</Link> : null}
         </RevealFilters>
-        {error ? <div className="co-err" role="alert" data-testid="rr-error">{error}</div> : items.length === 0 ? (
-          <EmptyState title={mode === "EMERGENCY" && !filtered ? "No emergency reveals" : "No reveals match"} detail={filtered ? "Change or clear the filters to see more." : "Nobody has opened a contact outside their own customers."} />
+        {range === "custom" ? <p className="sm mut">Dates are KST days.</p> : null}
+        {error ? <div className="co-err" role="alert" data-testid="rr-error">{error}</div> : rangeError ? null : items.length === 0 ? (
+          phrase && !customer
+            ? <EmptyState title={`No ${mode === "EMERGENCY" ? "emergency reveals" : mode === "NORMAL" ? "normal reveals" : "reveals"} ${phrase}`} detail="Choose a longer Period to see older reveals." />
+            : <EmptyState title="No reveals match" detail="Change or clear the filters to see more." />
         ) : (
           <>
-            <p className="sm mut" data-testid="rr-count">{items.length} {items.length === 1 ? "reveal" : "reveals"}{next ? " on this page" : ""}, newest first. “Told” is who is recorded to be told, the primary Responder; nothing is sent yet. A dash means nobody (a normal reveal).</p>
+            <p className="sm mut" data-testid="rr-count">{items.length} {items.length === 1 ? "reveal" : "reveals"}{next ? " on this page" : ""}{phrase ? ` ${phrase}` : ""}, newest first. “Told” is who is recorded to be told, the primary Responder; nothing is sent yet. A dash means nobody (a normal reveal).</p>
             <table className="rr-table" data-testid="reveal-table">
               <thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Who</th><th scope="col">Contact</th><th scope="col">Customer</th><th scope="col">Reason</th><th scope="col"><abbr title="Who is recorded to be told (nothing is sent yet). A dash means nobody (a normal reveal).">Told</abbr></th></tr></thead>
               <tbody>
@@ -115,7 +123,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                 ))}
               </tbody>
             </table>
-            {next ? <p><Link className="btn" href={qs({ cursor: next })} data-testid="rr-older">Older reveals</Link></p> : null}
+            {next ? <p><Link className="btn" href={qs({ ...(range !== "custom" && period.asof ? { asof: period.asof } : {}), cursor: next })} data-testid="rr-older">Older reveals</Link></p> : null}
           </>
         )}
       </Card>

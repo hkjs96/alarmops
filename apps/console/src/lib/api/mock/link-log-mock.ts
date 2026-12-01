@@ -33,7 +33,7 @@ const fromB64Url = (s: string): string => {
   return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 };
 export const encodeLinkCursor = (t: string, id: string): string => toB64Url(JSON.stringify({ t, id }));
-function decodeLinkCursor(c: string): { t: string; id: string } | null {
+export function decodeLinkCursor(c: string): { t: string; id: string } | null {
   try {
     const o: unknown = JSON.parse(fromB64Url(c));
     if (typeof o !== "object" || o === null) return null;
@@ -73,6 +73,26 @@ export function createLinkLogStore(): LinkLogStore {
   // the edges of a KST day (2026-11-05 KST ends at 14:59:59.999Z)
   add("2026-11-05T14:59:59.999Z", "LINK", haeun, { id: "usr_sora", name: "Sora Yoon" }, null, side(staff[2]!));
   add("2026-11-05T15:00:00.000Z", "UNLINK", haeun, { id: "usr_sora", name: "Sora Yoon" }, side(staff[2]!), null);
+  // Rows relative to the moment the store is made, so "Last 24 hours" and "Last 7 days" always have something to show (#229).
+  // (A dev server left running for days moves them out of the window.) Never about usr_nolink_op: the KST-day checks filter on that login.
+  const now = Date.now();
+  const HOUR = 3_600_000;
+  const rel = (ago: number, action: "LINK" | "UNLINK", actor: UserContactLinkEntry["actor"], user: Side, before: Side | null, after: Side | null) =>
+    add(new Date(now - ago).toISOString(), action, actor, user, before, after);
+  rel(1 * HOUR, "LINK", haeun, side(logins[0]!), null, side(staff[0]!));
+  rel(3 * HOUR, "LINK", junho, side(logins[1]!), side(staff[1]!), side(staff[2]!));
+  rel(6 * HOUR, "UNLINK", haeun, side(logins[2]!), side(staff[3]!), null);
+  rel(9 * HOUR, "UNLINK", system, side(logins[2]!), side(staff[0]!), null);
+  rel(12 * HOUR, "LINK", system, { id: "usr_noname", name: null }, null, side(staff[1]!));
+  // 2 to 6 days ago: more than one page (50) in "Last 7 days"
+  for (let i = 0; i < 55; i++) {
+    const u = side(logins[i % logins.length]!);
+    const a = side(staff[i % staff.length]!), b = side(staff[(i + 2) % staff.length]!);
+    const at = 2 * 86_400_000 + i * 2 * HOUR + (i % 5) * 1000;
+    if (i % 3 === 0) rel(at, "LINK", haeun, u, null, a);
+    else if (i % 3 === 1) rel(at, "LINK", junho, u, a, b);
+    else rel(at, "UNLINK", haeun, u, a, null);
+  }
   return { rows, seq: 0 };
 }
 
