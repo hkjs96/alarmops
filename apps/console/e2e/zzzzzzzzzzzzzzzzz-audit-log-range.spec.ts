@@ -1,6 +1,6 @@
 // Settings › Audit log, the Period of both tabs (reveals and "Login ↔ staff links"). Runs after the link review spec.
 // Assumed page parts: a select labelled "Period" (values 24h / 7d / 30d / custom; the 24h option reads "Last 24 hours", 7d "Last 7 days"), From and To day inputs (only for Custom),
-// the rule sentence "To must be on or after From." as plain text; existing testids: reveal-row / rr-older / rr-count / rr-error, ul-row / ul-time / ul-older / ul-count / ul-error / ul-filters.
+// the rule sentence "To must be on or after From." as plain text; existing testids: reveal-row / rr-more / rr-count / rr-error, ul-row / ul-time / ul-more / ul-count / ul-error / ul-filters.
 // Row times read "YYYY-MM-DD HH:MM:SS KST". No fixed row counts: the mock's rows move with the clock.
 import { test, expect, type Page } from "@playwright/test";
 import { appReady } from "./helpers/ready";
@@ -89,31 +89,7 @@ test.describe("Audit log › Period at 1440", () => {
     await expect(page.getByText(/^No (reveals|emergency reveals)/)).toHaveCount(0);
   });
 
-  test("Older links on Last 7 days: another page, range and asof stay in the address", async ({ page }) => {
-    await signIn(page, `${LINKS}&range=7d`);
-    const older = page.getByTestId("ul-older");
-    await expect(older).toBeVisible();
-    const first = (await texts(links(page)))[0];
-    await older.click();
-    await expect(page).toHaveURL(/cursor=/);
-    expect(params(page).get("range")).toBe("7d");
-    expect(params(page).get("asof")).toBeTruthy();
-    await expect(links(page).first()).toBeVisible();
-    expect((await texts(links(page)))[0]).not.toBe(first);
-  });
-
-  test("Older reveals on Last 7 days (All reveals): another page, range and asof stay in the address", async ({ page }) => {
-    await signIn(page, `${AUDIT}?mode=ALL&range=7d`);
-    const older = page.getByTestId("rr-older");
-    await expect(older).toBeVisible();
-    const first = (await texts(reveals(page)))[0];
-    await older.click();
-    await expect(page).toHaveURL(/cursor=/);
-    expect(params(page).get("range")).toBe("7d");
-    expect(params(page).get("asof")).toBeTruthy();
-    await expect(reveals(page).first()).toBeVisible();
-    expect((await texts(reveals(page)))[0]).not.toBe(first);
-  });
+  // the Older links / Older reveals tests moved to the Show 50 older tests of zzzzzzzzzzzzzzzzzz-audit-log-filters.spec.ts
 
   test("a portal user gets Not found on both tabs", async ({ page }) => {
     await signIn(page, "/", "portal");
@@ -138,13 +114,13 @@ test.describe("Audit log › Period at 1440", () => {
   test("moving between tabs keeps the Period and drops the rest", async ({ page }) => {
     // reveals (7d, All reveals, one customer, second page) → links: range stays; mode, customer, cursor and asof go
     await signIn(page, `${AUDIT}?mode=ALL&range=7d`);
-    await page.getByTestId("rr-older").click();
-    await expect(page).toHaveURL(/cursor=/);
+    await page.getByTestId("rr-more").click();
+    await expect(page).toHaveURL(/pages=2/);
     await page.getByRole("link", { name: /staff links/i }).click();
     await expect(page).toHaveURL(/view=links/);
     let p = params(page);
     expect(p.get("range")).toBe("7d");
-    for (const k of ["mode", "customer", "action", "cursor", "asof"]) expect(p.has(k), k).toBe(false);
+    for (const k of ["mode", "customer", "action", "cursor", "asof", "pages"]) expect(p.has(k), k).toBe(false);
     // links (custom days, an Action) → reveals: from and to stay; view and action go
     await signIn(page, `${LINKS}&action=LINK&from=2026-11-01&to=2026-11-30`);
     await page.getByRole("link", { name: "Contact reveals" }).click();
@@ -152,7 +128,7 @@ test.describe("Audit log › Period at 1440", () => {
     p = params(page);
     expect(p.get("from")).toBe("2026-11-01");
     expect(p.get("to")).toBe("2026-11-30");
-    for (const k of ["view", "action", "mode", "customer", "cursor", "asof"]) expect(p.has(k), k).toBe(false);
+    for (const k of ["view", "action", "mode", "customer", "cursor", "asof", "pages"]) expect(p.has(k), k).toBe(false);
   });
 });
 
