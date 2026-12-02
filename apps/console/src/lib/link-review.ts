@@ -1,6 +1,7 @@
 import { ApiError } from "./api/client";
 import type { Role, UserContactLinkQuery } from "./api/types";
 import { CURSOR, parseAuditRange, type AuditRange } from "./audit-range";
+import { isId } from "./validate";
 import type { SP } from "./query";
 
 /**
@@ -11,7 +12,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 export interface LinkQuery {
   api: UserContactLinkQuery;
-  ui: { action: "LINK" | "UNLINK" | undefined; range: AuditRange; fromDay: string | undefined; toDay: string | undefined; asof: string | undefined };
+  ui: { action: "LINK" | "UNLINK" | undefined; userId: string | undefined; contactId: string | undefined; actorUserId: string | undefined; range: AuditRange; fromDay: string | undefined; toDay: string | undefined; asof: string | undefined };
   rangeError: string | undefined;
 }
 
@@ -21,13 +22,18 @@ export function parseLinkQuery(sp: SP, now: number = Date.now()): LinkQuery {
   const p = parseAuditRange(sp, now);
   const c = one(sp.cursor);
   const cursor = c && CURSOR.test(c) ? c : undefined;
+  const id = (k: string) => { const v = one(sp[k]); return isId(v) ? v : undefined; };
+  const userId = id("userId"), contactId = id("contactId"), actorUserId = id("actorUserId");
   const api: UserContactLinkQuery = {
     ...(action ? { action } : {}),
+    ...(userId ? { userId } : {}),
+    ...(contactId ? { contactId } : {}),
+    ...(actorUserId ? { actorUserId } : {}),
     ...(p.apiFrom ? { from: p.apiFrom } : {}),
     ...(p.apiTo ? { to: p.apiTo } : {}),
     ...(cursor ? { cursor } : {}),
   };
-  return { api, ui: { action, range: p.range, fromDay: p.fromDay, toDay: p.toDay, asof: p.asof }, rangeError: p.rangeError };
+  return { api, ui: { action, userId, contactId, actorUserId, range: p.range, fromDay: p.fromDay, toDay: p.toDay, asof: p.asof }, rangeError: p.rangeError };
 }
 
 const ROLE_LABEL: Record<Role, string> = { ADMIN: "Admin", OPERATOR: "Operator", VIEWER: "Viewer" };

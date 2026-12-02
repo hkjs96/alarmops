@@ -636,6 +636,23 @@ div.co-refused { margin-top: 6px; }
 .rr-table th { text-align: left; font-size: 13px; font-weight: 600; color: var(--ink2); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--rule); }
 .rr-table td { padding: 10px 10px 10px 0; border-top: 1px solid var(--rule); vertical-align: top; overflow-wrap: anywhere; }
 .rr-pager { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+/* Combobox (Settings › Audit log people filters): the list floats over the page, so opening it never moves a row */
+.cb { position: relative; display: grid; gap: 2px; font-size: 13px; min-width: 0; }
+.cb .inp { min-height: 44px; max-width: 100%; }
+.cb-pop { position: absolute; z-index: 50; top: calc(100% + 2px); left: 0; width: max(100%, 220px); max-width: min(360px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--rule); box-shadow: var(--pop); }
+.cb-pop[hidden] { display: none; }
+.cb-list { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow: auto; }
+.cb-opt { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; font-size: 14px; color: var(--ink); cursor: pointer; border-left: 3px solid transparent; overflow-wrap: anywhere; }
+.cb-opt[aria-selected="true"] { background: var(--accent-t); border-left-color: var(--accent); font-weight: 600; }
+.cb-opt[data-picked="true"]::after { content: "✓"; margin-left: auto; color: var(--ink2); }
+.cb .inp::placeholder { color: var(--ink2); opacity: 1; }
+.rr-filters .cb-partial { flex: 1 1 100%; margin: 0; }
+.cb-detail { color: var(--ink2); }
+.cb-more { margin: 0; padding: 10px 12px; font-size: 13px; color: var(--ink2); border-top: 1px solid var(--rule); }
+.rr-name { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; display: inline-block; padding: 12px 0; margin: -12px 0; }
+.rr-name:hover { color: var(--accent); }
+.rr-more { margin: 12px 0 0; display: grid; gap: 8px; justify-items: start; }
+.rr-more .btn { min-height: 44px; }
 .al-tabs { margin: 0 0 12px; }
 .rr-mode { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 @media (max-width: 760px) {
