@@ -24,7 +24,13 @@ test.describe("Top bar items do not overlap", () => {
           const r = e.getBoundingClientRect();
           if (r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden") out.push({ name, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
         };
-        for (const a of h.querySelectorAll(".nav a")) add(a, `nav:${a.textContent}`);
+        // a menu link scrolled out of the (scrollable) menu is not on screen: only its visible part counts
+        const nav = h.querySelector(".nav")!.getBoundingClientRect();
+        for (const a of h.querySelectorAll(".nav a")) {
+          const r = a.getBoundingClientRect();
+          const l = Math.max(r.left, nav.left), rt = Math.min(r.right, nav.right);
+          if (rt - l > 0) out.push({ name: `nav:${a.textContent}`, left: l, right: rt, top: r.top, bottom: r.bottom });
+        }
         const right = h.querySelector(".top-r");
         for (const c of right ? [...right.children] : []) add(c, `right:${(c as HTMLElement).dataset.testid ?? c.className ?? c.tagName}`);
         const logo = h.querySelector(".logo");
@@ -56,7 +62,7 @@ test("Audit log reveals: the Type cell keeps Emergency on one line at 1280px", a
   for (let i = 0; i < n; i++) {
     const m = await modes.nth(i).evaluate((e) => {
       const range = document.createRange();
-      range.selectNodeContents(e);
+      range.selectNodeContents(e.lastChild!); // the word itself, not the shape mark before it
       const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
       return { lines: lines.size, text: e.textContent };
     });
