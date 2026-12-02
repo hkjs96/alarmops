@@ -9,7 +9,8 @@ body { overflow-x: hidden; }
 .logo:hover { text-decoration: none; }
 .logo i { width: 14px; height: 14px; background: var(--ink); display: inline-block; position: relative; }
 .logo i::after { content: ""; position: absolute; right: -4px; top: -4px; width: 7px; height: 7px; background: var(--red); border-radius: 50%; border: 2px solid var(--surface); }
-.nav { display: flex; height: 100%; gap: 2px; min-width: 0; }
+.nav { display: flex; height: 100%; gap: 2px; min-width: 0; flex: 0 1 auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.nav a:focus-visible { outline-offset: -3px; }
 .nav a, .bnav a { display: flex; align-items: center; padding: 0 12px; color: var(--mut); font-weight: 500; height: 100%; text-decoration: none; white-space: nowrap; }
 .nav a:hover { color: var(--ink); }
 .nav a.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
@@ -19,7 +20,8 @@ body { overflow-x: hidden; }
 .health::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
 .bnav { display: none; }
 .top .show-m-flex { display: none; }
-@media (max-width: 1240px) { .health { display: none; } }
+/* the right side never overlaps the menu (#239): the pipeline text goes first, then the long summary label; the menu itself scrolls as the last resort */
+@media (max-width: 1360px) { .health { display: none; } }
 @media (max-width: 960px) { .top { gap: 14px; padding: 0 16px; } .nav a { padding: 0 8px; } }
 
 /* ---------- scope shell (docs/ui/scope-variants.md §7.6) ----------
@@ -591,7 +593,8 @@ div.co-refused { margin-top: 6px; }
 }
 .dg-wrap { position: relative; }
 .dg-short { display: none; }
-.dg-badge { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; font-size: 13px; font-weight: 600; background: none; border: 1px solid var(--rule); color: var(--ink); cursor: pointer; }
+@media (max-width: 1160px) { .dg-long { display: none; } .dg-short { display: inline; } .nav a { padding: 0 8px; } .top { gap: 18px; } }
+.dg-badge { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; font-size: 13px; font-weight: 600; background: none; border: 1px solid var(--rule); color: var(--ink); cursor: pointer; }
 .dg-panel { position: absolute; top: 100%; right: 8px; z-index: 40; width: min(420px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; padding: 14px; background: var(--surface); border: 1px solid var(--rule); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); font-size: 14px; }
 .dg-panel ul { margin: 6px 0 12px; padding-left: 18px; }
 @media (max-width: 760px) {
@@ -632,6 +635,8 @@ div.co-refused { margin-top: 6px; }
    Label line is fixed at 18px (+2px gap) so the buttons can start level with the boxes. */
 .rr-filters label { display: grid; gap: 2px; font-size: 13px; line-height: 18px; }
 .rr-filters .rr-actions { display: flex; flex-wrap: nowrap; gap: 8px; margin-top: 20px; }
+/* on its own line (RevealFilters sets the flag) there is no label row to line up with: only the row gap is left (#239) */
+.rr-filters[data-actions-wrapped] .rr-actions { margin-top: 0; }
 .rr-filters .rr-actions .btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 44px; min-height: 44px; margin: 0; padding-top: 0; padding-bottom: 0; line-height: 1.2; text-decoration: none; }
 .rr-filters .inp, .rr-filters select { min-height: 44px; max-width: 100%; }
 .rr-filters .cb { flex: 0 1 200px; }
@@ -665,7 +670,7 @@ div.co-refused { margin-top: 6px; }
 .rr-more { margin: 12px 0 0; display: grid; gap: 8px; justify-items: start; }
 .rr-more .btn { min-height: 44px; }
 .al-tabs { margin: 0 0 12px; }
-.rr-mode { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+.rr-mode { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-weight: 600; font-size: 13px; }
 @media (max-width: 760px) {
   .rr-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .rr-table, .rr-table tbody, .rr-table tr, .rr-table td { display: block; width: 100%; }
