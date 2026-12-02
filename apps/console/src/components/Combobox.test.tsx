@@ -11,11 +11,11 @@
  */
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { Combobox } from "./Combobox";
+import { Combobox, type ComboOption } from "./Combobox";
 
 afterEach(cleanup);
 
-const PEOPLE = [
+const PEOPLE: ComboOption[] = [
   { id: "usr_haeun", label: "Haeun Kim" },
   { id: "usr_minjae", label: "Minjae Lee" },
   { id: "usr_sora", label: "Sora Yoon" },

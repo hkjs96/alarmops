@@ -21,8 +21,10 @@ test.describe("Audit log › people boxes follow the address at 1440", () => {
     await expect(page).toHaveURL(/actorUserId=/);
     const id = params(page).get("actorUserId")!;
     await expect(page.getByRole("combobox", { name: "Who", exact: true })).toHaveValue(name);
-    await page.getByRole("combobox", { name: "Contact", exact: true }).click();
-    await page.getByRole("option").nth(1).click();
+    const contact = page.getByRole("combobox", { name: "Contact", exact: true });
+    await contact.click();
+    await contact.fill("junho");
+    await page.getByRole("listbox").getByRole("option", { name: /Junho Park/ }).click();
     await page.getByTestId("rr-apply").click();
     await expect(page).toHaveURL(/contactId=/);
     expect(params(page).get("actorUserId")).toBe(id);

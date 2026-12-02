@@ -21,7 +21,7 @@ const choose = async (page: Page, label: string, typed: string) => {
   const box = page.getByRole("combobox", { name: label, exact: true });
   await box.click();
   await box.fill(typed);
-  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(page.getByRole("listbox").getByRole("option").first()).toBeVisible();
   await box.press("ArrowDown");
   await box.press("Enter");
   return box;
@@ -46,6 +46,10 @@ test.describe("Audit log › people filters at 1440", () => {
 
   test("reveals: Contact, then every row is that contact", async ({ page }) => {
     await signIn(page, `${AUDIT}?mode=ALL&range=30d`);
+    // Before a Customer is picked only staff contacts are options; Customer + Apply adds that customer's people.
+    await page.getByTestId("rr-customer").selectOption("hanbit");
+    await page.getByTestId("rr-apply").click();
+    await expect(page).toHaveURL(/customer=hanbit/);
     await choose(page, "Contact", "eunbi");
     await page.getByTestId("rr-apply").click();
     await expect(page).toHaveURL(/contactId=[^&]+/);
@@ -152,6 +156,7 @@ test.describe("Audit log › Show 50 older at 1440", () => {
     for (const k of ["actorUserId", "contactId", "userId", "pages", "asof", "cursor", "mode", "customer", "action"]) expect(p.has(k), k).toBe(false);
     await signIn(page, `${LINKS}&action=LINK&actorUserId=usr_haeun&from=2026-11-01&to=2026-11-30`);
     await page.getByRole("link", { name: "Contact reveals" }).click();
+    await expect(page).not.toHaveURL(/view=links/);
     p = params(page);
     expect(p.get("from")).toBe("2026-11-01");
     expect(p.get("to")).toBe("2026-11-30");
