@@ -148,14 +148,14 @@ test.describe("Top menu collapses into More", () => {
 
   test("1024px: More exists and starts closed", async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 900 });
-    await signIn(page, "/settings/msp-defaults");
+    await signIn(page, "/incidents");
     const more = page.getByRole("button", { name: /^More/ });
     await expect(more).toBeVisible();
     await expect(more).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("1024px on /settings: the active state is visible (Settings inline or More marked active)", async ({ page }) => {
-    await page.setViewportSize({ width: 1024, height: 900 });
+  for (const width of [1024, 900]) test(`${width}px on /settings: the active state is visible (Settings inline or More marked active)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
     await signIn(page, "/settings/msp-defaults");
     const nav = page.getByRole("navigation", { name: "Main", exact: true });
     const inline = nav.locator(":scope > a[aria-current=page]:not([hidden])");
@@ -166,6 +166,13 @@ test.describe("Top menu collapses into More", () => {
     expect(await more.evaluate((e) => getComputedStyle(e).boxShadow)).not.toBe("none");
     await more.click();
     await expect(nav.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+  });
+
+  test("900px on /settings: Settings is in More, More says so and Settings is current in the list", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 900 });
+    await signIn(page, "/settings/msp-defaults");
+    const nav = page.getByRole("navigation", { name: "Main", exact: true });
+    await expect(nav.getByRole("button", { name: "More, current: Settings" })).toBeVisible();
   });
 
   test("keyboard: Enter opens More, Esc closes it and focus returns to the button; outside click closes", async ({ page }) => {
@@ -196,7 +203,7 @@ test.describe("Top menu collapses into More", () => {
     await signIn(page, "/incidents");
     const nav = page.getByRole("navigation", { name: "Main", exact: true });
     await nav.getByRole("button", { name: /^More/ }).click();
-    for (const name of FULL) expect(await nav.getByRole("link", { name, exact: true }).count(), name).toBe(1);
+    for (const name of FULL) expect(await nav.getByRole("link", { name: new RegExp(`^${name}\\b`) }).count(), name).toBe(1);
   });
 
   test("390px: the phone keeps its bottom menu and More is not drawn", async ({ page }) => {
