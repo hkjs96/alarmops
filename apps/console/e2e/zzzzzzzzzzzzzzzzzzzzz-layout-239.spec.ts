@@ -25,10 +25,12 @@ test.describe("Top bar items do not overlap", () => {
           if (r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden") out.push({ name, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
         };
         // a menu link scrolled out of the (scrollable) menu is not on screen: only its visible part counts
-        const nav = h.querySelector(".nav")!.getBoundingClientRect();
+        const navEl = h.querySelector(".nav")!;
+        const nav = navEl.getBoundingClientRect();
+        const clips = ["auto", "scroll", "hidden"].includes(getComputedStyle(navEl).overflowX);
         for (const a of h.querySelectorAll(".nav a")) {
           const r = a.getBoundingClientRect();
-          const l = Math.max(r.left, nav.left), rt = Math.min(r.right, nav.right);
+          const l = clips ? Math.max(r.left, nav.left) : r.left, rt = clips ? Math.min(r.right, nav.right) : r.right;
           if (rt - l > 0) out.push({ name: `nav:${a.textContent}`, left: l, right: rt, top: r.top, bottom: r.bottom });
         }
         const right = h.querySelector(".top-r");
