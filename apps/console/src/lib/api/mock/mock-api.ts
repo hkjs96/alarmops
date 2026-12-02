@@ -247,7 +247,14 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     ...onboardingApi,
     ...monitoringApi,
     // customer people (onboarding) or the MSP staff (kind INTERNAL, #209)
-    async listContacts(q) { return "kind" in q ? peopleApi.listStaffContacts() : onboardingApi.listContacts(q); },
+    async listContacts(q) {
+      if ("kind" in q) return peopleApi.listStaffContacts();
+      // the onboarding store (checks the role and the customer), plus that customer's fixture people, one row per id
+      const r = await onboardingApi.listContacts(q);
+      const seen = new Set(r.items.map((c) => c.id));
+      const extra = peopleApi.fixtureCustomerContacts(q.customerId).filter((c) => !seen.has(c.id) && (!q.needsAction || c.needsAction));
+      return { ...r, items: [...r.items, ...extra].sort((a, b) => a.name.localeCompare(b.name)) };
+    },
     async createContact(b) { return "kind" in b ? peopleApi.createStaffContact(b) : onboardingApi.createContact(b); },
     async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}), contactId: ME.kind === "CUSTOMER" ? null : ME.contactId || null }; },
     async listIncidents(q = {}) {

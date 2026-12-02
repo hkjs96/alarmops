@@ -49,7 +49,19 @@ export function createPeopleApi(x: {
     };
   };
 
+  /** a customer person from the paging fixtures, in the shape the onboarding list gives (no address value) */
+  const customerView = (k: FxContact): ContactRecord => {
+    const v = view(k);
+    const { customerCount: _drop, ...rest } = v;
+    return { ...rest, kind: "CUSTOMER", canReveal: false, revealRequiresReason: true };
+  };
+
   return {
+    /** the fixture people of one customer (kind and customerId match); the caller has already passed the onboarding access rules */
+    fixtureCustomerContacts(customerId: string): ContactRecord[] {
+      return Object.values(paging.contacts).filter((k) => k.kind === "CUSTOMER" && k.customerId === customerId).map(customerView);
+    },
+
     async listStaffContacts(): Promise<{ items: ContactRecord[]; nextCursor: string | null }> {
       adminAll();
       const items = Object.values(paging.contacts).filter((k) => k.kind === "STAFF").sort((a, b) => a.name.localeCompare(b.name)).map(view);
