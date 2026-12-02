@@ -48,3 +48,18 @@ for (const tab of TABS) {
     });
   });
 }
+
+// The two buttons wrap together: Apply and Clear share one top at every width (no lone Clear on its own line).
+const SAME_ROW = [
+  { name: "links at 1024px", width: 1024, url: `${AUDIT}?view=links&action=LINK`, apply: "ul-apply", clear: "ul-clear" },
+  { name: "reveals at 390px", width: 390, url: `${AUDIT}?mode=ALL&range=30d&customer=hanbit`, apply: "rr-apply", clear: "rr-clear" },
+];
+for (const c of SAME_ROW) {
+  test(`Audit log filter buttons share one row, ${c.name}`, async ({ page }) => {
+    await page.setViewportSize({ width: c.width, height: 900 });
+    await signIn(page, c.url);
+    await expect(page.getByTestId(c.clear)).toBeVisible();
+    const tops = await Promise.all([c.apply, c.clear].map((id) => page.getByTestId(id).evaluate((e) => e.getBoundingClientRect().top)));
+    expect(Math.abs(tops[0]! - tops[1]!)).toBeLessThanOrEqual(1);
+  });
+}
