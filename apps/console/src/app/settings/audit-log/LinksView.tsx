@@ -124,8 +124,10 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
             { label: "By", name: "actorUserId", options: withPicked(people.users, ui.actorUserId, names), picked: ui.actorUserId },
           ]} />
           <PeriodFields tab="ul" range={ui.range} fromDay={ui.fromDay} toDay={ui.toDay} rangeError={rangeError} />
-          <button type="submit" className="btn pri" data-testid="ul-apply">Apply</button>
-          {filtered ? <Link className="btn" href={`${BASE}?view=links`} data-testid="ul-clear">Clear filters</Link> : null}
+          <div className="rr-actions">
+            <button type="submit" className="btn pri" data-testid="ul-apply">Apply</button>
+            {filtered ? <Link className="btn" href={`${BASE}?view=links`} data-testid="ul-clear">Clear filters</Link> : null}
+          </div>
         </RevealFilters>
         )}
         {denied ? null : <FilterChips chips={chips} />}

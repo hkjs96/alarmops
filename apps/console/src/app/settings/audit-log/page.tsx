@@ -153,8 +153,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
             { label: "Contact", name: "contactId", options: withPicked(people.contacts, contactId, names), picked: contactId, hint: contactHint },
           ]} />
           <PeriodFields tab="rr" range={range} fromDay={fromDay} toDay={toDay} rangeError={rangeError} />
-          <button type="submit" className="btn pri" data-testid="rr-apply">Apply filters</button>
-          {filtered ? <Link className="btn" href="/settings/audit-log" data-testid="rr-clear">Clear filters</Link> : null}
+          <div className="rr-actions">
+            <button type="submit" className="btn pri" data-testid="rr-apply">Apply filters</button>
+            {filtered ? <Link className="btn" href="/settings/audit-log" data-testid="rr-clear">Clear filters</Link> : null}
+          </div>
         </RevealFilters>
         <FilterChips chips={chips} />
         {range === "custom" ? <p className="sm mut">Dates are KST days.</p> : null}
