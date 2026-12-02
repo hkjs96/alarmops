@@ -5,8 +5,9 @@ import { getApi } from "@/lib/api";
 import { ApiError, isHidden } from "@/lib/api/client";
 import type { ContactRevealEntry, ContactRevealQuery } from "@/lib/api/types";
 import { WIDEN, parseAuditRange, parsePages, periodPhrase, rangePhrase } from "@/lib/audit-range";
-import { NO_PEOPLE, idParam, loadPeople, withPicked, type People } from "@/lib/audit-people";
+import { NO_PEOPLE, chipName, idParam, loadPeople, withPicked, type People } from "@/lib/audit-people";
 import { ReadPagesError, readPages } from "@/lib/api/read-pages";
+import { FilterChips, type Chip } from "./FilterChips";
 import { PeopleFilters } from "./PeopleFilters";
 import { PAGE_SIZE, PagingFooter, countLine } from "./Paging";
 import { PeriodFields } from "./PeriodFields";
@@ -115,6 +116,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     return `${BASE}${s ? `?${s}` : ""}`;
   };
   /** the same filters and Period with one more person picked: a new question, so it starts again at page 1 at a new "now" */
+  const customerName = customer ? customers.find((c) => c.slug === customer)?.name : undefined;
+  const contactHint = customerName ? `Staff and ${customerName} people.` : "Staff only. Pick a Customer to search its people.";
+  const chips: Chip[] = [
+    ...(actorUserId ? [{ label: "Who", name: chipName(actorUserId, names, people.users), removeHref: qs({}, ["actorUserId"]) }] : []),
+    ...(contactId ? [{ label: "Contact", name: chipName(contactId, names, people.contacts), removeHref: qs({}, ["contactId"]) }] : []),
+  ];
   const only = (key: "actorUserId" | "contactId", id: string) => (isId(id) ? qs({ [key]: id }) : undefined);
   const sameAsof = range !== "custom" && period.asof ? period.asof : undefined;
   const moreHref = qs({ pages: String(pages + 1), asof: sameAsof });
@@ -136,19 +143,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
             </select>
           </label>
           <label><span>Customer</span>
-            <select className="inp" name="customer" defaultValue={customer ?? ""} data-testid="rr-customer">
+            <select className="inp" name="customer" defaultValue={customer ?? ""} data-testid="rr-customer" data-autosubmit="">
               <option value="">All customers</option>
               {customers.map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
             </select>
           </label>
           <PeopleFilters partial={people.partial} boxes={[
             { label: "Who", name: "actorUserId", options: withPicked(people.users, actorUserId, names), picked: actorUserId },
-            { label: "Contact", name: "contactId", options: withPicked(people.contacts, contactId, names), picked: contactId },
+            { label: "Contact", name: "contactId", options: withPicked(people.contacts, contactId, names), picked: contactId, hint: contactHint },
           ]} />
           <PeriodFields tab="rr" range={range} fromDay={fromDay} toDay={toDay} rangeError={rangeError} />
           <button type="submit" className="btn pri" data-testid="rr-apply">Apply filters</button>
           {filtered ? <Link className="btn" href="/settings/audit-log" data-testid="rr-clear">Clear filters</Link> : null}
         </RevealFilters>
+        <FilterChips chips={chips} />
         {range === "custom" ? <p className="sm mut">Dates are KST days.</p> : null}
         {error ? <div className="co-err" role="alert" data-testid="rr-error">{error}</div> : rangeError ? null : items.length === 0 ? (
           customer || actorUserId || contactId

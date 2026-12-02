@@ -11,11 +11,13 @@ const MAX_SHOWN = 100;
  * Tab leaves and picks nothing. Clearing the text clears the pick. The picked id is sent in a hidden input called `name`;
  * the visible box has no name, so the typed text is never sent. The list floats over the page (it never moves the rows under it).
  * An option is a name and at most a detail (a customer name). Never a contact value.
+ * `hint` is a line under the box that says whose names are searched; the box points at it with aria-describedby.
  */
-export function Combobox({ label, name, options, defaultId, placeholder }: { label: string; name: string; options: ComboOption[]; defaultId?: string; placeholder?: string }) {
+export function Combobox({ label, name, options, defaultId, placeholder, hint }: { label: string; name: string; options: ComboOption[]; defaultId?: string; placeholder?: string; hint?: string }) {
   const uid = useId();
   const listId = `${uid}-list`;
   const inputId = `${uid}-input`;
+  const hintId = `${uid}-hint`;
   const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
   const [picked, setPicked] = useState(defaultId && byId.has(defaultId) ? defaultId : "");
   const labelOf = (id: string) => byId.get(id)?.label ?? "";
@@ -61,6 +63,7 @@ export function Combobox({ label, name, options, defaultId, placeholder }: { lab
         aria-expanded={open}
         aria-controls={listId}
         aria-autocomplete="list"
+        aria-describedby={hint ? hintId : undefined}
         aria-activedescendant={open && active >= 0 ? optId(active) : undefined}
         autoComplete="off"
         spellCheck={false}
@@ -76,6 +79,7 @@ export function Combobox({ label, name, options, defaultId, placeholder }: { lab
         }}
         onKeyDown={onKeyDown}
       />
+      {hint ? <p id={hintId} className="cb-hint" data-testid="cb-hint">{hint}</p> : null}
       <div className="cb-pop" hidden={!open}>
         <ul id={listId} role="listbox" aria-label={label} className="cb-list">
           {open ? shown.map((o, i) => (

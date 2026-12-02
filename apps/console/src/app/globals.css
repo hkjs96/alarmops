@@ -647,8 +647,13 @@ div.co-refused { margin-top: 6px; }
 .cb-opt[data-picked="true"]::after { content: "✓"; margin-left: auto; color: var(--ink2); }
 .cb .inp::placeholder { color: var(--ink2); opacity: 1; }
 .rr-filters .cb-partial { flex: 1 1 100%; margin: 0; }
+.cb-hint { margin: 0; font-size: 13px; color: var(--ink2); max-width: 260px; }
 .cb-detail { color: var(--ink2); }
 .cb-more { margin: 0; padding: 10px 12px; font-size: 13px; color: var(--ink2); border-top: 1px solid var(--rule); }
+.rr-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 13px; }
+.rr-chips .rr-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 0 0 12px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); }
+.rr-chips .rr-chip a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--ink); text-decoration: none; font-size: 16px; }
+.rr-chips .rr-chip a:hover { color: var(--accent); }
 .rr-name { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; display: inline-block; padding: 12px 0; margin: -12px 0; }
 .rr-name:hover { color: var(--accent); }
 .rr-more { margin: 12px 0 0; display: grid; gap: 8px; justify-items: start; }

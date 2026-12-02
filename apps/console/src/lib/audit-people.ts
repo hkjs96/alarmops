@@ -73,3 +73,9 @@ export const idParam = (v: string | string[] | undefined): string | undefined =>
   const x = (Array.isArray(v) ? v[0] : v) || undefined;
   return isId(x) ? x : undefined;
 };
+
+/** the name for an applied person chip: from the rows that were read, else from a list that was already read; never the id */
+export function chipName(id: string, names: Map<string, string>, ...lists: (ComboOption[] | null)[]): string {
+  const hit = names.get(id) ?? lists.map((l) => l?.find((o) => o.id === id)?.label).find(Boolean);
+  return hit ?? "(selected person)";
+}

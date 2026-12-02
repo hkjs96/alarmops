@@ -66,6 +66,7 @@ const optionTexts = (input: HTMLElement) => (listOf(input) ? within(listOf(input
 const type = (input: HTMLElement, v: string) => { fireEvent.focus(input); fireEvent.change(input, { target: { value: v } }); };
 const pick = (name: string, text: string) => { const i = box(name); type(i, text); fireEvent.keyDown(i, { key: "ArrowDown" }); fireEvent.keyDown(i, { key: "Enter" }); };
 const pushed = () => new URL(String(nav.push.mock.calls.at(-1)![0]), "http://x");
+const hrefOf = (a: HTMLElement) => new URL(a.getAttribute("href")!, "http://x");
 
 const select = (id: string) => screen.getByTestId(id) as HTMLSelectElement;
 

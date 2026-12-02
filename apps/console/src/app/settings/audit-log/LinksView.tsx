@@ -4,9 +4,10 @@ import type { ConsoleApi } from "@/lib/api/client";
 import type { UserContactLinkEntry } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
 import { WIDEN, parsePages, periodPhrase, rangePhrase } from "@/lib/audit-range";
-import { NO_PEOPLE, loadPeople, withPicked, type People } from "@/lib/audit-people";
+import { NO_PEOPLE, chipName, loadPeople, withPicked, type People } from "@/lib/audit-people";
 import { ReadPagesError, readPages } from "@/lib/api/read-pages";
 import { isId } from "@/lib/validate";
+import { FilterChips, type Chip } from "./FilterChips";
 import { PeopleFilters } from "./PeopleFilters";
 import { PAGE_SIZE, PagingFooter, countLine } from "./Paging";
 import { linkAccessDenied, linkErrorMessage, parseLinkQuery } from "@/lib/link-review";
@@ -74,7 +75,7 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
     for (const x of [e.before, e.after]) if (x?.name) names.set(x.id, x.name);
     if (e.actor.id && e.actor.name) names.set(e.actor.id, e.actor.name);
   }
-  const href = (extra: Record<string, string | undefined>) => {
+  const href = (extra: Record<string, string | undefined>, omit: string[] = []) => {
     const p = new URLSearchParams({ view: "links" });
     if (ui.action) p.set("action", ui.action);
     if (ui.userId) p.set("userId", ui.userId);
@@ -86,8 +87,14 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
       if (ui.toDay) p.set("to", ui.toDay);
     }
     for (const [k, v] of Object.entries(extra)) if (v !== undefined) p.set(k, v);
+    for (const k of omit) p.delete(k);
     return `${BASE}?${p.toString()}`;
   };
+  const chips: Chip[] = [
+    ...(ui.userId ? [{ label: "Login", name: chipName(ui.userId, names, people.users), removeHref: href({}, ["userId"]) }] : []),
+    ...(ui.contactId ? [{ label: "Staff", name: chipName(ui.contactId, names, people.contacts), removeHref: href({}, ["contactId"]) }] : []),
+    ...(ui.actorUserId ? [{ label: "By", name: chipName(ui.actorUserId, names, people.users), removeHref: href({}, ["actorUserId"]) }] : []),
+  ];
   /** the same filters and Period with one more key picked: a new question, so it starts again at page 1 at a new "now" */
   const only = (key: "userId" | "contactId" | "actorUserId", id: string | null | undefined) => (id && isId(id) ? href({ [key]: id }) : undefined);
   const sameAsof = ui.range !== "custom" && ui.asof ? ui.asof : undefined;
@@ -121,6 +128,7 @@ export async function LinksView({ sp, api }: { sp: SP; api: ConsoleApi }) {
           {filtered ? <Link className="btn" href={`${BASE}?view=links`} data-testid="ul-clear">Clear filters</Link> : null}
         </RevealFilters>
         )}
+        {denied ? null : <FilterChips chips={chips} />}
         {denied ? null : <p className="sm mut">Dates are KST days.</p>}
         {error ? <div className="co-err" role="alert" data-testid="ul-error">{error}</div> : rangeError ? null : items.length === 0 ? (
           ui.action || people_filtered
