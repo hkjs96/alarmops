@@ -1,6 +1,6 @@
 // Settings › Audit log › "Login ↔ staff links" (?view=links; API-CONTRACT GET /user-contact-links #221, D-35 ⑤). Runs after the Users link spec (which leaves Robin unlinked).
 // Assumed page parts (data-testid): ul-row (a row), ul-action (LINK / UNLINK with its shape), ul-actor, ul-time (KST text "YYYY-MM-DD HH:MM:SS KST"), ul-error (the message instead of the table),
-// ul-older (the 'Older links' control). Filters by label: "Action" (select with an 'Unlink' option), "From", "To" (date inputs), a button named "Apply".
+// ul-more (the 'Show 50 older' control). Filters by label: "Action" (select with an 'Unlink' option), "From", "To" (date inputs), a button named "Apply".
 // The tab: a link or tab named "Login ↔ staff links" (the first tab is the existing reveal log, which is shown with no `view`).
 // Mock people: Haeun Kim (admin), Robin Operator (`usr_nolink_op`, linked to nobody), staff without a login: Jiwoo Han, Eunji Kwon.
 import { test, expect, type Page } from "@playwright/test";
@@ -79,9 +79,9 @@ test.describe("Audit log › Login ↔ staff links at 1440", () => {
     await expect(page.getByText(/validation|invalid/i)).toHaveCount(0);
   });
 
-  test("Older links: another page, and the filters stay in the address", async ({ page }) => {
-    const olderOf = (p: Page) => p.getByTestId("ul-older").or(p.getByRole("link", { name: "Older links" })).or(p.getByRole("button", { name: "Older links" })).first();
-    // The seed alone holds more than one default page (50 rows) of LINK rows, so no setup is needed and 'Older links' must be there.
+  test("Show 50 older: more rows under the first page, and the filters stay in the address", async ({ page }) => {
+    const olderOf = (p: Page) => p.getByTestId("ul-more");
+    // The seed alone holds more than one default page (50 rows) of LINK rows, so no setup is needed and 'Show 50 older' must be there.
     // "to" is tomorrow in KST, computed from the clock: the mock stamps new rows with the real time, so a fixed date would expire.
     const to = new Date(Date.now() + 33 * 3600_000).toISOString().slice(0, 10);
     const from = "2020-01-01";
@@ -90,22 +90,21 @@ test.describe("Audit log › Login ↔ staff links at 1440", () => {
     await expect(older).toBeVisible();
     const first = await rows(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText));
     await older.click();
-    await expect(page).toHaveURL(/cursor=/);
+    await expect(page).toHaveURL(/pages=2/);
     const url = new URL(page.url());
     expect(url.searchParams.get("view")).toBe("links");
     expect(url.searchParams.get("from")).toBe(from);
     expect(url.searchParams.get("to")).toBe(to);
     await expect(rows(page).first()).toBeVisible();
     const second = await rows(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText));
-    expect(second.length).toBeGreaterThan(0);
-    expect(second[0]).not.toBe(first[0]);
-    expect(second.some((r) => !first.includes(r))).toBe(true);
+    expect(second.length).toBeGreaterThan(first.length);
+    expect(second.slice(0, first.length)).toEqual(first);
     // the same filter with an Action kept in the address
     await signIn(page, `${LINKS}&action=LINK&from=${from}&to=${to}`);
     const olderL = olderOf(page);
     await expect(olderL).toBeVisible();
     await olderL.click();
-    await expect(page).toHaveURL(/cursor=/);
+    await expect(page).toHaveURL(/pages=2/);
     const url2 = new URL(page.url());
     expect(url2.searchParams.get("view")).toBe("links");
     expect(url2.searchParams.get("action")).toBe("LINK");

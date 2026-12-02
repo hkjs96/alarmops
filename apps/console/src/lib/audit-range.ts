@@ -4,7 +4,8 @@ import type { SP } from "./query";
  * The Period of Settings › Audit log, shared by both views (contact reveals, login ↔ staff links; #229).
  * The address holds `range` (24h | 7d | 30d | custom) and, for custom, KST days `from` / `to`. The API wants exact instants
  * with milliseconds (`…\.mmmZ`). A preset ends "now" and starts that long before; custom is the first and last millisecond of the KST days.
- * `asof` pins "now" for the pages after the first (only read together with a cursor), so a preset window does not slide while paging.
+ * `asof` pins "now" for the pages after the first (only read together with a cursor, or with `pages` 2 or more), so a preset window does not slide while paging.
+ * `pages` (1 to 4, 50 rows each) is how many pages of the list the screen shows at once ("Show 50 older").
  */
 export type AuditRange = "24h" | "7d" | "30d" | "custom";
 export const RANGE_RULE = "To must be on or after From.";
@@ -32,7 +33,17 @@ const ASOF_MAX_AGE = 31 * DAY_MS;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+/** most pages shown at once: 4 x 50 = 200 rows */
+export const MAX_PAGES = 4;
 export const CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
+
+/** `pages` in the address: 1 to 4; missing, 0, not a whole number or negative is 1; above 4 is 4 */
+export function parsePages(sp: SP): 1 | 2 | 3 | 4 {
+  const v = one(sp.pages);
+  if (!v || !/^\d{1,3}$/.test(v)) return 1;
+  const n = Number(v);
+  return (n < 1 ? 1 : n > MAX_PAGES ? MAX_PAGES : n) as 1 | 2 | 3 | 4;
+}
 
 /** `YYYY-MM-DD` that is a real calendar day, else undefined */
 export const realDay = (v: string | undefined): string | undefined => {
@@ -48,7 +59,7 @@ export interface AuditPeriod {
   apiFrom?: string;
   apiTo?: string;
   rangeError?: string;
-  /** the instant a preset window ends at ("now", or the pinned one); carried in the Older links */
+  /** the instant a preset window ends at ("now", or the pinned one); carried in the Show 50 older link */
   asof?: string;
 }
 
@@ -71,7 +82,7 @@ export function parseAuditRange(sp: SP, now: number = Date.now()): AuditPeriod {
   let end = now;
   const a = one(sp.asof);
   const c = one(sp.cursor);
-  if (c && a && INSTANT.test(a)) {
+  if ((c || parsePages(sp) >= 2) && a && INSTANT.test(a)) {
     const t = Date.parse(a);
     if (!Number.isNaN(t) && new Date(t).toISOString() === a && t <= now && now - t <= ASOF_MAX_AGE) end = t;
   }

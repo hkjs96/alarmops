@@ -3,7 +3,8 @@ import type { AuditRange } from "@/lib/audit-range";
 
 /**
  * The two views of Settings › Audit log. Plain links. The Period (range, and from / to for Custom) stays when you change view: it is one
- * record seen two ways. Everything else (mode, customer, action, page) belongs to one view and is dropped.
+ * record seen two ways. Everything else is dropped: mode, customer, action, the people filters (actorUserId, contactId, userId: the same name means
+ * something else on the other tab, e.g. contactId is the opened contact on one and the staff member of a link on the other), and pages / asof / cursor (they belong to that tab's result).
  */
 export function AuditTabs({ current, range, fromDay, toDay }: { current: "reveals" | "links"; range?: AuditRange; fromDay?: string; toDay?: string }) {
   const keep = new URLSearchParams();
