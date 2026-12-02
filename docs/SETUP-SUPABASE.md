@@ -340,7 +340,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 넣는 것은 두 동작으로 나뉜다. 순서대로 실행한다.
 
 - `seed`: 데모 사람 4명, 교대표 1개, 대타 요청 1건. 이것만 있으면 교대표·대타 화면이 보인다.
-- `seed-history`: 데모 로그인 계정 2명, 연결 기록 60건, 열람 기록 60건(같은 수의 `contact.reveal` 감사 행 포함). **`seed`를 먼저 실행해야 한다.** 데모 사람(`demo_ct_1`~`demo_ct_3`)이 없으면 아무것도 넣지 않고 멈춘다. `link_email`은 받지 않는다. 넣어도 무시한다.
+- `seed-history`: 데모 로그인 계정 2명, 연결 기록 60건, 열람 기록 60건(같은 수의 `contact.reveal` 감사 행 포함). **`seed`를 먼저 실행해야 한다.** 데모 사람(`demo_ct_1`~`demo_ct_3`)이 없으면 아무것도 넣지 않고 멈춘다. `link_email`은 받지 않는다. 넣으면 실행이 멈춘다(아무것도 바꾸지 않는다).
 
 모두 id가 `demo_`로 시작하고 이름에 `(demo)`가 붙는다. 전화번호는 걸 수 없는 번호(`+82 10-0000-00NN`)이고 이메일은 `@example.com`뿐이다(데모 로그인 계정은 `demo-reviewer-1@example.com`, `demo-reviewer-2@example.com`). 알림은 나가지 않는다.
 
@@ -353,7 +353,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 
 ### 넣기
 
-> **먼저 확인** 지금 `dev-demo-data`의 `action` 선택지는 `seed`와 `remove`뿐이다. `seed-history`는 #234(워크플로 선택지 추가)가 병합된 뒤에 고를 수 있다. 그 전에는 `seed-history` 단계(5번, 7번)를 건너뛴다.
+> **먼저 확인** `dev-demo-data`의 `action` 선택지는 `seed`·`seed-history`·`remove`다.
 
 1. 저장소의 **Actions** 탭 왼쪽 목록에서 **dev-demo-data**를 고른다.
 2. 오른쪽 **Run workflow**를 누른다.
@@ -365,7 +365,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 
    > **주의** 이 버튼이 뜨지 않고 바로 실행된다면 4단계 3번이 빠진 것이다. 실행을 취소하고 4단계로 돌아간다.
 4. 로그에서 `OK: 데모 데이터를 넣었습니다` 줄을 확인한다. 아래에 표별 개수와 `link`, `request` 값이 나온다.
-5. **Run workflow**를 다시 눌러 `action`: `seed-history`, `confirm`: `seed-history`로 실행하고 3번처럼 승인한다. 로그에서 `OK: 데모 이력을 넣었습니다` 줄과 `User`, `ContactRevealLog`, `AuditLog` 개수를 확인한다. 처음에는 `User: 2, ContactRevealLog: 60, AuditLog: 120`이고, 다시 실행하면 모두 `0`이다. `BLOCKED`가 나오면 아래 "막혔을 때" 표를 본다.
+5. **Run workflow**를 다시 눌러 `action`: `seed-history`, `confirm`: `seed-history`로 실행하고 3번처럼 승인한다. `link_email`은 비워 둔다(넣으면 실행이 멈춘다). 로그에서 `OK: 데모 이력을 넣었습니다` 줄과 `User`, `ContactRevealLog`, `AuditLog` 개수를 확인한다. 처음에는 `User: 2, ContactRevealLog: 60, AuditLog: 120`이고, 다시 실행하면 모두 `0`이다. `BLOCKED`가 나오면 아래 "막혔을 때" 표를 본다.
 6. `link_email`을 넣었다면 그 계정으로 콘솔에 로그인해 **Call order › Rotations**(`/call-order/rotations`)를 연다. `데모 교대 (demo)`와 대타 요청 배너가 보이면 끝이다. 배너에서 수락·거절을 눌러 볼 수 있다.
 7. ADMIN(전 고객 범위)으로 **Settings › Audit log**를 연다.
    - **Contact reveals** 탭: **Show**를 `All reveals`, **Period**를 `Last 30 days`로 고르고 **Apply filters**를 누른다. `50 reveals on this page`와 **Older reveals** 버튼이 보이고, 누르면 나머지가 나온다.
@@ -403,11 +403,12 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 | `BLOCKED: 같은 이름의 데모가 아닌 로테이션이 있어 아무것도 넣지 않았습니다` | `데모 교대 (demo)`라는 이름의 다른 교대표가 있다 | 그 교대표 이름을 바꾼 뒤 다시 `seed` |
 | `BLOCKED: 데모 기본 데이터가 없어 이력을 넣지 않았습니다. 먼저 seed를 실행하세요` | `seed-history`를 `seed`보다 먼저 실행했거나, 데모 사람(`demo_ct_1`~`demo_ct_3`)이 지워졌다. 아무것도 넣지 않았다 | `seed`를 실행한 뒤 `seed-history`를 다시 실행 |
 | `BLOCKED: 데모 계정과 같은 이메일의 다른 계정이 있어 아무것도 넣지 않았습니다` | 데모 로그인 계정이 쓰는 이메일(`demo-reviewer-N@example.com`, 대소문자 무관)을 가진 다른 계정이 있다. 아무것도 넣지 않았다 | **Settings › Users**에서 그 이메일의 계정을 확인하고 허브에 알린다 |
-| `BLOCKED: 데모 계정(demo_usr_*)이 비활성 상태가 아니거나 VIEWER 권한이 아니어서 아무것도 넣지 않았습니다` | 콘솔에서 데모 로그인 계정을 활성화했거나 역할을 VIEWER가 아닌 것으로 바꿨다(다시 활성화하면 권한이 넓어지므로 막는다). 아무것도 넣지 않았다 | 역할이 바뀌었으면 **Settings › Users**에서 `Demo reviewer` 계정의 역할을 Viewer로 되돌리고(**Change role…**), 상태가 Disabled인지 확인한다(Active면 **Disable…**). 그 뒤 `seed-history`. `googleSub`나 고객이 붙은 경우는 콘솔로 고칠 수 없으니 허브(개발 담당)에 알린다 |
+| `BLOCKED: 데모 계정(demo_usr_*)이 비활성 상태가 아니거나 VIEWER 권한이 아니어서 아무것도 넣지 않았습니다` | 콘솔에서 데모 로그인 계정을 활성화했거나 역할을 VIEWER가 아닌 것으로 바꿨다(다시 활성화하면 권한이 넓어지므로 막는다). 아무것도 넣지 않았다 | 역할이 바뀌었으면 **Settings › Users**에서 `Demo reviewer` 계정의 역할을 Viewer로 되돌리고(**Change role…**), 상태가 Disabled인지 확인한다(Active면 **Disable…**). 그 뒤 `seed-history`. `googleSub`가 붙었으면 같은 화면의 **Clear Google link…**로 푼다. 고객이 붙은 경우만 허브(개발 담당)에 알린다 |
 | **Audit log**에서 **Older reveals**·**Older links** 버튼이 안 보임 | `seed-history`를 실행한 시점 기준으로 30일이 지나 기록이 Period 밖으로 밀렸거나, **Customer** 필터를 골랐다(데모 행은 고객이 없다) | **Customer**를 `All customers`로 두거나, `seed-history` 재실행은 이미 있는 id라 0건이므로 `remove` → `seed` → `seed-history` 순서로 다시 넣는다 |
 | `먼저 그 계정으로 한 번 로그인하세요` | `link_email`의 계정이 아직 콘솔에 로그인한 적이 없다 | 그 계정으로 로그인한 뒤 `seed`를 다시 실행(연결만 건너뛰고 데이터는 들어갔다) |
 | `이 계정은 이미 다른 연락처에 연결돼 있어 연결을 바꾸지 않았습니다` | 그 계정에 이미 본인 연락처가 있다 | 연결은 바뀌지 않는다. 그 계정의 실제 연락처는 데모 교대표에 넣지 않고, 대타 요청은 데모 직원에게 간다. 그래서 이 계정으로는 대타 요청 배너가 보이지 않는다. 배너를 보려면 다른 계정의 `link_email`로 다시 실행하거나, 콘솔에서 이 계정의 연결을 확인한다 |
-| `Nothing was changed. To run this, type the chosen action again (seed or remove).` | `confirm`이 `action`과 다르다. 아무것도 바꾸지 않았다 | `confirm`에 `action`과 같은 값(`seed` 또는 `remove`)을 적어 다시 실행 |
+| `Nothing was changed. To run this, type the chosen action again (seed, seed-history or remove).` | `confirm`이 `action`과 다르다. 아무것도 바꾸지 않았다 | `confirm`에 `action`과 같은 값(`seed`, `seed-history` 또는 `remove`)을 적어 다시 실행 |
+| `Nothing was changed. link_email is for seed only; leave it empty for seed-history.` | `seed-history`인데 `link_email`에 값을 넣었다. 아무것도 바꾸지 않았다 | `link_email`을 비우고 다시 실행(연결은 `seed`에서만 한다) |
 | `link: SLOT_IN_USE` | 연결 자리인 `demo_ct_4`를 담당자(Responders)·템플릿·연락 범위·배정·호출 순서 단계가 이미 가리킨다. 연결하면 그 계정에 알림이 가기 시작하므로 연결하지 않았다 | 해당 화면에서 `demo_ct_4`를 뺀 뒤 `seed`를 다시 실행(데이터는 들어갔다) |
 | `link: NOT_ACTIVE` | `link_email` 계정이 승인(ACTIVE) 상태가 아니다(대기 또는 비활성) | ADMIN이 콘솔 **Settings › Users**에서 그 계정의 **Activate…**(비활성이면 **Enable…**)를 누른 뒤 `seed`를 다시 실행. 로그인만으로는 활성화되지 않는다 |
 | `link: NOT_INTERNAL` | `link_email` 계정이 고객 계정이다. 데모 연결은 회사(내부) 계정만 된다 | 회사 계정 이메일로 `seed`를 다시 실행 |

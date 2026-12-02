@@ -768,7 +768,9 @@ function demoTroubleRows() {
 
 test('docs: the step 10 "막혔을 때" table has the confirm-mismatch line word for word and a row for each refusing link code', () => {
   const rows = demoTroubleRows();
-  const confirm = 'Nothing was changed. To run this, type the chosen action again (seed or remove).';
+  // The refusal line is read from the workflow itself, so the doc row must match what the run really prints.
+  const confirm = read('.github/workflows/dev-demo-data.yml').match(/::error::(Nothing was changed\. To run this, type the chosen action again \([^)]*\)\.)/)?.[1];
+  assert.equal(confirm, 'Nothing was changed. To run this, type the chosen action again (seed, seed-history or remove).');
   assert.ok(rows.some((r) => r.includes(confirm)), `no 막혔을 때 row has: ${confirm}`);
   for (const code of ['SLOT_IN_USE', 'NOT_ACTIVE', 'NOT_INTERNAL', 'DEMO_SLOT_TAKEN']) {
     assert.ok(rows.some((r) => r.includes(code)), `no 막혔을 때 row for link: ${code}`);
