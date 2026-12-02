@@ -368,8 +368,8 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 5. **Run workflow**를 다시 눌러 `action`: `seed-history`, `confirm`: `seed-history`로 실행하고 3번처럼 승인한다. `link_email`은 비워 둔다(넣으면 실행이 멈춘다). 로그에서 `OK: 데모 이력을 넣었습니다` 줄과 `User`, `ContactRevealLog`, `AuditLog` 개수를 확인한다. 처음에는 `User: 2, ContactRevealLog: 60, AuditLog: 120`이고, 다시 실행하면 모두 `0`이다. `BLOCKED`가 나오면 아래 "막혔을 때" 표를 본다.
 6. `link_email`을 넣었다면 그 계정으로 콘솔에 로그인해 **Call order › Rotations**(`/call-order/rotations`)를 연다. `데모 교대 (demo)`와 대타 요청 배너가 보이면 끝이다. 배너에서 수락·거절을 눌러 볼 수 있다.
 7. ADMIN(전 고객 범위)으로 **Settings › Audit log**를 연다.
-   - **Contact reveals** 탭: **Show**를 `All reveals`, **Period**를 `Last 30 days`로 고르고 **Apply filters**를 누른다. `50 reveals on this page`와 **Older reveals** 버튼이 보이고, 누르면 나머지가 나온다.
-   - **Login ↔ staff links** 탭: **Action**을 `All`, **Period**를 `Last 30 days`로 고르고 **Apply**를 누른다. **Older links** 버튼이 보인다.
+   - **Contact reveals** 탭: **Show**를 `All reveals`, **Period**를 `Last 30 days`로 고르고 **Apply filters**를 누른다. `Showing 50 reveals in the last 30 days · …`와 **Show 50 older** 버튼이 보이고, 누르면 표 아래에 나머지가 이어 붙는다(데모 60건이면 `Showing 60 reveals`). 한 화면은 200건까지이고 넘으면 Period나 필터를 좁히라는 안내가 나온다.
+   - **Login ↔ staff links** 탭: **Action**을 `All`, **Period**를 `Last 30 days`로 고르고 **Apply**를 누른다. **Show 50 older** 버튼이 보인다.
    - 기본값(Emergency reveals only, Last 24 hours)에서는 최근 24시간의 일부만 보인다.
 8. 다 봤으면 아래 "지우기"로 `remove`를 실행한다.
 
@@ -404,7 +404,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 | `BLOCKED: 데모 기본 데이터가 없어 이력을 넣지 않았습니다. 먼저 seed를 실행하세요` | `seed-history`를 `seed`보다 먼저 실행했거나, 데모 사람(`demo_ct_1`~`demo_ct_3`)이 지워졌다. 아무것도 넣지 않았다 | `seed`를 실행한 뒤 `seed-history`를 다시 실행 |
 | `BLOCKED: 데모 계정과 같은 이메일의 다른 계정이 있어 아무것도 넣지 않았습니다` | 데모 로그인 계정이 쓰는 이메일(`demo-reviewer-N@example.com`, 대소문자 무관)을 가진 다른 계정이 있다. 아무것도 넣지 않았다 | **Settings › Users**에서 그 이메일의 계정을 확인하고 허브에 알린다 |
 | `BLOCKED: 데모 계정(demo_usr_*)이 비활성 상태가 아니거나 VIEWER 권한이 아니어서 아무것도 넣지 않았습니다` | 콘솔에서 데모 로그인 계정을 활성화했거나 역할을 VIEWER가 아닌 것으로 바꿨다(다시 활성화하면 권한이 넓어지므로 막는다). 아무것도 넣지 않았다 | 역할이 바뀌었으면 **Settings › Users**에서 `Demo reviewer` 계정의 역할을 Viewer로 되돌리고(**Change role…**), 상태가 Disabled인지 확인한다(Active면 **Disable…**). 그 뒤 `seed-history`. `googleSub`가 붙었으면 같은 화면의 **Clear Google link…**로 푼다. 고객이 붙은 경우만 허브(개발 담당)에 알린다 |
-| **Audit log**에서 **Older reveals**·**Older links** 버튼이 안 보임 | `seed-history`를 실행한 시점 기준으로 30일이 지나 기록이 Period 밖으로 밀렸거나, **Customer** 필터를 골랐다(데모 행은 고객이 없다) | **Customer**를 `All customers`로 두거나, `seed-history` 재실행은 이미 있는 id라 0건이므로 `remove` → `seed` → `seed-history` 순서로 다시 넣는다 |
+| **Audit log**에서 **Show 50 older** 버튼이 안 보임 | `seed-history`를 실행한 시점 기준으로 30일이 지나 기록이 Period 밖으로 밀렸거나, **Customer** 필터를 골랐다(데모 행은 고객이 없다) | **Customer**를 `All customers`로 두거나, `seed-history` 재실행은 이미 있는 id라 0건이므로 `remove` → `seed` → `seed-history` 순서로 다시 넣는다 |
 | `먼저 그 계정으로 한 번 로그인하세요` | `link_email`의 계정이 아직 콘솔에 로그인한 적이 없다 | 그 계정으로 로그인한 뒤 `seed`를 다시 실행(연결만 건너뛰고 데이터는 들어갔다) |
 | `이 계정은 이미 다른 연락처에 연결돼 있어 연결을 바꾸지 않았습니다` | 그 계정에 이미 본인 연락처가 있다 | 연결은 바뀌지 않는다. 그 계정의 실제 연락처는 데모 교대표에 넣지 않고, 대타 요청은 데모 직원에게 간다. 그래서 이 계정으로는 대타 요청 배너가 보이지 않는다. 배너를 보려면 다른 계정의 `link_email`로 다시 실행하거나, 콘솔에서 이 계정의 연결을 확인한다 |
 | `Nothing was changed. To run this, type the chosen action again (seed, seed-history or remove).` | `confirm`이 `action`과 다르다. 아무것도 바꾸지 않았다 | `confirm`에 `action`과 같은 값(`seed`, `seed-history` 또는 `remove`)을 적어 다시 실행 |
