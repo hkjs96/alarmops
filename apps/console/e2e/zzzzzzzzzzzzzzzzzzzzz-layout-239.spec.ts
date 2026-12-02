@@ -206,6 +206,14 @@ test.describe("Top menu collapses into More", () => {
     for (const name of FULL) expect(await nav.getByRole("link", { name: new RegExp(`^${name}\\b`) }).count(), name).toBe(1);
   });
 
+  for (const url of ["/incidents?customer=daon", "/settings/msp-defaults"]) test(`1440px ${url}: every item fits inline, no More`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signIn(page, url);
+    const nav = page.getByRole("navigation", { name: "Main", exact: true });
+    await expect(nav.getByRole("link")).toHaveText([/^Incidents/, "Monitoring", "Call order", "People", "Maintenance", "Customers", "Settings"]);
+    await expect(nav.getByRole("button", { name: /^More/ })).toBeHidden();
+  });
+
   test("390px: the phone keeps its bottom menu and More is not drawn", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await signIn(page, "/incidents");
