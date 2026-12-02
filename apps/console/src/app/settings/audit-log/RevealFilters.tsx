@@ -1,5 +1,5 @@
 "use client";
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import type { FormEvent, ReactNode } from "react";
 
@@ -16,6 +16,27 @@ export function RevealFilters({ children, label = "Filter reveals", testId = "re
   const router = useRouter();
   const byKeyboard = useRef(false);
   const pending = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  // The Apply / Clear group lines up with the boxes (it starts one label row down) only while it shares a line with them.
+  // On its own line that offset would be an empty gap, so the form is flagged and CSS drops it. Wrapped = the previous visible
+  // item starts at or right of the group's left edge, which does not depend on the offset itself.
+  useLayoutEffect(() => {
+    const f = form.current;
+    if (!f) return;
+    const check = () => {
+      const a = f.querySelector<HTMLElement>(".rr-actions");
+      let prev = a?.previousElementSibling as HTMLElement | null;
+      while (prev && prev.offsetParent === null) prev = prev.previousElementSibling as HTMLElement | null;
+      const wrapped = !!a && !!prev && prev.offsetLeft >= a.offsetLeft;
+      if (wrapped) f.setAttribute("data-actions-wrapped", ""); else f.removeAttribute("data-actions-wrapped");
+    };
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(check);
+    ro.observe(f);
+    for (const c of f.children) ro.observe(c);
+    return () => ro.disconnect();
+  }, []);
   function go(form: HTMLFormElement) {
     byKeyboard.current = false; pending.current = false;
     const p = new URLSearchParams();
@@ -30,7 +51,7 @@ export function RevealFilters({ children, label = "Filter reveals", testId = "re
   }
   return (
     <form
-      method="get" className="rr-filters" data-testid={testId} aria-label={label} onSubmit={onSubmit}
+      ref={form} method="get" className="rr-filters" data-testid={testId} aria-label={label} onSubmit={onSubmit}
       onPointerDown={(e) => { if (auto(e.target)) byKeyboard.current = false; }}
       onKeyDown={(e) => {
         if (!auto(e.target)) return;
