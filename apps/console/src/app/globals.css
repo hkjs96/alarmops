@@ -35,7 +35,7 @@ body { overflow-x: hidden; }
 .bnav { display: none; }
 .top .show-m-flex { display: none; }
 /* the right side never overlaps the menu (#239): the pipeline text goes first, then the long summary label; items that do not fit move into More */
-@media (max-width: 1360px) { .health { display: none; } }
+@media (max-width: 1500px) { .health { display: none; } }
 @media (max-width: 960px) { .top { gap: 14px; padding: 0 16px; } .nav a, .nav-more-b, .nav-probe .mi { padding: 0 8px; } .nav .nav-more-m a { padding: 0 12px; } }
 
 /* ---------- scope shell (docs/ui/scope-variants.md §7.6) ----------
