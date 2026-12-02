@@ -28,6 +28,13 @@ async function noOverflow(page: Page, label: string) {
 }
 const treeItem = (page: Page, name: RegExp) => page.getByRole("treeitem", { name });
 const rail = (page: Page) => page.locator(".shell").getAttribute("data-rail");
+// An item that does not fit the top menu is in the "More" menu (#239): click the inline link, else open More and click it there.
+async function clickMain(page: Page, name: string, exact = true) {
+  const main = page.getByRole("navigation", { name: "Main", exact: true });
+  const link = main.getByRole("link", { name, exact });
+  if (!(await link.isVisible())) await main.getByRole("button", { name: /^More/ }).click();
+  await link.click();
+}
 const badge = (page: Page) => page.getByTestId("nav-badge");
 const outside = (page: Page) => page.locator(".sline-out").getByTestId("outside-line");
 
@@ -201,7 +208,7 @@ test.describe("filter", () => {
     await signIn(page, "/incidents?customer=daon&project=commerce");
     // Each step waits for its own path first: every screen keeps the filter, so the filter alone would also match the previous page.
     for (const [name, path] of [["Customers", "/customers"], ["Monitoring", "/monitoring"], ["Call order", "/call-order"], ["People", "/people"], ["Maintenance", "/maintenance"]] as const) {
-      await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("link", { name, exact: true }).click();
+      await clickMain(page, name);
       await expect(page).toHaveURL(new RegExp(`^[^?]*${path}[^?]*\\?customer=daon&project=commerce`));
       await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
       await expect(page.getByTestId("scope-echo")).toHaveText("Daon Retail › Commerce");
@@ -211,7 +218,7 @@ test.describe("filter", () => {
     await expect(page).toHaveURL(/\/maintenance\?customer=daon&project=commerce&service=search$/);
     await expect(page.getByTestId("scope-echo")).toHaveText("Daon Retail › Commerce › Search");
     await expect(outside(page)).toHaveCount(0);
-    await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("link", { name: "Settings" }).click();
+    await clickMain(page, "Settings", false);
     await expect(page.locator(".sline")).toContainText("MSP-wide settings · all 14 customers");
     await expect(page.locator(".stree")).toHaveCount(0);
     expect(errors).toEqual([]);
