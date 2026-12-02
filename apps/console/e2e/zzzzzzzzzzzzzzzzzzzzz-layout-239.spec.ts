@@ -24,14 +24,10 @@ test.describe("Top bar items do not overlap", () => {
           const r = e.getBoundingClientRect();
           if (r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden") out.push({ name, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
         };
-        // a menu link scrolled out of the (scrollable) menu is not on screen: only its visible part counts
-        const navEl = h.querySelector(".nav")!;
-        const nav = navEl.getBoundingClientRect();
-        const clips = ["auto", "scroll", "hidden"].includes(getComputedStyle(navEl).overflowX);
-        for (const a of h.querySelectorAll(".nav a")) {
+        // the menu never clips or scrolls: every drawn menu item and the More button are on screen as a whole
+        for (const a of h.querySelectorAll(".nav > a:not([hidden]), .nav .nav-more-b")) {
           const r = a.getBoundingClientRect();
-          const l = clips ? Math.max(r.left, nav.left) : r.left, rt = clips ? Math.min(r.right, nav.right) : r.right;
-          if (rt - l > 0) out.push({ name: `nav:${a.textContent}`, left: l, right: rt, top: r.top, bottom: r.bottom });
+          if (r.width > 0 && r.height > 0) out.push({ name: `nav:${a.textContent}`, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
         }
         const right = h.querySelector(".top-r");
         for (const c of right ? [...right.children] : []) add(c, `right:${(c as HTMLElement).dataset.testid ?? c.className ?? c.tagName}`);
@@ -114,3 +110,100 @@ for (const u of [{ n: "links", url: `${LINKS}&action=LINK` }, { n: "reveals, Cus
     expect(await sideways(page)).toBeLessThanOrEqual(0);
   });
 }
+
+// ---- the menu collapses into "More" (priority+): nothing is clipped, scrolled or covered ----
+const FULL = ["Incidents", "Monitoring", "Call order", "People", "Maintenance", "Customers", "Settings"];
+const WIDTHS = [1440, 1360, 1280, 1160, 1024, 900, 768];
+const labelOf = (e: Element) => (e.childNodes[0]?.textContent ?? "").trim();
+
+test.describe("Top menu collapses into More", () => {
+  for (const width of WIDTHS) {
+    test(`${width}px: all inside the menu box, clear of the right side, order kept`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await signIn(page, "/incidents");
+      await expect(page.getByTestId("digest-badge")).toBeVisible();
+      const nav = page.getByRole("navigation", { name: "Main", exact: true });
+      const m = await nav.evaluate((n, lab) => {
+        const L = eval(lab) as (e: Element) => string;
+        const box = n.getBoundingClientRect();
+        const right = [...document.querySelector(".top-r")!.children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 0);
+        const items = [...n.querySelectorAll(":scope > a:not([hidden])")].map((a) => ({ t: L(a), r: a.getBoundingClientRect() }));
+        const more = n.querySelector<HTMLElement>(".nav-more-b");
+        const moreBox = more && more.offsetParent !== null ? more.getBoundingClientRect() : null;
+        const drawn = [...items.map((i) => i.r), ...(moreBox ? [moreBox] : [])];
+        const inside = drawn.every((r) => r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5);
+        const clear = drawn.every((r) => right.every((x) => r.right <= x.left + 0.5 || r.left >= x.right - 0.5));
+        const moved = [...n.querySelectorAll(".nav-more-m a")].map(L);
+        return { inline: items.map((i) => i.t), moved, inside, clear, scrolls: n.scrollWidth - n.clientWidth, hasMore: !!moreBox, minH: Math.min(...drawn.map((r) => r.height)) };
+      }, labelOf.toString());
+      expect(m.inside, "a menu item sticks out of the menu box").toBe(true);
+      expect(m.clear, "a menu item overlaps the right side").toBe(true);
+      expect(m.scrolls, "the menu scrolls").toBeLessThanOrEqual(0);
+      expect([...m.inline, ...m.moved], "visible + More items are the whole menu, in order").toEqual(FULL);
+      expect(m.hasMore).toBe(m.moved.length > 0);
+      expect(m.minH).toBeGreaterThanOrEqual(44);
+      expect(await sideways(page)).toBeLessThanOrEqual(0);
+    });
+  }
+
+  test("1024px: More exists and starts closed", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await signIn(page, "/settings/msp-defaults");
+    const more = page.getByRole("button", { name: /^More/ });
+    await expect(more).toBeVisible();
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("1024px on /settings: the active state is visible (Settings inline or More marked active)", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await signIn(page, "/settings/msp-defaults");
+    const nav = page.getByRole("navigation", { name: "Main", exact: true });
+    const inline = nav.locator(":scope > a[aria-current=page]:not([hidden])");
+    if (await inline.count()) { await expect(inline).toBeVisible(); return; }
+    const more = nav.getByRole("button", { name: "More, current: Settings" });
+    await expect(more).toBeVisible();
+    await expect(more).toHaveClass(/\bon\b/);
+    expect(await more.evaluate((e) => getComputedStyle(e).boxShadow)).not.toBe("none");
+    await more.click();
+    await expect(nav.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+  });
+
+  test("keyboard: Enter opens More, Esc closes it and focus returns to the button; outside click closes", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await signIn(page, "/incidents");
+    const nav = page.getByRole("navigation", { name: "Main", exact: true });
+    const more = nav.getByRole("button", { name: /^More/ });
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    const list = page.locator(`#${await more.getAttribute("aria-controls")}`);
+    await expect(list).toBeVisible();
+    await expect(list.getByRole("link").first()).toBeVisible();
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.closest(".nav-more-m") !== null)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await expect(list).toBeHidden();
+    await expect(more).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await page.mouse.click(600, 600);
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("a hidden inline copy is not in the accessibility tree twice", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await signIn(page, "/incidents");
+    const nav = page.getByRole("navigation", { name: "Main", exact: true });
+    await nav.getByRole("button", { name: /^More/ }).click();
+    for (const name of FULL) expect(await nav.getByRole("link", { name, exact: true }).count(), name).toBe(1);
+  });
+
+  test("390px: the phone keeps its bottom menu and More is not drawn", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, "/incidents");
+    await expect(page.getByRole("navigation", { name: "Main (mobile)" })).toBeVisible();
+    await expect(page.locator(".nav-more-b")).toBeHidden();
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
+  });
+});
