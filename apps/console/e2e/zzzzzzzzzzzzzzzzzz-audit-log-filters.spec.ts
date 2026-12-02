@@ -200,3 +200,54 @@ test.describe("Audit log › people filters at 390", () => {
     });
   }
 });
+
+test.describe("Audit log › Customer changes the Contact choices at once, and applied people are chips at 1440", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("picking a Customer puts it in the address and its people in the Contact options, without Apply", async ({ page }) => {
+    await signIn(page, `${AUDIT}?mode=ALL&range=30d`);
+    await expect(page.getByText("Staff only. Pick a Customer to search its people.")).toBeVisible();
+    await page.getByTestId("rr-customer").selectOption("hanbit");
+    await expect(page).toHaveURL(/customer=hanbit/);
+    const contact = page.getByRole("combobox", { name: "Contact", exact: true });
+    await contact.click();
+    await contact.fill("eunbi");
+    await expect(page.getByRole("listbox").getByRole("option", { name: /Eunbi Song/ })).toBeVisible();
+    await expect(page.getByText(/^Staff and .+ people\.$/)).toBeVisible();
+  });
+
+  test("the keyboard walking the Customer options does not submit until the box is left", async ({ page }) => {
+    await signIn(page, `${AUDIT}?mode=ALL&range=30d`);
+    const sel = page.getByTestId("rr-customer");
+    await sel.focus();
+    await sel.press("ArrowDown");
+    await sel.press("ArrowDown");
+    await page.waitForTimeout(500);
+    expect(params(page).has("customer")).toBe(false);
+    await sel.press("Tab");
+    await expect(page).toHaveURL(/customer=/);
+  });
+
+  test("an OPERATOR: a name link shows a chip, and its x removes only that key", async ({ page }) => {
+    await signIn(page, `${AUDIT}?mode=ALL&range=30d`, "operator");
+    await expect(page.getByTestId("filter-chip")).toHaveCount(0);
+    await reveals(page).first().locator('td[data-label="Who"] a').click();
+    await expect(page).toHaveURL(/actorUserId=/);
+    const chip = page.getByTestId("filter-chip");
+    await expect(chip).toHaveCount(1);
+    await expect(chip).toContainText(/^Who: \S/);
+    await chip.getByRole("link", { name: /^Remove filter Who:/ }).click();
+    await expect(page).not.toHaveURL(/actorUserId=/);
+    await expect(page.getByTestId("filter-chip")).toHaveCount(0);
+    expect(params(page).get("mode")).toBe("ALL");
+  });
+
+  test("an ADMIN gets the same chip beside the Who box", async ({ page }) => {
+    await signIn(page, `${AUDIT}?mode=ALL&range=30d`);
+    await reveals(page).first().locator('td[data-label="Who"] a').click();
+    await expect(page).toHaveURL(/actorUserId=/);
+    await expect(page.getByTestId("filter-chip")).toHaveCount(1);
+    await page.getByTestId("filter-chip").getByRole("link").click();
+    await expect(page).not.toHaveURL(/actorUserId=/);
+  });
+});
