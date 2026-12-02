@@ -607,7 +607,8 @@ div.co-refused { margin-top: 6px; }
 }
 .dg-wrap { position: relative; }
 .dg-short { display: none; }
-@media (max-width: 1160px) { .dg-long { display: none; } .dg-short { display: inline; } .nav a, .nav-more-b, .nav-probe .mi { padding: 0 8px; } .nav .nav-more-m a { padding: 0 12px; } .top { gap: 18px; } }
+@media (max-width: 1160px) { .dg-long { display: none; } .dg-short { display: inline; } .nav a, .nav-more-b, .nav-probe .mi { padding: 0 8px; } .nav .nav-more-m a { padding: 0 12px; } }
+@media (min-width: 961px) and (max-width: 1160px) { .top { gap: 18px; } }
 .dg-badge { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; font-size: 13px; font-weight: 600; background: none; border: 1px solid var(--rule); color: var(--ink); cursor: pointer; }
 .dg-panel { position: absolute; top: 100%; right: 8px; z-index: 40; width: min(420px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; padding: 14px; background: var(--surface); border: 1px solid var(--rule); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); font-size: 14px; }
 .dg-panel ul { margin: 6px 0 12px; padding-left: 18px; }
