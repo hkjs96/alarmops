@@ -95,7 +95,7 @@ describe('watcher: open, repeat, recover (API-CONTRACT 5.2)', () => {
   });
 });
 
-const failWith = (code: 'NOT_CONFIGURED' | 'INVALID_DESTINATION' | 'PROVIDER_REJECTED' | 'TIMEOUT' | 'PROVIDER_ERROR' | undefined, retryable = false) => {
+const failWith = (code: 'RATE_LIMITED' | 'NOT_CONFIGURED' | 'INVALID_DESTINATION' | 'PROVIDER_REJECTED' | 'TIMEOUT' | 'PROVIDER_ERROR' | undefined, retryable = false) => {
   const f = async () => ({ ok: false as const, error: 'x', retryable, ...(code ? { code } : {}) });
   s.slack.send = f; s.email.send = f;
 };
@@ -117,8 +117,8 @@ describe('watcher: send failure (nobody may miss it: the run throws a fixed labe
     expect(store.state('notify')!.state).toBe('PROBLEM');
   });
 
-  for (const code of ['INVALID_DESTINATION', 'PROVIDER_REJECTED'] as const) {
-    it(`${code} is also a sure non-delivery: rolled back`, async () => {
+  for (const code of ['INVALID_DESTINATION', 'PROVIDER_REJECTED', 'RATE_LIMITED'] as const) {
+    it(`${code} is also a sure non-delivery (RATE_LIMITED = HTTP 429, refused before delivery): rolled back`, async () => {
       degraded();
       failWith(code);
       expect((await outcome())!.label).toBe('all_failed');
