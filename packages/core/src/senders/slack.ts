@@ -15,6 +15,11 @@ function authHeader(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
 }
 
+/** Slack control characters (mrkdwn rule): `&`, `<`, `>` become entities, so `<!channel>` / `<@U…>` print as text and never notify. */
+export function escapeMrkdwn(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 const NOT_CONFIGURED_CODES = new Set(['invalid_auth', 'token_revoked']);
 const INVALID_DESTINATION_CODES = new Set(['channel_not_found', 'not_in_channel', 'is_archived']);
 const TRANSIENT_CODES = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout']);
@@ -41,6 +46,7 @@ export function createSlackSender(cfg: SlackSenderConfig): NotificationSender {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8', ...authHeader(token) },
         body: JSON.stringify(payload),
+        redirect: 'error',
         signal,
       }));
     } catch {
@@ -88,7 +94,7 @@ export function createSlackSender(cfg: SlackSenderConfig): NotificationSender {
 
     const tok = await cfg.tokens.get();
     if (!tok.ok) return tok.reason === 'NOT_CONFIGURED' ? failure('NOT_CONFIGURED', false, 'slack token not configured') : failure('PROVIDER_ERROR', true, 'slack token unavailable');
-    const payload: Record<string, unknown> = { channel: msg.to, text: msg.text, unfurl_links: false, unfurl_media: false };
+    const payload: Record<string, unknown> = { channel: msg.to, text: escapeMrkdwn(msg.text), unfurl_links: false, unfurl_media: false };
     if (threadTs) payload.thread_ts = threadTs;
 
     let attempt = await post(tok.token, payload);

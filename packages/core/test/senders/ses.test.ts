@@ -101,7 +101,7 @@ describe('SES adapter', () => {
     const { sender } = setup([{ error: { name, status: 400 } }]);
     const r = await sender.send(emailMsg());
     expect(r).toMatchObject({ ok: false, retryable: true, code: 'PROVIDER_ERROR' });
-    if (!r.ok) expect(r.error).toContain(name);
+    if (!r.ok) expect(r.error).toMatch(/^ses /); // the name goes through sanitizeProviderError (long names may be masked)
   });
   it.each(['AccessDeniedException', 'NotFoundException', 'MailFromDomainNotVerifiedException', 'UnrecognizedClientException'])('%s -> NOT_CONFIGURED not retryable', async (name) => {
     const { sender } = setup([{ error: { name, status: 400 } }]);

@@ -11,7 +11,8 @@ export const ADAPTER_TIMEOUT_MS = Math.min(8_000, SEND_TIMEOUT_MS - 1_000);
 /**
  * Port: the adapter's own (key -> provider message id) record, because neither Slack nor SES has a server-side
  * idempotency key. Slack: `SlackMessage.idempotencyKey` -> ts. SES: the job's `providerMessageId`.
- * Every call carries the job's customerId so the store can add its tenant condition (customerId may be null for MSP rows).
+ * Every call carries the job's customerId so the store can add its tenant condition. A null customerId is NOT
+ * "no condition": the store must filter `customerId IS NULL` (MSP-wide rows), never widen to every customer.
  */
 export interface SentMessageLookup {
   /** The provider message id (Slack ts / SES MessageId) already sent for this key, or null. */
@@ -19,7 +20,7 @@ export interface SentMessageLookup {
   /** Slack only: the ts of the first message of this incident in this channel (the thread parent), or null. */
   findThreadTs?(incidentId: string, channel: string, customerId: string | null): Promise<string | null>;
   /** Called after a successful send. A failure here must not turn a delivered message into a failure. */
-  recordSent(key: string, channel: string, id: string, extra?: { threadTs?: string | null; incidentId?: string; customerId?: string | null }): Promise<void>;
+  recordSent(key: string, channel: string, id: string, extra: { threadTs?: string | null; incidentId: string; customerId: string | null }): Promise<void>;
 }
 
 /** A failed SendResult plus what the port has no field for. */

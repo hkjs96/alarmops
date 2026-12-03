@@ -18,9 +18,13 @@ export interface SecretsClientLike {
   send(cmd: { input: { SecretId?: string } }): Promise<{ SecretString?: string }>;
 }
 
+/** A forced re-read happens at most this often per ARN (a revoked token must not turn into a Secrets Manager storm). */
+export const FORCE_REFRESH_MIN_INTERVAL_MS = 30_000;
+
 const cache = new Map<string, { value: string; at: number }>();
+const inflight = new Map<string, Promise<TokenResult>>();
 /** Test hook. */
-export function _resetSecretCache(): void { cache.clear(); }
+export function _resetSecretCache(): void { cache.clear(); inflight.clear(); }
 
 /** `arn:aws:secretsmanager:ap-northeast-2:<account>:secret:<name>` -> region and service only. */
 export function maskArn(arn: string): string {
@@ -40,7 +44,18 @@ export class SecretTokenSource implements TokenSource {
     if (!arn) return { ok: false, reason: 'NOT_CONFIGURED' };
     const now = (this.cfg.now ?? Date.now)();
     const hit = cache.get(arn);
-    if (!opts.forceRefresh && hit && now - hit.at < (this.cfg.ttlMs ?? SECRET_CACHE_TTL_MS)) return { ok: true, token: hit.value };
+    if (hit) {
+      const age = now - hit.at;
+      if (!opts.forceRefresh && age < (this.cfg.ttlMs ?? SECRET_CACHE_TTL_MS)) return { ok: true, token: hit.value };
+      if (opts.forceRefresh && age < FORCE_REFRESH_MIN_INTERVAL_MS) return { ok: true, token: hit.value };
+    }
+    const running = inflight.get(arn);
+    if (running) return running;
+    const p = this.read(arn, now).finally(() => { inflight.delete(arn); });
+    inflight.set(arn, p);
+    return p;
+  }
+  private async read(arn: string, now: number): Promise<TokenResult> {
     try {
       this.client ??= new SecretsManagerClient({ region: 'ap-northeast-2' }) as unknown as SecretsClientLike;
       const out = await this.client.send(new GetSecretValueCommand({ SecretId: arn }));
