@@ -1,0 +1,80 @@
+{
+  "CentralRole": {
+    "Statement": [
+      {
+        "Action": "sts:AssumeRole",
+        "Condition": {
+          "StringEquals": {
+            "aws:SourceAccount": {
+              "Ref": "AWS::AccountId"
+            }
+          }
+        },
+        "Effect": "Allow",
+        "Principal": {
+          "Service": "lambda.amazonaws.com"
+        }
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "RemediatorCallerRole": {
+    "Statement": [
+      {
+        "Action": "sts:AssumeRole",
+        "Effect": "Allow",
+        "Principal": {
+          "AWS": {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"
+          }
+        }
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "VercelConsoleRole": {
+    "Fn::If": [
+      "VercelProviderInThisAccount",
+      {
+        "Fn::Sub": [
+          "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"${VercelOidcProviderArn}\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"${OidcKeyPrefix}:aud\":\"https://vercel.com/${VercelTeamSlug}\",\"${OidcKeyPrefix}:sub\":\"owner:${VercelTeamSlug}:project:${VercelProjectName}:environment:production\"}}}]}\n",
+          {
+            "OidcKeyPrefix": {
+              "Fn::Select": [
+                1,
+                {
+                  "Fn::Split": [
+                    "oidc-provider/",
+                    {
+                      "Ref": "VercelOidcProviderArn"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "Fn::Sub": [
+          "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"${OidcKeyPrefix}:aud\":\"https://vercel.com/${VercelTeamSlug}\",\"${OidcKeyPrefix}:sub\":\"owner:${VercelTeamSlug}:project:${VercelProjectName}:environment:production\"}}}]}\n",
+          {
+            "OidcKeyPrefix": {
+              "Fn::Select": [
+                1,
+                {
+                  "Fn::Split": [
+                    "oidc-provider/",
+                    {
+                      "Ref": "VercelOidcProviderArn"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
