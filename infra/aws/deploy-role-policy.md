@@ -151,14 +151,14 @@
 |---|---|---|
 | `AlarmOpsCentral-Engine` (엔진 Lambda 실행 역할) | 명령 큐 Receive/Delete/GetQueueAttributes/ChangeMessageVisibility, 엔진 DB 비밀 `GetSecretValue`, 자기 로그 그룹 `CreateLogStream`/`PutLogEvents`, `sts:AssumeRole`(고객 `AlarmOps-*`, ExternalId 필수), 선택 `AlarmOpsCentral-RemediatorCaller` | 예 |
 | `AlarmOpsCentral-RemediatorCaller` | 고객 `AlarmOps-Remediator` `sts:AssumeRole`(ExternalId 필수) | 예(`AlarmOps-*`) |
-| `AlarmOpsCentral-VercelConsole` | 명령 큐 `SendMessage`, 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건) | 예 |
+| `AlarmOpsCentral-VercelConsole` | 명령 큐 `SendMessage`, Slack 봇 토큰 비밀 `GetSecretValue`(비밀 하나, D-66 보충), 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건) | 예 |
 | SAM 함수 역할 3개 (`alarmops-central-…FunctionRole-…`) | 알림 큐 `SendMessage`, 수집 DB 비밀 `GetSecretValue`, 로그. 소비자는 SQS 이벤트 소스라 SAM이 붙이는 `AWSLambdaSQSQueueExecutionRole`(Receive/Delete/GetQueueAttributes)와 `AWSLambdaBasicExecutionRole`(로그) | 예 |
 
 ### GO-LIVE 목록과 다른 점 (틈)
 
 - GO-LIVE는 경계에 sqs, secretsmanager, logs, events, lambda, `sts:AssumeRole`, `ses:SendEmail`을 넣으라고 한다. 템플릿을 보면 **만드는 역할 중 `events:*`나 `lambda:*`를 쓰는 것은 없다.** 규칙은 EventBridge 서비스가 큐·함수 리소스 정책으로 호출하고, 역할 권한이 아니다. 그래서 최소 권한으로 **events와 lambda를 뺐다.** 나중에 역할에 그 권한을 넣게 되면 경계에도 같이 넣는다.
 - 경계의 `secretsmanager`는 읽기(`GetSecretValue`)만 둔다. 쓰기는 사람이 한다.
-- 리소스는 기본 이름(`ResourcePrefix=alarmops`, 비밀 이름 `alarmops/central/*`)을 가정한다. 파라미터로 이름을 바꾸면 경계와 권한 정책을 같이 고친다.
+- 리소스는 기본 이름(`ResourcePrefix=alarmops`, 비밀 이름 `alarmops/central/*`, Slack 봇 토큰 `alarmops/central/slack-bot-token`, 감시자 DB 비밀 기본 `alarmops/central/monitor-database-url`)을 가정한다. 파라미터로 이름을 바꾸면 경계와 권한 정책을 같이 고친다.
 - `AWSLambdaBasicExecutionRole`은 로그를 `*`에 허용하지만 경계가 `/aws/lambda/alarmops-*` 로그 그룹으로 줄인다.
 
 ## 3. 권한 정책 (관리형 정책 3개, `AlarmOpsDeployCentral-Cfn`·`-Iam`·`-Services`)
@@ -1245,7 +1245,7 @@ infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <�
 배포 역할에는 `DeleteStack`과 비밀 강제 삭제가 없다. 첫 배포가 실패했을 때 사람이 SSO 세션에서 정리한다. 아래 명령은 **예시이며 에이전트는 실행하지 않는다.**
 
 1. **`ROLLBACK_COMPLETE` 스택**은 다시 올릴 수 없다. 사람이 콘솔(CloudFormation → 스택 `alarmops-central` → 삭제)에서 지운다.
-2. 스택이 지워져도 비밀 두 개(`alarmops/central/engine-database-url`, `alarmops/central/ingest-database-url`)는 기본 복구 기간(7~30일) 동안 삭제 예정 상태로 남아 같은 이름으로 다시 만들 수 없다. 사람이 즉시 삭제한다. 복구 기능(`restore-secret`)은 쓰지 않는다.
+2. 스택이 지워져도 비밀 네 개(`alarmops/central/engine-database-url`, `alarmops/central/ingest-database-url`, `alarmops/central/monitor-database-url`, `alarmops/central/slack-bot-token`)는 기본 복구 기간(7~30일) 동안 삭제 예정 상태로 남아 같은 이름으로 다시 만들 수 없다. 사람이 즉시 삭제한다. 복구 기능(`restore-secret`)은 쓰지 않는다.
 
 ```bash
 # 사람이 SSO 세션에서만. 실행 전에 비밀 이름과 리전을 다시 확인한다.
@@ -1253,11 +1253,19 @@ aws secretsmanager delete-secret --region ap-northeast-2 \
   --secret-id alarmops/central/engine-database-url --force-delete-without-recovery
 aws secretsmanager delete-secret --region ap-northeast-2 \
   --secret-id alarmops/central/ingest-database-url --force-delete-without-recovery
+aws secretsmanager delete-secret --region ap-northeast-2 \
+  --secret-id alarmops/central/monitor-database-url --force-delete-without-recovery
+aws secretsmanager delete-secret --region ap-northeast-2 \
+  --secret-id alarmops/central/slack-bot-token --force-delete-without-recovery
 # 확인: 삭제 중이면 DeletedDate가 나오고, 이미 사라졌으면 ResourceNotFoundException이 난다.
 aws secretsmanager describe-secret --region ap-northeast-2 \
   --secret-id alarmops/central/engine-database-url --query DeletedDate
 aws secretsmanager describe-secret --region ap-northeast-2 \
   --secret-id alarmops/central/ingest-database-url --query DeletedDate
+aws secretsmanager describe-secret --region ap-northeast-2 \
+  --secret-id alarmops/central/monitor-database-url --query DeletedDate
+aws secretsmanager describe-secret --region ap-northeast-2 \
+  --secret-id alarmops/central/slack-bot-token --query DeletedDate
 ```
 
 3. SQS는 큐를 지운 뒤 **60초** 동안 같은 이름으로 다시 만들 수 없다. 스택을 지운 뒤 1분 이상 기다렸다가 `plan`을 다시 돌린다.
@@ -1281,7 +1289,7 @@ aws secretsmanager describe-secret --region ap-northeast-2 \
 | `Sqs` | deploy-central | `apply` / 실행 | 큐 6개와 큐 정책 |
 | `EventsRulesOnCentralBus`, `EventsCentralBusRead` | deploy-central | `apply` / 실행 | 규칙 2개와 대상·DLQ 설정 |
 | `LogGroups`, `LogsDescribe` | deploy-central | `apply` / 실행 | 로그 그룹 4개 |
-| `SecretsManagerSecretsNoValues` | deploy-central | `apply` / 실행 | DB 비밀 2개(값 없이) |
+| `SecretsManagerSecretsNoValues` | deploy-central | `apply` / 실행 | 비밀 4개(DB 3개, Slack 봇 토큰 1개, 값 없이) |
 | `CloudWatchAlarms`, `CloudWatchDescribe` | deploy-central | `apply` / 실행 | DLQ 알람 4개 |
 | `ApiGatewayHttpApi` | deploy-central | `apply` / 실행 | HTTP API와 `$default` 스테이지 |
 | `CfnCentralStack`(`DescribeStacks`) | deploy-central | `apply` / `execute-change-set` 뒤 `wait`, `Stack outputs to the job summary` | 완료 대기와 출력 표 |

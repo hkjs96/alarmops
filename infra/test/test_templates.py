@@ -446,13 +446,21 @@ class CentralTemplate(unittest.TestCase):
         self.assertEqual(st["Principal"], {})
         self.assertEqual(st["Action"], "sts:AssumeRoleWithWebIdentity")
 
-    def test_vercel_role_has_one_permission_plus_optional_scoped_ses(self):
+    def test_vercel_role_sqs_plus_slack_token_read_plus_optional_scoped_ses_d66(self):
+        # D-49 "one permission" was widened by the D-66 12/3 addendum (user decision) by exactly one read:
+        # GetSecretValue on the Slack bot token secret. Any further statement fails this test.
         sts = c_all_statements("VercelConsoleRole")
         send = [s for s in sts if s.get("Sid") == "SendAlarmCommands"]
         self.assertEqual(len(send), 1)
         self.assertEqual(send[0]["Action"], "sqs:SendMessage")
         self.assertEqual(send[0]["Resource"], {"Fn::GetAtt": "CommandsQueue.Arn"})
-        others = [s for s in sts if s is not send[0]]
+        slack = [s for s in sts if s.get("Sid") == "ReadSlackBotToken"]
+        self.assertEqual(len(slack), 1)
+        self.assertEqual(slack[0]["Effect"], "Allow")
+        self.assertEqual(slack[0]["Action"], "secretsmanager:GetSecretValue")
+        self.assertEqual(slack[0]["Resource"], {"Ref": "SlackBotTokenSecret"})
+        self.assertNotIn("Condition", slack[0])
+        others = [s for s in sts if s is not send[0] and s is not slack[0]]
         self.assertEqual(len(others), 1)            # SES, only under the HasSes condition
         ses = others[0]
         self.assertEqual(ses["Action"], "ses:SendEmail")

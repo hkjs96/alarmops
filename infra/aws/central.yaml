@@ -63,6 +63,11 @@ Parameters:
     Type: String
     Default: alarmops/central/ingest-database-url
     AllowedPattern: '^[A-Za-z0-9/_+=.@-]{1,200}$'
+  MonitorDbSecretName:
+    Type: String
+    Default: alarmops/central/monitor-database-url
+    AllowedPattern: '^alarmops/central/[A-Za-z0-9/_+=.@-]{1,170}$'
+    Description: Connection string of the alarmops_monitor DB user (Slack delivery watcher, D-66). Keep it under alarmops/central/ (the deploy boundary covers only that prefix).
   AlarmTopicArn:
     Type: String
     Default: ""
@@ -229,6 +234,21 @@ Resources:
     Properties:
       Name: !Ref IngestDbSecretName
       Description: Postgres connection string for the ingest Lambdas (dedicated DB user). Value set by a person.
+
+  # Slack bot token (xoxb-...) for the console's channel check and the watcher (API-CONTRACT 5.1/5.2). Value put by a person (GO-LIVE 5-2).
+  # AWS managed key (no CMK): a CMK would need extra key-policy and boundary changes for no gain on a PoC.
+  SlackBotTokenSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: alarmops/central/slack-bot-token
+      Description: Slack bot token. Value set by a person. Read by the Vercel console role and the Slack delivery watcher.
+
+  # Connection string for the watcher's own DB user alarmops_monitor (D-66). Not readable by the Vercel role. Same AWS managed key rationale.
+  MonitorDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Ref MonitorDbSecretName
+      Description: Postgres connection string for the Slack delivery watcher (alarmops_monitor). Value set by a person.
 
   # ================================================================ queues
   CommandsDlq:
@@ -690,7 +710,7 @@ Resources:
                   "Null": { "sts:ExternalId": "false" }
 
   # Vercel console (D-49): web identity from the Vercel OIDC provider, pinned to this team's aud and to the
-  # production environment of this one project. Permission: sqs:SendMessage on alarm-commands (+ optional SES, D-52).
+  # production environment of this one project. Permission: sqs:SendMessage on alarm-commands, GetSecretValue on the Slack bot token secret only (D-66), + optional SES (D-52).
   VercelConsoleRole:
     Type: AWS::IAM::Role
     DeletionPolicy: Retain
@@ -698,7 +718,7 @@ Resources:
     Properties:
       PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
       RoleName: AlarmOpsCentral-VercelConsole
-      Description: Vercel console (production) sends alarm commands. Nothing else.
+      Description: Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.
       MaxSessionDuration: 3600
       # Condition keys are "<provider path>:aud|sub": oidc.vercel.com (Global) or oidc.vercel.com/<team> (Team issuer).
       # CloudFormation cannot compute map keys, so the document is a JSON string (Sub) with the prefix taken from the provider ARN.
@@ -722,6 +742,10 @@ Resources:
                 Effect: Allow
                 Action: sqs:SendMessage
                 Resource: !GetAtt CommandsQueue.Arn
+              - Sid: ReadSlackBotToken
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref SlackBotTokenSecret
               - !If
                 - HasSes
                 - Sid: SendEmailFromVerifiedIdentity
@@ -1045,5 +1069,11 @@ Outputs:
   EngineDbSecretArn:
     Value: !Ref EngineDbSecret
     Description: Put the connection string here (docs/GO-LIVE.md). The ARN is not a secret.
+  SlackBotTokenSecretArn:
+    Value: !Ref SlackBotTokenSecret
+    Description: Put the Slack bot token here (docs/GO-LIVE.md 5-2). The ARN is not a secret.
+  MonitorDbSecretArn:
+    Value: !Ref MonitorDbSecret
+    Description: Put the alarmops_monitor connection string here. The ARN is not a secret.
   IngestDbSecretArn:
     Value: !Ref IngestDbSecret
