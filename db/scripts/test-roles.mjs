@@ -29,6 +29,7 @@ if (!['localhost', '127.0.0.1', '::1'].includes(host) && host !== process.env.RO
 
 const ENGINE = 'alarmops_engine';
 const INGEST = 'alarmops_ingest';
+const MONITOR = 'alarmops_monitor'; // D-56 12/3 addendum (#39): the D-44 watcher and the D-46 digest Lambda
 
 // Tables with ANY privilege, per role. Keep in step with db/sql/roles.sql.
 const EXPECTED = {
@@ -61,10 +62,11 @@ const SPEC = {
 };
 
 const owner = new pg.Client({ connectionString: url });
-const password = { [ENGINE]: randomBytes(18).toString('hex'), [INGEST]: randomBytes(18).toString('hex') };
+const password = { [ENGINE]: randomBytes(18).toString('hex'), [INGEST]: randomBytes(18).toString('hex'), [MONITOR]: randomBytes(18).toString('hex') };
 const ID = 'rt' + process.pid; // every fixture id starts with this
 let engine;
 let ingest;
+let monitor;
 
 function asRole(role) {
   const u = new URL(url);
@@ -79,6 +81,9 @@ async function cleanup() {
     await owner.query(`DELETE FROM "${t}" WHERE "customerId" = $1`, [ID]).catch(() => {});
   }
   await owner.query('DELETE FROM "IngestRejection" WHERE "id" LIKE $1', [ID + '%']).catch(() => {});
+  await owner.query('DELETE FROM "MonitorAlertState" WHERE "name" LIKE $1', [ID + '%']).catch(() => {});
+  await owner.query('DELETE FROM "DigestDelivery" WHERE "targetId" LIKE $1', [ID + '%']).catch(() => {});
+  await owner.query('DELETE FROM "NotificationChannel" WHERE "slackChannelId" LIKE $1', [ID + '%']).catch(() => {});
   await owner.query('DELETE FROM "Customer" WHERE "id" = $1', [ID]).catch(() => {});
   await owner.query('DELETE FROM "Contact" WHERE "id" = $1', [ID]).catch(() => {});
   await owner.query('DELETE FROM "MaintenanceWindow" WHERE "id" LIKE $1', [ID + '%']).catch(() => {});
@@ -92,7 +97,7 @@ before(async () => {
   const sql = fs.readFileSync(new URL('../sql/roles.sql', import.meta.url), 'utf8');
   await owner.query(sql);
   await owner.query(sql);
-  for (const role of [ENGINE, INGEST]) {
+  for (const role of [ENGINE, INGEST, MONITOR]) {
     const { rows } = await owner.query('SELECT format($1, $2::text, $3::text) AS q', ['ALTER ROLE %I PASSWORD %L', role, password[role]]);
     await owner.query(rows[0].q);
   }
@@ -112,13 +117,16 @@ before(async () => {
   ingest = asRole(INGEST);
   await engine.connect();
   await ingest.connect();
+  monitor = asRole(MONITOR);
+  await monitor.connect();
 });
 
 after(async () => {
   await engine?.end().catch(() => {});
   await ingest?.end().catch(() => {});
+  await monitor?.end().catch(() => {});
   await cleanup();
-  for (const role of [ENGINE, INGEST]) {
+  for (const role of [ENGINE, INGEST, MONITOR]) {
     await owner.query(`DROP OWNED BY ${role}`).catch(() => {});
     await owner.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
   }
@@ -431,4 +439,152 @@ test('(b) engine cannot approve its own remediation, nor rewrite the identity of
   await denied(engine.query(`UPDATE "ManagedAlarm" SET "customerId" = 'x' WHERE false`), 'ManagedAlarm.customerId');
   await denied(engine.query(`UPDATE "ManagedAlarm" SET "resourceId" = 'x' WHERE false`), 'ManagedAlarm.resourceId');
   await denied(engine.query(`UPDATE "AlarmSyncRun" SET "customerId" = 'x' WHERE false`), 'AlarmSyncRun.customerId');
+});
+
+// ------------------------------------------------------------------------------------------ alarmops_monitor (#39)
+// Source: the D-44 watcher and the D-46 10:00 digest. Column lists are the contract (D-56 12/3 addendum): no phone,
+// no externalId, no token hashes, no incident titles / account ids, nothing on SlackMessage.
+const MONITOR_TABLES = ['Contact', 'Customer', 'DigestDelivery', 'Incident', 'Leave', 'MonitorAlertState', 'NotificationChannel', 'OffboardResidual', 'Override', 'Rotation', 'RotationMember', 'RotationPin', 'TickHeartbeat', 'User'];
+const MONITOR_SPEC = {
+  TickHeartbeat: { select: ALL },
+  NotificationChannel: { select: ['id', 'customerId', 'scopeType', 'scopeId', 'kind', 'slackChannelId', 'enabled'] },
+  Contact: { select: ['id', 'kind', 'customerId', 'userId', 'email', 'slackUserId', 'emailVerifiedAt', 'slackVerifiedAt', 'active'] },
+  User: { select: ['id', 'customerId', 'role', 'seeAll', 'status'] },
+  Rotation: { select: ALL }, RotationMember: { select: ALL }, RotationPin: { select: ALL }, Override: { select: ALL }, Leave: { select: ALL },
+  Customer: { select: ['id', 'name', 'status'] },
+  Incident: { select: ['id', 'customerId', 'status', 'triggeredAt', 'pagingSuppressed', 'purgedAt'] },
+  OffboardResidual: { select: ALL },
+  MonitorAlertState: { select: ALL, insert: ALL, update: ['state', 'openedAt', 'lastSentAt'] },
+  DigestDelivery: { select: ALL, insert: ALL, update: ['status', 'slackTs', 'providerMessageId', 'sentAt'] },
+};
+
+test('monitor: role attributes (BYPASSRLS, no superuser, no membership)', async () => {
+  const { rows } = await owner.query(
+    `SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit, rolconnlimit FROM pg_roles WHERE rolname = $1`, [MONITOR]);
+  assert.equal(rows.length, 1);
+  const r = rows[0];
+  assert.deepEqual([r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls, r.rolinherit], [true, false, false, false, false, true, false]);
+  assert.equal(r.rolconnlimit, 20);
+  const m = await owner.query(`SELECT count(*)::int AS n FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = $1`, [MONITOR]);
+  assert.equal(m.rows[0].n, 0);
+});
+
+test('monitor: the tables it can touch are exactly the documented list; no DELETE / TRUNCATE / sequence / CREATE', async () => {
+  const { rows: tables } = await owner.query(`SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') ORDER BY 1`);
+  const touched = [];
+  for (const { relname } of tables) {
+    const { rows } = await owner.query(
+      `SELECT has_table_privilege($1, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege($1, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') AS any,
+              has_table_privilege($1, c.oid, 'DELETE') AS d, has_table_privilege($1, c.oid, 'TRUNCATE') AS t, has_table_privilege($1, c.oid, 'TRIGGER') AS g, has_table_privilege($1, c.oid, 'REFERENCES') AS f
+         FROM pg_class c WHERE c.relname = $2 AND c.relnamespace = 'public'::regnamespace`, [MONITOR, relname]);
+    if (rows[0].any) touched.push(relname);
+    assert.deepEqual([rows[0].d, rows[0].t, rows[0].g, rows[0].f], [false, false, false, false], `monitor ${relname}`);
+  }
+  assert.deepEqual(touched, MONITOR_TABLES);
+  const seq = await owner.query(`SELECT count(*)::int AS n FROM pg_class c WHERE c.relkind = 'S' AND c.relnamespace = 'public'::regnamespace AND (has_sequence_privilege($1, c.oid, 'USAGE') OR has_sequence_privilege($1, c.oid, 'SELECT') OR has_sequence_privilege($1, c.oid, 'UPDATE'))`, [MONITOR]);
+  assert.equal(seq.rows[0].n, 0);
+  const sch = await owner.query(`SELECT has_schema_privilege($1, 'public', 'CREATE') AS c, has_database_privilege($1, current_database(), 'CREATE') AS dc`, [MONITOR]);
+  assert.deepEqual([sch.rows[0].c, sch.rows[0].dc], [false, false]);
+});
+
+test('monitor: exact column-level privileges: SELECT / INSERT / UPDATE on every column of every table', async () => {
+  const { rows: cols } = await owner.query(
+    `SELECT c.relname AS t, a.attname AS c FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1, a.attnum`);
+  for (const priv of ['select', 'insert', 'update']) {
+    const expected = [];
+    for (const [t, p] of Object.entries(MONITOR_SPEC)) {
+      const want = p[priv];
+      if (!want) continue;
+      assert.ok(cols.some((x) => x.t === t), `${t} exists`);
+      for (const { c } of cols.filter((x) => x.t === t)) if (want === ALL || want.includes(c)) expected.push(`${t}.${c}`);
+      if (want !== ALL) for (const c of want) assert.ok(cols.some((x) => x.t === t && x.c === c), `${t}.${c} exists (typo in the test list?)`);
+    }
+    const actual = [];
+    for (const { t, c } of cols) {
+      const r = await owner.query('SELECT has_column_privilege($1, $2, $3, $4) AS ok', [MONITOR, `public."${t}"`, c, priv.toUpperCase()]);
+      if (r.rows[0].ok) actual.push(`${t}.${c}`);
+    }
+    assert.deepEqual(actual.sort(), expected.sort(), `${MONITOR}: columns with ${priv.toUpperCase()}`);
+  }
+});
+
+test('monitor: denied: phone, token hashes, external ids, incident titles, SlackMessage, every other table', async () => {
+  await denied(monitor.query('SELECT phone FROM "Contact"'), 'Contact.phone');
+  await denied(monitor.query('SELECT * FROM "Contact"'), 'Contact SELECT *');
+  await denied(monitor.query('SELECT "emailVerifiedVia" FROM "Contact"'), 'Contact.emailVerifiedVia');
+  await denied(monitor.query('SELECT email FROM "User"'), 'User.email');
+  await denied(monitor.query('SELECT "googleSub" FROM "User"'), 'User.googleSub');
+  await denied(monitor.query('SELECT "externalId" FROM "CloudAccount"'), 'CloudAccount.externalId');
+  await denied(monitor.query('SELECT "tokenHash" FROM "ChannelVerification"'), 'ChannelVerification.tokenHash');
+  await denied(monitor.query('SELECT "tokenHash" FROM "IntegrationSource"'), 'IntegrationSource.tokenHash');
+  await denied(monitor.query('SELECT "webhookSecretRef" FROM "NotificationChannel"'), 'NotificationChannel.webhookSecretRef');
+  await denied(monitor.query('SELECT title FROM "Incident"'), 'Incident.title');
+  await denied(monitor.query('SELECT "accountIds" FROM "Incident"'), 'Incident.accountIds');
+  await denied(monitor.query('SELECT 1 FROM "SlackMessage" LIMIT 1'), 'SlackMessage SELECT');
+  await denied(monitor.query(`INSERT INTO "SlackMessage" (id, "incidentId", "channelId", ts, kind, text) VALUES ('x', 'x', 'x', 'x', 'DIGEST', 'x')`), 'SlackMessage INSERT');
+  for (const t of ['NotificationJob', 'NotificationLog', 'RemediationRequest', 'AuditLog', 'IdempotencyKey', 'CloudAccount', 'Alert', 'RawEvent']) {
+    await denied(monitor.query(`SELECT 1 FROM "${t}" LIMIT 1`), `SELECT ${t}`);
+  }
+  await denied(monitor.query(`UPDATE "TickHeartbeat" SET "consecutiveFailures" = 0 WHERE false`), 'monitor writes a heartbeat');
+  await denied(monitor.query(`UPDATE "Contact" SET active = false WHERE false`), 'monitor writes a Contact');
+  await denied(monitor.query(`UPDATE "NotificationChannel" SET enabled = false WHERE false`), 'monitor writes a channel');
+  await denied(monitor.query(`DELETE FROM "MonitorAlertState" WHERE false`), 'DELETE MonitorAlertState');
+  await denied(monitor.query(`DELETE FROM "DigestDelivery" WHERE false`), 'DELETE DigestDelivery');
+  await denied(monitor.query(`UPDATE "DigestDelivery" SET "targetId" = 'x' WHERE false`), 'rewrites the DigestDelivery key');
+  await denied(monitor.query(`UPDATE "MonitorAlertState" SET name = 'x' WHERE false`), 'rewrites the MonitorAlertState key');
+  await denied(monitor.query('TRUNCATE "DigestDelivery"'), 'TRUNCATE');
+  await denied(monitor.query('CREATE TABLE public.rt_m (a int)'), 'CREATE TABLE');
+  // the other two services stay away from the new tables
+  for (const c of [engine, ingest]) {
+    await denied(c.query('SELECT 1 FROM "MonitorAlertState" LIMIT 1'), 'engine/ingest SELECT MonitorAlertState');
+    await denied(c.query('SELECT 1 FROM "DigestDelivery" LIMIT 1'), 'engine/ingest SELECT DigestDelivery');
+    await denied(c.query('SELECT 1 FROM "TickHeartbeat" LIMIT 1'), 'engine/ingest SELECT TickHeartbeat');
+  }
+});
+
+test('monitor: what the watcher and the digest run: claim, re-claim, at-most-once', async () => {
+  const q = (text, params = []) => monitor.query(text, params);
+  const name = ID + 'notify';
+  await q(`INSERT INTO "MonitorAlertState" (name, state, "openedAt", "lastSentAt") VALUES ($1, 'PROBLEM', now(), now() - interval '31 minutes')`, [name]);
+  const claim = `UPDATE "MonitorAlertState" SET "lastSentAt" = now() WHERE name = $1 AND state = 'PROBLEM' AND "lastSentAt" <= now() - interval '30 minutes' RETURNING "openedAt"`;
+  assert.equal((await q(claim, [name])).rowCount, 1, 'first claim wins');
+  assert.equal((await q(claim, [name])).rowCount, 0, 'second claim inside 30 minutes loses');
+  await q(`UPDATE "MonitorAlertState" SET state = 'OK', "openedAt" = NULL WHERE name = $1`, [name]);
+  assert.equal((await q('SELECT state FROM "MonitorAlertState" WHERE name = $1', [name])).rows[0].state, 'OK');
+  const t = ID + 'chan';
+  const ins = `INSERT INTO "DigestDelivery" ("businessDay", kind, "targetId", status) VALUES ('2026-12-04', 'SLACK', $1, 'CLAIMED') ON CONFLICT DO NOTHING`;
+  assert.equal((await q(ins, [t])).rowCount, 1, 'first call claims');
+  assert.equal((await q(ins, [t])).rowCount, 0, 'second call does not');
+  await q(`UPDATE "DigestDelivery" SET status = 'SENT', "slackTs" = '1.2', "sentAt" = now() WHERE "businessDay" = '2026-12-04' AND kind = 'SLACK' AND "targetId" = $1`, [t]);
+  await q(`UPDATE "DigestDelivery" SET status = 'FAILED', "providerMessageId" = 'm' WHERE "businessDay" = '2026-12-04' AND kind = 'SLACK' AND "targetId" = $1`, [t]);
+  // reads of the recipient columns and of the digest sources
+  await q(`SELECT id, kind, "customerId", "userId", email, "slackUserId", "emailVerifiedAt", "slackVerifiedAt", active FROM "Contact" WHERE kind = 'INTERNAL'`);
+  await q(`SELECT id, role, "seeAll", status, "customerId" FROM "User"`);
+  await q(`SELECT id, "customerId", "scopeType", "scopeId", kind, "slackChannelId", enabled FROM "NotificationChannel" WHERE "customerId" IS NULL AND kind = 'SLACK_BOT'`);
+  await q(`SELECT name, "lastFinishedAt", "consecutiveFailures" FROM "TickHeartbeat"`);
+});
+
+test('schema (#39): new global tables have RLS on; SlackMessage.idempotencyKey is a nullable unique column', async () => {
+  const { rows } = await owner.query(`SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname IN ('MonitorAlertState', 'DigestDelivery') ORDER BY 1`);
+  assert.deepEqual(rows.map((r) => [r.relname, r.relrowsecurity, r.relforcerowsecurity]), [['DigestDelivery', true, false], ['MonitorAlertState', true, false]]);
+  const cols = await owner.query(`SELECT table_name, column_name, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('MonitorAlertState', 'DigestDelivery') ORDER BY 1, ordinal_position`);
+  assert.deepEqual(cols.rows.map((r) => `${r.table_name}.${r.column_name}:${r.is_nullable}`), [
+    'DigestDelivery.businessDay:NO', 'DigestDelivery.kind:NO', 'DigestDelivery.targetId:NO', 'DigestDelivery.slackTs:YES', 'DigestDelivery.providerMessageId:YES', 'DigestDelivery.sentAt:YES', 'DigestDelivery.status:NO',
+    'MonitorAlertState.name:NO', 'MonitorAlertState.state:NO', 'MonitorAlertState.openedAt:YES', 'MonitorAlertState.lastSentAt:YES']);
+  const pk = await owner.query(`SELECT c.relname, array_agg(a.attname ORDER BY k.ord) AS cols FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum, ord) ON true JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum WHERE i.indisprimary AND c.relname IN ('MonitorAlertState', 'DigestDelivery') GROUP BY c.relname ORDER BY 1`);
+  assert.deepEqual(pk.rows.map((r) => [r.relname, r.cols]), [['DigestDelivery', ['businessDay', 'kind', 'targetId']], ['MonitorAlertState', ['name']]]);
+  const u = await owner.query(`SELECT a.attnotnull FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] WHERE i.indrelid = '"SlackMessage"'::regclass AND i.indisunique AND i.indnatts = 1 AND a.attname = 'idempotencyKey'`);
+  assert.equal(u.rowCount, 1, 'unique index on SlackMessage.idempotencyKey');
+  assert.equal(u.rows[0].attnotnull, false, 'existing rows have no key');
+});
+
+test('schema (#39): MSP channel row has no scope; a customer row must have one; one MSP row per Slack channel', async () => {
+  let n = 0;
+  const ins = (cust, st, sid, ch) => owner.query(`INSERT INTO "NotificationChannel" (id, "customerId", "scopeType", "scopeId", kind, "slackChannelId") VALUES ($1, $2, $3, $4, 'SLACK_BOT', $5)`, [`${ID}ch${n++}`, cust, st, sid, ch]);
+  await ins(null, null, null, ID + 'C1');
+  await assert.rejects(ins(null, null, null, ID + 'C1'), (e) => e.code === '23505', 'the same MSP channel twice');
+  await assert.rejects(ins(null, 'CUSTOMER', ID, ID + 'C2'), (e) => e.code === '23514', 'MSP row with a scope');
+  await assert.rejects(ins(ID, null, null, ID + 'C3'), (e) => e.code === '23514', 'customer row without a scope');
+  await ins(ID, 'CUSTOMER', ID, ID + 'C4');
 });
