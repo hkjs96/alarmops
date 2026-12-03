@@ -257,7 +257,10 @@
 | `SSO_ALLOWED_EMAILS` | 예외 주소(없으면 만들지 않음) | Secret 권장 | 선택 |
 | `ALARM_COMMANDS_QUEUE_URL` | GO-LIVE 4-5 | Config | 4단계 후 |
 | `ALARM_COMMANDS_EXPECTED_ACCOUNT` | GO-LIVE 4-5 | Config | 4단계 후 |
-| `AWS_ROLE_ARN` | GO-LIVE 4-5(Vercel OIDC 역할, D-49) | Config | 4단계 후 |
+| `AWS_ROLE_ARN` | GO-LIVE 4-5(Vercel OIDC 역할, D-49). 명령 큐뿐 아니라 Slack·이메일 어댑터도 이 역할로 AWS를 부른다. 이 값이 없으면 Slack·이메일은 켜지지 않는다 | Config | 4단계 후 |
+| `SLACK_BOT_TOKEN_SECRET_ARN` | 중앙 배포 출력 `SlackBotTokenSecretArn`(ARN이다. 토큰이 아니다). 토큰은 Vercel에 넣지 않는다: 콘솔이 이 ARN의 비밀을 Secrets Manager에서 직접 읽는다(GO-LIVE 5-2). 없으면 Slack 발송은 `NOT_CONFIGURED`로 남는다 | Config | GO-LIVE 5-2 후 |
+| `SES_IDENTITY_ARN` | 중앙 스택 파라미터 `SesIdentityArn`과 같은 값. `SES_FROM_ADDRESS`와 둘 다 있어야 이메일이 켜진다 | Config | GO-LIVE 5-2 후 |
+| `SES_FROM_ADDRESS` | 중앙 스택 파라미터 `SesFromAddress`와 같은 값(IAM 조건이 이 주소로 고정돼 있다) | Config | GO-LIVE 5-2 후 |
 | `AWS_PARTITION` | `aws`·`aws-cn`·`aws-us-gov`. 기본 `aws`이므로 상용 파티션이면 넣지 않는다. 넣지 않으면 큐 URL의 파티션을 쓴다. 세 값이 아니면(예: 대문자 `AWS`) 또는 큐 URL의 파티션과 다르면 콘솔이 시작하지 않는다(D-58). 넣을 때 Vercel이 예약 이름이라며 거부하면 넣지 말고 큐 URL만으로 파티션을 정한다(`.amazonaws.com.cn`→`aws-cn`, `us-gov-*`→`aws-us-gov`). | Config | 선택 |
 | `CENTRAL_ROLE_ARN` | 중앙 배포 출력 `CentralRoleArn`. 고객 연결 키트에 쓴다(`apps/console/README.md`) | Config | 4단계 후 |
 | `CENTRAL_EVENT_BUS_ARN` | 중앙 배포 출력 `CentralBusArn`. 고객 연결 키트에 쓴다 | Config | 4단계 후 |

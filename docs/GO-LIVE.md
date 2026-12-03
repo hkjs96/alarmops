@@ -81,7 +81,7 @@
    - ARN 모양: `arn:aws:ses:ap-northeast-2:<중앙 계정 ID>:identity/<주소 또는 도메인>`
    - 허브에 말할 것: "SES 주소 인증했다".
 
-> **참고** 도메인이 생기기 전에는 주소 하나만 인증해 sandbox에서 시험한다. sandbox에서는 인증한 주소로만 보낼 수 있다. 파일럿 전에 도메인 인증(DKIM)과 sandbox 해제를 한다(D-52). 해제 답은 하루 이상 걸릴 수 있으니 도메인이 생기면 바로 신청한다(5-2의 7번).
+> **참고** 도메인이 생기기 전에는 주소 하나만 인증해 sandbox에서 시험한다. sandbox에서는 인증한 주소로만 보낼 수 있다. 파일럿 전에 도메인 인증(DKIM)과 sandbox 해제를 한다(D-52). 해제 답은 하루 이상 걸릴 수 있으니 도메인이 생기면 바로 신청한다(5-2의 8번).
 
 - 무엇을 막나: 5단계의 이메일 어댑터(#39).
 
@@ -95,7 +95,7 @@
    - 채널이 없으면 Slack에서 만든다.
 3. Slack 앱을 누가 만들지 정한다. 봇 토큰 스코프는 `chat:write` 하나다(D-66). 설치와 토큰 넣기는 5-2에서 한다.
 4. 허브에 말할 것: 워크스페이스 이름, 채널 이름, 앱을 만들 사람.
-   - 말하지 않을 것: 봇 토큰. 5단계에서 직접 넣는다. 서명 비밀(Signing Secret)은 이번에는 넣지 않는다(버튼·상호작용 B6은 후속). 채널 멤버는 전 고객 범위 ADMIN·OPERATOR만 둔다(5-2의 4번).
+   - 말하지 않을 것: 봇 토큰. 5단계에서 직접 넣는다. 서명 비밀(Signing Secret)은 이번에는 넣지 않는다(버튼·상호작용 B6은 후속). 채널 멤버는 전 고객 범위 ADMIN·OPERATOR만 둔다(5-2의 5번).
 
 - 무엇을 막나: 5단계의 Slack 어댑터·10시 요약·비상 열람 알림(#39).
 
@@ -948,7 +948,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    - 확인: 출력에 `VersionId`가 있다. 토큰 값은 출력되지 않는다.
    - Vercel 환경변수에는 토큰을 넣지 않는다. 콘솔과 감시자가 이 비밀을 직접 읽는다(D-66 보충).
 4. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널로도 보낼 거면 그 채널에도 초대한다.
-5. **MSP 공용 채널 멤버 확인.** 채널 멤버가 **ADMIN 전원과 전 고객 범위(`seeAll`)가 켜진 OPERATOR**와 봇뿐인지 본다. 콘솔 Settings → Users의 범위 열(#39 콘솔 PR에서 추가)이 "All customers"인 사람이다. 범위가 좁은 직원이나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다. 콘솔 PR이 아직 병합 전이면 이 5번만 그 뒤에 한다(그동안 요약은 발송하지 않는다).
+5. **MSP 공용 채널 멤버 확인.** 채널 멤버가 콘솔 Settings → Users에서 Type이 "Staff"이고 Role이 Admin 또는 Operator인 사람과 봇뿐인지 본다(D-66 보충). Type이 "Portal · <고객사>"인 포털 사용자는 넣지 않는다(직원은 늘 전 고객 범위다, API-CONTRACT 구현 메모 #69). 포털 사용자나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다.
 6. **채널 ID 알리기.** 채널 정보 맨 아래의 Channel ID(`C`로 시작)를 허브에 알린다. 비밀이 아니다. 콘솔 채널 행(`NotificationChannel`) 등록 방법은 #39 PR에 적힌다.
 7. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충; 절차는 [SETUP-PROD-DB.md](SETUP-PROD-DB.md) 6·7단계) 그 연결 문자열을 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. 만드는 법은 4-4의 수집 사용자와 같다(transaction 풀러 `:6543`). 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
 8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
@@ -1182,7 +1182,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 - legal hold
 - 비상 번호 열람
 - 업체·키 관리
-- MSP 공용 채널 멤버 확인(전 고객 범위 ADMIN·OPERATOR만, 5-2의 4번)
+- MSP 공용 채널 멤버 확인(전 고객 범위 ADMIN·OPERATOR만, 5-2의 5번)
 - 한국 공휴일 데이터 연 1회 갱신: 매년 12월에 다음 해 공휴일(`packages/core/src/koreanHolidays.ts`) 갱신 PR을 허브에 요청한다. 임시공휴일이 발표되면 그때도. 데이터가 끝나 가면 감시자가 알린다
 - 배포 승인
 

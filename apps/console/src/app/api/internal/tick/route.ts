@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { TICK_JOBS, runTick, type TickJob } from "@alarmops/core";
 import { backend } from "@/lib/server/backend";
 import { retention } from "@/lib/server/wiring";
+import { tickSenders } from "@/lib/server/senders";
 import { tickAuth } from "@/lib/server/tick-auth";
 import { NotConfiguredError } from "@/lib/mode";
 import { errorTag } from "@/lib/server/error-tag";
@@ -16,7 +17,8 @@ const err = (status: number, code: string, message: string) => NextResponse.json
 /**
  * POST /api/internal/tick — the 1-minute tick (API-CONTRACT §5, D-23: pg_cron + pg_net call it every minute).
  * No session: the shared secret is the only credential. The runner's clock is the real one (N-40); the store's
- * clock decides due times (R-2). No provider is wired yet, so pages wait in the outbox as NOT_CONFIGURED.
+ * clock decides due times (R-2). Slack and e-mail go out through the D-66 adapters when their config is complete
+ * (lib/server/senders.ts); a lane without a sender, and SMS / voice, stay NOT_CONFIGURED.
  */
 export async function POST(req: NextRequest) {
   const a = tickAuth(req.headers.get("authorization"), process.env);
@@ -31,8 +33,8 @@ export async function POST(req: NextRequest) {
   const jobs = input.jobs === undefined ? undefined : Array.isArray(input.jobs) && input.jobs.every((j) => (TICK_JOBS as readonly unknown[]).includes(j)) ? (input.jobs as TickJob[]) : null;
   if (jobs === null) return err(400, "VALIDATION_FAILED", `jobs must be a list of ${TICK_JOBS.join(", ")}.`);
   try {
-    const { repo } = backend();
-    const result = await runTick({ scheduledAt, jobs }, { repo, senders: {}, retention: retention(), log: (level, msg, data) => console[level === "info" ? "log" : level](`[tick] ${msg}`, data ?? {}) });
+    const { repo, sql } = backend();
+    const result = await runTick({ scheduledAt, jobs }, { repo, senders: tickSenders(sql, process.env), retention: retention(), log: (level, msg, data) => console[level === "info" ? "log" : level](`[tick] ${msg}`, data ?? {}) });
     return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     if (e instanceof NotConfiguredError) return err(503, "NOT_CONFIGURED", e.message);

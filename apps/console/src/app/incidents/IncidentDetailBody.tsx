@@ -19,7 +19,7 @@ const EVENT_MARK: Record<IncidentEvent["kind"], { shape: Shape; st: string }> = 
   REMEDIATION: { shape: "ring", st: "info" }, NOTE: { shape: "ring", st: "info" },
 };
 const CHANNEL: Record<NotificationLogEntry["channel"], string> = {
-  SLACK_BOT: "Slack", SLACK_WEBHOOK: "Slack webhook", SLACK_DM: "Slack DM", EMAIL: "Email", SMS: "SMS", VOICE: "Voice call",
+  SLACK_BOT: "Slack", SLACK_DM: "Slack DM", EMAIL: "Email", SMS: "SMS", VOICE: "Voice call",
 };
 const STAGES: { key: RemediationStage; label: string }[] = [
   { key: "NOTIFIED", label: "Notified" }, { key: "PENDING_APPROVAL", label: "Pending approval" }, { key: "APPROVED", label: "Approved" },
