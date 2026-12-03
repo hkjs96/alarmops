@@ -73,9 +73,14 @@ export function fakeTokens(...tokens: Array<string | null>) {
     get refreshes() { return refreshes; },
     /** When true a forced refresh is held back by the loader's 30 s window: same token, `throttled`. */
     throttle: false,
+    /** Throttled refresh that nevertheless hands back a newer token (another job already refreshed). */
+    throttledToken: null as string | null,
+    /** Forced refresh fails with this reason. */
+    refreshFails: null as 'PROVIDER_ERROR' | 'NOT_CONFIGURED' | null,
     source: {
       async get(opts?: { forceRefresh?: boolean }) {
-        if (opts?.forceRefresh && self.throttle) { const v = tokens[i]; return v ? ({ ok: true, token: v, throttled: true } as const) : ({ ok: false, reason: 'NOT_CONFIGURED' } as const); }
+        if (opts?.forceRefresh && self.refreshFails) return { ok: false, reason: self.refreshFails } as const;
+        if (opts?.forceRefresh && self.throttle) { const v = self.throttledToken ?? tokens[i]; return v ? ({ ok: true, token: v, throttled: true } as const) : ({ ok: false, reason: 'NOT_CONFIGURED' } as const); }
         if (opts?.forceRefresh) { refreshes++; i = Math.min(i + 1, tokens.length - 1); }
         const v = tokens[i] ?? null;
         return v ? ({ ok: true, token: v } as const) : ({ ok: false, reason: 'NOT_CONFIGURED' } as const);

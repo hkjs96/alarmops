@@ -247,4 +247,18 @@ describe('Slack adapter', () => {
     expect(await sender.send(slackMsg())).toMatchObject({ ok: false, retryable: true, code: 'PROVIDER_ERROR' });
     expect(f.calls).toHaveLength(1);
   });
+  it('invalid_auth, then the forced re-read itself fails (PROVIDER_ERROR) -> retryable; NOT_CONFIGURED stays permanent', async () => {
+    const a = setup([slackErr('invalid_auth')]); a.t.refreshFails = 'PROVIDER_ERROR';
+    expect(await a.sender.send(slackMsg())).toMatchObject({ ok: false, retryable: true, code: 'PROVIDER_ERROR' });
+    expect(a.f.calls).toHaveLength(1);
+    const b = setup([slackErr('invalid_auth')]); b.t.refreshFails = 'NOT_CONFIGURED';
+    expect(await b.sender.send(slackMsg())).toMatchObject({ ok: false, retryable: false, code: 'NOT_CONFIGURED' });
+  });
+  it('throttled refresh that already carries a newer token (refreshed by another job) -> resend at once and succeed', async () => {
+    const { f, sender, t } = setup([slackErr('invalid_auth'), slackOk('1700000000.000100')]);
+    t.throttle = true; t.throttledToken = NEW_TOKEN;
+    expect(await sender.send(slackMsg())).toEqual({ ok: true, providerMessageId: '1700000000.000100' });
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls[1]!.init.headers.Authorization ?? f.calls[1]!.init.headers.authorization).toBe(`Bearer ${NEW_TOKEN}`);
+  });
 });
