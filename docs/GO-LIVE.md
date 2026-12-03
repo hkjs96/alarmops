@@ -657,7 +657,7 @@ http://localhost:3107/auth/dev-login?as=admin
    | `SAM_ARTIFACT_BUCKET` | 필수 | 스택 출력 `SamArtifactBucketName`(스크립트가 넣음) |
    | `ALARM_TOPIC_ARN` | 선택(5단계부터 사실상 필수) | DLQ가 비어 있지 않을 때, 감시자 오류·DB 연결 실패 때 알릴 SNS 주제 ARN(`--var`) |
    | `CENTRAL_BUS_NAME` | 선택 | 기본 `alarmops-central`. 버스 이름을 바꾸지 않았으면 넣지 않는다 |
-   | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 이메일을 쓸 때만 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다 |
+   | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
 
 5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.
 
@@ -869,7 +869,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 `infra/aws/central.yaml`에 들어 있는 것:
 
-- 수집 Lambda 3개
+- 수집 Lambda 3개, 감시자 Lambda(매분, #39)
 - `alert-events`·`alarm-commands` 큐
 - 알람 엔진
 - 중앙 역할
@@ -886,10 +886,11 @@ http://localhost:3107/auth/dev-login?as=admin
 배포할 때는 워크플로가 직접 빌드한다. 사람이 미리 할 필요가 없다. 로컬에서 산출물을 확인하고 싶을 때만 저장소 루트에서 실행한다.
 
 ```bash
-npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run build:engine-lambda
+npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run build:lambda -w @alarmops/monitor && npm run build:engine-lambda
 ```
 
 - 수집 → `services/ingest/dist/{webhook,eventbridge,consumer}/index.mjs`
+- 감시자 → `services/monitor/dist/watcher/index.mjs`
 - 엔진 → `services/alarm-engine/build/`
 - 자세한 내용은 `services/ingest/README.md`, `services/alarm-engine/README.md`의 Deploy.
 
@@ -924,15 +925,20 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 3. 문자·전화는 1-1이 정해질 때까지 보류다(#10). Slack·이메일만 먼저 진행한다.
 4. 기다린다. 허브가 #39 PR을 올리면 승인 요청이 온다. 그 PR에 "어떤 변수를 어디에 넣는지"가 적혀 있다.
 
-### 5-2. [사람] 키·연결 넣기 (#39 infra PR 병합 → `deploy-central` 성공 → 4-3 출력표에 `SlackBotTokenSecretArn`이 보인 뒤, 40분. 7번은 먼저 시작)
+### 5-2. [사람] 키·연결 넣기 (#39 infra PR 병합 → `deploy-central` 성공 → 4-3 출력표에 `SlackBotTokenSecretArn`이 보인 뒤, 40분. 8번은 먼저 시작)
 
 어디서: Slack 앱 관리 화면, AWS 콘솔(중앙 계정, 서울) 또는 본인 터미널, Vercel 프로젝트의 환경변수 설정(Production).
 
 > **주의** 키·토큰은 Slack·AWS·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
 
-1. **Slack 앱 설치.** Slack 앱 설정의 OAuth & Permissions에서 Bot Token Scopes에 `chat:write` **하나만** 넣고 워크스페이스에 설치한다.
+> **알아 둘 것** 감시자 Lambda는 `deploy-central` 성공 직후부터 매분 돈다. 아래 3번(Slack 토큰)·7번(감시자 DB 비밀)·8번(SES 두 변수)이 끝날 때까지는 매분 오류로 끝나므로 경보 `alarmops-monitor-watcher-errors`가 ALARM인 것이 **정상**이다(1번 구독을 먼저 해 두면 그 사이 메일이 온다).
+> 확인: 세 가지를 모두 넣은 뒤 약 5분 안에 CloudWatch(서울) → 경보 `alarmops-monitor-watcher-errors`가 **OK**로 돌아온다. 5분이 지나도 ALARM이면 아래 "막혔을 때 (5단계)" 표를 본다.
+
+1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다.
+   - 확인: SNS 구독 상태가 Confirmed. 주제 ARN이 `central` 환경의 `ALARM_TOPIC_ARN`에 있다(4-2 표). 없으면 넣고 `deploy-central`을 다시 실행한다.
+2. **Slack 앱 설치.** Slack 앱 설정의 OAuth & Permissions에서 Bot Token Scopes에 `chat:write` **하나만** 넣고 워크스페이스에 설치한다.
    - 확인: Bot Token Scopes 목록에 `chat:write`만 있다. 설치 뒤 Bot User OAuth Token(`xoxb-`로 시작)이 보인다.
-2. **봇 토큰 넣기.** Secrets Manager(서울) → 비밀 `alarmops/central/slack-bot-token` → **비밀 값 검색**(또는 **비밀 값 설정**) → **편집** → **일반 텍스트**에 토큰만 붙이고 저장한다(4-4와 같은 화면). 터미널을 쓰면 토큰이 명령 기록에 남지 않게 한다.
+3. **봇 토큰 넣기.** Secrets Manager(서울) → 비밀 `alarmops/central/slack-bot-token` → **비밀 값 검색**(또는 **비밀 값 설정**) → **편집** → **일반 텍스트**에 토큰만 붙이고 저장한다(4-4와 같은 화면). 터미널을 쓰면 토큰이 명령 기록에 남지 않게 한다.
    ```bash
    aws sso login --profile dev
    read -rs SLACK_TOKEN   # 화면에 보이지 않게 붙여 넣고 Enter
@@ -941,16 +947,14 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    ```
    - 확인: 출력에 `VersionId`가 있다. 토큰 값은 출력되지 않는다.
    - Vercel 환경변수에는 토큰을 넣지 않는다. 콘솔과 감시자가 이 비밀을 직접 읽는다(D-66 보충).
-3. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널로도 보낼 거면 그 채널에도 초대한다.
-4. **MSP 공용 채널 멤버 확인.** 채널 멤버가 **ADMIN 전원과 전 고객 범위(`seeAll`)가 켜진 OPERATOR**와 봇뿐인지 본다. 콘솔 Settings → Users의 범위 열(#39 콘솔 PR에서 추가)이 "All customers"인 사람이다. 범위가 좁은 직원이나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다. 콘솔 PR이 아직 병합 전이면 이 4번만 그 뒤에 한다(그동안 요약은 발송하지 않는다).
-5. **채널 ID 알리기.** 채널 정보 맨 아래의 Channel ID(`C`로 시작)를 허브에 알린다. 비밀이 아니다. 콘솔 채널 행(`NotificationChannel`) 등록 방법은 #39 PR에 적힌다.
-6. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충) 그 연결 문자열을 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. 만드는 법은 4-4의 수집 사용자와 같다(transaction 풀러 `:6543`). 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
-7. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
+4. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널로도 보낼 거면 그 채널에도 초대한다.
+5. **MSP 공용 채널 멤버 확인.** 채널 멤버가 **ADMIN 전원과 전 고객 범위(`seeAll`)가 켜진 OPERATOR**와 봇뿐인지 본다. 콘솔 Settings → Users의 범위 열(#39 콘솔 PR에서 추가)이 "All customers"인 사람이다. 범위가 좁은 직원이나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다. 콘솔 PR이 아직 병합 전이면 이 5번만 그 뒤에 한다(그동안 요약은 발송하지 않는다).
+6. **채널 ID 알리기.** 채널 정보 맨 아래의 Channel ID(`C`로 시작)를 허브에 알린다. 비밀이 아니다. 콘솔 채널 행(`NotificationChannel`) 등록 방법은 #39 PR에 적힌다.
+7. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충; 절차는 [SETUP-PROD-DB.md](SETUP-PROD-DB.md) 6·7단계) 그 연결 문자열을 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. 만드는 법은 4-4의 수집 사용자와 같다(transaction 풀러 `:6543`). 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
+8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.
    - SES 계정 대시보드에서 프로덕션 액세스(sandbox 해제)를 요청한다. 용도는 "사내 직원에게 장애 알림, 받는 사람은 회사 직원만"으로 적는다. 답이 오기까지 하루 이상 걸릴 수 있다.
    - 인증되면 `central` 환경의 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). Vercel의 같은 이름 변수도 바꾼다(9번).
-8. **경보 주제 구독.** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 구독한다. 받은 메일에서 구독을 확인한다.
-   - 확인: SNS 구독 상태가 Confirmed. 주제 ARN이 `central` 환경의 `ALARM_TOPIC_ARN`에 있다(4-2 표). 없으면 넣고 `deploy-central`을 다시 실행한다.
 9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. Actions → `deploy-console` 실행 → 승인(3-4).
 
    | Vercel 변수 | 값 |
@@ -970,6 +974,18 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 4. 결과를 허브에 알린다: "Slack 왔다 / 이메일 왔다 / 요약 왔다 / 안 왔다".
 
 > **참고** seed의 가짜 번호로는 발송되지 않는다(#26). 본인의 실제 번호를 등록하고 확인 링크로 검증한 뒤 시험한다.
+
+### 막혔을 때 (5단계)
+
+감시자 로그는 CloudWatch(서울) 로그 그룹 `/aws/lambda/alarmops-monitor-watcher`에 JSON 한 줄로 남는다(비밀 값·주소는 없다).
+
+| 증상 | 원인과 할 일 |
+|---|---|
+| 로그에 `monitor.not_configured`, `setting` 값이 `DATABASE_URL_SECRET_ARN`·`SLACK_BOT_TOKEN_SECRET_ARN`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 중 하나 | 그 설정이 비었다. 앞의 둘은 비밀 값이 아직 없거나(5-2의 3번·7번) 읽기 실패다. 뒤의 둘은 `central` 환경 변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
+| 로그에 `monitor.failed`와 `error` 라벨 | DB 연결·질의 실패 등 감시자 내부 오류. 연결 문자열이 `alarmops_monitor` 사용자·풀러 `:6543`인지, 비밀 값이 맞는지 본다(5-2의 7번, SETUP-PROD-DB 6·7단계). 라벨만 있고 원인은 안 나온다. 허브에 로그 시각을 알린다 |
+| 로그에 `monitor.delivery_failed`와 `label` | 감시자가 알림을 보내지 못했다(Slack 토큰 무효·봇이 채널에 없음·SES 미인증 등 `label`이 가리킴). 5-2의 2~4번·8번을 다시 확인한다. 선점은 되돌려져 다음 분에 다시 보낸다 |
+| 경보 `alarmops-monitor-watcher-errors`가 ALARM인데 메일이 안 옴 | `AlarmTopicArn`이 비었거나 구독 미확인이다. 5-2의 1번. 주제는 Slack·SES가 아닌 이메일 구독이어야 한다 |
+| 5-2를 다 했는데도 경보가 5분 넘게 ALARM | 위 세 로그 중 하나를 찾아 해당 행을 따른다. 로그 그룹에 아무것도 없으면 `deploy-central`이 성공했는지(4-3), 함수 `alarmops-monitor-watcher`가 있는지 본다 |
 
 ## 6단계 — 알람 자동 생성 [에이전트]
 
