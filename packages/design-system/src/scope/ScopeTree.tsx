@@ -287,7 +287,7 @@ export function ScopeTree(props: ScopeTreeProps) {
   const renderRow = (r: TreeRow) => {
     const i = rows.indexOf(r);
     const tip = r.filterInside ? `Your filter is inside: ${label}. Expand to see it.`
-      : r.key === MY_KEY ? `Show only the ${r.count} customers ${me} covers`
+      : r.key === MY_KEY ? `Show only the ${r.count} customer${r.count === 1 ? "" : "s"} ${me} covers`
       : r.key === OTHER_KEY ? `Customers ${me} does not cover` : r.label;
     const collapsed = r.hasKids && !r.expanded;
     // one clean accessible name per row: the name, then what its tags say

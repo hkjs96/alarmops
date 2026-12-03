@@ -9,6 +9,7 @@ import {
 import type { Digest, OutsideCounts } from "@/lib/api/types";
 import { clearLevel, isPanelPath, parseScopeParams, scopeQuery } from "@/lib/scope";
 import { ShellContext, type LeaveGuard, type LocalMark, type ShellApi, type ShellUser, type ToastAction } from "./ShellContext";
+import { plural } from "@/lib/plural";
 import { claimStorageFor } from "@/lib/user-storage";
 import { NotFoundBody } from "./NotFoundBody";
 import { SessionEnded } from "./SessionEnded";
@@ -227,7 +228,7 @@ export function ScopeShell({ customers, user, openCount, digest, children }: { c
       <div ref={shellRef} className={cx("shell", mounted && "mounted", ready && "ready", settings && "no-tree")} data-panel={panelOpen ? "1" : "0"} data-rail={rail ? "1" : "0"}>
         <TopNav digest={digest} openCount={openCount} userName={userName} role={user.role} readOnly={user.kind === "CUSTOMER"} scopeQuery={scopeQuery(sel)} onOpenFinder={settings ? undefined : () => { setToast(null); setFinder(true); }} />
         {settings ? (
-          <ScopeLine totalCustomers={customers.length} mineCustomers={mineCount} onClear={() => undefined} locked={<><b>MSP-wide settings</b> · all {customers.length} customers</>} />
+          <ScopeLine totalCustomers={customers.length} mineCustomers={mineCount} onClear={() => undefined} locked={<><b>MSP-wide settings</b> · all {plural(customers.length, "customer")}</>} />
         ) : (
           <ScopeLine
             customer={resolved?.customer.name} project={resolved?.project?.name} service={resolved?.service?.name} mine={Boolean(sel.mine)}

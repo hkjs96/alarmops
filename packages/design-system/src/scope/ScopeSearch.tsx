@@ -79,7 +79,7 @@ export function ScopeSearch({ open, customers, screen = "this screen", onPick, o
         />
         {view.ambiguous.length ? (
           <div className="ssearch-amb" role="alert">
-            {view.ambiguous.length} customers have a match for “{q.trim()}”: {view.ambiguous.slice(0, 6).map((name, i) => <span key={name}>{i ? ", " : ""}<b>{name}</b></span>)}
+            {view.ambiguous.length} customer{view.ambiguous.length === 1 ? "" : "s"} {view.ambiguous.length === 1 ? "has" : "have"} a match for “{q.trim()}”: {view.ambiguous.slice(0, 6).map((name, i) => <span key={name}>{i ? ", " : ""}<b>{name}</b></span>)}
             {view.ambiguous.length > 6 ? ` and ${view.ambiguous.length - 6} more` : ""}. Nothing is selected — choose one, or type the customer name too.
           </div>
         ) : null}

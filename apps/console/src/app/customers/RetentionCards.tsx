@@ -6,6 +6,7 @@ import type { LegalHold, PurgeLog, PurgeStage } from "@/lib/api/types";
 import { hasRole, roleReason, useShell } from "@/components/ShellContext";
 import { errorLine } from "@/lib/errors";
 import { kstDateTime } from "@/lib/format";
+import { plural } from "@/lib/plural";
 import { announceSessionEnded, callAction, SESSION_ENDED } from "@/lib/session-ended";
 import { setLegalHold } from "./actions";
 
@@ -225,9 +226,9 @@ export function PurgeLogCard({ log, names = {} }: { log: PurgeLog; names?: Recor
         )}
         {s ? (
           <ul className="sm mut pl-sched" data-testid="purge-schedule">
-            <li>Contacts and incident details are deleted on <b>{date(s.returnPeriodEndsAt)}</b> ({s.returnDays} days after termination).</li>
-            <li>Audit and access logs are kept until <b>{date(s.auditExpiresAt)}</b> ({s.auditDays} days).</li>
-            <li>Anonymised SLA records are kept until <b>{date(s.slaExpiresAt)}</b> ({s.slaDays} days).</li>
+            <li>Contacts and incident details are deleted on <b>{date(s.returnPeriodEndsAt)}</b> ({plural(s.returnDays, "day")} after termination).</li>
+            <li>Audit and access logs are kept until <b>{date(s.auditExpiresAt)}</b> ({plural(s.auditDays, "day")}).</li>
+            <li>Anonymised SLA records are kept until <b>{date(s.slaExpiresAt)}</b> ({plural(s.slaDays, "day")}).</li>
             {log.legalHold.active ? <li><b>Paused by the legal hold:</b> none of these dates apply until it is released.</li> : null}
           </ul>
         ) : null}

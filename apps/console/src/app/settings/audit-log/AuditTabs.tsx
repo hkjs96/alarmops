@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TabStrip } from "@alarmops/design-system";
 import type { AuditRange } from "@/lib/audit-range";
 
 /**
@@ -24,10 +25,10 @@ export function AuditTabs({ current, range, fromDay, toDay }: { current: "reveal
     { id: "links", label: "Login ↔ staff links", href: href("links") },
   ] as const;
   return (
-    <nav className="tabs al-tabs" aria-label="Audit log views" data-testid="audit-tabs">
+    <TabStrip className="al-tabs" wrapClassName="al-tabs-w" label="Audit log views" testId="audit-tabs">
       {tabs.map((t) => (
         <Link key={t.id} href={t.href} aria-selected={t.id === current} aria-current={t.id === current ? "page" : undefined}>{t.label}</Link>
       ))}
-    </nav>
+    </TabStrip>
   );
 }
