@@ -56,6 +56,14 @@ describe('tick MSP destination source', () => {
     expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: [], owner: 'MSP' });
   });
 
+  it('MSP rows of kind SLACK_WEBHOOK or EMAIL are ignored (only SLACK_BOT is a destination): fallback stays', async () => {
+    await mspRow('nc_w', 'C0WEBHOOK01', true, 'SLACK_WEBHOOK');
+    await mspRow('nc_e', 'C0EMAILROW1', true, 'EMAIL');
+    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: ['C0FALLBACK1'], owner: 'MSP' });
+    await mspRow('nc_b', 'C0BOTROW001');
+    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: ['C0BOTROW001'], owner: 'MSP' });
+  });
+
   it('a customer with its own channel keeps it; a customer row is never an MSP destination', async () => {
     await mspRow('nc_msp1', 'C0MSPROW001');
     expect(await dest(job('cus_a', 'inc_a'))).toEqual({ channels: ['C0CUSTOMERA'], owner: 'CUSTOMER' });
@@ -78,10 +86,13 @@ describe('API MSP writes leave customer rows alone (SQL)', () => {
     const id = (created.body as any).id as string;
     expect((await call('POST', `/notification-channels/${id}/test`)).status).toBe(200);
     expect(sent).toEqual(['C0MSPROW001']);
-    expect((await call('PATCH', `/notification-channels/${id}`, { slackChannelId: 'C0MSPROW009' })).status).toBe(200);
-    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: ['C0MSPROW009'], owner: 'MSP' });
-    expect((await call('PATCH', `/notification-channels/${id}`, { enabled: false })).status).toBe(200);
+    // created disabled: a row exists, so no MspOrg fallback and no destination until it is enabled after the test
     expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: [], owner: 'MSP' });
+    expect((await call('PATCH', `/notification-channels/${id}`, { enabled: true })).status).toBe(200);
+    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: ['C0MSPROW001'], owner: 'MSP' });
+    expect((await call('PATCH', `/notification-channels/${id}`, { slackChannelId: 'C0MSPROW009' })).status).toBe(200); // disables and unverifies
+    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: [], owner: 'MSP' });
+    expect((await call('PATCH', `/notification-channels/${id}`, { enabled: true })).status).toBe(409);
     expect(JSON.stringify(await customerRows())).toBe(before);
     // the MSP row has no customer and no scope (CHECK NotificationChannel_scope_chk)
     const [row] = await db.client.query(`SELECT "customerId", "scopeType", "scopeId", "kind" FROM "NotificationChannel" WHERE "id" = $1`, [id]);
