@@ -756,48 +756,6 @@ Resources:
                     StringEquals: { "ses:FromAddress": !Ref SesFromAddress }
                 - !Ref AWS::NoValue
 
-  # D-44/D-66 Slack delivery watcher: its own role (never CentralRole). Reads only its own DB secret and the Slack bot token secret,
-  # writes its log group, and sends email through the one SES identity with the one From address (only when HasSes). Nothing else.
-  MonitorWatcherRole:
-    Type: AWS::IAM::Role
-    Properties:
-      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
-      RoleName: AlarmOpsCentral-MonitorWatcher
-      Description: Slack delivery watcher Lambda. GetSecretValue on the monitor DB secret and the Slack bot token secret, own logs, ses:SendEmail (one identity). Nothing else.
-      MaxSessionDuration: 3600
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: { Service: lambda.amazonaws.com }
-            Action: sts:AssumeRole
-            Condition:
-              StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" }
-      Policies:
-        - PolicyName: watcher
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: Logs
-                Effect: Allow
-                Action: [logs:CreateLogStream, logs:PutLogEvents]
-                Resource: !Sub "${MonitorWatcherLogGroup.Arn}:*"
-              - Sid: ReadWatcherSecrets
-                Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref MonitorDbSecret
-                  - !Ref SlackBotTokenSecret
-              - !If
-                - HasSes
-                - Sid: SendEmailFromVerifiedIdentity
-                  Effect: Allow
-                  Action: ses:SendEmail
-                  Resource: !Ref SesIdentityArn
-                  Condition:
-                    StringEquals: { "ses:FromAddress": !Ref SesFromAddress }
-                - !Ref AWS::NoValue
-
   # ================================================================ log groups
   EngineLogGroup:
     Type: AWS::Logs::LogGroup
@@ -876,7 +834,6 @@ Resources:
   # claim back so the retry sends again; if the claim stayed, the retry does nothing; concurrency 1 prevents overlap.
   MonitorWatcherFunction:
     Type: AWS::Serverless::Function
-    DependsOn: [MonitorWatcherRole]
     Properties:
       FunctionName: !Sub "${ResourcePrefix}-monitor-watcher"
       CodeUri: ../../services/monitor/dist/watcher/
@@ -885,7 +842,6 @@ Resources:
       Architectures: [arm64]
       Timeout: 45
       ReservedConcurrentExecutions: 1
-      Role: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-MonitorWatcher"
       LoggingConfig:
         LogGroup: !Ref MonitorWatcherLogGroup
       Environment:
@@ -895,12 +851,33 @@ Resources:
           SLACK_BOT_TOKEN_SECRET_ARN: !Ref SlackBotTokenSecret
           SES_IDENTITY_ARN: !Ref SesIdentityArn
           SES_FROM_ADDRESS: !Ref SesFromAddress
+      # SAM-generated function role (like the ingest functions; Globals puts the boundary on it; logs come from SAM's basic
+      # execution policy, bounded by the boundary). Exactly: GetSecretValue on the two ARNs, and SendEmail on the one SES identity
+      # with the one From address (only when HasSes). Nothing else.
+      Policies:
+        - Statement:
+            - Sid: ReadWatcherSecrets
+              Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource:
+                - !Ref MonitorDbSecret
+                - !Ref SlackBotTokenSecret
+            - !If
+              - HasSes
+              - Sid: SendEmailFromVerifiedIdentity
+                Effect: Allow
+                Action: ses:SendEmail
+                Resource: !Ref SesIdentityArn
+                Condition:
+                  StringEquals: { "ses:FromAddress": !Ref SesFromAddress }
+              - !Ref AWS::NoValue
 
   # Explicit rule (not a SAM schedule event) so the invoke permission is scoped to this rule's ARN.
+  # Name: schedule rules live on the default bus, where the deploy role may PutRule only on rule/<prefix>-sync-* (central-bootstrap.yaml).
   MonitorWatcherRule:
     Type: AWS::Events::Rule
     Properties:
-      Name: !Sub "${ResourcePrefix}-monitor-watcher"
+      Name: !Sub "${ResourcePrefix}-sync-monitor-watcher"
       Description: Runs the Slack delivery watcher every minute.
       ScheduleExpression: rate(1 minute)
       State: ENABLED

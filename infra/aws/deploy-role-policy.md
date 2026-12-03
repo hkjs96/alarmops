@@ -152,7 +152,7 @@
 | `AlarmOpsCentral-Engine` (엔진 Lambda 실행 역할) | 명령 큐 Receive/Delete/GetQueueAttributes/ChangeMessageVisibility, 엔진 DB 비밀 `GetSecretValue`, 자기 로그 그룹 `CreateLogStream`/`PutLogEvents`, `sts:AssumeRole`(고객 `AlarmOps-*`, ExternalId 필수), 선택 `AlarmOpsCentral-RemediatorCaller` | 예 |
 | `AlarmOpsCentral-RemediatorCaller` | 고객 `AlarmOps-Remediator` `sts:AssumeRole`(ExternalId 필수) | 예(`AlarmOps-*`) |
 | `AlarmOpsCentral-VercelConsole` | 명령 큐 `SendMessage`, Slack 봇 토큰 비밀 `GetSecretValue`(비밀 하나, D-66 보충), 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건) | 예 |
-| `AlarmOpsCentral-MonitorWatcher` (감시자 Lambda 실행 역할, #39) | 자기 로그 그룹 `CreateLogStream`/`PutLogEvents`, 감시자 DB 비밀과 Slack 봇 토큰 비밀 `GetSecretValue`(ARN 둘), 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건) | 예. 경계·배포 역할 확장 불필요(`events:PutRule`·`lambda:AddPermission`·`cloudwatch:PutMetricAlarm`은 이미 있음). `lambda:*FunctionEventInvokeConfig`는 넣지 않았으므로 비동기 재시도는 기본값 |
+| 감시자 SAM 함수 역할 (`alarmops-central-MonitorWatcherFunctionRole-…`, #39) | 감시자 DB 비밀과 Slack 봇 토큰 비밀 `GetSecretValue`(ARN 둘), 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건), SAM 기본 실행 정책(로그) | 예. 경계·배포 역할 확장 불필요: 함수 역할 이름이 기존 `role/alarmops-central-*FunctionRole-*` 패턴에 맞고, 기본 버스 규칙은 `rule/alarmops-sync-*` 범위의 `alarmops-sync-monitor-watcher`로 지었으며, `lambda:AddPermission`·`cloudwatch:PutMetricAlarm`은 이미 있다. `lambda:*FunctionEventInvokeConfig`는 넣지 않았으므로 비동기 재시도는 기본값 |
 | SAM 함수 역할 3개 (`alarmops-central-…FunctionRole-…`) | 알림 큐 `SendMessage`, 수집 DB 비밀 `GetSecretValue`, 로그. 소비자는 SQS 이벤트 소스라 SAM이 붙이는 `AWSLambdaSQSQueueExecutionRole`(Receive/Delete/GetQueueAttributes)와 `AWSLambdaBasicExecutionRole`(로그) | 예 |
 
 ### GO-LIVE 목록과 다른 점 (틈)
@@ -1286,12 +1286,12 @@ aws secretsmanager describe-secret --region ap-northeast-2 \
 | `CfnCentralStack`(`ExecuteChangeSet`) | deploy-central | `apply` / `Execute the approved change set` | 승인된 변경 세트 실행(실행하는 쪽이 아래 리소스 권한을 쓴다) |
 | `IamCreateRoleWithBoundary`, `IamRolePoliciesWithBoundary`, `IamChangeRoles`(신뢰 정책 변경은 4번의 임시 권한), `IamAttachLambdaManagedPolicies`, `IamReadRoles` | deploy-central | `apply` / 실행 | `AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`과 SAM 함수 역할 생성·변경 |
 | `IamPassRoleToLambdaOnly` | deploy-central | `apply` / 실행 | 함수 생성 시 실행 역할 전달(Lambda 서비스로만) |
-| `LambdaFunctions`, `LambdaEventSourceMappings*` 3개 | deploy-central | `apply` / 실행 | 함수 4개, SQS 이벤트 소스 2개, 규칙 호출 권한 |
+| `LambdaFunctions`, `LambdaEventSourceMappings*` 3개 | deploy-central | `apply` / 실행 | 함수 5개, SQS 이벤트 소스 2개, 규칙 호출 권한 |
 | `Sqs` | deploy-central | `apply` / 실행 | 큐 6개와 큐 정책 |
-| `EventsRulesOnCentralBus`, `EventsCentralBusRead` | deploy-central | `apply` / 실행 | 규칙 2개와 대상·DLQ 설정 |
-| `LogGroups`, `LogsDescribe` | deploy-central | `apply` / 실행 | 로그 그룹 4개 |
+| `EventsRulesOnCentralBus`, `EventsCentralBusRead` | deploy-central | `apply` / 실행 | 규칙 3개(감시자 1분 규칙 `alarmops-sync-monitor-watcher` 포함)와 대상·DLQ 설정 |
+| `LogGroups`, `LogsDescribe` | deploy-central | `apply` / 실행 | 로그 그룹 5개 |
 | `SecretsManagerSecretsNoValues` | deploy-central | `apply` / 실행 | 비밀 4개(DB 3개, Slack 봇 토큰 1개, 값 없이) |
-| `CloudWatchAlarms`, `CloudWatchDescribe` | deploy-central | `apply` / 실행 | DLQ 알람 4개 |
+| `CloudWatchAlarms`, `CloudWatchDescribe` | deploy-central | `apply` / 실행 | 알람 6개(DLQ 5개, 감시자 오류 1개) |
 | `ApiGatewayHttpApi` | deploy-central | `apply` / 실행 | HTTP API와 `$default` 스테이지 |
 | `CfnCentralStack`(`DescribeStacks`) | deploy-central | `apply` / `execute-change-set` 뒤 `wait`, `Stack outputs to the job summary` | 완료 대기와 출력 표 |
 | `CfnBusStack`(`DescribeStacks`, 역할 `AlarmOpsDeployBus`) | bus-allowlist(환경 `central-bus`) | `Compute the new allow list` | 현재 `AllowedAccountIds`와 `BusName` 출력 읽기 |
