@@ -22,9 +22,20 @@ const on = (o) => Object.keys(o).filter((k) => o[k] === 'true' && k !== 'all' &&
 const ALL = ['db', 'e2e', 'e2e_live', 'engine', 'infra', 'test'];
 
 test('infra only: infra job only', () => {
-  const o = run(['infra/aws/central.yaml', 'infra/test/test_templates.py']);
+  const o = run(['infra/test/test_templates.py', 'infra/test/fixtures/x.json']);
   assert.deepEqual(on(o), ['infra']);
   assert.equal(o.all, 'false');
+});
+
+test('infra/aws and the customer template also run engine (engine tests read them)', () => {
+  assert.deepEqual(on(run(['infra/aws/central.yaml'])), ['engine', 'infra']);
+  assert.deepEqual(on(run(['infra/aws/central-bootstrap.yaml'])), ['engine', 'infra']);
+  assert.deepEqual(on(run(['infra/customer-stack/template.yaml'])), ['engine', 'infra']);
+  assert.deepEqual(on(run(['infra/aws/deploy-role-policy.md'])), ['engine', 'infra']);
+});
+
+test('infra outside aws/customer-stack stays infra only', () => {
+  assert.deepEqual(on(run(['infra/test/test_templates.py'])), ['infra']);
 });
 
 test('docs only: nothing runs', () => {
@@ -80,7 +91,7 @@ test('workflow_dispatch and unknown events run everything', () => {
 });
 
 test('push uses the path table', () => {
-  assert.deepEqual(on(run(['infra/aws/central.yaml'], { EVENT_NAME: 'push', BASE_SHA: 'aa', HEAD_SHA: 'bb' })), ['infra']);
+  assert.deepEqual(on(run(['infra/aws/central.yaml'], { EVENT_NAME: 'push', BASE_SHA: 'aa', HEAD_SHA: 'bb' })), ['engine', 'infra']);
 });
 
 test('push without a previous commit runs everything', () => {
@@ -104,7 +115,7 @@ test('.claude outside worktrees is unmapped: runs everything', () => {
 });
 
 test('markdown inside an area follows the area rule', () => {
-  assert.deepEqual(on(run(['infra/aws/deploy-role-policy.md'])), ['infra']);
+  assert.deepEqual(on(run(['infra/aws/deploy-role-policy.md'])), ['engine', 'infra']);
   assert.deepEqual(on(run(['services/alarm-engine/README.md'])), ['engine', 'infra']);
   assert.deepEqual(on(run(['apps/console/README.md'])), ['e2e', 'e2e_live', 'test']);
   assert.deepEqual(on(run(['docs/specs/alarm-rules.md'])), ['engine']);
@@ -137,12 +148,12 @@ function repoWith(change) {
 
 test('rename from infra/ to docs/ still runs infra (old path is judged)', () => {
   const o = repoWith((dir, git) => git('mv', 'infra/aws/central.yaml', 'docs/central.yaml'));
-  assert.deepEqual(on(o), ['infra']);
+  assert.deepEqual(on(o), ['engine', 'infra']);
 });
 
 test('delete of an infra file runs infra', () => {
   const o = repoWith((dir, git) => git('rm', '-q', 'infra/aws/central.yaml'));
-  assert.deepEqual(on(o), ['infra']);
+  assert.deepEqual(on(o), ['engine', 'infra']);
 });
 
 test('docs-only change in real git runs nothing', () => {

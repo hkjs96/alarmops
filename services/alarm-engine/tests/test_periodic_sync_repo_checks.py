@@ -51,6 +51,11 @@ def arn(logical: str) -> dict:
     return {"Fn::GetAtt": f"{logical}.Arn"}
 
 
+def role_arn(name: str) -> dict:
+    # D-67: trust-anchor roles are referenced by literal ARN (fixed name, Retain), not !GetAtt.
+    return {"Fn::Sub": f"arn:${{AWS::Partition}}:iam::${{AWS::AccountId}}:role/AlarmOpsCentral-{name}"}
+
+
 def key(v) -> str:
     return repr(v)
 
@@ -142,8 +147,8 @@ def test_commands_queue_policy_admits_only_the_three_rules_and_two_roles():
     deny = next(s for s in stmts if s["Sid"] == "DenySendFromOthers")
     cond = deny["Condition"]["ArnNotEquals"]
     assert {key(v) for v in as_list(cond["aws:SourceArn"])} == rule_arns()
-    assert {key(v) for v in as_list(cond["aws:PrincipalArn"])} == {key(arn("VercelConsoleRole")),
-                                                                    key(arn("CentralRole"))}
+    assert {key(v) for v in as_list(cond["aws:PrincipalArn"])} == {key(role_arn("VercelConsole")),
+                                                                    key(role_arn("Engine"))}
 
 
 def test_schedule_dlq_policy_is_scoped_to_the_two_rules_and_tls_only():
