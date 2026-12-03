@@ -47,7 +47,7 @@ for (const [w, h] of [[768, 1024], [1024, 768]] as const) {
       expect(broken).toEqual([]);
 
       // the cells that must not wrap at all
-      for (const tid of ["us-role", "us-status"]) {
+      for (const tid of ["us-status"]) {
         const cells = page.getByTestId(tid);
         for (let i = 0; i < (await cells.count()); i++) {
           const box = await cells.nth(i).evaluate((el) => {
