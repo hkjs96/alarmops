@@ -949,13 +949,13 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    - Vercel 환경변수에는 토큰을 넣지 않는다. 콘솔과 감시자가 이 비밀을 직접 읽는다(D-66 보충).
 4. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널로도 보낼 거면 그 채널에도 초대한다.
 5. **MSP 공용 채널 멤버 확인.** 채널 멤버가 콘솔 Settings → Users에서 Type이 "Staff"이고 Role이 Admin 또는 Operator인 사람과 봇뿐인지 본다(D-66 보충). Type이 "Portal · <고객사>"인 포털 사용자는 넣지 않는다(직원은 늘 전 고객 범위다, API-CONTRACT 구현 메모 #69). 포털 사용자나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다.
-6. **채널 등록·시험·켜기(한 번에).** 콘솔 Settings → Integrations의 "MSP Slack channels"에서 한 번에 끝낸다. 채널 정보 맨 아래의 Channel ID(`C`·`G`로 시작, 비밀이 아니다)를 **Add channel**에 넣는다(새 채널은 꺼진 채·미확인으로 생긴다). 그 행의 **Send test message**를 누르고 채널에 테스트 메시지가 온 것을 확인한 뒤(행에 "Verified at …"이 보인다) **Enable…**로 켠다. 시험 전에는 Enable을 누를 수 없고, 켜기 전에는 틱에 MSP 목적지가 없어 MSP 알림과 요약이 가지 않으므로 세 단계를 이어서 한다. 관리자(ADMIN, 전 고객 범위)만 볼 수 있다. 시험은 채널당 1분에 1번이라 두 번째는 기다리라는 안내가 나온다. 시험이 실패하면 화면 문구대로 채널 ID와 봇 초대(4번)를 확인한다. 채널 ID를 바꾸면 꺼지고 미확인으로 돌아가므로 다시 시험하고 켠다.
+6. **채널 등록·시험·켜기(한 번에).** 먼저 9번 표의 `SLACK_BOT_TOKEN_SECRET_ARN`을 Vercel에 넣고 콘솔을 다시 배포한다(SES 두 변수는 8번 인증 뒤에 넣어도 된다). 그 전에는 시험 발송이 "Slack is not set up on the server yet"으로 끝난다. 콘솔 Settings → Integrations의 "MSP Slack channels"에서 한 번에 끝낸다. 채널 정보 맨 아래의 Channel ID(`C`·`G`로 시작, 비밀이 아니다)를 **Add channel**에 넣는다(새 채널은 꺼진 채·미확인으로 생긴다). 그 행의 **Send test message**를 누르고 채널에 테스트 메시지가 온 것을 확인한 뒤(행에 "Verified at …"이 보인다) **Enable…**로 켠다. 시험 전에는 Enable을 누를 수 없고, 켜기 전에는 틱에 MSP 목적지가 없어 MSP 알림과 요약이 가지 않으므로 세 단계를 이어서 한다. 관리자(ADMIN, 전 고객 범위)만 볼 수 있다. 시험은 채널당 1분에 1번이라 두 번째는 기다리라는 안내가 나온다. 시험이 실패하면 화면 문구대로 채널 ID와 봇 초대(4번)를 확인한다. 채널 ID를 바꾸면 꺼지고 미확인으로 돌아가므로 다시 시험하고 켠다.
 7. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충; 절차는 [SETUP-PROD-DB.md](SETUP-PROD-DB.md) 6·7단계) 그 연결 문자열을 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. 만드는 법은 4-4의 수집 사용자와 같다(transaction 풀러 `:6543`). 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
 8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.
    - SES 계정 대시보드에서 프로덕션 액세스(sandbox 해제)를 요청한다. 용도는 "사내 직원에게 장애 알림, 받는 사람은 회사 직원만"으로 적는다. 답이 오기까지 하루 이상 걸릴 수 있다.
    - 인증되면 `central` 환경의 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). Vercel의 같은 이름 변수도 바꾼다(9번).
-9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. Actions → `deploy-console` 실행 → 승인(3-4).
+9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. Actions → `deploy-console` 실행 → 승인(3-4). Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
 
    | Vercel 변수 | 값 |
    |---|---|
@@ -968,7 +968,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 ### 5-3. [사람] 시험 한 번 (10분)
 
 1. 채널 시험 발송을 1건 보낸다.
-   - 시험하는 방법(어느 화면·버튼)은 #39 PR이 정한다. PR 설명에 없으면 허브에 물어본다.
+   - Slack은 5-2의 6번에서 이미 시험했다(Settings › Integrations › **Send test message**). 이메일 시험 방법은 아직 없으니 허브에 물어본다.
 2. 확인: 정한 Slack 채널에 메시지가 온다. 그 채널 행에 확인 시각(`verifiedAt`)이 찍힌다. 본인 메일함에 이메일이 온다. 문자·전화는 #10이 끝난 뒤에 온다.
 3. 다음 업무일 10:00 KST에 MSP 공용 채널에 요약이 1건 온다. 내용이 없으면 "해당 없음" 1줄이다(D-66 보충). 아무것도 안 오면 허브에 알린다.
 4. 결과를 허브에 알린다: "Slack 왔다 / 이메일 왔다 / 요약 왔다 / 안 왔다".
@@ -1170,6 +1170,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 인시던트가 고객 이름 없이(미매핑) 열림 | 콘솔에 그 AWS 계정이 등록되지 않았다. 7-1 |
 | 인시던트는 열렸는데 호출이 안 옴 | 5단계가 안 끝났거나, 그 고객의 호출 순서에 사람이 없다. 7-5 |
 | 태그를 붙였는데 알람이 안 생김 | 고객 스택의 `EnableAlarmWriter`가 `false`다. 고객이 `true`로 스택을 갱신한다. 그래도 안 되면 4-6 결과를 허브와 본다 |
+| 시험 결과가 "Slack is not set up on the server yet" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지(5-2의 9번), 봇 토큰 비밀 값을 넣었는지(5-2의 3번) 확인한다 |
 
 ## 완전 자동으로 도는 것과 사람이 남는 것
 
