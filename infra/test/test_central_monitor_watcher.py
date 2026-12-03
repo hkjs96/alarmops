@@ -137,6 +137,20 @@ class Schedule(unittest.TestCase):
         self.assertEqual(p["SourceArn"], {"Fn::GetAtt": "MonitorWatcherRule.Arn"})
 
 
+class WatcherRuleIsNotASyncRule(unittest.TestCase):
+    """The watcher rule is named alarmops-sync-* only because of the deploy role's PutRule range. It must not join the sync plumbing."""
+
+    def test_target_is_the_function_only(self):
+        (tgt,) = R["MonitorWatcherRule"]["Properties"]["Targets"]
+        self.assertIn("MonitorWatcherFunction", json.dumps(tgt))
+        self.assertNotIn("CommandsQueue", json.dumps(tgt))
+        self.assertNotIn("DeadLetterConfig", tgt)
+
+    def test_not_in_queue_or_dlq_policies(self):
+        for name in ("CommandsQueuePolicy", "SyncScheduleRuleDlqPolicy", "TagEventsRuleDlqPolicy", "IngestEventsRuleDlqPolicy"):
+            self.assertNotIn("MonitorWatcherRule", json.dumps(R[name]), name)
+
+
 class ErrorsAlarm(unittest.TestCase):
     def test_settings(self):
         a = R["MonitorWatcherErrorsAlarm"]["Properties"]
