@@ -69,16 +69,20 @@ export const slackErr = (error: string): Reply => ({ json: { ok: false, error } 
 /** Token source that hands out tokens in order and counts forced refreshes. */
 export function fakeTokens(...tokens: Array<string | null>) {
   let i = 0; let refreshes = 0;
-  return {
+  const self = {
     get refreshes() { return refreshes; },
+    /** When true a forced refresh is held back by the loader's 30 s window: same token, `throttled`. */
+    throttle: false,
     source: {
       async get(opts?: { forceRefresh?: boolean }) {
+        if (opts?.forceRefresh && self.throttle) { const v = tokens[i]; return v ? ({ ok: true, token: v, throttled: true } as const) : ({ ok: false, reason: 'NOT_CONFIGURED' } as const); }
         if (opts?.forceRefresh) { refreshes++; i = Math.min(i + 1, tokens.length - 1); }
         const v = tokens[i] ?? null;
         return v ? ({ ok: true, token: v } as const) : ({ ok: false, reason: 'NOT_CONFIGURED' } as const);
       },
     },
   };
+  return self;
 }
 
 export type SesReply = { MessageId: string } | { error: { name: string; message?: string; status?: number } } | { hang: true };

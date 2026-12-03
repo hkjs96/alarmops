@@ -241,4 +241,10 @@ describe('Slack adapter', () => {
     const c = setup([slackOk('1')]); c.lookup.failRecord = true; await c.sender.send(slackMsg());
     expect(logged()).not.toContain(TOKEN); expect(logged()).not.toContain('xoxb-'); expect(logged()).not.toContain('alice.kim');
   });
+  it('invalid_auth right after a token swap, refresh held back by the 30 s window -> retryable PROVIDER_ERROR, not permanent', async () => {
+    const { f, sender, t } = setup([slackErr('invalid_auth')]);
+    t.throttle = true;
+    expect(await sender.send(slackMsg())).toMatchObject({ ok: false, retryable: true, code: 'PROVIDER_ERROR' });
+    expect(f.calls).toHaveLength(1);
+  });
 });

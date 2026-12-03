@@ -101,7 +101,7 @@ describe('SES adapter', () => {
     const { sender } = setup([{ error: { name, status: 400 } }]);
     const r = await sender.send(emailMsg());
     expect(r).toMatchObject({ ok: false, retryable: true, code: 'PROVIDER_ERROR' });
-    if (!r.ok) expect(r.error).toMatch(/^ses /); // the name goes through sanitizeProviderError (long names may be masked)
+    if (!r.ok) expect(r.error).toBe(name === 'SendingPausedException' ? 'ses sending_paused' : 'ses account_suspended');
   });
   it.each(['AccessDeniedException', 'NotFoundException', 'MailFromDomainNotVerifiedException', 'UnrecognizedClientException'])('%s -> NOT_CONFIGURED not retryable', async (name) => {
     const { sender } = setup([{ error: { name, status: 400 } }]);
@@ -135,5 +135,15 @@ describe('SES adapter', () => {
     const b = setup([{ MessageId: 'x' }]); b.lookup.failFind = true; await b.sender.send(emailMsg());
     const c = setup([{ MessageId: 'x' }]); c.lookup.failRecord = true; await c.sender.send(emailMsg());
     expect(logged()).not.toContain('alice.kim'); expect(logged()).not.toContain('xoxb-');
+  });
+  it.each([
+    ['AccessDeniedException', 403, 'ses access_denied'], ['MailFromDomainNotVerifiedException', 400, 'ses mail_from_domain_not_verified'],
+    ['TooManyRequestsException', 429, 'ses too_many_requests'], ['MessageRejected', 400, 'ses message_rejected'],
+    ['SomethingUnlistedExceptionWithLongName', 418, 'ses error http 418'], ['Weird', 0, 'ses error'],
+  ])('error text uses a fixed label: %s -> %s', async (name, status, text) => {
+    const { sender } = setup([{ error: { name, status } }]);
+    const r = await sender.send(emailMsg());
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toBe(text);
   });
 });

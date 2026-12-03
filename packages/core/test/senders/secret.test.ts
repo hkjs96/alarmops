@@ -52,6 +52,7 @@ describe('SecretTokenSource', () => {
     const m = mk(named('InternalServiceError'), TOKEN);
     const src = new SecretTokenSource({ arn: ARN, client: m.client });
     expect(await src.get()).toEqual({ ok: false, reason: 'PROVIDER_ERROR' });
+    vi.advanceTimersByTime(16_000);
     expect(await src.get()).toEqual({ ok: true, token: TOKEN });
   });
   it('never logs the value, the raw SDK error or the ARN', async () => {
@@ -69,7 +70,9 @@ describe('SecretTokenSource', () => {
   it('empty string and whitespace-only values are NOT_CONFIGURED and not cached', async () => {
     const nc = { ok: false, reason: 'NOT_CONFIGURED' };
     expect(await new SecretTokenSource({ arn: ARN, client: mk('').client }).get()).toEqual(nc);
+    vi.advanceTimersByTime(16_000);
     expect(await new SecretTokenSource({ arn: ARN, client: mk('   \n ').client }).get()).toEqual(nc);
+    vi.advanceTimersByTime(16_000);
     const m = mk(TOKEN);
     expect(await new SecretTokenSource({ arn: ARN, client: m.client }).get()).toEqual({ ok: true, token: TOKEN });
   });
@@ -77,12 +80,13 @@ describe('SecretTokenSource', () => {
     const m = mk(TOKEN, NEW_TOKEN, 'third'); const src = new SecretTokenSource({ arn: ARN, client: m.client });
     await src.get();
     vi.advanceTimersByTime(10_000);
-    expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: TOKEN });
-    expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: TOKEN });
+    expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: TOKEN, throttled: true });
+    expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: TOKEN, throttled: true });
     expect(m.seen).toHaveLength(1);
     vi.advanceTimersByTime(21_000);
     expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: NEW_TOKEN });
     expect(m.seen).toHaveLength(2);
+    expect(await src.get()).toEqual({ ok: true, token: NEW_TOKEN }); // a normal read is never "throttled"
     const other = mk('other'); // a different ARN has its own window
     expect(await new SecretTokenSource({ arn: ARN + '-b', client: other.client }).get({ forceRefresh: true })).toEqual({ ok: true, token: 'other' });
   });
@@ -100,5 +104,30 @@ describe('SecretTokenSource', () => {
     const err = Object.assign(new Error(`denied ${ARN} ${TOKEN}`), { name: 'InternalServiceError', $response: { body: TOKEN } });
     await new SecretTokenSource({ arn: ARN, client: mk(err).client }).get();
     expect(logged()).not.toContain(TOKEN); expect(logged()).not.toContain('111122223333');
+  });
+  it('a failure is remembered per ARN for 15 s: the same result, no SDK call; then it tries again', async () => {
+    const m = mk(named('InternalServiceError'), named('ResourceNotFoundException'), TOKEN);
+    const src = new SecretTokenSource({ arn: ARN, client: m.client });
+    expect(await src.get()).toEqual({ ok: false, reason: 'PROVIDER_ERROR' });
+    vi.advanceTimersByTime(14_000);
+    expect(await src.get()).toEqual({ ok: false, reason: 'PROVIDER_ERROR' });
+    expect(await src.get({ forceRefresh: true })).toEqual({ ok: false, reason: 'PROVIDER_ERROR' });
+    expect(m.seen).toHaveLength(1);
+    vi.advanceTimersByTime(2_000);
+    expect(await src.get()).toEqual({ ok: false, reason: 'NOT_CONFIGURED' });
+    expect(m.seen).toHaveLength(2);
+    expect(await src.get()).toEqual({ ok: false, reason: 'NOT_CONFIGURED' });
+    expect(m.seen).toHaveLength(2);
+    // another ARN is unaffected
+    expect(await new SecretTokenSource({ arn: ARN + '-b', client: mk(TOKEN).client }).get()).toEqual({ ok: true, token: TOKEN });
+    vi.advanceTimersByTime(16_000);
+    expect(await src.get()).toEqual({ ok: true, token: TOKEN });
+  });
+  it('the read_failed warning carries a fixed snake label, even for a long SDK name', async () => {
+    await new SecretTokenSource({ arn: ARN, client: mk(named('ResourceNotFoundException', `x ${ARN}`)).client }).get();
+    expect(logged()).toContain('resource_not_found');
+    _resetSecretCache();
+    await new SecretTokenSource({ arn: ARN, client: mk(named('SomethingUnlistedAndVeryLongExceptionName')).client }).get();
+    expect(logged()).not.toContain('Unlisted');
   });
 });
