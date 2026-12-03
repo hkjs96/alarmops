@@ -986,6 +986,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 로그에 `monitor.delivery_failed`와 `label` | 감시자가 알림을 보내지 못했다(Slack 토큰 무효·봇이 채널에 없음·SES 미인증 등 `label`이 가리킴). 5-2의 2~4번·8번을 다시 확인한다. 선점은 되돌려져 다음 분에 다시 보낸다 |
 | 경보 `alarmops-monitor-watcher-errors`가 ALARM인데 메일이 안 옴 | `AlarmTopicArn`이 비었거나 구독 미확인이다. 5-2의 1번. 주제는 Slack·SES가 아닌 이메일 구독이어야 한다 |
 | 5-2를 다 했는데도 경보가 5분 넘게 ALARM | 위 세 로그 중 하나를 찾아 해당 행을 따른다. 로그 그룹에 아무것도 없으면 `deploy-central`이 성공했는지(4-3), 함수 `alarmops-monitor-watcher`가 있는지 본다 |
+| 시험 결과가 "Slack is not set up on the server yet" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지(5-2의 9번), 봇 토큰 비밀 값을 넣었는지(5-2의 3번) 확인한다 |
 
 ## 6단계 — 알람 자동 생성 [에이전트]
 
@@ -1170,7 +1171,6 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 인시던트가 고객 이름 없이(미매핑) 열림 | 콘솔에 그 AWS 계정이 등록되지 않았다. 7-1 |
 | 인시던트는 열렸는데 호출이 안 옴 | 5단계가 안 끝났거나, 그 고객의 호출 순서에 사람이 없다. 7-5 |
 | 태그를 붙였는데 알람이 안 생김 | 고객 스택의 `EnableAlarmWriter`가 `false`다. 고객이 `true`로 스택을 갱신한다. 그래도 안 되면 4-6 결과를 허브와 본다 |
-| 시험 결과가 "Slack is not set up on the server yet" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지(5-2의 9번), 봇 토큰 비밀 값을 넣었는지(5-2의 3번) 확인한다 |
 
 ## 완전 자동으로 도는 것과 사람이 남는 것
 
