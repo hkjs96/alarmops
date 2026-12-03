@@ -48,7 +48,11 @@ describe('handler', () => {
     it(`rejects when ${name} is missing, before any DB or provider call`, async () => {
       const store = new FakeStore();
       const { d, fetch, sesSend } = deps(store, { env: { ...ENV, [name]: undefined } });
-      await expect(createHandler(d)()).rejects.toThrow(NotConfiguredError);
+      const { error, lines } = await captureConsole(() => createHandler(d)());
+      expect(error).toBeInstanceOf(NotConfiguredError);
+      expect(lines.join('\n')).toContain('monitor.not_configured');
+      expect(lines.join('\n')).toContain(name);
+      expect(lines.join('\n')).not.toContain('arn:aws');
       expect(store.calls).toEqual([]);
       expect(d.secrets.send).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
-import type { OutboundMessage } from '@alarmops/core';
+import { FakeSender, type OutboundMessage } from '@alarmops/core';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { runWatcher } from '../src/watcher.js';
+import { DeliveryFailedError, buildMessage, runWatcher } from '../src/watcher.js';
 import { ADDRESS, FakeStore, MIN, SLACK_ID, T0, hb, healthy, senders, staff, world } from './helpers.js';
 
 let store: FakeStore;
@@ -8,6 +8,8 @@ let s: ReturnType<typeof senders>;
 const logs: unknown[] = [];
 const run = () => runWatcher({ store, senders: s.bundle, log: (level, msg, data) => { logs.push({ level, msg, ...data }); } });
 const all = (): OutboundMessage[] => [...s.slack.sent, ...s.email.sent];
+/** The FakeSender's own send (after a test replaced it). */
+const FakeSenderSend = (f: FakeSender) => FakeSender.prototype.send.bind(f);
 const degraded = () => { store.rows = healthy().map((r) => (r.name === 'notify' ? hb('notify', { lastStatus: 'DEGRADED' }) : r)); };
 
 beforeEach(() => { store = new FakeStore(); s = senders(); logs.length = 0; });
@@ -93,16 +95,58 @@ describe('watcher: open, repeat, recover (API-CONTRACT 5.2)', () => {
   });
 });
 
-describe('watcher: send failure', () => {
-  it('rolls the open claim back when nothing was delivered, and the next run tries again', async () => {
+const failWith = (code: 'NOT_CONFIGURED' | 'INVALID_DESTINATION' | 'PROVIDER_REJECTED' | 'TIMEOUT' | 'PROVIDER_ERROR' | undefined, retryable = false) => {
+  const f = async () => ({ ok: false as const, error: 'x', retryable, ...(code ? { code } : {}) });
+  s.slack.send = f; s.email.send = f;
+};
+const restore = () => { s.slack.send = FakeSenderSend(s.slack); s.email.send = FakeSenderSend(s.email); };
+const outcome = async () => (await run().then(() => null, (e: unknown) => e)) as (Error & { label?: string }) | null;
+
+describe('watcher: send failure (nobody may miss it: the run throws a fixed label, so the Lambda Errors alarm fires)', () => {
+  it('a delivery that was surely not made (NOT_CONFIGURED) rolls the open claim back, throws all_failed, and the next run tries again', async () => {
     degraded();
-    s.slack.failNext(1); s.email.failNext(1);
-    const out = await run();
-    expect(out).toMatchObject({ opened: 1, rolledBack: 1, sent: 0, failed: 2 });
+    failWith('NOT_CONFIGURED');
+    const e = await outcome();
+    expect(e).toBeInstanceOf(DeliveryFailedError);
+    expect(e!.label).toBe('all_failed');
     expect(store.state('notify')).toMatchObject({ state: 'OK', openedAt: null, lastSentAt: null });
+    restore();
     store.advance(1 * MIN);
     await run();
     expect(all()).toHaveLength(2);
+    expect(store.state('notify')!.state).toBe('PROBLEM');
+  });
+
+  for (const code of ['INVALID_DESTINATION', 'PROVIDER_REJECTED'] as const) {
+    it(`${code} is also a sure non-delivery: rolled back`, async () => {
+      degraded();
+      failWith(code);
+      expect((await outcome())!.label).toBe('all_failed');
+      expect(store.state('notify')!.state).toBe('OK');
+    });
+  }
+
+  for (const [name, code, retryable] of [['TIMEOUT', 'TIMEOUT', true], ['an unclassified retryable failure', undefined, true], ['PROVIDER_ERROR', 'PROVIDER_ERROR', true], ['an unclassified permanent failure', undefined, false]] as const) {
+    it(`${name} may have been delivered: the claim stays (no duplicate storm), the run still throws all_failed`, async () => {
+      degraded();
+      failWith(code, retryable);
+      expect((await outcome())!.label).toBe('all_failed');
+      expect(store.state('notify')!.state).toBe('PROBLEM');
+      store.advance(1 * MIN);
+      restore();
+      await run();
+      expect(all()).toHaveLength(0); // the next repeat is due only after 30 minutes
+      store.advance(30 * MIN);
+      await run();
+      expect(all()).toHaveLength(2);
+    });
+  }
+
+  it('one sure and one ambiguous failure: not rolled back (it is not certain nobody was told)', async () => {
+    degraded();
+    s.slack.send = async () => ({ ok: false, error: 'x', retryable: false, code: 'NOT_CONFIGURED' });
+    s.email.send = async () => ({ ok: false, error: 'x', retryable: true, code: 'TIMEOUT' });
+    await outcome();
     expect(store.state('notify')!.state).toBe('PROBLEM');
   });
 
@@ -111,9 +155,10 @@ describe('watcher: send failure', () => {
     await run();
     const prev = store.state('notify')!.lastSentAt!.getTime();
     store.advance(30 * MIN);
-    s.slack.failNext(1); s.email.failNext(1);
-    await run();
+    failWith('NOT_CONFIGURED');
+    expect((await outcome())!.label).toBe('all_failed');
     expect(store.state('notify')!.lastSentAt!.getTime()).toBe(prev);
+    restore();
     store.advance(1 * MIN);
     await run();
     expect(all()).toHaveLength(4);
@@ -123,15 +168,16 @@ describe('watcher: send failure', () => {
     degraded();
     await run();
     store.rows = healthy();
-    s.slack.failNext(1); s.email.failNext(1);
-    await run();
+    failWith('NOT_CONFIGURED');
+    expect((await outcome())!.label).toBe('all_failed');
     expect(store.state('notify')!.state).toBe('PROBLEM');
+    restore();
     await run();
     expect(store.state('notify')!.state).toBe('OK');
     expect(all().filter((m) => m.idempotencyKey.includes(':recovered:'))).toHaveLength(2);
   });
 
-  it('keeps the claim when at least one recipient was reached (no duplicate to the one who got it)', async () => {
+  it('keeps the claim and does not throw when at least one recipient was reached', async () => {
     degraded();
     s.slack.failNext(1);
     const out = await run();
@@ -141,31 +187,47 @@ describe('watcher: send failure', () => {
     expect(all()).toHaveLength(1);
   });
 
-  it('a rollback that lost the race (someone else moved the state) does nothing', async () => {
+  it('a rollback that lost the race (someone moved the state) changes nothing, but the failed delivery still throws', async () => {
     degraded();
-    s.slack.failNext(1); s.email.failNext(1);
+    failWith('NOT_CONFIGURED');
     const orig = store.rollback.bind(store);
     store.rollback = async (c) => { store.advance(1 * MIN); const st = store.state('notify')!; st.lastSentAt = new Date(store.now); return orig(c); };
-    const out = await run();
-    expect(out.rolledBack).toBe(0);
+    expect((await outcome())!.label).toBe('all_failed');
     expect(store.state('notify')!.state).toBe('PROBLEM');
   });
 
-  it('a sender that throws counts as a failed send and the claim is rolled back', async () => {
+  it('a sender that throws is an ambiguous failure: claim kept, all_failed', async () => {
     degraded();
     s.slack.send = async () => { throw new Error('boom'); };
     s.email.send = async () => { throw new Error('boom'); };
-    const out = await run(); // adapters must not throw, but a bug in one must not strand the claim
-    expect(out.rolledBack).toBe(1);
-    expect(store.state('notify')).toMatchObject({ state: 'OK', openedAt: null });
+    expect((await outcome())!.label).toBe('all_failed');
+    expect(store.state('notify')!.state).toBe('PROBLEM');
   });
 
-  it('gives up on a sender that never answers (sendWithTimeout) and rolls back', async () => {
+  it('gives up on a sender that never answers (sendWithTimeout, code TIMEOUT): claim kept, all_failed', async () => {
     degraded();
     s.slack.send = () => new Promise(() => undefined);
     s.email.send = () => new Promise(() => undefined);
-    const out = await runWatcher({ store, senders: s.bundle, log: () => undefined, sendTimeoutMs: 20 });
-    expect(out).toMatchObject({ rolledBack: 1, failed: 2 });
+    const e = await runWatcher({ store, senders: s.bundle, log: () => undefined, sendTimeoutMs: 20 }).then(() => null, (x: unknown) => x as { label?: string });
+    expect(e!.label).toBe('all_failed');
+    expect(store.state('notify')!.state).toBe('PROBLEM');
+  });
+
+  it('a rollback that itself fails throws rollback_failed (no detail in the message)', async () => {
+    degraded();
+    failWith('NOT_CONFIGURED');
+    store.rollback = async () => { throw new Error('db hiccup at 10.0.0.5'); };
+    const e = await outcome();
+    expect(e!.label).toBe('rollback_failed');
+    expect(e!.message).not.toContain('10.0.0.5');
+  });
+
+  it('the other names are still handled when one fails (every name is attempted, then the run throws)', async () => {
+    store.rows = healthy().map((r) => (r.name === 'notify' || r.name === 'group' ? hb(r.name, { finishedAgeMs: 999_999 }) : r));
+    failWith('NOT_CONFIGURED');
+    expect((await outcome())!.label).toBe('all_failed');
+    expect(store.calls.filter((c) => c === 'claimOpen')).toHaveLength(2);
+    expect(store.calls.filter((c) => c === 'rollback')).toHaveLength(2);
   });
 });
 
@@ -177,20 +239,54 @@ describe('watcher: failures that must be loud', () => {
     expect(all()).toHaveLength(0);
   });
 
-  it('a DB failure after the claim still surfaces; the claim is not silently dropped', async () => {
+  it('a DB failure after the claim still surfaces; the claim is rolled back so the next minute retries', async () => {
     degraded();
     const orig = store.staffWorld.bind(store);
     store.staffWorld = async () => { await orig(); throw new Error('db gone'); };
     await expect(run()).rejects.toThrow();
-    expect(store.state('notify')).toMatchObject({ state: 'OK' }); // rolled back so the next minute retries
+    expect(store.state('notify')).toMatchObject({ state: 'OK' });
   });
 
-  it('without any deliverable recipient (no on-call, no ADMIN) the claim is rolled back and logged', async () => {
+  it('without any deliverable recipient (no on-call, no ADMIN) the claim is rolled back, logged, and the run throws no_recipient', async () => {
     degraded();
     store.staffData = world({ rotations: [], adminUserIds: new Set() });
-    const out = await run();
-    expect(out).toMatchObject({ sent: 0, rolledBack: 1 });
+    const e = await outcome();
+    expect(e).toBeInstanceOf(DeliveryFailedError);
+    expect(e!.label).toBe('no_recipient');
+    expect(store.state('notify')!.state).toBe('OK');
     expect(logs.some((l) => (l as { msg: string }).msg === 'monitor.no_recipients')).toBe(true);
+  });
+
+  it('the error carries a fixed label only: no job name, address or customer', async () => {
+    degraded();
+    store.staffData = world({ rotations: [], adminUserIds: new Set() });
+    expect((await outcome())!.message).toBe('delivery failed: no_recipient');
+  });
+});
+
+describe('watcher: message contract (purpose, severity, lanes)', () => {
+  it('open: INITIAL / SEV_1; repeat: RENOTIFY / SEV_1; recovery: RESOLVED / SEV_3 (the Slack adapter threads RENOTIFY and RESOLVED)', async () => {
+    degraded();
+    await run();
+    expect(all().map((m) => [m.purpose, m.severity])).toEqual([['INITIAL', 'SEV_1'], ['INITIAL', 'SEV_1']]);
+    store.advance(30 * MIN);
+    await run();
+    expect(all().slice(2).map((m) => [m.purpose, m.severity])).toEqual([['RENOTIFY', 'SEV_1'], ['RENOTIFY', 'SEV_1']]);
+    store.rows = healthy();
+    await run();
+    expect(all().slice(4).map((m) => [m.purpose as string, m.severity])).toEqual([['RESOLVED', 'SEV_3'], ['RESOLVED', 'SEV_3']]);
+  });
+
+  it('the holiday-data warning is SEV_3', async () => {
+    store.now = new Date('2027-12-05T01:00:00Z');
+    await run();
+    expect(all().map((m) => m.severity)).toEqual(['SEV_3', 'SEV_3']);
+  });
+
+  it('buildMessage throws for an SMS, voice or Slack-channel target (runtime guard, D-44)', () => {
+    const claim = { kind: 'open' as const, name: 'notify', openedAt: T0, repeat: 0, sentAt: T0, prev: { state: 'OK' as const, openedAt: null, lastSentAt: null } };
+    for (const channel of ['SMS', 'VOICE', 'SLACK_BOT']) expect(() => buildMessage(claim, { channel, to: 'x', targetId: 'c' } as never, undefined)).toThrow(/lane/);
+    expect(() => buildMessage(claim, { channel: 'EMAIL', to: 'a@b.example', targetId: 'c' }, undefined)).not.toThrow();
   });
 });
 
@@ -257,9 +353,9 @@ describe('watcher: logs', () => {
     degraded();
     const echo = `invalid_auth token ${['xoxb', '1234567890', 'SECRETSECRET'].join('-')} for ${ADDRESS.oncall} / ${SLACK_ID.oncall} customer Acme Corp`;
     s.slack.failNext(1, { error: echo }); s.email.failNext(1, { error: echo });
-    await run();
+    await outcome();
     store.advance(1 * MIN);
-    await run();
+    await outcome();
     const text = JSON.stringify(logs);
     for (const bad of ['xoxb', 'SECRETSECRET', ADDRESS.oncall, 'msp.example', SLACK_ID.oncall, 'Acme', 'invalid_auth']) expect(text).not.toContain(bad);
     expect(logs.length).toBeGreaterThan(0);

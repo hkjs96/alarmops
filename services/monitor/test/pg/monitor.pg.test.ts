@@ -42,12 +42,14 @@ beforeAll(async () => {
   await owner.query(roles);
   const { rows } = await owner.query('SELECT format($1, $2::text) AS q', ['ALTER ROLE alarmops_monitor PASSWORD %L', PASSWORD]);
   await owner.query(rows[0].q);
+  owner.on('error', () => undefined);
   pool = new pg.Pool({ connectionString: urlFor(DB, 'alarmops_monitor', PASSWORD), max: 12 });
+  pool.on('error', () => undefined); // a backend killed by DROP DATABASE ... FORCE must not surface as an unhandled error
   store = new PgMonitorStore(pool);
 });
 
 afterAll(async () => {
-  await pool?.end().catch(() => undefined);
+  await pool?.end().catch(() => undefined); // our own connections first, so FORCE has nothing of ours left to kill
   await owner?.end().catch(() => undefined);
   await admin?.query(`DROP DATABASE IF EXISTS "${DB}" WITH (FORCE)`).catch(() => undefined);
   await admin?.end().catch(() => undefined);
@@ -190,6 +192,27 @@ describe('claims (single statements)', () => {
     expect(await store.rollback(rec2)).toBe(false);
   });
 
+  it('prev is the value the winner really replaced: a claim that waited on a row lock reports the committed value, and its rollback cannot overwrite a newer state', async () => {
+    await store.ensureState('notify');
+    await store.claimOpen('notify');
+    await setState('notify', '91 minutes', '31 minutes');
+    const other = new pg.Client({ connectionString: urlFor(DB) });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(`UPDATE "MonitorAlertState" SET "lastSentAt" = now() - interval '40 minutes' WHERE "name" = 'notify'`);
+      const committed = (await other.query('SELECT "lastSentAt" FROM "MonitorAlertState" WHERE "name" = \'notify\'')).rows[0].lastSentAt as Date;
+      const pending = store.claimRepeat('notify', 30); // blocks on the row lock
+      await new Promise((r) => setTimeout(r, 300));
+      await other.query('COMMIT');
+      const c = (await pending)!;
+      expect(c.prev.lastSentAt!.getTime()).toBe(committed.getTime());
+      // a newer decision lands; the old claim's rollback must not undo it
+      await q(`UPDATE "MonitorAlertState" SET "lastSentAt" = now() + interval '1 second' WHERE "name" = 'notify'`);
+      expect(await store.rollback(c)).toBe(false);
+    } finally { await other.end(); }
+  });
+
   it('20 simultaneous connections: exactly one wins open, one wins a repeat, one wins the recovery', async () => {
     await store.ensureState('notify');
     const wins = async (f: () => Promise<unknown>) => (await Promise.all(Array.from({ length: 20 }, f))).filter(Boolean).length;
@@ -273,9 +296,12 @@ describe('runWatcher on the real store', () => {
     await staffFixtures();
     await degradedNotify();
     const s = mk();
-    s.slack.failNext(1); s.email.failNext(1);
-    expect(await run(s)).toMatchObject({ rolledBack: 1, sent: 0 });
+    const orig = [s.slack.send.bind(s.slack), s.email.send.bind(s.email)] as const;
+    const refuse = async () => ({ ok: false as const, error: 'x', retryable: false, code: 'NOT_CONFIGURED' as const });
+    s.slack.send = refuse; s.email.send = refuse;
+    await expect(run(s)).rejects.toMatchObject({ label: 'all_failed' });
     expect(await state()).toMatchObject({ state: 'OK', openedAt: null, lastSentAt: null });
+    s.slack.send = orig[0]; s.email.send = orig[1];
     expect(await run(s)).toMatchObject({ opened: 1, sent: 2 });
   });
 
