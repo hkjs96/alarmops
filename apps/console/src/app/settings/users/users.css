@@ -11,7 +11,13 @@
 .us-result:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* wider than the card (768 / 1024): the table scrolls inside its own card, the page never does */
-.us-scroll { overflow-x: auto; max-width: 100%; }
+.us-scrollwrap { position: relative; }
+.us-scroll { overflow-x: auto; max-width: 100%; scroll-padding-inline: 32px; }
+/* edge fades: drawn over the card, never take a click, narrower than the scroll-padding so a focused button and its ring are not under one */
+.us-fade { position: absolute; top: 0; bottom: 0; width: 24px; pointer-events: none; opacity: 0; z-index: 2; }
+.us-fade[data-on="1"] { opacity: 1; }
+.us-fade-start { left: 0; background: linear-gradient(to right, var(--surface), transparent); }
+.us-fade-end { right: 0; background: linear-gradient(to left, var(--surface), transparent); }
 .us-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .us-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .us-table th { text-align: left; font-size: 13px; font-weight: 600; color: var(--ink2); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--rule); }
@@ -35,6 +41,8 @@
   .us-table td.us-c-acts { min-width: 20rem; }
   .us-table .us-acts .btn { padding-left: 10px; padding-right: 10px; white-space: nowrap; }
   .us-table td { padding-right: 8px; }
+  /* the Name column stays while the rest scrolls */
+  .us-table th:first-child, .us-table td.us-c-name { position: sticky; left: 0; z-index: 1; background: var(--surface); padding-right: 12px; }
   .us-table .us-note { max-width: 16rem; }
 }
 .us-note { margin: 6px 0 0; font-size: 13px; color: var(--ink2); }
