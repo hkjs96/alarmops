@@ -74,7 +74,7 @@
   - 참조: `docs/GO-LIVE.md` 4-2
 - [ ] **비밀(값 재사용 금지)**
   - 어디서: 배포 뒤 새 계정 Secrets Manager
-  - 누를 것: 새 비밀 `EngineDbSecret`, `IngestDbSecret`에 새 값을 넣는다. 수집 웹훅 토큰 등 다른 비밀도 새로 만든다. 옛 계정에서 값을 복사하지 않는다.
+  - 누를 것: 새 비밀 `EngineDbSecret`, `IngestDbSecret`, `MonitorDbSecret`, `SlackBotTokenSecret`(이름 `alarmops/central/slack-bot-token`)에 새 값을 넣는다. 수집 웹훅 토큰 등 다른 비밀도 새로 만든다. 옛 계정에서 값을 복사하지 않는다.
   - 확인: 옛 값과 새 값이 다르다.
 - [ ] **DB 사용자(D-56)**
   - 어디서: Supabase SQL 편집기, `db/sql/roles.sql`
@@ -90,7 +90,7 @@
 
 - 어디서: GitHub → Actions → `deploy-central`(브랜치 `main`)
 - 누를 것: `plan`의 IAM 변경 표를 읽고 승인, `apply` 승인
-- 확인: 출력표 `alarmops-central outputs`에 `CentralRoleArn`, `CentralBusArn`, `AlarmCommandsQueueUrl`, `VercelConsoleRoleArn`, `CentralAccountId`가 있다. 값을 적어 둔다.
+- 확인: 출력표 `alarmops-central outputs`에 `CentralRoleArn`, `CentralBusArn`, `AlarmCommandsQueueUrl`, `VercelConsoleRoleArn`, `SlackBotTokenSecretArn`, `MonitorDbSecretArn`, `CentralAccountId`가 있다. 값을 적어 둔다.
 - 유실 구간: 없다. 고객은 아직 옛 중앙으로 보낸다.
 
 ### 2-2. 새 버스 허용 목록에 고객 계정을 추가한다

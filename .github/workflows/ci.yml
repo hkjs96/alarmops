@@ -11,13 +11,14 @@ name: ci
 #   services/alarm-engine/**                       engine, infra (infra tests read its sources)
 #   db/** (not db/sql)                             test, e2e-live, engine, db (engine's Postgres tests use the migrations)
 #   db/sql/**                                      the line above + infra (infra tests read roles.sql)
-#   infra/**                                       infra
+#   infra/aws/**, infra/customer-stack/**         engine, infra (engine tests read central*.yaml and the customer template)
+#   infra/** (rest)                                infra
 #   .github/scripts/**                             infra, db (both run the script tests)
 #   docs/**, root *.md, .env.example, .gitignore,  nothing (docs_only). Exceptions that tests read:
 #     .claude/worktrees/**                         docs/specs/alarm-rules.md -> engine, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra,
 #                                                  tools/vercel-cli/** -> infra, the offboard-account.command.json
 #                                                  fixtures (packages/api, alarm-engine) -> test + engine.
-#   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> infra)
+#   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> engine, infra)
 #   .claude/** (not worktrees)                     everything (unmapped)
 #
 # Push to main uses the same table on the pushed range (before..after), so a squash merge runs what its PR ran.

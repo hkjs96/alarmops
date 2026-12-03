@@ -114,7 +114,7 @@ export function OutsideLine(p: OutsideLineProps) {
   if (!p.open && !p.acknowledged) {
     return <span className="outside calm" data-testid="outside-line">Outside this view: no incidents</span>;
   }
-  const def = `Incidents in all ${p.totalCustomers} customers that your filter (${p.filterLabel}) hides. Open: triggered or escalated, nobody has acknowledged it. Open here plus the open incidents in this list is the number on the Incidents badge. From an unmapped account: alerts from an AWS account that is not assigned to a customer, so nobody is paged; they are part of the open count. Acknowledged: someone has taken it. The link shows them in Incidents with the filter removed.`;
+  const def = `Incidents in ${p.totalCustomers === 1 ? "the 1 customer" : `all ${p.totalCustomers} customers`} that your filter (${p.filterLabel}) hides. Open: triggered or escalated, nobody has acknowledged it. Open here plus the open incidents in this list is the number on the Incidents badge. From an unmapped account: alerts from an AWS account that is not assigned to a customer, so nobody is paged; they are part of the open count. Acknowledged: someone has taken it. The link shows them in Incidents with the filter removed.`;
   return (
     <span className="outside-w">
       <a className={cx("outside", !p.open && "calm")} href={p.href} onClick={p.onNavigate} title={def} data-testid="outside-line">

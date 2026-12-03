@@ -98,6 +98,8 @@ while IFS= read -r -d '' f; do
     services/alarm-engine/*) set_flags engine infra ;;
     db/sql/*) set_flags test e2e_live engine db infra ;;
     db/*) set_flags test e2e_live engine db ;;
+    # Engine tests read these templates (test_periodic_sync_repo_checks.py, test_alarm_writer_policy.py), so engine runs too.
+    infra/aws/*|infra/customer-stack/*) set_flags engine infra ;;
     infra/*) set_flags infra ;;
     .github/scripts/*) set_flags infra db ;;
     */*) fail_safe "unmapped path: $f" ;;

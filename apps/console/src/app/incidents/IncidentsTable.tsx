@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { plural } from "@/lib/plural";
 import { Avatar, Banner, Button, EmptyState, SAME_SPOT_MS, SevBadge, StatusBadge, cx, isSameSpot, markSpot, useStableRows } from "@alarmops/design-system";
 import type { IncidentListItem } from "@/lib/api/types";
 import { displayStatus, orgChainParts } from "@/lib/incidents";
@@ -260,7 +261,7 @@ export function IncidentsTable({ items, nowMs, openId, emptyKind, listKey = "", 
       <div className="tw">
         {view.rows.length === 0 ? (
           <EmptyState
-            title={`No ${emptyKind} in ${shell.filtered ? shell.label : `all ${shell.totalCustomers} customers`}.`}
+            title={`No ${emptyKind} in ${shell.filtered ? shell.label : `all ${plural(shell.totalCustomers, "customer")}`}.`}
             action={clearFiltersHref || allCustomersHref ? (
               <span className="row" style={{ justifyContent: "center" }}>
                 {clearFiltersHref ? <Link className="btn" href={clearFiltersHref}>Clear filters</Link> : null}
