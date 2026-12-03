@@ -448,12 +448,13 @@ const MONITOR_TABLES = ['Contact', 'Customer', 'DigestDelivery', 'Incident', 'Le
 const MONITOR_SPEC = {
   TickHeartbeat: { select: ALL },
   NotificationChannel: { select: ['id', 'customerId', 'scopeType', 'scopeId', 'kind', 'slackChannelId', 'enabled'] },
-  Contact: { select: ['id', 'kind', 'customerId', 'userId', 'email', 'slackUserId', 'emailVerifiedAt', 'slackVerifiedAt', 'active'] },
+  Contact: { select: ['id', 'kind', 'customerId', 'userId', 'name', 'email', 'slackUserId', 'emailVerifiedAt', 'slackVerifiedAt', 'active'] },
   User: { select: ['id', 'customerId', 'role', 'seeAll', 'status'] },
-  Rotation: { select: ALL }, RotationMember: { select: ALL }, RotationPin: { select: ALL }, Override: { select: ALL }, Leave: { select: ALL },
+  Rotation: { select: ALL }, RotationMember: { select: ALL }, RotationPin: { select: ALL }, Leave: { select: ALL },
+  Override: { select: ['id', 'rotationId', 'contactId', 'startAt', 'endAt', 'kind', 'status', 'fromContactId', 'expiresAt', 'pairId'] },
   Customer: { select: ['id', 'name', 'status'] },
-  Incident: { select: ['id', 'customerId', 'status', 'triggeredAt', 'pagingSuppressed', 'purgedAt'] },
-  OffboardResidual: { select: ALL },
+  Incident: { select: ['id', 'customerId', 'projectId', 'serviceId', 'status', 'triggeredAt', 'pagingSuppressed', 'purgedAt'] }, // projectId / serviceId: scopeSql names them even on the all-customers path
+  OffboardResidual: { select: ['customerId', 'firstAt', 'lastAt', 'count', 'lastNotifiedAt'] },
   MonitorAlertState: { select: ALL, insert: ALL, update: ['state', 'openedAt', 'lastSentAt'] },
   DigestDelivery: { select: ALL, insert: ALL, update: ['status', 'slackTs', 'providerMessageId', 'sentAt'] },
 };
@@ -519,6 +520,9 @@ test('monitor: denied: phone, token hashes, external ids, incident titles, Slack
   await denied(monitor.query('SELECT "tokenHash" FROM "ChannelVerification"'), 'ChannelVerification.tokenHash');
   await denied(monitor.query('SELECT "tokenHash" FROM "IntegrationSource"'), 'IntegrationSource.tokenHash');
   await denied(monitor.query('SELECT "webhookSecretRef" FROM "NotificationChannel"'), 'NotificationChannel.webhookSecretRef');
+  await denied(monitor.query('SELECT "sourceKey" FROM "OffboardResidual"'), 'OffboardResidual.sourceKey');
+  await denied(monitor.query('SELECT * FROM "OffboardResidual"'), 'OffboardResidual SELECT *');
+  for (const c of ['reason', 'createdBy', 'respondedBy', 'requestedAt', 'respondedAt']) await denied(monitor.query(`SELECT "${c}" FROM "Override"`), `Override.${c}`);
   await denied(monitor.query('SELECT title FROM "Incident"'), 'Incident.title');
   await denied(monitor.query('SELECT "accountIds" FROM "Incident"'), 'Incident.accountIds');
   await denied(monitor.query('SELECT 1 FROM "SlackMessage" LIMIT 1'), 'SlackMessage SELECT');
@@ -559,7 +563,7 @@ test('monitor: what the watcher and the digest run: claim, re-claim, at-most-onc
   await q(`UPDATE "DigestDelivery" SET status = 'SENT', "slackTs" = '1.2', "sentAt" = now() WHERE "businessDay" = '2026-12-04' AND kind = 'SLACK' AND "targetId" = $1`, [t]);
   await q(`UPDATE "DigestDelivery" SET status = 'FAILED', "providerMessageId" = 'm' WHERE "businessDay" = '2026-12-04' AND kind = 'SLACK' AND "targetId" = $1`, [t]);
   // reads of the recipient columns and of the digest sources
-  await q(`SELECT id, kind, "customerId", "userId", email, "slackUserId", "emailVerifiedAt", "slackVerifiedAt", active FROM "Contact" WHERE kind = 'INTERNAL'`);
+  await q(`SELECT id, kind, "customerId", "userId", name, email, "slackUserId", "emailVerifiedAt", "slackVerifiedAt", active FROM "Contact" WHERE kind = 'INTERNAL'`);
   await q(`SELECT id, role, "seeAll", status, "customerId" FROM "User"`);
   await q(`SELECT id, "customerId", "scopeType", "scopeId", kind, "slackChannelId", enabled FROM "NotificationChannel" WHERE "customerId" IS NULL AND kind = 'SLACK_BOT'`);
   await q(`SELECT name, "lastFinishedAt", "consecutiveFailures" FROM "TickHeartbeat"`);
