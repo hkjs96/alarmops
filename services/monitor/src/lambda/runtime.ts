@@ -1,0 +1,75 @@
+import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { SecretTokenSource, createSesSender, createSlackSender, errorLabel, type SecretsClientLike, type SesClientLike } from '@alarmops/core/senders';
+import pg from 'pg';
+import { NotConfiguredError, loadConfig } from '../config.js';
+import { createInvocationLookup } from '../lookup.js';
+import { PgMonitorStore } from '../repo.js';
+import type { MonitorStore } from '../types.js';
+import { DeliveryFailedError, runWatcher, type Logger, type WatchSummary } from '../watcher.js';
+import { dbConnOptions, readDatabaseUrl, type DbConnOptions } from './db.js';
+
+/** One JSON line per call (CloudWatch Logs). Callers pass fixed names, counts and codes only. */
+export const jsonLog: Logger = (level, msg, data) => {
+  const line = JSON.stringify({ level, msg, ...data });
+  if (level === 'error') console.error(line); else if (level === 'warn') console.warn(line); else console.log(line);
+};
+
+export interface HandlerDeps {
+  env?: Record<string, string | undefined>;
+  secrets?: SecretsClientLike;
+  fetch?: typeof fetch;
+  sesClient?: SesClientLike;
+  makeStore?: (url: string, opts: DbConnOptions) => MonitorStore;
+  log?: Logger;
+}
+
+/** What a failed invocation throws: the error's NAME (as a fixed label) only. The driver's text can hold hosts and user names. */
+export class MonitorFailedError extends Error {
+  constructor(label: string) {
+    super(`monitor invocation failed: ${label}`);
+    this.name = 'MonitorFailedError';
+  }
+}
+
+function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
+  const pool = new pg.Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 10_000, query_timeout: 10_000, ...opts });
+  pool.on('error', () => undefined); // an idle client dropping must not crash the container; the next query reconnects
+  return new PgMonitorStore(pool);
+}
+
+/**
+ * The Lambda handler (EventBridge `rate(1 minute)`; the event is ignored). Order: configuration (a missing setting ends
+ * the invocation with NotConfiguredError, before any DB or provider call, so the CloudWatch alarm on Lambda errors
+ * reports it), then the watcher. Any failure of the run is thrown (as a MonitorFailedError that names only the error
+ * class) for the same reason. The 10:00 digest (D-46) will run after this, with its own try/catch.
+ * The DB store is built once per container; a failed start is not cached (the next minute tries again).
+ */
+export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Promise<WatchSummary> {
+  const log = deps.log ?? jsonLog;
+  let store: Promise<MonitorStore> | undefined;
+  return async function handler(): Promise<WatchSummary> {
+    const env = deps.env ?? process.env;
+    try {
+      const cfg = loadConfig(env);
+      const secrets = deps.secrets ?? (new SecretsManagerClient({ region: env.AWS_REGION ?? 'ap-northeast-2' }) as unknown as SecretsClientLike);
+      store ??= (async () => {
+        const url = await readDatabaseUrl(secrets, cfg.databaseUrlSecretArn);
+        return (deps.makeStore ?? defaultMakeStore)(url, dbConnOptions(url, env));
+      })().catch((e) => { store = undefined; throw e; });
+      const st = await store;
+      // In-memory per invocation: the DB claim, not this, is what stops a duplicate across invocations (lookup.ts).
+      const lookup = createInvocationLookup();
+      const senders = {
+        SLACK: createSlackSender({ tokens: new SecretTokenSource({ arn: cfg.slackBotTokenSecretArn, client: secrets }), fetch: deps.fetch ?? fetch, lookup }),
+        EMAIL: createSesSender({ client: deps.sesClient, fromAddress: cfg.sesFromAddress, identityArn: cfg.sesIdentityArn, lookup }),
+      };
+      return await runWatcher({ store: st, senders, log });
+    } catch (e) {
+      if (e instanceof DeliveryFailedError) { log('error', 'monitor.delivery_failed', { label: e.label }); throw e; } // fixed label, already safe
+      if (e instanceof NotConfiguredError) { log('error', 'monitor.not_configured', { setting: e.setting.split(' ')[0] }); throw e; }
+      const label = errorLabel((e as { name?: unknown })?.name);
+      log('error', 'monitor.failed', { error: label });
+      throw new MonitorFailedError(label);
+    }
+  };
+}
