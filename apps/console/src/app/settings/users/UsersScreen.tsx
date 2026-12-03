@@ -149,6 +149,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
         ) : users.length === 0 ? (
           <EmptyState title={filtered ? "No users match" : "No users yet"} detail={filtered ? "Change or clear the filters to see more." : "Add the first user above."} />
         ) : (
+          <div className="us-scroll" role="region" aria-label="Users table" tabIndex={0}>
           <table className="us-table" data-testid="us-table">
             <thead><tr>
               <th scope="col">Name</th><th scope="col">E-mail</th><th scope="col">Type</th><th scope="col">Role</th><th scope="col">Status</th>
@@ -167,7 +168,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
                     <td data-label="Role" data-testid="us-role">{ROLE_LABEL[u.role]}{u.kind === "CUSTOMER" ? " (read-only)" : ""}</td>
                     <td data-label="Status"><span className={`us-st ${u.status}`} data-testid="us-status"><span aria-hidden="true">{STATUS_MARK[u.status]}</span>{STATUS_LABEL[u.status]}</span></td>
                     <td data-label="Acts as" data-testid="us-person">{u.kind === "CUSTOMER" ? "—" : u.contactName ?? (u.contactId ? "A person" : "Nobody yet")}</td>
-                    <td data-label="Last sign-in">{u.lastLoginAt ? kstDateTime(u.lastLoginAt) : "Never"}</td>
+                    <td data-label="Last sign-in">{u.lastLoginAt ? (() => { const [d, ...rest] = kstDateTime(u.lastLoginAt).split(" "); return <><span className="us-nw">{d}</span>{rest.length ? <span className="us-nw">{rest.join(" ")}</span> : null}</>; })() : "Never"}</td>
                     <td data-label="Google linked" data-testid="us-google" id={`us-g-${u.id}`}><span aria-hidden="true">{u.googleBound ? "✓" : "–"}</span> {u.googleBound ? "Yes" : "No — links at first sign-in"}</td>
                     <td className="us-c-acts" data-label="Actions">
                       <div className="us-acts" role="group" aria-label={`Actions for ${u.name}`}>
@@ -197,6 +198,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
               })}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
