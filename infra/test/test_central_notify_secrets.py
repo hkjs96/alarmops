@@ -64,6 +64,22 @@ class Secrets(unittest.TestCase):
         self.assertEqual(p["Default"], "alarmops/central/monitor-database-url")
         self.assertIn("AllowedPattern", p)
 
+    def test_names_under_central_prefix(self):
+        import re
+
+        self.assertTrue(RES["SlackBotTokenSecret"]["Properties"]["Name"].startswith("alarmops/central/"))
+        p = T["Parameters"]["MonitorDbSecretName"]
+        self.assertTrue(p["Default"].startswith("alarmops/central/"))
+        pat = p["AllowedPattern"]
+        self.assertIsNotNone(re.fullmatch(pat, p["Default"]))
+        for bad in ("other/monitor-database-url", "alarmops/central/", "alarmops/centralx/a", "/alarmops/central/a"):
+            self.assertIsNone(re.fullmatch(pat, bad), bad)
+
+    def test_vercel_role_description_names_the_read(self):
+        d = RES["VercelConsoleRole"]["Properties"]["Description"]
+        self.assertIn("Slack bot token secret", d)
+        self.assertIn("D-66", d)
+
     def test_no_value_and_no_cmk(self):
         for k in ("SlackBotTokenSecret", "MonitorDbSecret"):
             props = RES[k]["Properties"]

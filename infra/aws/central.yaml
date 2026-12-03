@@ -66,7 +66,7 @@ Parameters:
   MonitorDbSecretName:
     Type: String
     Default: alarmops/central/monitor-database-url
-    AllowedPattern: '^[A-Za-z0-9/_+=.@-]{1,200}$'
+    AllowedPattern: '^alarmops/central/[A-Za-z0-9/_+=.@-]{1,170}$'
     Description: Connection string of the alarmops_monitor DB user (Slack delivery watcher, D-66). Keep it under alarmops/central/ (the deploy boundary covers only that prefix).
   AlarmTopicArn:
     Type: String
@@ -710,7 +710,7 @@ Resources:
                   "Null": { "sts:ExternalId": "false" }
 
   # Vercel console (D-49): web identity from the Vercel OIDC provider, pinned to this team's aud and to the
-  # production environment of this one project. Permission: sqs:SendMessage on alarm-commands (+ optional SES, D-52).
+  # production environment of this one project. Permission: sqs:SendMessage on alarm-commands, GetSecretValue on the Slack bot token secret only (D-66), + optional SES (D-52).
   VercelConsoleRole:
     Type: AWS::IAM::Role
     DeletionPolicy: Retain
@@ -718,7 +718,7 @@ Resources:
     Properties:
       PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
       RoleName: AlarmOpsCentral-VercelConsole
-      Description: Vercel console (production) sends alarm commands. Nothing else.
+      Description: Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.
       MaxSessionDuration: 3600
       # Condition keys are "<provider path>:aud|sub": oidc.vercel.com (Global) or oidc.vercel.com/<team> (Team issuer).
       # CloudFormation cannot compute map keys, so the document is a JSON string (Sub) with the prefix taken from the provider ARN.

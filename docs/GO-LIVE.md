@@ -875,7 +875,7 @@ http://localhost:3107/auth/dev-login?as=admin
 - 중앙 역할
 - 중앙 버스 → `alarm-commands` 규칙
 - Vercel OIDC 역할
-- DB 비밀 2개
+- DB 비밀 3개 + Slack 봇 토큰 비밀
 
 배포 워크플로는 `.github/workflows/deploy-central.yml`이다. 설명은 `infra/aws/README.md`에 있다.
 
