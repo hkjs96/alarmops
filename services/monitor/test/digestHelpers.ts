@@ -1,5 +1,5 @@
 import type { DigestData } from '@alarmops/core';
-import type { DigestChannel, DigestKind, DigestStaff, DigestStatus, DigestStore } from '../src/digest.js';
+import type { DigestChannel, DigestRowCounts, DigestKind, DigestStaff, DigestStatus, DigestStore } from '../src/digest.js';
 import { FakeStore } from './helpers.js';
 import type { StaffContact } from '../src/types.js';
 
@@ -25,7 +25,7 @@ const contact = (id: string, over: Partial<StaffContact> = {}): StaffContact => 
 });
 
 type U = DigestStaff['users'][number];
-const user = (id: string, role: U['role'], seeAll: boolean, status = 'ACTIVE', customerId: string | null = null): U => ({ id: `user-${id}`, role, seeAll, status, customerId });
+const user = (id: string, role: U['role'], status = 'ACTIVE', customerId: string | null = null): U => ({ id: `user-${id}`, role, status, customerId });
 
 /** Two all-customer staff with a verified e-mail, plus people who must never get a copy. */
 export function staffFixture(): DigestStaff {
@@ -44,10 +44,10 @@ export function staffFixture(): DigestStaff {
       contact('c-internal-tenant', { kind: 'INTERNAL', customerId: 'cust-a' }),
     ],
     users: [
-      user('s-admin', 'ADMIN', false), user('s-oper', 'OPERATOR', true),
-      user('s-unverified', 'ADMIN', false), user('s-future', 'ADMIN', false), user('s-noemail', 'ADMIN', false), user('s-inactive', 'ADMIN', false),
-      user('s-disabled', 'ADMIN', false, 'DISABLED'),
-      user('c-customer', 'OPERATOR', true, 'ACTIVE', 'cust-a'), user('c-customer-admin', 'ADMIN', true, 'ACTIVE', 'cust-a'), user('c-internal-tenant', 'ADMIN', true, 'ACTIVE', 'cust-a'),
+      user('s-admin', 'ADMIN'), user('s-oper', 'OPERATOR'),
+      user('s-unverified', 'ADMIN'), user('s-future', 'ADMIN'), user('s-noemail', 'ADMIN'), user('s-inactive', 'ADMIN'),
+      user('s-disabled', 'ADMIN', 'DISABLED'),
+      user('c-customer', 'OPERATOR', 'ACTIVE', 'cust-a'), user('c-customer-admin', 'ADMIN', 'ACTIVE', 'cust-a'), user('c-internal-tenant', 'ADMIN'),
     ],
   };
 }
@@ -64,6 +64,13 @@ export class FakeDigestStore extends FakeStore implements DigestStore {
   data: DigestData = someData();
   deliveries = new Map<string, DeliveryRow>();
   digestCalls: string[] = [];
+  /** DigestDelivery counts of the day, as the watcher's digest-stale judgment reads them. */
+  async digestRows(day: string): Promise<DigestRowCounts> {
+    await Promise.resolve();
+    const out: DigestRowCounts = { CLAIMED: 0, SENT: 0, FAILED: 0 };
+    for (const [k, v] of this.deliveries) if (k.startsWith(`${day}|`)) out[v.status]++;
+    return out;
+  }
   failFinish = false;
   failData: Error | null = null;
   private channelReads = 0;

@@ -131,6 +131,17 @@ describe('digest statements run as alarmops_monitor', () => {
     ]);
   });
 
+  it('digestRows: counts per status for that business day only (digest-stale input)', async () => {
+    await store.claimDigest('2026-12-03', 'SLACK', 'a');
+    await store.claimDigest('2026-12-03', 'EMAIL', 'b');
+    await store.claimDigest('2026-12-03', 'EMAIL', 'c');
+    await store.claimDigest('2026-12-04', 'EMAIL', 'd');
+    await store.finishDigest('2026-12-03', 'EMAIL', 'b', { status: 'SENT', slackTs: null, providerMessageId: 'm' });
+    await store.finishDigest('2026-12-03', 'EMAIL', 'c', { status: 'FAILED', slackTs: null, providerMessageId: null });
+    expect(await store.digestRows('2026-12-03')).toEqual({ CLAIMED: 1, SENT: 1, FAILED: 1 });
+    expect(await store.digestRows('2026-12-05')).toEqual({ CLAIMED: 0, SENT: 0, FAILED: 0 });
+  });
+
   it('the role cannot delete a delivery row, rewrite its key, or read incident titles / account ids', async () => {
     await store.claimDigest('2026-12-03', 'SLACK', 't1');
     await expect(asMonitor('DELETE FROM "DigestDelivery"')).rejects.toMatchObject({ code: '42501' });

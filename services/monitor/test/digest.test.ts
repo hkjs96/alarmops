@@ -132,13 +132,13 @@ describe('recipients', () => {
     expect(to).toEqual(['s-admin@msp.example', 's-oper@msp.example']);
   });
 
-  it('pickEmailRecipients: INTERNAL + no customer + active + verified (not in the future) + a linked active MSP user of any role (seeAll is not used)', () => {
+  it('pickEmailRecipients: INTERNAL + no customer + active + verified (not in the future) + a linked active MSP user of any role', () => {
     const now = new Date('2026-12-03T01:00:00Z');
     expect(pickEmailRecipients(staffFixture(), now).map((r) => r.contactId)).toEqual(['s-admin', 's-oper']);
-    // any role and any seeAll value counts (D-55: MSP staff always see every customer)
+    // any role counts (API-CONTRACT 구현 메모 #69: MSP staff always see every customer)
     const roles = staffFixture();
     roles.contacts.push({ ...roles.contacts[0]!, id: 's-viewer', userId: 'user-s-viewer' }, { ...roles.contacts[0]!, id: 's-oper-narrow', userId: 'user-s-oper-narrow' });
-    roles.users.push({ id: 'user-s-viewer', role: 'VIEWER', seeAll: false, status: 'ACTIVE', customerId: null }, { id: 'user-s-oper-narrow', role: 'OPERATOR', seeAll: false, status: 'ACTIVE', customerId: null });
+    roles.users.push({ id: 'user-s-viewer', role: 'VIEWER', status: 'ACTIVE', customerId: null }, { id: 'user-s-oper-narrow', role: 'OPERATOR', status: 'ACTIVE', customerId: null });
     expect(pickEmailRecipients(roles, now).map((r) => r.contactId)).toEqual(['s-admin', 's-oper', 's-oper-narrow', 's-viewer']);
     // a customer contact that points at an MSP admin's user row must not become a recipient
     const hacked = staffFixture();
@@ -150,12 +150,39 @@ describe('recipients', () => {
     expect(pickEmailRecipients(tenant, now).map((r) => r.contactId)).toEqual(['s-oper']);
   });
 
+  it('M4b: an INTERNAL contact that carries a customerId is excluded even when its linked user has customerId NULL', () => {
+    const w = staffFixture();
+    expect(w.contacts.find((c) => c.id === 'c-internal-tenant')).toMatchObject({ kind: 'INTERNAL', customerId: 'cust-a' });
+    expect(w.users.find((u) => u.id === 'user-c-internal-tenant')).toMatchObject({ customerId: null, status: 'ACTIVE' });
+    expect(pickEmailRecipients(w, new Date('2026-12-03T01:00:00Z')).map((r) => r.contactId)).not.toContain('c-internal-tenant');
+  });
+
+  it('several enabled MSP channel rows: each is claimed and posted to separately, once', async () => {
+    const { store, s, run } = setup(KST(DAY, '10:00'));
+    store.channels = [{ id: 'chan-1', slackChannelId: 'C0ONE' }, { id: 'chan-2', slackChannelId: 'C0TWO' }];
+    expect(await run()).toMatchObject({ sent: 4, failed: 0 });
+    expect(s.slack.sent.map((m) => [m.to, m.idempotencyKey]).sort()).toEqual([['C0ONE', `digest:${DAY}:SLACK:chan-1`], ['C0TWO', `digest:${DAY}:SLACK:chan-2`]]);
+    await run();
+    expect(s.slack.attempts).toHaveLength(2);
+  });
+
+  it('no channel and no recipient: nothing is claimed or sent, it is logged (digest.no_targets) and does not throw', async () => {
+    const { store, s, run, lines } = setup(KST(DAY, '10:00'));
+    store.channels = [];
+    store.staff = { contacts: [], users: [] };
+    await expect(run()).resolves.toMatchObject({ sent: 0, failed: 0 });
+    expect(store.deliveries.size).toBe(0);
+    expect(s.slack.attempts).toHaveLength(0);
+    expect(s.email.attempts).toHaveLength(0);
+    expect(lines.join('\n')).toContain('digest.no_targets');
+  });
+
   it(`the number of copies is capped at ${DIGEST_EMAIL_LIMIT}`, () => {
     const w = staffFixture();
     for (let i = 0; i < DIGEST_EMAIL_LIMIT + 10; i++) {
       const c = w.contacts[0]!;
       w.contacts.push({ ...c, id: `m-${String(i).padStart(3, '0')}`, userId: `user-m-${i}`, email: `m${i}@msp.example` });
-      w.users.push({ id: `user-m-${i}`, role: 'ADMIN', seeAll: false, status: 'ACTIVE', customerId: null });
+      w.users.push({ id: `user-m-${i}`, role: 'ADMIN', status: 'ACTIVE', customerId: null });
     }
     expect(pickEmailRecipients(w, new Date('2026-12-03T01:00:00Z'))).toHaveLength(DIGEST_EMAIL_LIMIT);
   });
