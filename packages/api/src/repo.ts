@@ -391,6 +391,14 @@ export interface UserRecord {
 }
 export interface UserFilter { kind?: 'INTERNAL' | 'CUSTOMER'; customerId?: string; status?: UserStatusValue; role?: Role; q?: string }
 /** `email` is already trimmed and lower-case. A CUSTOMER user is always VIEWER. */
+/** The MSP-wide Slack channel row (NotificationChannel with customerId NULL, kind SLACK_BOT; #39, D-46). */
+export interface MspChannelRecord { id: string; slackChannelId: string; enabled: boolean; verifiedAt: Date | null }
+/** 'NOT_VERIFIED': enabling a channel that has no verifiedAt (or together with a new id). 'LIMIT_EXCEEDED': 10 MSP rows exist. 'CHANGED': the Slack channel id is no longer the one that was tested. */
+export type MspChannelWriteOutcome = MspChannelRecord | 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NOT_VERIFIED' | 'LIMIT_EXCEEDED' | 'CHANGED';
+export const MSP_CHANNEL_MAX = 10;
+/** 'LIMITED': the channel had a test attempt less than a minute ago (`retryAfterSec` >= 1); nothing was written. */
+export type MspChannelTestClaim = { kind: 'CLAIMED'; channel: MspChannelRecord } | { kind: 'LIMITED'; retryAfterSec: number } | { kind: 'NOT_FOUND' };
+
 export interface NewUser { email: string; name: string; customerId: string | null; role: Role; status: UserStatusValue }
 /** `undefined` = unchanged. `customerId` (CUSTOMER users only) moves a portal user to another customer. `clearGoogleSub`: the next sign-in binds again. */
 export interface UserPatch { role?: Role; status?: UserStatusValue; customerId?: string; clearGoogleSub?: boolean }
@@ -679,6 +687,20 @@ export interface ApiRepository {
   findService(scope: ScopeFilter, serviceId: string): Promise<ServiceRecord | null>;
   createService(customerId: string, projectId: string, sv: { name: string; slug: string }, audit: AuditTemplate): Promise<OrgWriteOutcome<ServiceRecord>>;
   updateService(customerId: string, serviceId: string, patch: { name: string }, audit: AuditTemplate): Promise<OrgWriteOutcome<ServiceRecord>>;
+
+  // ── MSP-wide Slack channel (#39, D-46): rows with customerId NULL only; a customer row is never read or written here ──
+  listMspChannels(): Promise<MspChannelRecord[]>;
+  /** ONE transaction: row (always `enabled=false`, `verifiedAt=null`) + `audit` (customerId null, targetId = the new id filled by the store). 'ALREADY_EXISTS': same Slack channel (partial UQ). 'LIMIT_EXCEEDED': MSP_CHANNEL_MAX rows already (counted under a lock). */
+  createMspChannel(n: { slackChannelId: string }, audit: AuditTemplate): Promise<MspChannelWriteOutcome>;
+  /** ONE transaction. A changed `slackChannelId` resets `verifiedAt` and sets `enabled=false`. `enabled:true` needs `verifiedAt` of the row as it will be after the change ('NOT_VERIFIED', nothing written). No change = no audit row. 'NOT_FOUND' also for a customer row. */
+  updateMspChannel(id: string, patch: { slackChannelId?: string; enabled?: boolean }, audit: AuditTemplate): Promise<MspChannelWriteOutcome>;
+  /**
+   * ONE transaction with the row locked: if the last `notification_channel.test` audit row of the channel is less than 60 s before `at`
+   * -> LIMITED, else write that row (`audit`; the store sets `after = { slackChannelId }`, the attempt record) and answer CLAIMED. The caller sends AFTER this returns.
+   */
+  claimMspChannelTest(id: string, at: Date, audit: AuditTemplate): Promise<MspChannelTestClaim>;
+  /** Sets `verifiedAt = at` and writes `audit` (`notification_channel.verify`) in one transaction, ONLY while the row still has `slackChannelId` (the id that was tested); otherwise 'CHANGED', nothing written. */
+  markMspChannelVerified(id: string, at: Date, slackChannelId: string, audit: AuditTemplate): Promise<MspChannelWriteOutcome>;
 
   // ── users (D-55) ──
   /** All users matching the filter (ADMIN with the all-customer range only: the caller checked), name order. */

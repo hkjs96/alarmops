@@ -551,6 +551,11 @@ export class SqlTickStore implements TickRepository, RetentionRepository {
    */
   async slackDestinations(job: NotificationJob): Promise<{ channels: string[]; owner: 'CUSTOMER' | 'MSP' }> {
     const mspOf = async (): Promise<{ channels: string[]; owner: 'MSP' }> => {
+      // One source with the console and the D-46 digest: the MSP-wide NotificationChannel rows (customerId NULL). Any row, even a disabled one, means
+      // the operator manages it there: only enabled ones are used and MspOrg is NOT consulted. MspOrg.defaultSlackChannelId is a temporary fallback
+      // for "no MSP row at all" (removed with that column once the pilot MSP row is registered; API-CONTRACT 구현 메모 #39).
+      const rows = await this.sql.query(`SELECT "slackChannelId", "enabled" FROM "NotificationChannel" WHERE "customerId" IS NULL AND "kind" = 'SLACK_BOT' AND "slackChannelId" IS NOT NULL ORDER BY "id"`);
+      if (rows.length) return { channels: rows.filter((r) => r.enabled === true).map((r) => r.slackChannelId as string), owner: 'MSP' };
       const [m] = await this.sql.query(`SELECT "defaultSlackChannelId" FROM "MspOrg" WHERE "id" = 'msp'`);
       return { channels: m?.defaultSlackChannelId ? [m.defaultSlackChannelId as string] : [], owner: 'MSP' };
     };
