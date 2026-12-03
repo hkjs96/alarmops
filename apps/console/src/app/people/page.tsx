@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { Card, EmptyState } from "@alarmops/design-system";
+import { plural } from "@/lib/plural";
 import { getApi, nowMs } from "@/lib/api";
 import { isHidden } from "@/lib/api/client";
 import type { RotationSummary } from "@/lib/api/types";
@@ -81,7 +82,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                   <tr key={p.id} tabIndex={-1} data-testid="people-row" data-person={p.id}>
                     <td className="pp-c-name"><span className="pp-name">{p.name}</span></td>
                     <td data-label="Kind">Staff</td>
-                    {admin ? <td data-label="Customers" data-testid="people-customers" title={`Responder for ${p.customerCount ?? 0} customers`}>{p.customerCount ?? 0}</td> : null}
+                    {admin ? <td data-label="Customers" data-testid="people-customers" title={`Responder for ${plural(p.customerCount ?? 0, "customer")}`}>{p.customerCount ?? 0}</td> : null}
                     {admin ? <td data-label="Contact" className="pp-mono">{[p.emailMasked, p.phoneMasked].filter(Boolean).join(" · ") || "—"}</td> : null}
                     <td data-label="Channels needing action">
                       {chips.length === 0 ? <span>None</span> : (

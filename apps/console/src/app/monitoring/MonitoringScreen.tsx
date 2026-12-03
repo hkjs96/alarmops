@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Card, EmptyState, Mark, cx } from "@alarmops/design-system";
+import { Card, EmptyState, Mark, TabStrip, cx } from "@alarmops/design-system";
 import { getApi, nowMs } from "@/lib/api";
 import { ApiError, isHidden } from "@/lib/api/client";
 import type { ManagedAlarmItem, MonitoringOutside, ResourceItem } from "@/lib/api/types";
@@ -59,13 +59,13 @@ export async function MonitoringScreen({ tab, sp }: { tab: MonitoringTab; sp: SP
         <div><h1 tabIndex={-1}>Monitoring</h1><p className="sm mut">Showing <ScopeEcho />.</p></div>
       </div>
 
-      <nav className="tabs subnav" aria-label="Monitoring sections">
+      <TabStrip className="subnav" wrapClassName="subnav-w" label="Monitoring sections">
         {MONITORING_TABS.map((t) => (
           <Link key={t.key} href={tabHref(t.key)} aria-selected={t.key === tab} aria-current={t.key === tab ? "page" : undefined}>
             {t.label}{counts[t.key] !== undefined && !error ? <span className="n mon-n">{counts[t.key]}</span> : null}
           </Link>
         ))}
-      </nav>
+      </TabStrip>
 
       {error ? (
         <Card accent="red" title="Could not load monitoring">

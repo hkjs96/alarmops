@@ -123,7 +123,13 @@ code, .code { font: 400 12px var(--mono); background: var(--hair); padding: 1px 
 .chip .n { font: 700 11px var(--mono); color: var(--faint); }
 .chip.on { border-color: var(--ink); background: var(--soft); color: var(--ink); font-weight: 600; }
 .chip.on .n { color: var(--ink); }
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 28px; }
+/* TabStrip: edge fades say which side has hidden tabs. Drawn over the strip, never take a click, narrower than the scroll-padding so a focused tab (and its ring) is not under one. */
+.tabs-wrap { position: relative; }
+.tabs-fade { position: absolute; top: 0; bottom: 1px; width: 24px; pointer-events: none; opacity: 0; }
+.tabs-fade[data-on="1"] { opacity: 1; }
+.tabs-fade-start { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
+.tabs-fade-end { right: 0; background: linear-gradient(to left, var(--bg), transparent); }
 .tabs button, .tabs a { padding: 10px; color: var(--mut); font-weight: 500; white-space: nowrap; text-decoration: none; display: flex; align-items: center; gap: 7px; background: none; border: 0; font-size: 14px; min-height: 44px; }
 .tabs [aria-selected="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
 .tabs .n { font: 700 11px var(--mono); color: var(--faint); }

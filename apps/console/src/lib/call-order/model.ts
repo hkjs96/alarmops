@@ -12,6 +12,7 @@ import type {
 } from "../api/types";
 import { MAX_CHANNELS, MAX_MINUTE, MAX_REPEAT, MAX_STEPS, capText, capViolation } from "./limits";
 import { STYLE_LABEL } from "./plan-label";
+import { plural } from "../plural";
 
 export { MAX_MINUTE, MAX_REPEAT, MAX_STEPS };
 export { PLAN_LABEL, STYLE_LABEL, planLabel } from "./plan-label";
@@ -77,7 +78,7 @@ export function reachOf(c: ScopeCustomerNode, s: CoScope): Reach {
   }
   return { services, kept };
 }
-export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+export { plural };
 export function reachText(r: Reach): string {
   const kept = r.kept.length ? ` (${r.kept.join(", ")} keep${r.kept.length > 1 ? "" : "s"} own steps)` : "";
   return (r.services.length ? plural(r.services.length, "service") : "no service right now") + kept;
