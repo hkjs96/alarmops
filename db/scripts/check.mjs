@@ -45,7 +45,7 @@ const later = migNames.filter((m) => m !== '0001_init').map((m) => [m, fs.readFi
 //     `prisma migrate diff --from-migrations` against a shadow database stays the authority.
 //     A later migration may hold CREATE TYPE … AS ENUM, CREATE TABLE, ALTER TABLE … ADD COLUMN, CREATE [UNIQUE] INDEX,
 //     ALTER TABLE … ADD CONSTRAINT and hand-written blocks (DO $$ … $$, CREATE FUNCTION, CREATE TRIGGER, ALTER TABLE … ENABLE ROW LEVEL SECURITY,
-//     REVOKE, GRANT, COMMENT). Anything else (DROP, ALTER COLUMN, RENAME, ALTER TYPE …) is not folded: extend this check.
+//     REVOKE, GRANT, COMMENT). Anything else (DROP, ALTER COLUMN other than DROP NOT NULL, RENAME, ALTER TYPE …) is not folded: extend this check.
 if (later.length === 0) {
   if (!migration.startsWith(generated)) {
     console.error('migration.sql is out of sync with schema.prisma. Regenerate (see db/README.md).');
@@ -67,6 +67,16 @@ if (later.length === 0) {
       const t = m.tables.get(x[1]);
       if (!t) { console.error(`${where}: ADD COLUMN on unknown table ${x[1]}`); process.exit(1); }
       for (const c of x[2].split(/, ADD COLUMN /)) t.add(c.replace(/^ADD COLUMN /, '').trim());
+    } else if ((x = /^ALTER TABLE ("[^"]+") (ALTER COLUMN "[^"]+" DROP NOT NULL(, ALTER COLUMN "[^"]+" DROP NOT NULL)*)$/.exec(st))) {
+      // 0010: only DROP NOT NULL is folded (the column definition loses its trailing ` NOT NULL`)
+      const t = m.tables.get(x[1]);
+      if (!t) { console.error(`${where}: ALTER COLUMN on unknown table ${x[1]}`); process.exit(1); }
+      for (const [, col] of x[2].matchAll(/ALTER COLUMN ("[^"]+") DROP NOT NULL/g)) {
+        const def = [...t].find((d) => d.startsWith(col + ' '));
+        if (!def) { console.error(`${where}: DROP NOT NULL on unknown column ${x[1]}.${col}`); process.exit(1); }
+        t.delete(def);
+        t.add(def.replace(/ NOT NULL/, ''));
+      }
     } else if (/^(CREATE (UNIQUE )?INDEX|ALTER TABLE "[^"]+" ADD CONSTRAINT|CREATE EXTENSION)/.test(st)) m.other.add(st);
     else if (strict && !/^(DO |CREATE FUNCTION |CREATE TRIGGER |ALTER TABLE "?[^" ]+"? ENABLE ROW LEVEL SECURITY|REVOKE |GRANT |COMMENT )/.test(st)) { console.error(`${where}: check.mjs cannot fold this statement; extend db/scripts/check.mjs:\n  ${st.slice(0, 160)}`); process.exit(1); }
   };

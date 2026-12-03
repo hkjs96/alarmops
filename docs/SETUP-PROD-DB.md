@@ -1,6 +1,6 @@
 # 운영 DB 설정 (Supabase 운영 프로젝트)
 
-이 문서는 파일럿 고객이 쓰는 **운영 데이터베이스**(Supabase, 서울)를 처음 만들고, 테이블을 올리고, 알람 엔진과 수집 Lambda가 쓸 **권한이 작은 DB 사용자 둘**을 만드는 순서다. 개발 DB 설정(`docs/SETUP-SUPABASE.md`)을 한 번 해 본 사람이 이어서 하도록 썼고, 처음이어도 따라 할 수 있게 값을 전부 적었다. 처음 한 번만 하면 된다. 1시간쯤 걸린다.
+이 문서는 파일럿 고객이 쓰는 **운영 데이터베이스**(Supabase, 서울)를 처음 만들고, 테이블을 올리고, 알람 엔진과 수집 Lambda가 쓸 **권한이 작은 DB 사용자 셋**(엔진·수집·감시자)을 만드는 순서다. 개발 DB 설정(`docs/SETUP-SUPABASE.md`)을 한 번 해 본 사람이 이어서 하도록 썼고, 처음이어도 따라 할 수 있게 값을 전부 적었다. 처음 한 번만 하면 된다. 1시간쯤 걸린다.
 
 - Supabase 화면의 메뉴 이름은 자주 바뀐다. 아래 설명과 이름이 조금 달라도 **용도**가 같은 것을 고르면 된다.
 - 비밀번호와 연결 주소는 채팅, 이슈, PR, 커밋 어디에도 붙여 넣지 않는다. 비밀번호 관리자, GitHub 환경 시크릿, AWS Secrets Manager, Vercel 환경변수 네 곳에만 둔다.
@@ -15,7 +15,8 @@
 Supabase 운영 프로젝트(alarmops-prod)
   ├─ postgres (테이블 소유자)      ← 콘솔(Vercel)이 쓴다.  prod-db 워크플로도 이 사용자로 테이블을 만든다
   ├─ alarmops_engine (6단계)       ← 알람 엔진 Lambda 전용.  AWS 비밀 EngineDbSecret
-  └─ alarmops_ingest (6단계)       ← 수집 Lambda 3개 전용.   AWS 비밀 IngestDbSecret
+  ├─ alarmops_ingest (6단계)       ← 수집 Lambda 3개 전용.   AWS 비밀 IngestDbSecret
+  └─ alarmops_monitor (6단계)      ← 감시자·10시 요약 Lambda 전용. AWS 비밀 MonitorDbSecret (D-56 12/3 보충)
 ```
 
 ## 알아 둘 것: 왜 사용자를 나누고, RLS와는 어떻게 맞물리나
@@ -27,13 +28,14 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 콘솔(Vercel, `packages/store-sql`) | 테이블 소유자 `postgres.<프로젝트ID>` | 소유자는 RLS를 건너뛴다(FORCE를 안 걸었으므로). 지금 이대로 동작한다 |
 | 알람 엔진 Lambda | `alarmops_engine` | 소유자가 아니므로 그냥 두면 **모든 조회가 0행이고 쓰기는 `row-level security` 오류**다. 그래서 이 사용자에게 `BYPASSRLS`를 준다 |
 | 수집 Lambda | `alarmops_ingest` | 위와 같다. `BYPASSRLS`를 준다 |
+| 감시자·10시 요약 Lambda | `alarmops_monitor` | 위와 같다. 요약이 전 고객 범위라 `BYPASSRLS`를 준다 |
 | Supabase `anon`·`authenticated` (Data API) | 마이그레이션이 권한을 거둠 | RLS가 켜져 있고 정책이 없어 0행. 그대로 둔다 |
 
 `BYPASSRLS`는 **행 필터만 건너뛴다. 테이블 권한(GRANT)은 그대로 적용된다.** 두 사용자는 아래 표의 테이블에만 권한이 있고, 그 밖의 테이블은 `permission denied`다. 정책을 사용자별로 만드는 방법(`USING (true)`)도 따져 봤지만 아무것도 걸러 주지 못하고, D-40이 금지한 정책을 테이블마다 늘리며, CI 검사(`check-rls.mjs`)를 바꿔야 해서 택하지 않았다. 이 선택은 D-40 본문("정책 없음, FORCE 없음")을 그대로 둔다. D-40의 "역할을 나누면 이 결정을 다시 연다"는 문장은 D-56(11/18, 사용자 결정)으로 닫혔다: 소유자 외에 엔진용·수집용 사용자 두 개를 둔다.
 
-## 두 사용자가 할 수 있는 일
+## 세 사용자가 할 수 있는 일
 
-권한은 `db/sql/roles.sql`에 있고, 코드가 실제로 보내는 SQL에서 뽑았다(`services/alarm-engine/src/alarm_engine/pg_repository.py`, `packages/store-sql/src/ingestRepo.ts`). `db/scripts/test-roles.mjs`가 CI의 db 작업에서 이 표대로인지, 그 밖의 테이블은 막혔는지 매번 확인한다.
+권한은 `db/sql/roles.sql`에 있고, 코드가 실제로 보내는 SQL에서 뽑았다(`services/alarm-engine/src/alarm_engine/pg_repository.py`, `packages/store-sql/src/ingestRepo.ts`, 감시자는 D-44·D-46 계약). `db/scripts/test-roles.mjs`가 CI의 db 작업에서 이 표대로인지, 그 밖의 테이블은 막혔는지 매번 확인한다.
 
 **공통:** 시퀀스·함수 권한 없음, 스키마에 테이블 만들기 불가, `TRUNCATE`·`REFERENCES`·`TRIGGER` 없음, 슈퍼유저·`CREATEROLE`·`CREATEDB` 없음, 동시 접속 20개 제한, 비밀번호는 사람이 정한다.
 
@@ -158,11 +160,27 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 4. **어디서:** 로그의 `Apply migrations`, `Drift check`, `Status after` 단계와 실행 요약.
    **확인:** 초록 체크, 요약에 "Applied in this run"과 마이그레이션 이름 목록, 로그 끝에 `Database schema is up to date!`와 `Migrations match schema.prisma.`.
 
+### `alarmops_monitor` (감시자·10시 요약 Lambda)
+
+| 테이블 | 권한 | 이유 |
+|---|---|---|
+| `TickHeartbeat` | 읽기 | 틱이 멈췄는지 본다(D-44) |
+| `NotificationChannel` | `id`, `customerId`, `scopeType`, `scopeId`, `kind`, `slackChannelId`, `enabled` 열만 읽기 | 보내기 직전에 MSP 공용 채널(`customerId` 없음, `SLACK_BOT`)을 다시 확인한다. 조건·검증 시각·`webhookSecretRef`는 못 읽는다 |
+| `Contact` | `id`, `kind`, `customerId`, `userId`, `email`, `slackUserId`, `emailVerifiedAt`, `slackVerifiedAt`, `active` 열만 읽기 | 받는 사람. **전화번호·검증 경로는 못 읽는다** |
+| `User` | `id`, `customerId`, `role`, `seeAll`, `status` 열만 읽기 | 전 고객 범위 직원인지 판정. 이메일·Google 계정 ID는 못 읽는다 |
+| `Rotation`, `RotationMember`, `RotationPin`, `Override`, `Leave` | 읽기 | 지금 누가 온콜인지 |
+| `Customer` | `id`, `name`, `status` 열만 읽기 | 요약에 넣을 고객 이름·상태 |
+| `Incident` | `id`, `customerId`, `status`, `triggeredAt`, `pagingSuppressed`, `purgedAt` 열만 읽기 | 정지 고객 인시던트 건수. **제목·AWS 계정 ID는 못 읽는다** |
+| `OffboardResidual` | 읽기 | 해지 고객 잔여 이벤트 |
+| `MonitorAlertState`, `DigestDelivery` | 읽기, 추가, 키가 아닌 열만 수정 | 감시 상태와 요약 발송 기록. 지우지 못한다(실패해도 행이 남아 최대 1회) |
+
+`SlackMessage`에는 권한이 없다(감시자·요약의 Slack ts는 `DigestDelivery.slackTs`에 남긴다).
+
 결과 읽는 법과 막혔을 때는 맨 아래 표를 본다.
 
-## 6. 권한 작은 DB 사용자 두 개 만들기 (필수)
+## 6. 권한 작은 DB 사용자 세 개 만들기 (필수)
 
-엔진과 수집 Lambda가 테이블 소유자(`postgres`)로 접속하면 둘 중 하나가 뚫렸을 때 모든 테이블이 열린다. 그래서 위 표의 권한만 가진 사용자 둘을 만든다. **5단계 뒤**에 한다(테이블이 있어야 권한을 줄 수 있다).
+엔진·수집·감시자 Lambda가 테이블 소유자(`postgres`)로 접속하면 하나만 뚫려도 모든 테이블이 열린다. 그래서 위 표의 권한만 가진 사용자 셋을 만든다. **5단계 뒤**에 한다(테이블이 있어야 권한을 줄 수 있다).
 
 1. **어디서:** 저장소의 `db/sql/roles.sql`을 연다(GitHub에서 `main`의 파일을 열어 내용 전체를 복사해도 된다).
    **값:** 내용 전체를 복사한다.
@@ -171,38 +189,40 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    **값:** 복사한 내용을 붙여 넣고 **Run**.
    **확인:** `Success. No rows returned`. 오류가 나면 7번을 먼저 본다. 같은 파일을 다시 실행해도 안전하다(처음부터 다시 권한을 준다).
 3. **어디서:** 회사 PC의 Git Bash.
-   **값:** 비밀번호 두 개를 만든다. 기호가 없어 주소가 깨지지 않는다.
+   **값:** 비밀번호 세 개를 만든다. 기호가 없어 주소가 깨지지 않는다.
    ```
    openssl rand -hex 24
    openssl rand -hex 24
+   openssl rand -hex 24
    ```
-   **확인:** 48자 영문·숫자가 두 줄 나온다. 첫째는 엔진용, 둘째는 수집용으로 비밀번호 관리자에 저장한다(`alarmops_engine`, `alarmops_ingest`). 두 개는 서로 달라야 하고, 1단계의 `postgres` 비밀번호와도 달라야 한다.
+   **확인:** 48자 영문·숫자가 세 줄 나온다. 첫째는 엔진용, 둘째는 수집용, 셋째는 감시자용으로 비밀번호 관리자에 저장한다(`alarmops_engine`, `alarmops_ingest`, `alarmops_monitor`). 셋은 서로 달라야 하고, 1단계의 `postgres` 비밀번호와도 달라야 한다.
 4. **어디서:** 회사 PC의 Git Bash에서 `psql`로 운영 DB에 접속한다(권장: 비밀번호가 SQL 문장이나 편집기 기록에 남지 않는다. `psql`은 비밀번호를 내 PC에서 해시해 보낸다). `psql --version`이 나오지 않으면 PostgreSQL 클라이언트를 설치하거나 아래 대체 방법을 쓴다.
-   **값:** 3단계의 `DIRECT_URL`에서 비밀번호를 뺀 주소로 접속하고(비밀번호는 물어볼 때 입력), 두 사용자의 비밀번호를 정한다. `\password`는 입력을 두 번 받고 화면에 보이지 않는다. 3번에서 만든 값을 붙여 넣는다.
+   **값:** 3단계의 `DIRECT_URL`에서 비밀번호를 뺀 주소로 접속하고(비밀번호는 물어볼 때 입력), 세 사용자의 비밀번호를 정한다. `\password`는 입력을 두 번 받고 화면에 보이지 않는다. 3번에서 만든 값을 붙여 넣는다.
    ```
    psql "postgresql://postgres.<프로젝트ID>@<Connect 화면의 호스트 그대로>:5432/postgres?sslmode=require"
    \password alarmops_engine
    \password alarmops_ingest
+   \password alarmops_monitor
    \q
    ```
-   **확인:** 두 번 모두 오류 없이 프롬프트로 돌아온다. 이 명령에는 주소·비밀번호를 붙여 넣은 채팅이나 파일이 없어야 한다.
-   **대체(psql이 없을 때만):** SQL Editor, 새 쿼리에서 `alter role alarmops_engine password '<엔진용 비밀번호>';`와 `alter role alarmops_ingest password '<수집용 비밀번호>';`를 실행하고, 실행 뒤 쿼리 **내용을 지우고** 저장·기록된 스니펫을 삭제한다.
+   **확인:** 세 번 모두 오류 없이 프롬프트로 돌아온다. 이 명령에는 주소·비밀번호를 붙여 넣은 채팅이나 파일이 없어야 한다.
+   **대체(psql이 없을 때만):** SQL Editor, 새 쿼리에서 `alter role alarmops_engine password '<엔진용 비밀번호>';`와 `alter role alarmops_ingest password '<수집용 비밀번호>';`, `alter role alarmops_monitor password '<감시자용 비밀번호>';`를 실행하고, 실행 뒤 쿼리 **내용을 지우고** 저장·기록된 스니펫을 삭제한다.
    > **주의** 대체 방법은 평문 비밀번호가 Supabase의 쿼리 기록에 남을 수 있다. 쓴 뒤에는 6단계 3번처럼 비밀번호를 새로 만들어 `psql` 방법으로 다시 바꾼다. 어느 방법이든 저장소·채팅·이슈에 붙여 넣지 않는다.
 5. **어디서:** SQL Editor.
    **값:**
    ```sql
    select rolname, rolcanlogin, rolsuper, rolbypassrls, rolconnlimit
-   from pg_roles where rolname in ('alarmops_engine', 'alarmops_ingest');
+   from pg_roles where rolname in ('alarmops_engine', 'alarmops_ingest', 'alarmops_monitor');
 
    select grantee, count(*) as tables
    from information_schema.role_table_grants
-   where grantee in ('alarmops_engine', 'alarmops_ingest') and table_schema = 'public'
+   where grantee in ('alarmops_engine', 'alarmops_ingest', 'alarmops_monitor') and table_schema = 'public'
    group by grantee;
 
    select r, has_schema_privilege(r, 'public', 'USAGE') as usage, has_schema_privilege(r, 'public', 'CREATE') as can_create
-   from unnest(array['alarmops_engine', 'alarmops_ingest']) as r;
+   from unnest(array['alarmops_engine', 'alarmops_ingest', 'alarmops_monitor']) as r;
    ```
-   **확인:** 마지막 질의에서 두 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 두 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9(수집의 `Customer`·`CloudAccount`는 열 단위 권한이라 이 표에 안 잡힌다).
+   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 9(열 단위 권한만 가진 `NotificationChannel`·`Contact`·`User`·`Customer`·`Incident`는 이 표에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
 6. **어디서:** 마이그레이션이 새 테이블이나 열을 더한 뒤.
    **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다.
    **확인:** 새 테이블은 이 두 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.

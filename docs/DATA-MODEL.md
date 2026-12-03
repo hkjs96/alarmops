@@ -677,7 +677,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 |---|---|---|
 | id | PK | |
 | customerId | text? | |
-| scopeType, scopeId | | CUSTOMER/PROJECT/SERVICE. 가장 구체적인 단계 목록 통째로(notification R4-3) |
+| scopeType, scopeId | text? | CUSTOMER/PROJECT/SERVICE. 가장 구체적인 단계 목록 통째로(notification R4-3). **MSP 공용 채널(`customerId` NULL)은 둘 다 NULL**, 고객 행은 둘 다 필수(CHECK `NotificationChannel_scope_chk`, 0010) |
 | kind | enum `SLACK_BOT, SLACK_WEBHOOK, EMAIL` | SMS·음성은 Contact 대상이라 여기 없음. **`SLACK_WEBHOOK`은 폐기(D-66)**: 새 행을 만들지 않고, enum 값은 #39 어댑터·콘솔 PR에서 정리 |
 | slackChannelId | text? | `SLACK_BOT`이면 필수. 봇 토큰은 행에 없다(전역 1개, Secrets Manager `alarmops/central/slack-bot-token`) |
 | webhookSecretRef | text? | 쓰지 않는다(Q-DM-09 닫힘, D-66). 제거는 #39 후속 마이그레이션 |
@@ -686,6 +686,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 | enabled | bool | |
 
 - UQ(scopeType, scopeId, kind, slackChannelId) — 조용한 덮어쓰기 금지(4b5b079, 409).
+- NULL이 있으면 위 UQ가 겹침을 못 막으므로 MSP 공용 행은 부분 UQ(`kind`, `slackChannelId`) WHERE `customerId IS NULL`(`NotificationChannel_msp_channel_key`)로 막는다.
 - MSP 공용 채널(D-46 요약)은 `customerId IS NULL`, `kind=SLACK_BOT` 행이다. 멤버는 전 고객 범위 ADMIN·OPERATOR만(D-66 보충).
 
 ### ChannelVerification
