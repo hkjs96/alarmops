@@ -240,6 +240,7 @@ Resources:
 
   CommandsDlqPolicy:
     Type: AWS::SQS::QueuePolicy
+    DependsOn: [CentralRole]
     Properties:
       Queues: [!Ref CommandsDlq]
       PolicyDocument:
@@ -255,8 +256,8 @@ Resources:
               ArnNotEquals:
                 "aws:PrincipalArn": !If
                   - HasDlqOpsRole
-                  - [!GetAtt CentralRole.Arn, !Ref DlqOpsRoleArn]
-                  - [!GetAtt CentralRole.Arn]
+                  - [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine", !Ref DlqOpsRoleArn]
+                  - [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"]
           - Sid: DenyInsecureTransport
             Effect: Deny
             Principal: "*"
@@ -365,6 +366,7 @@ Resources:
   #    (the engine sends fan-out children and deferred copies back) and those three rules are the only senders.
   CommandsQueuePolicy:
     Type: AWS::SQS::QueuePolicy
+    DependsOn: [CentralRole, VercelConsoleRole]
     Properties:
       Queues: [!Ref CommandsQueue]
       PolicyDocument:
@@ -372,7 +374,7 @@ Resources:
         Statement:
           - Sid: ConsoleAndEngineSend
             Effect: Allow
-            Principal: { AWS: [!GetAtt VercelConsoleRole.Arn, !GetAtt CentralRole.Arn] }
+            Principal: { AWS: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-VercelConsole", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"] }
             Action: sqs:SendMessage
             Resource: !GetAtt CommandsQueue.Arn
           - Sid: TagEventRuleSend
@@ -385,7 +387,7 @@ Resources:
                 "aws:SourceArn": [!GetAtt TagEventRule.Arn, !GetAtt SyncHourlyRule.Arn, !GetAtt SyncDailyRule.Arn]
           - Sid: EngineReceiveDelete
             Effect: Allow
-            Principal: { AWS: !GetAtt CentralRole.Arn }
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine" }
             Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
             Resource: !GetAtt CommandsQueue.Arn
           - Sid: DenySendFromOthers
@@ -395,7 +397,7 @@ Resources:
             Resource: !GetAtt CommandsQueue.Arn
             Condition:
               ArnNotEquals:
-                "aws:PrincipalArn": [!GetAtt VercelConsoleRole.Arn, !GetAtt CentralRole.Arn]
+                "aws:PrincipalArn": [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-VercelConsole", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"]
                 "aws:SourceArn": [!GetAtt TagEventRule.Arn, !GetAtt SyncHourlyRule.Arn, !GetAtt SyncDailyRule.Arn]
           - Sid: DenyReceiveFromOthers
             Effect: Deny
@@ -403,7 +405,7 @@ Resources:
             Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:ChangeMessageVisibility]
             Resource: !GetAtt CommandsQueue.Arn
             Condition:
-              ArnNotEquals: { "aws:PrincipalArn": !GetAtt CentralRole.Arn }
+              ArnNotEquals: { "aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine" }
           - Sid: DenyInsecureTransport
             Effect: Deny
             Principal: "*"
@@ -599,6 +601,8 @@ Resources:
   #  - Explicit Deny on AlarmOps-Remediator: stopping/deleting goes only through RemediatorCallerRole (D-15).
   CentralRole:
     Type: AWS::IAM::Role
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
       RoleName: AlarmOpsCentral-Engine
@@ -659,6 +663,10 @@ Resources:
   # CentralRole; carries no queue, secret or discovery rights. Customers' AlarmOps-Remediator still requires ExternalId.
   RemediatorCallerRole:
     Type: AWS::IAM::Role
+    # The trust statement names CentralRole by literal ARN (no implicit dependency), so the order is stated here.
+    DependsOn: [CentralRole]
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
       RoleName: AlarmOpsCentral-RemediatorCaller
@@ -668,7 +676,7 @@ Resources:
         Version: "2012-10-17"
         Statement:
           - Effect: Allow
-            Principal: { AWS: !GetAtt CentralRole.Arn }
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine" }
             Action: sts:AssumeRole
       Policies:
         - PolicyName: assume-customer-remediator
@@ -685,6 +693,8 @@ Resources:
   # production environment of this one project. Permission: sqs:SendMessage on alarm-commands (+ optional SES, D-52).
   VercelConsoleRole:
     Type: AWS::IAM::Role
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
       RoleName: AlarmOpsCentral-VercelConsole
@@ -750,6 +760,7 @@ Resources:
   # ================================================================ alarm engine
   AlarmEngineFunction:
     Type: AWS::Serverless::Function
+    DependsOn: [CentralRole]
     Properties:
       FunctionName: !Sub "${ResourcePrefix}-alarm-engine"
       CodeUri: ../../services/alarm-engine/build/
@@ -759,7 +770,7 @@ Resources:
       Timeout: !Ref EngineTimeoutSeconds
       MemorySize: 512
       ReservedConcurrentExecutions: !Ref EngineReservedConcurrency
-      Role: !GetAtt CentralRole.Arn
+      Role: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"
       LoggingConfig:
         LogGroup: !Ref EngineLogGroup
       Environment:
@@ -767,7 +778,7 @@ Resources:
           # The value is read from Secrets Manager at cold start (never placed in the template or the console).
           DATABASE_URL_SECRET_ARN: !Ref EngineDbSecret
           ALARMOPS_REMEDIATION_EXECUTION: !Ref RemediationExecution
-          REMEDIATOR_CALLER_ROLE_ARN: !If [RemediationEnabled, !GetAtt RemediatorCallerRole.Arn, !Ref "AWS::NoValue"]
+          REMEDIATOR_CALLER_ROLE_ARN: !If [RemediationEnabled, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-RemediatorCaller", !Ref "AWS::NoValue"]
           # #123: the engine sends the fan-out children and deferred copies back to its own queue.
           COMMANDS_QUEUE_URL: !Ref CommandsQueue
           ENGINE_TIMEOUT_SECONDS: !Ref EngineTimeoutSeconds   # the engine derives its dead-run window from this
@@ -1015,13 +1026,13 @@ Outputs:
   AlertEventsQueueArn:
     Value: !GetAtt AlertEventsQueue.Arn
   CentralRoleArn:
-    Value: !GetAtt CentralRole.Arn
+    Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"
     Description: Customer stack parameter CentralRoleArn.
   RemediatorCallerRoleArn:
-    Value: !GetAtt RemediatorCallerRole.Arn
+    Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-RemediatorCaller"
     Description: Customer stack parameter RemediatorCallerRoleArn (only when EnableRemediator).
   VercelConsoleRoleArn:
-    Value: !GetAtt VercelConsoleRole.Arn
+    Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-VercelConsole"
     Description: Vercel env AWS_ROLE_ARN.
   CentralBusArn:
     Value: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${CentralBusName}"
