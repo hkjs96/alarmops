@@ -38,7 +38,6 @@
   .us-nw { display: block; white-space: nowrap; }
   .us-table td.us-c-name .us-you { display: inline-block; }
   .us-table .us-acts { display: grid; grid-template-columns: repeat(2, max-content); }
-  .us-table td.us-c-acts { min-width: 20rem; }
   .us-table .us-acts .btn { padding-left: 10px; padding-right: 10px; white-space: nowrap; }
   .us-table td { padding-right: 8px; }
   /* the Name column stays while the rest scrolls */
