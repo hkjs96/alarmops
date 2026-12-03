@@ -1133,6 +1133,38 @@ D-60에서 쓰는 방식:
 - **나중에 정할 것(PoC 이후)**: D-15 조치 종류 확장(지금은 EC2·RDS 중지, ELB 삭제뿐. 예: EBS 확장), 고객사별 Agent Space 구성(격리 단위), 자동화 수준을 `RemediationPolicy`에 넣을지 별도 모델로 둘지. Agent Space의 세부 동작은 AWS 문서로 아직 확인하지 않았다.
 - **확정일**: 12/1 (사용자 결정, "별도 서비스, PoC 이후")
 
+<a id="d-66"></a>
+
+### D-66 알림 채널: Slack 앱(봇 토큰)과 Amazon SES. 파일럿은 문자만 보내고 전화는 뺀다
+
+- **배경**: #39(D-44 DEGRADED 알림, D-46 평일 업무 시간 요약)와 #10(실제 문자·전화 업체)이 채널과 업체 결정에 막혀 있었다.
+- **결정**
+  - **Slack**: Slack 앱의 봇 토큰으로 `chat.postMessage`를 쓴다. Incoming Webhook은 쓰지 않는다. 채널을 코드에서 고를 수 있고, 나중에 버튼(D-15, D-65 접점 2)으로 넓힐 수 있다. 토큰은 서버 비밀이다.
+  - **이메일**: Amazon SES 서울 리전. 권한은 IAM으로 주고, 별도 API 키를 두지 않는다.
+  - **문자·전화(#10)**: 파일럿은 **문자(SMS)만** 보낸다. 음성 전화 단계는 파일럿에서 뺀다. 문자 업체는 아직 정하지 않았다. 후보는 솔라피(Q-API-06)이며, 계약 전에 단가를 확인한다.
+- **사람이 할 일(#38에 추가)**: Slack 워크스페이스에 앱을 설치하고 봇 토큰을 서버 비밀로 넣는다. MSP 공용 채널을 정한다(D-46). SES 보내는 도메인 인증과 샌드박스 해제를 신청한다. 문자 업체를 정하고 계약한다.
+- **남는 위험**: 전화가 없어서 에스컬레이션은 문자와 Slack으로만 한다. 밤에 잠든 담당자를 깨우는 힘이 약하다. 파일럿 고객에게 이 점을 알린다.
+- **다시 볼 때**: 파일럿 뒤 음성이 필요할 때, 문자 업체를 계약할 때.
+- **확정일**: 12/3 (사용자 결정: "Slack 앱 + SES", "문자만 먼저")
+
+<a id="d-67"></a>
+
+### D-67 고객이 신뢰하는 중앙 역할 3개를 bootstrap 스택으로 옮긴다(가져오기, 배포 역할 허용은 유지)
+
+- **배경**: 11/25 사용자 결정(B안). 고객 계정이 신뢰하는 중앙 역할을 자동 배포 스택(`alarmops-central`)에서 빼서, 사람이 SSO로 갱신하는 bootstrap 스택으로 옮긴다. 대상은 `AlarmOpsCentral-Engine`, `AlarmOpsCentral-RemediatorCaller`, `AlarmOpsCentral-VercelConsole`이다(#135).
+- **결정**
+  - **방법은 CloudFormation 리소스 가져오기(import).** 역할 이름과 ARN이 그대로라서 고객 스택의 `CentralRoleArn`과 Vercel의 `AWS_ROLE_ARN`을 바꾸지 않는다.
+  - **배포 역할에 명시적 Deny를 둔다.** 세 역할의 ARN을 정확히 적고 신뢰·정책·경계·삭제·태그 변경을 막는다(`DenyTrustAnchorRoles`). 이 Deny는 중앙 스택에서 역할을 빼기 전에 사람이 bootstrap 갱신으로 먼저 적용한다.
+  - **배포 역할의 `AlarmOpsCentral-*` 생성·변경 허용은 줄이지 않는다.** 세 역할은 위 Deny 하나로 지킨다.
+  - 순서, 사람 단계, 증거는 #135 계획을 따른다. security 검토의 [차단] 3건을 반영했다.
+- **남는 위험(사용자 수용)**:
+  - 배포 역할은 여전히 다른 `AlarmOpsCentral-*` 역할과 `alarmops-central-*` 역할을 만들고 바꿀 수 있다.
+  - 배포 역할은 명령 큐 정책을 `sqs:SetQueueAttributes`로 바꿀 수 있다.
+  - `PassRole`을 통한 Lambda 코드 경로(D-57 첫 수용 위험)도 남는다.
+  - 큐 정책과 SAM 함수 역할을 옮기는 일은 후속 이슈로 둔다. 실고객 연결 전에 할지는 따로 정한다.
+- **바뀌는 것**: `infra/aws/central.yaml`, `central-bootstrap.yaml`, `deploy-role-policy.md`, `trust-change.sh`(삭제), GO-LIVE·MIGRATE-CENTRAL, D-57·D-59의 해당 문장.
+- **확정일**: 12/3 (사용자 결정: "A만 (권한 유지)". 11/25 B안을 이행한다)
+
 ## 이전을 쉽게 만드는 개발 원칙 (D-09에 딸림)
 1. Postgres 표준 기능만. Supabase Auth·Realtime·Storage·Edge Functions, `auth.uid()` 기반 권한 규칙 금지. 로그인은 앱에서 Google SSO.
 2. 큐는 SQS 하나. pg_cron은 1분 틱 엔드포인트 호출에만.
