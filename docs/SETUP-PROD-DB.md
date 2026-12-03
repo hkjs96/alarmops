@@ -31,7 +31,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 감시자·10시 요약 Lambda | `alarmops_monitor` | 위와 같다. 요약이 전 고객 범위라 `BYPASSRLS`를 준다 |
 | Supabase `anon`·`authenticated` (Data API) | 마이그레이션이 권한을 거둠 | RLS가 켜져 있고 정책이 없어 0행. 그대로 둔다 |
 
-`BYPASSRLS`는 **행 필터만 건너뛴다. 테이블 권한(GRANT)은 그대로 적용된다.** 두 사용자는 아래 표의 테이블에만 권한이 있고, 그 밖의 테이블은 `permission denied`다. 정책을 사용자별로 만드는 방법(`USING (true)`)도 따져 봤지만 아무것도 걸러 주지 못하고, D-40이 금지한 정책을 테이블마다 늘리며, CI 검사(`check-rls.mjs`)를 바꿔야 해서 택하지 않았다. 이 선택은 D-40 본문("정책 없음, FORCE 없음")을 그대로 둔다. D-40의 "역할을 나누면 이 결정을 다시 연다"는 문장은 D-56(11/18, 사용자 결정)으로 닫혔다: 소유자 외에 엔진용·수집용 사용자 두 개를 둔다.
+`BYPASSRLS`는 **행 필터만 건너뛴다. 테이블 권한(GRANT)은 그대로 적용된다.** 세 사용자는 아래 표의 테이블에만 권한이 있고, 그 밖의 테이블은 `permission denied`다. 정책을 사용자별로 만드는 방법(`USING (true)`)도 따져 봤지만 아무것도 걸러 주지 못하고, D-40이 금지한 정책을 테이블마다 늘리며, CI 검사(`check-rls.mjs`)를 바꿔야 해서 택하지 않았다. 이 선택은 D-40 본문("정책 없음, FORCE 없음")을 그대로 둔다. D-40의 "역할을 나누면 이 결정을 다시 연다"는 문장은 D-56(11/18, 사용자 결정)으로 닫혔다: 소유자 외에 엔진용·수집용 사용자 두 개를 둔다.
 
 ## 세 사용자가 할 수 있는 일
 
@@ -65,7 +65,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | `Alert` | 읽기, 추가, 상태·값 열만 수정 (`fingerprint`·`customerId`·`id`는 못 바꾼다) | 알림 생성·갱신 |
 | `AlertGroup` | 읽기, 추가, `status`·`closedAt`·`sweptReason`·`version`·`deliveredAt`만 수정 | 묶음 열기·닫기 |
 
-두 사용자 모두 삭제 권한은 `ManagedAlarm`(엔진)뿐이다. 다른 모든 테이블(`User`, `Contact`, `Incident`, `NotificationJob` 등)은 읽지도 못한다.
+세 사용자 모두 삭제 권한은 `ManagedAlarm`(엔진)뿐이다. 다른 모든 테이블(`User`, `Contact`, `Incident`, `NotificationJob` 등)은 읽지도 못한다.
 
 ## 1. 운영 Supabase 프로젝트 만들기
 
@@ -147,6 +147,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 - [ ] 4단계 3·4번: 승인자가 있고 배포 브랜치가 `main`뿐이다.
 - [ ] 1단계 5번: PITR이 켜져 있다(고객 데이터를 넣기 전에는 필수는 아니지만, 이 시점에 켜 두는 것을 권한다).
 - [ ] 실행할 `main`이 CI(`ci / db` 포함)를 통과한 커밋이다.
+- [ ] **이미 데이터가 있는 DB에 0010(감시자·요약 표)을 올리기 전**: SQL Editor에서 `SELECT count(*) FROM "NotificationChannel" WHERE "customerId" IS NULL;`을 실행해 `0`인지 본다. 0이 아니면 **실행하지 말고** 허브에 알린다(0010이 "고객이 없으면 범위도 없다"는 CHECK를 거는데, 범위가 있는 기존 행이 있으면 마이그레이션이 실패한다). 새 프로젝트(테이블 0개)에서는 건너뛴다.
 
 1. **어디서:** 저장소 **Actions** 탭 왼쪽 목록의 **prod-db** > **Run workflow**.
    **값:** 브랜치 `main`, 입력칸에 `migrate-production` 을 정확히 적고 **Run workflow**.
@@ -166,12 +167,13 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 |---|---|---|
 | `TickHeartbeat` | 읽기 | 틱이 멈췄는지 본다(D-44) |
 | `NotificationChannel` | `id`, `customerId`, `scopeType`, `scopeId`, `kind`, `slackChannelId`, `enabled` 열만 읽기 | 보내기 직전에 MSP 공용 채널(`customerId` 없음, `SLACK_BOT`)을 다시 확인한다. 조건·검증 시각·`webhookSecretRef`는 못 읽는다 |
-| `Contact` | `id`, `kind`, `customerId`, `userId`, `email`, `slackUserId`, `emailVerifiedAt`, `slackVerifiedAt`, `active` 열만 읽기 | 받는 사람. **전화번호·검증 경로는 못 읽는다** |
+| `Contact` | `id`, `kind`, `customerId`, `userId`, `name`, `email`, `slackUserId`, `emailVerifiedAt`, `slackVerifiedAt`, `active` 열만 읽기 | 받는 사람. **전화번호·검증 경로는 못 읽는다** |
 | `User` | `id`, `customerId`, `role`, `seeAll`, `status` 열만 읽기 | 전 고객 범위 직원인지 판정. 이메일·Google 계정 ID는 못 읽는다 |
-| `Rotation`, `RotationMember`, `RotationPin`, `Override`, `Leave` | 읽기 | 지금 누가 온콜인지 |
+| `Rotation`, `RotationMember`, `RotationPin`, `Leave` | 읽기 | 지금 누가 온콜인지 |
+| `Override` | `id`, `rotationId`, `contactId`, `startAt`, `endAt`, `kind`, `status`, `fromContactId`, `expiresAt`, `pairId` 열만 읽기 | 온콜 해석. **사유·만든 사람·응답자·요청/응답 시각은 못 읽는다** |
 | `Customer` | `id`, `name`, `status` 열만 읽기 | 요약에 넣을 고객 이름·상태 |
-| `Incident` | `id`, `customerId`, `status`, `triggeredAt`, `pagingSuppressed`, `purgedAt` 열만 읽기 | 정지 고객 인시던트 건수. **제목·AWS 계정 ID는 못 읽는다** |
-| `OffboardResidual` | 읽기 | 해지 고객 잔여 이벤트 |
+| `Incident` | `id`, `customerId`, `projectId`, `serviceId`, `status`, `triggeredAt`, `pagingSuppressed`, `purgedAt` 열만 읽기 | 정지 고객 인시던트 건수. **제목·AWS 계정 ID는 못 읽는다** |
+| `OffboardResidual` | `customerId`, `firstAt`, `lastAt`, `count`, `lastNotifiedAt` 열만 읽기 | 해지 고객 잔여 이벤트. `sourceKey`는 못 읽는다 |
 | `MonitorAlertState`, `DigestDelivery` | 읽기, 추가, 키가 아닌 열만 수정 | 감시 상태와 요약 발송 기록. 지우지 못한다(실패해도 행이 남아 최대 1회) |
 
 `SlackMessage`에는 권한이 없다(감시자·요약의 Slack ts는 `DigestDelivery.slackTs`에 남긴다).
@@ -222,10 +224,10 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    select r, has_schema_privilege(r, 'public', 'USAGE') as usage, has_schema_privilege(r, 'public', 'CREATE') as can_create
    from unnest(array['alarmops_engine', 'alarmops_ingest', 'alarmops_monitor']) as r;
    ```
-   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 9(열 단위 권한만 가진 `NotificationChannel`·`Contact`·`User`·`Customer`·`Incident`는 이 표에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
+   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 7(`TickHeartbeat`, `Rotation`, `RotationMember`, `RotationPin`, `Leave`, `MonitorAlertState`, `DigestDelivery`. 열 단위 권한만 가진 `NotificationChannel`·`Contact`·`User`·`Customer`·`Incident`·`Override`·`OffboardResidual`은 이 표에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
 6. **어디서:** 마이그레이션이 새 테이블이나 열을 더한 뒤.
    **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다.
-   **확인:** 새 테이블은 이 두 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.
+   **확인:** 새 테이블은 이 세 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.
 
 > **주의** `rolbypassrls = t`가 안 되면(CREATE ROLE이 `BYPASSRLS`를 거부하는 경우) 멈추고 허브에 알린다. 이 사용자는 그 속성 없이는 모든 조회가 0행이다. 대안은 허브와 정한다.
 
@@ -237,6 +239,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | Vercel(Production) `DATABASE_POOLER` | `transaction` | | | |
 | AWS 비밀 `EngineDbSecretArn` | 아래 만드는 주소 | `alarmops_engine.<프로젝트ID>` | **5432** (Session pooler) | `?sslmode=require` |
 | AWS 비밀 `IngestDbSecretArn` | 아래 만드는 주소 | `alarmops_ingest.<프로젝트ID>` | 6543 (Transaction pooler) | `?sslmode=require` |
+| AWS 비밀 `MonitorDbSecretArn`(비밀 이름 `alarmops/central/monitor-database-url`) | 아래 만드는 주소 | `alarmops_monitor.<프로젝트ID>` | 6543 (Transaction pooler) | `?sslmode=require` |
 
 풀러에 접속할 때 사용자 이름은 **`<사용자>.<프로젝트ID>`** 형태다(`alarmops_engine.abcdefghijklmnop`). 점 뒤 프로젝트 ID가 빠지면 풀러가 어느 프로젝트인지 몰라 거부한다.
 
@@ -251,15 +254,16 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    ```
    postgresql://alarmops_engine.<프로젝트ID>:<엔진용 비밀번호>@<Connect 화면의 호스트 그대로>:5432/postgres?sslmode=require
    ```
-   호스트는 3단계에서 본 주소의 호스트 그대로 쓴다. 저장한다. 이어서 `IngestDbSecretArn` 비밀에는 수집용 한 줄을 같은 방식으로 넣는다(사용자 `alarmops_ingest.<프로젝트ID>`, 포트 `6543`).
-   **확인:** 두 비밀 모두 새 버전이 생겼고, 값에 `[YOUR-PASSWORD]`나 `<`가 남아 있지 않다. 엔진 비밀에 수집용 주소(또는 반대)를 넣지 않았는지 사용자 이름을 다시 읽는다. 값을 화면에 띄워 확인할 때는 화면 공유를 끈다. `docs/GO-LIVE.md` 4-4가 이 단계를 그대로 쓴다.
+   호스트는 3단계에서 본 주소의 호스트 그대로 쓴다. 저장한다. 이어서 `IngestDbSecretArn` 비밀에는 수집용 한 줄을, `MonitorDbSecretArn` 비밀에는 감시자용 한 줄을 같은 방식으로 넣는다(사용자 `alarmops_ingest.<프로젝트ID>` / `alarmops_monitor.<프로젝트ID>`, 둘 다 포트 `6543`).
+   **확인:** 세 비밀 모두 새 버전이 생겼고, 값에 `[YOUR-PASSWORD]`나 `<`가 남아 있지 않다. 엔진 비밀에 수집용 주소(또는 반대)를 넣지 않았는지 사용자 이름을 다시 읽는다. 값을 화면에 띄워 확인할 때는 화면 공유를 끈다. `docs/GO-LIVE.md` 4-4가 이 단계를 그대로 쓴다.
 2. **어디서(콘솔을 쓸 수 없을 때만):** 본인 터미널(SSO·MFA로 로그인한 중앙 계정 세션. 에이전트가 쓰는 세션이 아니다).
    **값:** 주소를 임시 파일에 한 줄로 저장해 `file://`로 준다. 파일은 **OneDrive·바탕화면·문서처럼 동기화되는 폴더에 두지 않는다**. 동기화되지 않는 임시 폴더(예: `C:/Temp/<무작위 이름>/`)를 쓴다.
    ```
    aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id <EngineDbSecretArn 값> --secret-string file://C:/Temp/<무작위 이름>/engine.txt
    aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id <IngestDbSecretArn 값> --secret-string file://C:/Temp/<무작위 이름>/ingest.txt
+   aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id <MonitorDbSecretArn 값> --secret-string file://C:/Temp/<무작위 이름>/monitor.txt
    ```
-   **확인:** 두 번 모두 `VersionId`가 출력된다. 그 즉시 파일과 폴더를 **삭제**하고 휴지통도 비운다.
+   **확인:** 세 번 모두 `VersionId`가 출력된다. 그 즉시 파일과 폴더를 **삭제**하고 휴지통도 비운다.
    > **주의** `--secret-string`에 주소를 직접 쓰지 않는다. 직접 쓰면 셸 기록에 비밀번호가 남는다.
 3. **어디서:** Vercel 프로젝트 > Settings > Environment Variables (Production).
    **값:** `DATABASE_URL`에 3단계의 `DATABASE_URL`(소유자, 6543, `?pgbouncer=true&connection_limit=1`), `DATABASE_POOLER`에 `transaction`. 나머지 변수는 `docs/SETUP-VERCEL.md` 8단계 표를 따른다.
@@ -292,6 +296,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 
 | 보이는 것 | 뜻 | 할 일 |
 |---|---|---|
+| `prod-db`가 `P3009`(failed migrations)로 멈춤 | 마이그레이션 하나가 중간에 실패해 `_prisma_migrations`에 실패 기록이 남았다(예: 0010의 CHECK가 기존 행에 걸림) | 허브에 알리고 원인(실패한 문장)을 먼저 고친다. 그 뒤 본인 터미널에서 소유자 `DIRECT_URL`로 `npx prisma migrate resolve --rolled-back <마이그레이션 이름>`(예: `0010_monitor_digest`)을 실행하고(0010은 한 트랜잭션이라 부분 적용이 남지 않는지 `\dt`로 확인), `prod-db`를 다시 실행한다. 주소를 채팅·저장소에 붙이지 않는다 |
 | `prod-db` 실행 화면에 승인 버튼 없이 바로 시작됨 | `production-db` 환경에 필수 승인자가 없다 | 실행 취소, 4단계 3번 |
 | `prod-db`가 시작하자마자 "Environment ... branch is not allowed" 또는 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 | 브랜치를 `main`으로 하고 다시 실행 |
 | `Nothing was changed. To run this, type exactly: migrate-production` | 입력칸이 틀렸다. DB는 그대로다 | 다시 실행 |
