@@ -892,7 +892,7 @@ SEV 등급 매핑과 점검 창 동작.
 - **12/3 보충: 세 번째 사용자 `alarmops_monitor` (#39)**
   - D-44 감시자와 D-46 요약 발송 Lambda(D-66 보충)는 엔진·수집 사용자를 같이 쓰지 않고 `alarmops_monitor`로 접속한다. 비밀은 따로 둔다(출력 `MonitorDbSecretArn`, Lambda 환경변수는 기존 관례대로 `DATABASE_URL_SECRET_ARN`).
   - `BYPASSRLS`를 갖는다. 이유: 요약이 전 고객 범위로 계산되고, 감시자가 MSP 전역 표를 읽고 쓴다. 대신 칸 단위로만 권한을 준다.
-    - SELECT: `TickHeartbeat`, `NotificationChannel`(발송에 필요한 칸), `Contact`(email, slackUserId, active, kind 등 필요한 칸만. 전화번호·ExternalId·토큰 해시는 불가), `User`(role·seeAll·active 등 수신자 판정 칸), 온콜 스케줄 표, 요약 원천 표.
+    - SELECT: `TickHeartbeat`, `NotificationChannel`(발송에 필요한 칸), `Contact`(email, slackUserId, active, kind 등 필요한 칸만. 전화번호·ExternalId·토큰 해시는 불가), `User`(role·seeAll·status 등 수신자 판정 칸), 온콜 스케줄 표, 요약 원천 표.
     - INSERT·UPDATE: `MonitorAlertState`, `DigestDelivery`만. 감시자·요약 메시지의 Slack ts는 `DigestDelivery.slackTs`에 남기고(감시자 알림 ts는 저장하지 않는다) `SlackMessage`(인시던트 FK 필수)에는 쓰지 않는다.
   - 엔진·수집 사용자와 같이 `db/sql/roles.sql`에 두고 `db/scripts/test-roles.mjs`로 고정한다.
 - **확정일**: 11/18 (사용자 결정, hkjs96/alarmops#65). 보충 12/3 (사용자 결정, #39)
