@@ -73,3 +73,57 @@ for (const [w, h] of [[768, 1024], [1024, 768]] as const) {
     });
   });
 }
+
+// #258 review: the table's own scroll area says it scrolls (edge fade), keeps Name in view, and shows a focused button whole.
+for (const [w, h] of [[390, 844], [768, 1024], [1024, 768], [1440, 900]] as const) {
+  test.describe(`Settings › Users scroll area at ${w}`, () => {
+    test.use({ viewport: { width: w, height: h } });
+
+    test("region semantics, fades only when it overflows, Name stays, focus shows the button whole", async ({ page }) => {
+      await signIn(page, "/settings/users");
+      const region = page.locator(".us-scroll");
+      await expect(region).toHaveAttribute("role", "region");
+      await expect(region).toHaveAttribute("aria-label", "Users table");
+      await expect(region).toHaveAttribute("tabindex", "0");
+      const m = await region.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+      const noPageScroll = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(await noPageScroll()).toBeLessThanOrEqual(0);
+
+      if (w === 390) {
+        // cards: nothing scrolls sideways and no fade
+        expect(m.sw).toBeLessThanOrEqual(m.cw);
+        await expect(page.getByTestId("us-fade-end")).toHaveAttribute("data-on", "0");
+        return;
+      }
+      const overflows = m.sw > m.cw;
+      if (w === 768) expect(overflows).toBe(true);
+      if (w >= 1024) expect(overflows).toBe(false);
+      await expect(page.getByTestId("us-fade-end")).toHaveAttribute("data-on", overflows ? "1" : "0");
+      await expect(page.getByTestId("us-fade-start")).toHaveAttribute("data-on", "0");
+      if (!overflows) return;
+
+      // the first button is focused by Tab: it is shown whole, inside the area (the end fade does not cover it)
+      await region.focus();
+      await page.keyboard.press("Tab");
+      const fit = await page.evaluate(() => {
+        const a = document.activeElement as HTMLElement;
+        const r = a.getBoundingClientRect();
+        const s = document.querySelector(".us-scroll")!.getBoundingClientRect();
+        return { tid: a.getAttribute("data-testid"), left: r.left - s.left, right: s.right - r.right };
+      });
+      expect(fit.tid).toBe("us-act-role");
+      expect(fit.left).toBeGreaterThanOrEqual(0);
+      expect(fit.right).toBeGreaterThanOrEqual(24);
+
+      // scrolled to the end: the start fade shows, the end fade goes, and Name is still in view
+      await region.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+      await expect(page.getByTestId("us-fade-start")).toHaveAttribute("data-on", "1");
+      await expect(page.getByTestId("us-fade-end")).toHaveAttribute("data-on", "0");
+      const nb = (await page.getByTestId("us-name").first().boundingBox())!;
+      const sb = (await region.boundingBox())!;
+      expect(nb.x).toBeGreaterThanOrEqual(sb.x - 1);
+      expect(nb.x + nb.width).toBeLessThanOrEqual(sb.x + sb.width);
+      expect(await noPageScroll()).toBeLessThanOrEqual(0);
+    });
+  });
+}
