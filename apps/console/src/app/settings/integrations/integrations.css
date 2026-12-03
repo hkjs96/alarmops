@@ -1,0 +1,53 @@
+/* Settings › Integrations › MSP Slack channels. Tokens only (packages/design-system/src/tokens.css), light and dark. */
+.mc-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0 0 12px; }
+.mc-bar .btn { min-height: 44px; }
+.mc-bar .btn[aria-disabled="true"] { cursor: not-allowed; }
+.mc-hint { font-size: 13px; color: var(--ink2); margin: 0 0 8px; }
+.mc-bad { font-size: 13px; color: var(--red); margin: 0; font-weight: 600; }
+.mc-bad::before { content: "✕ "; }
+.mc-next { padding: 8px 12px; font-size: 14px; border-left: 3px solid var(--accent); background: var(--accent-t); margin: 0; }
+.mc-next code { font-family: var(--mono); font-size: 13px; }
+
+.mc-result { display: flex; gap: 8px; align-items: baseline; margin: 0 0 12px; padding: 8px 12px; font-size: 14px; border-left: 3px solid var(--green); background: var(--green-t); color: var(--ink); }
+.mc-result:empty { display: none; }
+.mc-result:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.mc-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
+.mc-table th { text-align: left; font-size: 13px; font-weight: 600; color: var(--ink2); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--rule); }
+.mc-table td { padding: 10px 10px 10px 0; border-top: 1px solid var(--rule); vertical-align: top; overflow-wrap: anywhere; }
+.mc-id { font-family: var(--mono); font-size: 14px; font-weight: 600; }
+.mc-st, .mc-ver { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+.mc-st.on { color: var(--green); }
+.mc-st.off { color: var(--ink2); }
+.mc-ver.ok { color: var(--green); }
+.mc-ver.ok::before { content: "✓"; }
+.mc-ver.no { color: var(--amber); }
+.mc-ver.no::before { content: "◔"; }
+.mc-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.mc-acts .btn { min-height: 44px; }
+.mc-note { margin: 6px 0 0; font-size: 13px; color: var(--ink2); }
+.mc-test-result { margin: 6px 0 0; font-size: 13px; color: var(--ink); max-width: 60ch; }
+.mc-test-result:empty { display: none; }
+
+.mc-form { display: grid; gap: 14px; max-width: 580px; }
+.mc-f, .mc-dlg-f { display: grid; gap: 4px; font-size: 14px; }
+.mc-l { font-size: 13px; font-weight: 600; }
+.mc-f .inp, .mc-dlg-f .inp { min-height: 44px; width: 100%; max-width: 100%; font-family: var(--mono); }
+.mc-form .inp.bad, .mc-dlg-f .inp.bad { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-t); }
+.mc-form-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.mc-form-acts .btn { min-height: 44px; }
+.mc-err { margin: 12px 0 0; }
+.mc-dlgwrap .dguard-acts .btn { min-height: 44px; }
+.mc-unavailable p { margin: 0; }
+
+@media (max-width: 760px) {
+  .mc-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .mc-table, .mc-table tbody, .mc-table tr, .mc-table td { display: block; width: 100%; }
+  .mc-table tr { padding: 12px 0; border-top: 1px solid var(--rule); }
+  .mc-table td { border: 0; padding: 2px 0; }
+  .mc-table td[data-label]::before { content: attr(data-label) ": "; color: var(--ink2); font-size: 13px; }
+  .mc-table td.mc-c-acts { padding-top: 8px; }
+  .mc-acts .btn { flex: 1 1 140px; }
+  .mc-f .inp, .mc-dlg-f .inp { font-size: 16px; }
+  .mc-bar .btn { flex: 1 1 100%; }
+}

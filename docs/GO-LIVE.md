@@ -949,7 +949,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    - Vercel 환경변수에는 토큰을 넣지 않는다. 콘솔과 감시자가 이 비밀을 직접 읽는다(D-66 보충).
 4. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널로도 보낼 거면 그 채널에도 초대한다.
 5. **MSP 공용 채널 멤버 확인.** 채널 멤버가 콘솔 Settings → Users에서 Type이 "Staff"이고 Role이 Admin 또는 Operator인 사람과 봇뿐인지 본다(D-66 보충). Type이 "Portal · <고객사>"인 포털 사용자는 넣지 않는다(직원은 늘 전 고객 범위다, API-CONTRACT 구현 메모 #69). 포털 사용자나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다.
-6. **채널 ID 알리기.** 채널 정보 맨 아래의 Channel ID(`C`로 시작)를 허브에 알린다. 비밀이 아니다. 콘솔 채널 행(`NotificationChannel`) 등록 방법은 #39 PR에 적힌다.
+6. **채널 등록·시험·켜기(한 번에).** 콘솔 Settings → Integrations의 "MSP Slack channels"에서 한 번에 끝낸다. 채널 정보 맨 아래의 Channel ID(`C`·`G`로 시작, 비밀이 아니다)를 **Add channel**에 넣는다(새 채널은 꺼진 채·미확인으로 생긴다). 그 행의 **Send test message**를 누르고 채널에 테스트 메시지가 온 것을 확인한 뒤(행에 "Verified at …"이 보인다) **Enable…**로 켠다. 시험 전에는 Enable을 누를 수 없고, 켜기 전에는 틱에 MSP 목적지가 없어 MSP 알림과 요약이 가지 않으므로 세 단계를 이어서 한다. 관리자(ADMIN, 전 고객 범위)만 볼 수 있다. 시험은 채널당 1분에 1번이라 두 번째는 기다리라는 안내가 나온다. 시험이 실패하면 화면 문구대로 채널 ID와 봇 초대(4번)를 확인한다. 채널 ID를 바꾸면 꺼지고 미확인으로 돌아가므로 다시 시험하고 켠다.
 7. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충; 절차는 [SETUP-PROD-DB.md](SETUP-PROD-DB.md) 6·7단계) 그 연결 문자열을 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. 만드는 법은 4-4의 수집 사용자와 같다(transaction 풀러 `:6543`). 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
 8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.

@@ -6,6 +6,7 @@ import { NotConfiguredError } from "../mode";
 import { databaseConfig } from "./db-config";
 import { commands, resolvePartition, retention, verificationSecret } from "./wiring";
 import { toResponse } from "./response";
+import { tickSenders } from "./senders";
 
 export { toResponse };
 
@@ -33,6 +34,20 @@ class ConsoleStore extends SqlApiStore {
 interface Backend { repo: ConsoleStore; /** the same pool the repo uses (the tick's sent-message lookups run on it) */ sql: SqlClient; api: ReturnType<typeof createApi>; close(): Promise<void> }
 const g = globalThis as unknown as { __aoBackend?: Backend };
 
+/**
+ * The Slack sender the API's `/notification-channels/{id}/test` uses (#39): the very one the tick sends with (senders.ts), so a channel that
+ * passes the test is a channel the tick can write to. Not configured → none, and the API answers 503 NOT_CONFIGURED. A sender that cannot be
+ * built is logged without its detail (it can name a secret) and leaves the console running without one.
+ */
+function slackSenderFor(sql: SqlClient, env: Record<string, string | undefined>) {
+  try {
+    return tickSenders(sql, env).SLACK;
+  } catch {
+    console.warn("[api] the Slack sender could not be built: channel tests answer NOT_CONFIGURED");
+    return undefined;
+  }
+}
+
 export function backend(env: Record<string, string | undefined> = process.env): Backend {
   if (g.__aoBackend) return g.__aoBackend;
   const cfg = databaseConfig(env);
@@ -46,8 +61,9 @@ export function backend(env: Record<string, string | undefined> = process.env): 
   const verifySecret = verificationSecret(env);
   const client = pgClient({ connectionString: cfg.url, pooler: cfg.pooler, max: cfg.max });
   const repo = new ConsoleStore(client);
+  const slackSender = slackSenderFor(client, env);
   const api = createApi({
-    repo, config, partition, retention: retentionConfig, commands: commandPublisher, verificationSecret: verifySecret,
+    repo, config, partition, retention: retentionConfig, commands: commandPublisher, verificationSecret: verifySecret, slackSender,
     log: (level, msg, data) => console[level === "error" ? "error" : "warn"](`[api] ${msg}`, data ?? {}),
   });
   g.__aoBackend = { repo, sql: client, api, close: () => client.close?.() ?? Promise.resolve() };

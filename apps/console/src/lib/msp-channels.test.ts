@@ -11,7 +11,7 @@ describe("channelIdProblem", () => {
   it.each(["C0123ABCDEF", "G0123ABCDEF", "CABCDEFGH", "C0123456789ABCD"])("%s is accepted", (v) => expect(channelIdProblem(v)).toBeNull());
   it.each([
     ["", /enter/i], ["   ", /enter/i], ["#general", /C or G/], ["c0123abcdef", /C or G/], ["D0123ABCDEF", /C or G/],
-    ["C123", /C or G/], ["C0123456789ABCDE", /C or G/], ["C0123 ABCDE", /C or G/], ["C0123ABCDE\n", /C or G/],
+    ["C123", /C or G/], ["C0123456789ABCDE", /C or G/], ["C0123 ABCDE", /C or G/], ["C0123\nABCDE", /C or G/],
   ])("%j is refused in words", (v, re) => expect(channelIdProblem(v)).toMatch(re));
   it("trims the ends before checking", () => expect(channelIdProblem("  C0123ABCDEF ")).toBeNull());
 });
