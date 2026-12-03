@@ -74,7 +74,7 @@ export interface DigestSummary {
 /**
  * Who gets an e-mail copy: INTERNAL contacts without a customer (MSP staff), active, with an e-mail that was verified
  * (a real, not-future time), whose console user is an ACTIVE MSP user (no customerId) that sees every customer
- * (ADMIN, or OPERATOR with seeAll). A customer's contact is never chosen, whatever its user row says. Sorted by id, capped.
+ * (any role: an MSP user always sees every customer, D-55). A customer's contact is never chosen, whatever its user row says. Sorted by id, capped.
  */
 export function pickEmailRecipients(staff: DigestStaff, now: Date): DigestRecipient[] {
   const users = new Map(staff.users.map((u) => [u.id, u]));
@@ -83,7 +83,6 @@ export function pickEmailRecipients(staff: DigestStaff, now: Date): DigestRecipi
     if (c.kind !== 'INTERNAL' || c.customerId !== null || !c.active || !c.email || !verifiedAt(c.emailVerifiedAt, now)) continue;
     const u = c.userId ? users.get(c.userId) : undefined;
     if (!u || u.customerId !== null || u.status !== 'ACTIVE') continue;
-    if (!(u.role === 'ADMIN' || (u.role === 'OPERATOR' && u.seeAll))) continue;
     out.push({ contactId: c.id, email: c.email });
     if (out.length >= DIGEST_EMAIL_LIMIT) break;
   }

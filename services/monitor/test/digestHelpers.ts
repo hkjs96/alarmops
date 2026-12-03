@@ -33,22 +33,20 @@ export function staffFixture(): DigestStaff {
     contacts: [
       contact('s-admin'),
       contact('s-oper'),
-      contact('s-oper-scoped'), // OPERATOR without seeAll: a narrowed scope
       contact('s-unverified', { emailVerifiedAt: null }),
       contact('s-future', { emailVerifiedAt: new Date('2030-01-01T00:00:00Z') }),
       contact('s-noemail', { email: null }),
       contact('s-inactive', { active: false }),
       contact('s-nouser', { userId: null }),
-      contact('s-viewer'),
       contact('s-disabled'),
       contact('c-customer', { kind: 'CUSTOMER', customerId: 'cust-a' }),
       contact('c-customer-admin', { kind: 'CUSTOMER', customerId: 'cust-a' }),
       contact('c-internal-tenant', { kind: 'INTERNAL', customerId: 'cust-a' }),
     ],
     users: [
-      user('s-admin', 'ADMIN', false), user('s-oper', 'OPERATOR', true), user('s-oper-scoped', 'OPERATOR', false),
+      user('s-admin', 'ADMIN', false), user('s-oper', 'OPERATOR', true),
       user('s-unverified', 'ADMIN', false), user('s-future', 'ADMIN', false), user('s-noemail', 'ADMIN', false), user('s-inactive', 'ADMIN', false),
-      user('s-viewer', 'VIEWER', true), user('s-disabled', 'ADMIN', false, 'DISABLED'),
+      user('s-disabled', 'ADMIN', false, 'DISABLED'),
       user('c-customer', 'OPERATOR', true, 'ACTIVE', 'cust-a'), user('c-customer-admin', 'ADMIN', true, 'ACTIVE', 'cust-a'), user('c-internal-tenant', 'ADMIN', true, 'ACTIVE', 'cust-a'),
     ],
   };

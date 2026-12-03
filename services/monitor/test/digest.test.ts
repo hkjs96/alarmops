@@ -132,9 +132,14 @@ describe('recipients', () => {
     expect(to).toEqual(['s-admin@msp.example', 's-oper@msp.example']);
   });
 
-  it('pickEmailRecipients: INTERNAL + no customer + active + verified (not in the future) + a user who is ADMIN, or OPERATOR with seeAll', () => {
+  it('pickEmailRecipients: INTERNAL + no customer + active + verified (not in the future) + a linked active MSP user of any role (seeAll is not used)', () => {
     const now = new Date('2026-12-03T01:00:00Z');
     expect(pickEmailRecipients(staffFixture(), now).map((r) => r.contactId)).toEqual(['s-admin', 's-oper']);
+    // any role and any seeAll value counts (D-55: MSP staff always see every customer)
+    const roles = staffFixture();
+    roles.contacts.push({ ...roles.contacts[0]!, id: 's-viewer', userId: 'user-s-viewer' }, { ...roles.contacts[0]!, id: 's-oper-narrow', userId: 'user-s-oper-narrow' });
+    roles.users.push({ id: 'user-s-viewer', role: 'VIEWER', seeAll: false, status: 'ACTIVE', customerId: null }, { id: 'user-s-oper-narrow', role: 'OPERATOR', seeAll: false, status: 'ACTIVE', customerId: null });
+    expect(pickEmailRecipients(roles, now).map((r) => r.contactId)).toEqual(['s-admin', 's-oper', 's-oper-narrow', 's-viewer']);
     // a customer contact that points at an MSP admin's user row must not become a recipient
     const hacked = staffFixture();
     hacked.contacts.push({ ...hacked.contacts[0]!, id: 'x-cust', kind: 'CUSTOMER', customerId: 'cust-a', userId: 'user-s-admin' });
