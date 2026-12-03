@@ -41,14 +41,15 @@ export function mspChannelContract(make: MakeApiFixture): void {
     }, withSender ? { slackSender: sender } : {}));
   };
   afterEach(async () => { await w?.fx.close(); });
-  const create = (who: AuthContext | null, b: unknown) => w.call(who, 'POST', PATH, { body: b });
-  const list = async () => body(await w.call(ROOT, 'GET', PATH, { query: { scope: 'MSP' } })).items as any[];
+  const call = async (...a: Parameters<CWorld['call']>): Promise<any> => w.call(...a);
+  const create = (who: AuthContext | null, b: unknown) => call(who, 'POST', PATH, { body: b });
+  const list = async () => body(await call(ROOT, 'GET', PATH, { query: { scope: 'MSP' } })).items as any[];
   const make1 = async (slackChannelId = CH, extra: Record<string, unknown> = {}) => {
     const r = await create(ROOT, { scope: 'MSP', kind: 'SLACK_BOT', slackChannelId, ...extra });
     expect(r.status).toBe(201);
     return body(r) as any;
   };
-  const test = (who: AuthContext | null, id: string) => w.call(who, 'POST', `${PATH}/${id}/test`);
+  const test = (who: AuthContext | null, id: string) => call(who, 'POST', `${PATH}/${id}/test`);
   const audits = async (action?: string) => (await w.fx.audits()).filter((a) => a.targetType === 'NotificationChannel' && (!action || a.action === action));
   const fields = (r: { body?: any }) => (r.body.error.details.fields as Array<{ field: string }>).map((f) => f.field);
 
@@ -59,9 +60,9 @@ export function mspChannelContract(make: MakeApiFixture): void {
       const before = (await w.fx.audits()).length;
       const calls: Array<[AuthContext | null, () => Promise<any>]> = [];
       for (const who of [null, USERS.yuna, USERS.haeun, VIEWER, NARROW] as Array<AuthContext | null>) {
-        calls.push([who, () => w.call(who, 'GET', PATH, { query: { scope: 'MSP' } })]);
+        calls.push([who, () => call(who, 'GET', PATH, { query: { scope: 'MSP' } })]);
         calls.push([who, () => create(who, { scope: 'MSP', kind: 'SLACK_BOT', slackChannelId: CH2 })]);
-        calls.push([who, () => w.call(who, 'PATCH', `${PATH}/${ch.id}`, { body: { enabled: false } })]);
+        calls.push([who, () => call(who, 'PATCH', `${PATH}/${ch.id}`, { body: { enabled: false } })]);
         calls.push([who, () => test(who, ch.id)]);
       }
       for (const [who, run] of calls) {
@@ -118,10 +119,10 @@ export function mspChannelContract(make: MakeApiFixture): void {
     it('GET needs scope=MSP; PATCH needs at least one known key and valid values', async () => {
       await open();
       const ch = await make1();
-      expect((await w.call(ROOT, 'GET', PATH)).status).toBe(400);
-      expect((await w.call(ROOT, 'GET', PATH, { query: { scope: 'CUSTOMER' } })).status).toBe(400);
+      expect((await call(ROOT, 'GET', PATH)).status).toBe(400);
+      expect((await call(ROOT, 'GET', PATH, { query: { scope: 'CUSTOMER' } })).status).toBe(400);
       for (const b of [{}, { enabled: 'no' }, { slackChannelId: 'nope' }, { verifiedAt: '2026-01-01T00:00:00Z' }, { kind: 'EMAIL' }, 'x']) {
-        expect([JSON.stringify(b), (await w.call(ROOT, 'PATCH', `${PATH}/${ch.id}`, { body: b })).status]).toEqual([JSON.stringify(b), 400]);
+        expect([JSON.stringify(b), (await call(ROOT, 'PATCH', `${PATH}/${ch.id}`, { body: b })).status]).toEqual([JSON.stringify(b), 400]);
       }
       expect(await audits('notification_channel.update')).toEqual([]);
     });
@@ -158,15 +159,15 @@ export function mspChannelContract(make: MakeApiFixture): void {
     it('PATCH enabled:false disables (no delete), audit before/after; the same value again writes no audit row', async () => {
       await open();
       const ch = await make1();
-      const r = await w.call(ROOT, 'PATCH', `${PATH}/${ch.id}`, { body: { enabled: false } });
+      const r = await call(ROOT, 'PATCH', `${PATH}/${ch.id}`, { body: { enabled: false } });
       expect([r.status, body(r).enabled, body(r).slackChannelId]).toEqual([200, false, CH]);
       const a = await audits('notification_channel.update');
       expect(a).toHaveLength(1);
       expect([JSON.stringify(a[0]!.before), JSON.stringify(a[0]!.after)]).toEqual([expect.stringContaining('true'), expect.stringContaining('false')]);
-      const again = await w.call(ROOT, 'PATCH', `${PATH}/${ch.id}`, { body: { enabled: false } });
+      const again = await call(ROOT, 'PATCH', `${PATH}/${ch.id}`, { body: { enabled: false } });
       expect(again.status).toBe(200);
       expect(await audits('notification_channel.update')).toHaveLength(1);
-      expect((await w.call(ROOT, 'DELETE', `${PATH}/${ch.id}`)).status).toBe(404); // no DELETE route: disabling is the end state
+      expect((await call(ROOT, 'DELETE', `${PATH}/${ch.id}`)).status).toBe(404); // no DELETE route: disabling is the end state
     });
 
     it('changing slackChannelId resets verifiedAt; moving onto another row is 409; unknown id 404', async () => {
@@ -175,13 +176,13 @@ export function mspChannelContract(make: MakeApiFixture): void {
       const b = await make1(CH2);
       expect((await test(ROOT, a.id)).status).toBe(200);
       expect((await list()).find((c) => c.id === a.id).verifiedAt).not.toBeNull();
-      const moved = await w.call(ROOT, 'PATCH', `${PATH}/${a.id}`, { body: { slackChannelId: 'C0NEWCHAN01' } });
+      const moved = await call(ROOT, 'PATCH', `${PATH}/${a.id}`, { body: { slackChannelId: 'C0NEWCHAN01' } });
       expect([moved.status, body(moved).slackChannelId, body(moved).verifiedAt]).toEqual([200, 'C0NEWCHAN01', null]);
-      const clash = await w.call(ROOT, 'PATCH', `${PATH}/${a.id}`, { body: { slackChannelId: CH2 } });
+      const clash = await call(ROOT, 'PATCH', `${PATH}/${a.id}`, { body: { slackChannelId: CH2 } });
       expect([clash.status, clash.body.error.code]).toEqual([409, 'ALREADY_EXISTS']);
       expect((await list()).find((c) => c.id === a.id).slackChannelId).toBe('C0NEWCHAN01');
       expect((await list()).find((c) => c.id === b.id).slackChannelId).toBe(CH2);
-      expect((await w.call(ROOT, 'PATCH', `${PATH}/nc_nope`, { body: { enabled: false } })).status).toBe(404);
+      expect((await call(ROOT, 'PATCH', `${PATH}/nc_nope`, { body: { enabled: false } })).status).toBe(404);
     });
   });
 
@@ -271,8 +272,8 @@ export function mspChannelContract(make: MakeApiFixture): void {
       await make1();
       expect((await list()).map((c) => c.slackChannelId)).toEqual([CH]);
       const customerRowId = 'nc_cus_mirae_0'; // SQL fixture id; the memory store has no such id (404 as well)
-      expect((await w.call(ROOT, 'PATCH', `${PATH}/${customerRowId}`, { body: { enabled: false } })).status).toBe(404);
-      expect((await w.call(ROOT, 'PATCH', `${PATH}/${customerRowId}`, { body: { slackChannelId: 'C0HIJACK001' } })).status).toBe(404);
+      expect((await call(ROOT, 'PATCH', `${PATH}/${customerRowId}`, { body: { enabled: false } })).status).toBe(404);
+      expect((await call(ROOT, 'PATCH', `${PATH}/${customerRowId}`, { body: { slackChannelId: 'C0HIJACK001' } })).status).toBe(404);
       expect((await test(ROOT, customerRowId)).status).toBe(404);
       expect(sender.sent).toEqual([]);
       expect(await audits('notification_channel.update')).toEqual([]);
