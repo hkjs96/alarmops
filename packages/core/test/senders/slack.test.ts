@@ -15,6 +15,24 @@ function setup(replies: Reply[], tokens: Array<string | null> = [TOKEN, NEW_TOKE
 }
 const body = (c: { init: { body: string } }) => JSON.parse(c.init.body);
 
+describe('Slack adapter Retry-After', () => {
+  const r429 = (v: string): Reply => ({ status: 429, headers: { 'retry-after': v } });
+  it('is passed through up to 3600 s and capped there', async () => {
+    for (const [header, want] of [['17', 17], ['3600', 3600], ['3601', 3600], ['86400', 3600]] as const) {
+      const { sender } = setup([r429(header)]);
+      expect(await sender.send(slackMsg({ idempotencyKey: `k-${header}` }))).toMatchObject({ ok: false, retryable: true, code: 'RATE_LIMITED', retryAfterSec: want });
+    }
+  });
+  it('a missing, negative or non-numeric header gives no retryAfterSec', async () => {
+    for (const header of ['', '-5', 'soon']) {
+      const { sender } = setup([r429(header)]);
+      const out = await sender.send(slackMsg({ idempotencyKey: `k-${header}` }));
+      expect(out).toMatchObject({ ok: false, retryable: true, code: 'RATE_LIMITED' });
+      expect((out as { retryAfterSec?: number }).retryAfterSec).toBeUndefined();
+    }
+  });
+});
+
 describe('Slack adapter', () => {
   it('posts chat.postMessage with the bot token and returns ts as providerMessageId', async () => {
     const { f, sender, lookup } = setup([slackOk('1700000000.000100')]);

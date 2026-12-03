@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { RELEASE_HOLD_MAX_SEC } from '@alarmops/core';
-import { SqlEmailSentLookup, SqlSlackSentLookup, SqlTickStore, withClock } from '../src/index.js';
+import { SLACK_CHANNEL_KINDS, SqlApiStore, SqlEmailSentLookup, SqlSlackSentLookup, SqlTickStore, withClock } from '../src/index.js';
 import { openTestDb, type TestDb } from './db.js';
 
 let db: TestDb;
@@ -104,6 +104,16 @@ describe('SES lookup on NotificationJob.providerMessageId', () => {
     expect(await l.findByKey('key_j1', null)).toBeNull();
   });
 
+  it('recordSent needs the job\'s own incident: another incident with the same key and customer writes nothing', async () => {
+    await job('j1', 'cus_a', 'inc_a');
+    const l = lookup();
+    await l.recordSent('key_j1', 'EMAIL', 'wrong-incident', { incidentId: 'inc_a2', customerId: 'cus_a' });
+    expect((await q(`SELECT "providerMessageId" FROM "NotificationJob" WHERE "id" = 'j1'`))[0]!.providerMessageId).toBeNull();
+    expect(await l.findByKey('key_j1', 'cus_a')).toBeNull();
+    await l.recordSent('key_j1', 'EMAIL', 'right', { incidentId: 'inc_a', customerId: 'cus_a' });
+    expect(await l.findByKey('key_j1', 'cus_a')).toBe('right');
+  });
+
   it('a key with no job (monitor / digest sends) records nothing and does not throw', async () => {
     const l = lookup();
     await expect(l.recordSent('monitor:x', 'EMAIL', 'm1', { incidentId: '', customerId: null })).resolves.toBeUndefined();
@@ -128,6 +138,31 @@ describe('SLACK_WEBHOOK is retired (D-66): legacy rows are dormant, never claime
     }
     const claimed = await new SqlTickStore(db.client).claimDueJobs(10, { kinds: ['SLACK'] });
     expect(claimed.map((j) => j.id)).toEqual(['j_new']);
+  });
+
+  it('SLACK_CHANNEL_KINDS does not list it', () => {
+    expect([...SLACK_CHANNEL_KINDS]).toEqual(['SLACK_BOT']);
+  });
+
+  const channel = (id: string, kind: string, slackChannelId: string) => q(
+    `INSERT INTO "NotificationChannel"("id", "customerId", "scopeType", "scopeId", "kind", "slackChannelId", "verifiedAt", "enabled")
+     VALUES ($1, 'cus_a', 'CUSTOMER', 'cus_a', $2::"NotificationChannelType", $3, now(), true)`, [id, kind, slackChannelId]);
+  const slackJob = { id: 'j', customerId: 'cus_a', incidentId: 'inc_a', targetRef: 'x', channel: 'SLACK_BOT' } as never;
+
+  it('slackDestinations ignores a SLACK_WEBHOOK NotificationChannel row (falls back to the MSP channel)', async () => {
+    await q(`INSERT INTO "MspOrg"("id", "defaultSlackChannelId") VALUES ('msp', 'CMSP') ON CONFLICT ("id") DO UPDATE SET "defaultSlackChannelId" = 'CMSP'`);
+    await channel('nc_old', 'SLACK_WEBHOOK', 'CWEBHOOK');
+    expect(await new SqlTickStore(db.client).slackDestinations(slackJob)).toEqual({ channels: ['CMSP'], owner: 'MSP' });
+    await channel('nc_new', 'SLACK_BOT', 'CBOT');
+    expect(await new SqlTickStore(db.client).slackDestinations(slackJob)).toEqual({ channels: ['CBOT'], owner: 'CUSTOMER' });
+  });
+
+  it('slackChannelVerified ignores a verified, enabled SLACK_WEBHOOK row', async () => {
+    const api = new SqlApiStore(db.client);
+    await channel('nc_old', 'SLACK_WEBHOOK', 'CWEBHOOK');
+    expect(await api.slackChannelVerified('cus_a')).toBe(false);
+    await channel('nc_new', 'SLACK_BOT', 'CBOT');
+    expect(await api.slackChannelVerified('cus_a')).toBe(true);
   });
 });
 
@@ -154,6 +189,23 @@ describe('retryAfterSec of a failed send (the adapter\'s Retry-After) in the job
     await sending('j_huge', 30);
     await store().completeJob('j_huge', 1, { status: 'QUEUED', error: 'x', errorCode: 'RATE_LIMITED', retryAfterSec: 86_400 });
     expect(await dueSec('j_huge')).toEqual({ status: 'QUEUED', next: RELEASE_HOLD_MAX_SEC, due: RELEASE_HOLD_MAX_SEC });
+  });
+
+  it('a bad number from the adapter (NaN, Infinity, negative, a fraction, a huge float) is clamped in JS before it is bound', async () => {
+    for (const [id, v] of [['j_nan', Number.NaN], ['j_inf', Number.POSITIVE_INFINITY], ['j_neg', -50], ['j_frac', 120.9], ['j_big', 1e15], ['j_max', Number.MAX_VALUE]] as const) await sending(id, 30);
+    const done = async (id: string, v: number) => store().completeJob(id, 1, { status: 'QUEUED', error: 'x', errorCode: 'RATE_LIMITED', retryAfterSec: v });
+    expect(await done('j_nan', Number.NaN)).toBe(true);
+    expect(await done('j_inf', Number.POSITIVE_INFINITY)).toBe(true);
+    expect(await done('j_neg', -50)).toBe(true);
+    expect(await done('j_frac', 120.9)).toBe(true);
+    expect(await done('j_big', 1e15)).toBe(true);
+    expect(await done('j_max', Number.MAX_VALUE)).toBe(true);
+    expect(await dueSec('j_nan')).toEqual({ status: 'QUEUED', next: 30, due: 30 });
+    expect(await dueSec('j_inf')).toEqual({ status: 'QUEUED', next: 30, due: 30 });
+    expect(await dueSec('j_neg')).toEqual({ status: 'QUEUED', next: 30, due: 30 });
+    expect(await dueSec('j_frac')).toEqual({ status: 'QUEUED', next: 120, due: 120 });
+    expect(await dueSec('j_big')).toEqual({ status: 'QUEUED', next: RELEASE_HOLD_MAX_SEC, due: RELEASE_HOLD_MAX_SEC });
+    expect(await dueSec('j_max')).toEqual({ status: 'QUEUED', next: RELEASE_HOLD_MAX_SEC, due: RELEASE_HOLD_MAX_SEC });
   });
 
   it('without retryAfterSec, or on a lost claim, nothing moves', async () => {

@@ -5,7 +5,7 @@ import type { OutboundMessage } from "@alarmops/core";
 import { _resetSecretCache, type SentMessageLookup } from "@alarmops/core/senders";
 
 vi.mock("server-only", () => ({}));
-import { sendersFromEnv, type SenderDeps } from "./senders";
+import { sendersFromEnv, tickSenders, type SenderDeps } from "./senders";
 
 const ENV = {
   AWS_ROLE_ARN: "arn:aws:iam::111111111111:role/alarmops-vercel",
@@ -33,6 +33,18 @@ function deps() {
 beforeEach(() => _resetSecretCache());
 
 describe("sendersFromEnv", () => {
+  it("SES_IDENTITY_ARN must be an ARN and SES_FROM_ADDRESS one single address, else a warning and no e-mail sender", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const keys = (over: Record<string, string>) => Object.keys(sendersFromEnv({ ...ENV, ...over }, deps().d)).sort();
+    expect(keys({})).toEqual(["EMAIL", "SLACK"]);
+    for (const bad of ["alerts@example.test", "identity/alerts@example.test", "xarn:aws:ses:x"]) expect(keys({ SES_IDENTITY_ARN: bad })).toEqual(["SLACK"]);
+    for (const bad of ["a@example.test,b@example.test", "a@example.test b@example.test", "Alerts <a@example.test>", "not-an-address", "a@example.test\r\nBcc: x@example.test"]) expect(keys({ SES_FROM_ADDRESS: bad })).toEqual(["SLACK"]);
+    expect(warn).toHaveBeenCalled();
+    const printed = JSON.stringify(warn.mock.calls);
+    expect(printed).not.toContain("alerts@example.test"); // values are not printed
+    warn.mockRestore();
+  });
+
   it("nothing configured: no senders (jobs stay NOT_CONFIGURED)", () => {
     expect(sendersFromEnv({}, deps().d)).toEqual({});
   });
@@ -90,5 +102,48 @@ describe("sendersFromEnv", () => {
     const r = await sendersFromEnv(ENV, d).SLACK!.send(msg({}));
     expect(JSON.stringify(r) + JSON.stringify(spy.mock.calls)).not.toContain("xoxb-test-token");
     spy.mockRestore();
+  });
+});
+
+describe("tickSenders cache", () => {
+  const g = globalThis as unknown as { __aoSenders?: unknown };
+  const sqlA = { query: vi.fn(async () => []) } as never;
+  const sqlB = { query: vi.fn(async () => []) } as never;
+  beforeEach(() => { delete g.__aoSenders; });
+
+  it("same env and same sql: the same senders object (the AWS clients live across ticks)", () => {
+    expect(tickSenders(sqlA, ENV)).toBe(tickSenders(sqlA, { ...ENV }));
+  });
+
+  it.each(["AWS_ROLE_ARN", "SLACK_BOT_TOKEN_SECRET_ARN", "SES_IDENTITY_ARN", "SES_FROM_ADDRESS"] as const)("a change of %s rebuilds", (k) => {
+    const first = tickSenders(sqlA, ENV);
+    const changed = k === "SES_FROM_ADDRESS" ? "ops@example.test" : k === "SES_IDENTITY_ARN" ? "arn:aws:ses:ap-northeast-2:111111111111:identity/example.test" : `${ENV[k]}-2`;
+    expect(tickSenders(sqlA, { ...ENV, [k]: changed })).not.toBe(first);
+  });
+
+  it("a blank value counts as unset; surrounding spaces do not change the key", () => {
+    const first = tickSenders(sqlA, ENV);
+    expect(tickSenders(sqlA, { ...ENV, SES_FROM_ADDRESS: ` ${ENV.SES_FROM_ADDRESS} ` })).toBe(first);
+    expect(Object.keys(tickSenders(sqlA, { ...ENV, SES_FROM_ADDRESS: " " }))).toEqual(["SLACK"]);
+  });
+
+  it("a different sql identity rebuilds", () => {
+    expect(tickSenders(sqlB, ENV)).not.toBe(tickSenders(sqlA, ENV));
+  });
+
+  it("lookups are wired to the right lanes: Slack reads SlackMessage, e-mail reads NotificationJob", async () => {
+    const seen: string[] = [];
+    const sql = { query: vi.fn(async (t: string) => { seen.push(t); return []; }) } as never;
+    const s = tickSenders(sql, ENV);
+    const { d } = deps();
+    // the adapters call the lookup before any provider call; the AWS clients are never reached because the lookup answers
+    const found = { query: async (t: string) => { seen.push(t); return /SlackMessage/.test(t) ? [{ ts: "9.9" }] : [{ providerMessageId: "m-9" }]; } } as never;
+    delete g.__aoSenders;
+    const s2 = tickSenders(found, ENV);
+    expect(await s2.SLACK!.send(msg({}))).toEqual({ ok: true, providerMessageId: "9.9" });
+    expect(await s2.EMAIL!.send(msg({ kind: "EMAIL", channel: "EMAIL", to: "oncall@example.test" }))).toEqual({ ok: true, providerMessageId: "m-9" });
+    expect(seen.filter((t) => /FROM "SlackMessage"/.test(t))).not.toHaveLength(0);
+    expect(seen.filter((t) => /FROM "NotificationJob"/.test(t))).not.toHaveLength(0);
+    void s; void d;
   });
 });
