@@ -310,7 +310,7 @@ class CentralTemplate(unittest.TestCase):
 
     def test_engine_function_uses_central_role(self):
         f = CR["AlarmEngineFunction"]["Properties"]
-        self.assertEqual(f["Role"], {"Fn::GetAtt": "CentralRole.Arn"})
+        self.assertEqual(f["Role"], {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"})
         self.assertEqual(f["Events"]["Commands"]["Properties"]["FunctionResponseTypes"], ["ReportBatchItemFailures"])
         self.assertIn("MaximumConcurrency", f["Events"]["Commands"]["Properties"]["ScalingConfig"])
         self.assertIn("ReservedConcurrentExecutions", f)
@@ -336,7 +336,7 @@ class CentralTemplate(unittest.TestCase):
 
     def test_remediator_caller_reachable_only_from_central_role(self):
         (st,) = CR["RemediatorCallerRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
-        self.assertEqual(st["Principal"], {"AWS": {"Fn::GetAtt": "CentralRole.Arn"}})
+        self.assertEqual(st["Principal"], {"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"}})
         (p,) = c_statements("RemediatorCallerRole")
         self.assertEqual(as_list(p["Action"]), ["sts:AssumeRole"])
         self.assertEqual(p["Resource"], {"Fn::Sub": "arn:${AWS::Partition}:iam::*:role/AlarmOps-Remediator"})
@@ -468,7 +468,7 @@ class CentralTemplate(unittest.TestCase):
     # ---- queue policy (security review, hkjs96/alarmops#47)
     def test_commands_queue_policy_shape(self):
         sts = queue_statements("CommandsQueuePolicy")
-        vercel = {"Fn::GetAtt": "VercelConsoleRole.Arn"}
+        vercel = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-VercelConsole"}
         rules = [{"Fn::GetAtt": f"{n}.Arn"} for n in ("TagEventRule", "SyncHourlyRule", "SyncDailyRule")]
         by_repr = lambda xs: sorted(xs, key=repr)
         allow_events = sts["TagEventRuleSend"]
@@ -484,9 +484,9 @@ class CentralTemplate(unittest.TestCase):
         self.assertEqual(list(deny["Condition"]), ["ArnNotEquals"])
         neq = deny["Condition"]["ArnNotEquals"]
         self.assertEqual(sorted(neq), ["aws:PrincipalArn", "aws:SourceArn"])
-        self.assertEqual(by_repr(neq["aws:PrincipalArn"]), by_repr([vercel, {"Fn::GetAtt": "CentralRole.Arn"}]))
+        self.assertEqual(by_repr(neq["aws:PrincipalArn"]), by_repr([vercel, {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"}]))
         self.assertEqual(by_repr(neq["aws:SourceArn"]), by_repr(rules))
-        self.assertEqual(by_repr(sts["ConsoleAndEngineSend"]["Principal"]["AWS"]), by_repr([vercel, {"Fn::GetAtt": "CentralRole.Arn"}]))
+        self.assertEqual(by_repr(sts["ConsoleAndEngineSend"]["Principal"]["AWS"]), by_repr([vercel, {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"}]))
         self.assertEqual(sts["DenyInsecureTransport"]["Condition"], {"Bool": {"aws:SecureTransport": "false"}})
         # nothing may allow everyone, and no SourceAccount-only trust
         for s in sts.values():
@@ -495,7 +495,7 @@ class CentralTemplate(unittest.TestCase):
                 self.assertNotIn("*", str(s["Principal"]))
                 self.assertNotIn("aws:SourceAccount", str(s.get("Condition", {})))
         self.assertEqual(sts["DenyReceiveFromOthers"]["Condition"],
-                         {"ArnNotEquals": {"aws:PrincipalArn": {"Fn::GetAtt": "CentralRole.Arn"}}})
+                         {"ArnNotEquals": {"aws:PrincipalArn": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"}}})
         self.assertEqual(sorted(as_list(sts["EngineReceiveDelete"]["Action"])),
                          ["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage"])
 
@@ -601,8 +601,8 @@ class CentralTemplate(unittest.TestCase):
                          ["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:ReceiveMessage"])
         allowed = deny["Condition"]["ArnNotEquals"]["aws:PrincipalArn"]["Fn::If"]
         self.assertEqual(allowed[0], "HasDlqOpsRole")
-        self.assertEqual(allowed[1], [{"Fn::GetAtt": "CentralRole.Arn"}, {"Ref": "DlqOpsRoleArn"}])
-        self.assertEqual(allowed[2], [{"Fn::GetAtt": "CentralRole.Arn"}])
+        self.assertEqual(allowed[1], [{"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"}, {"Ref": "DlqOpsRoleArn"}])
+        self.assertEqual(allowed[2], [{"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"}])
         self.assertEqual(C["Parameters"]["DlqOpsRoleArn"]["Default"], "")
 
     def test_alert_events_policy_producers_and_consumer_only(self):
