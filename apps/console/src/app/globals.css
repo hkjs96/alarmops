@@ -91,6 +91,10 @@ body { overflow-x: hidden; }
 .crumb { font: 400 12px var(--mono); color: var(--faint); margin-bottom: 6px; }
 .crumb a { color: var(--mut); }
 .subnav { margin-bottom: 16px; }
+/* inside a TabStrip the wrapper carries the space under the strip, so the fades end at the strip's own rule */
+.tabs-wrap > .subnav, .tabs-wrap > .al-tabs { margin: 0; }
+.tabs-wrap.subnav-w { margin-bottom: 16px; }
+.tabs-wrap.al-tabs-w { margin: 0 0 12px; }
 
 .g-main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
 .g-detail { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }

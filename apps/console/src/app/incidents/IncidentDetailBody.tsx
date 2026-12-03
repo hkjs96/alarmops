@@ -9,6 +9,7 @@ import { FAIL_REASON } from "@/lib/errors";
 import { howText } from "@/lib/call-order/model";
 import { snapshotPlanLabel } from "@/lib/call-order/plan-label";
 import { duration, groupDigits, kstDateTime, kstTime } from "@/lib/format";
+import { plural } from "@/lib/plural";
 import { HeroActions } from "./[id]/HeroActions";
 
 const EVENT_MARK: Record<IncidentEvent["kind"], { shape: Shape; st: string }> = {
@@ -174,7 +175,7 @@ export function IncidentDetailBody({ inc, timeline, notifs, now }: { inc: Incide
           <div className="row" style={{ gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
             <SevBadge severity={inc.severity} hot />
             <StatusBadge status={ds} suffix={inc.status === "TRIGGERED" ? duration(inc.triggeredAt, now) : undefined} />
-            <span className="mono xs faint">opened {kstTime(inc.triggeredAt, true)} KST · {inc.memberCount} alerts</span>
+            <span className="mono xs faint">opened {kstTime(inc.triggeredAt, true)} KST · {plural(inc.memberCount, "alert")}</span>
           </div>
           <div className="row inc-hero" style={{ alignItems: "flex-start", gap: 20 }}>
             <div style={{ flex: 1, minWidth: 0 }}>

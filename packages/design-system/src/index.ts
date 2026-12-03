@@ -8,6 +8,7 @@ export { CustomerStatusBadge } from "./components/CustomerStatusBadge";
 export { Card, type CardProps, type CardAccent } from "./components/Card";
 export { Table, type Column, type TableProps } from "./components/Table";
 export { Tabs, type TabItem } from "./components/Tabs";
+export { TabStrip } from "./components/TabStrip";
 export { Input, type InputProps } from "./components/Input";
 export { Select, type SelectProps, type SelectOption } from "./components/Select";
 export { Banner, type BannerTone } from "./components/Banner";

@@ -26,7 +26,7 @@ const WHY = "Adding staff needs the Admin role.";
 // Who is a Responder of at least one customer in the paging fixtures (paging-fixtures.ts SETUP direct staff + the responder templates' active
 // members): everyone but Eunji Kwon. The exact count is not fixed here: the whole e2e run shares one mock store, and earlier specs
 // (Call order, Responders) add or remove Responders, so the count is read from the run itself. Page part: people-customers (the Customers
-// cell of a row: its text is the count alone, its title "Responder for N customers" says the same N).
+// cell of a row: its text is the count alone, its title "Responder for N customer(s)" says the same N, singular for 1 (#241)).
 const RESPONDER: Record<string, boolean> = { "Haeun Kim": true, "Junho Park": true, "Minjae Lee": true, "Jiwoo Han": true, "Sora Yoon": true, "Dohyun Kang": true, "Taemin Jung": true, "Eunji Kwon": false };
 
 test.describe("People at 1440", () => {
@@ -47,7 +47,7 @@ test.describe("People at 1440", () => {
       await expect(cell, `${name} Customers`).toHaveText(/^\s*\d+\s*$/);
       const n = Number((await cell.innerText()).trim());
       expect(Number.isInteger(n), `${name} Customers is a whole number`).toBe(true);
-      await expect(cell, `${name} Customers title`).toHaveAttribute("title", `Responder for ${n} customers`);
+      await expect(cell, `${name} Customers title`).toHaveAttribute("title", `Responder for ${n} ${n === 1 ? "customer" : "customers"}`);
       expect(n, `${name} Customers`).toBeGreaterThanOrEqual(RESPONDER[name] ? 1 : 0);
     }
     // the masked Contact: an e-mail with •••, a phone with -••••-
