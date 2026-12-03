@@ -1,6 +1,9 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+/** keep in step with .tabs scroll-padding-inline (styles.css): the current tab is left this far from an edge that has a fade */
+const FADE_CLEAR = 28;
+
 /**
  * The tab line of a screen (a <nav class="tabs"> of links). It scrolls sideways when the tabs do not fit (phones), and says so:
  * - the current tab (aria-current / aria-selected) is scrolled fully into view when the strip appears or the current tab changes;
@@ -29,7 +32,14 @@ export function TabStrip({ label, className, wrapClassName, testId, children }: 
     const n = nav.current;
     if (!n) return;
     const cur = n.querySelector('[aria-current="page"], [aria-selected="true"]');
-    if (cur && cur !== lastCurrent.current && typeof cur.scrollIntoView === "function") cur.scrollIntoView({ inline: "nearest", block: "nearest" });
+    // sideways only: scrollIntoView would also move the page up to the strip, and a screen that re-mounts the strip (a panel
+    // opening or closing) must leave the page where it is
+    if (cur && cur !== lastCurrent.current) {
+      const r = cur.getBoundingClientRect(), b = n.getBoundingClientRect();
+      const pad = Math.min(FADE_CLEAR, b.width / 4);
+      if (r.left < b.left + pad) n.scrollLeft -= b.left + pad - r.left;
+      else if (r.right > b.right - pad) n.scrollLeft += r.right - (b.right - pad);
+    }
     lastCurrent.current = cur;
     measure();
   });
