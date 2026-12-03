@@ -1,0 +1,68 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SecretTokenSource, _resetSecretCache, maskArn } from '../../src/senders/index.js';
+import { ARN, NEW_TOKEN, TOKEN } from './harness.js';
+
+const mk = (...vals: Array<string | undefined | Error>) => {
+  let i = 0; const seen: any[] = [];
+  return { seen, client: { async send(cmd: { input: any }) { seen.push(cmd.input); const v = vals[Math.min(i++, vals.length - 1)]; if (v instanceof Error) throw v; return { SecretString: v }; } } };
+};
+const named = (name: string, message = 'x') => Object.assign(new Error(message), { name });
+let spies: Array<ReturnType<typeof vi.spyOn>> = [];
+beforeEach(() => {
+  _resetSecretCache(); vi.useFakeTimers();
+  spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+});
+afterEach(() => { vi.useRealTimers(); spies.forEach((s) => s.mockRestore()); });
+const logged = () => JSON.stringify(spies.flatMap((s) => s.mock.calls));
+
+describe('SecretTokenSource', () => {
+  it('reads the secret by ARN and caches it for ~5 minutes', async () => {
+    const m = mk(TOKEN); const src = new SecretTokenSource({ arn: ARN, client: m.client });
+    expect(await src.get()).toEqual({ ok: true, token: TOKEN });
+    await src.get(); await src.get();
+    expect(m.seen).toEqual([{ SecretId: ARN }]);
+    vi.advanceTimersByTime(4 * 60_000); await src.get();
+    expect(m.seen).toHaveLength(1);
+    vi.advanceTimersByTime(2 * 60_000); await src.get();
+    expect(m.seen).toHaveLength(2);
+  });
+  it('the cache is module-level: a second source for the same ARN reuses it', async () => {
+    const m = mk(TOKEN);
+    await new SecretTokenSource({ arn: ARN, client: m.client }).get();
+    await new SecretTokenSource({ arn: ARN, client: m.client }).get();
+    expect(m.seen).toHaveLength(1);
+  });
+  it('forceRefresh reads again and returns the new value', async () => {
+    const m = mk(TOKEN, NEW_TOKEN); const src = new SecretTokenSource({ arn: ARN, client: m.client });
+    await src.get();
+    expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: NEW_TOKEN });
+    expect(await src.get()).toEqual({ ok: true, token: NEW_TOKEN });
+    expect(m.seen).toHaveLength(2);
+  });
+  it('missing ARN, empty value, missing secret, access denied -> NOT_CONFIGURED', async () => {
+    const nc = { ok: false, reason: 'NOT_CONFIGURED' };
+    expect(await new SecretTokenSource({ arn: undefined, client: mk(TOKEN).client }).get()).toEqual(nc);
+    expect(await new SecretTokenSource({ arn: '', client: mk(TOKEN).client }).get()).toEqual(nc);
+    expect(await new SecretTokenSource({ arn: ARN, client: mk(undefined).client }).get()).toEqual(nc);
+    expect(await new SecretTokenSource({ arn: ARN, client: mk(named('ResourceNotFoundException')).client }).get()).toEqual(nc);
+    expect(await new SecretTokenSource({ arn: ARN, client: mk(named('AccessDeniedException')).client }).get()).toEqual(nc);
+  });
+  it('a transient SDK failure is not cached and is reported as retryable', async () => {
+    const m = mk(named('InternalServiceError'), TOKEN);
+    const src = new SecretTokenSource({ arn: ARN, client: m.client });
+    expect(await src.get()).toEqual({ ok: false, reason: 'PROVIDER_ERROR' });
+    expect(await src.get()).toEqual({ ok: true, token: TOKEN });
+  });
+  it('never logs the value, the raw SDK error or the ARN', async () => {
+    await new SecretTokenSource({ arn: ARN, client: mk(named('InternalServiceError', `cannot read ${ARN} value ${TOKEN}`)).client }).get();
+    await new SecretTokenSource({ arn: ARN, client: mk(TOKEN).client }).get({ forceRefresh: true });
+    const out = logged();
+    expect(out).not.toContain('xoxb-');
+    expect(out).not.toContain('111122223333');
+    expect(out).not.toContain('slack-bot-token');
+  });
+  it('maskArn keeps no account id', () => {
+    expect(maskArn(ARN)).not.toContain('111122223333');
+    expect(maskArn(ARN)).toMatch(/secretsmanager/);
+  });
+});
