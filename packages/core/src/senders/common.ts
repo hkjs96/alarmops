@@ -68,3 +68,26 @@ export class KeyedSerializer {
     return next;
   }
 }
+
+/**
+ * Provider error names we may write down. `sanitizeProviderError` masks any 24+ character name, so a listed name is
+ * turned into a fixed snake label instead; a name outside the list is never copied (only "error" + HTTP status).
+ */
+const KNOWN_ERROR_NAMES = new Set([
+  // Secrets Manager
+  'ResourceNotFoundException', 'AccessDeniedException', 'InvalidRequestException', 'InvalidParameterException', 'DecryptionFailure',
+  'UnrecognizedClientException', 'InternalServiceError', 'InternalServiceErrorException',
+  // SES v2
+  'TooManyRequestsException', 'ThrottlingException', 'Throttling', 'LimitExceededException', 'SendingPausedException',
+  'AccountSuspendedException', 'MailFromDomainNotVerifiedException', 'NotFoundException', 'MessageRejected', 'BadRequestException',
+  'InternalFailure', 'TimeoutError',
+]);
+/** Labels must stay under 24 characters, or `sanitizeProviderError` would mask them too. */
+const LABEL_OVERRIDES: Record<string, string> = { MailFromDomainNotVerifiedException: 'mail_from_unverified' };
+const toSnake = (n: string): string => n.replace(/Exception$/, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+
+/** `resource_not_found`-style label for a listed name; otherwise `error` (+ ` http <status>` when there is one). */
+export function errorLabel(name: unknown, status?: number): string {
+  if (typeof name === 'string' && KNOWN_ERROR_NAMES.has(name)) return LABEL_OVERRIDES[name] ?? toSnake(name);
+  return status && status > 0 ? `error http ${status}` : 'error';
+}

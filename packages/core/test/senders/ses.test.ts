@@ -137,7 +137,7 @@ describe('SES adapter', () => {
     expect(logged()).not.toContain('alice.kim'); expect(logged()).not.toContain('xoxb-');
   });
   it.each([
-    ['AccessDeniedException', 403, 'ses access_denied'], ['MailFromDomainNotVerifiedException', 400, 'ses mail_from_domain_not_verified'],
+    ['AccessDeniedException', 403, 'ses access_denied'], ['MailFromDomainNotVerifiedException', 400, 'ses mail_from_unverified'],
     ['TooManyRequestsException', 429, 'ses too_many_requests'], ['MessageRejected', 400, 'ses message_rejected'],
     ['SomethingUnlistedExceptionWithLongName', 418, 'ses error http 418'], ['Weird', 0, 'ses error'],
   ])('error text uses a fixed label: %s -> %s', async (name, status, text) => {

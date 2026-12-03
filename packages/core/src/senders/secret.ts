@@ -4,11 +4,12 @@
  * are never logged or returned; a missing ARN or value is NOT_CONFIGURED (fail-closed).
  */
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
-import { warn } from './common.js';
+import { errorLabel, warn } from './common.js';
 
 export const SECRET_CACHE_TTL_MS = 5 * 60_000;
 
-export type TokenResult = { ok: true; token: string } | { ok: false; reason: 'NOT_CONFIGURED' | 'PROVIDER_ERROR' };
+/** `throttled`: a forced refresh was held back by the 30 s window, so `token` is the cached (possibly stale) one. */
+export type TokenResult = { ok: true; token: string; throttled?: true } | { ok: false; reason: 'NOT_CONFIGURED' | 'PROVIDER_ERROR' };
 
 export interface TokenSource {
   get(opts?: { forceRefresh?: boolean }): Promise<TokenResult>;
@@ -22,9 +23,12 @@ export interface SecretsClientLike {
 export const FORCE_REFRESH_MIN_INTERVAL_MS = 30_000;
 
 const cache = new Map<string, { value: string; at: number }>();
+/** A failed read is answered again for this long without asking Secrets Manager. */
+export const FAILURE_CACHE_MS = 15_000;
+const failures = new Map<string, { at: number; result: Extract<TokenResult, { ok: false }> }>();
 const inflight = new Map<string, Promise<TokenResult>>();
 /** Test hook. */
-export function _resetSecretCache(): void { cache.clear(); inflight.clear(); }
+export function _resetSecretCache(): void { cache.clear(); failures.clear(); inflight.clear(); }
 
 /** `arn:aws:secretsmanager:ap-northeast-2:<account>:secret:<name>` -> region and service only. */
 export function maskArn(arn: string): string {
@@ -47,8 +51,10 @@ export class SecretTokenSource implements TokenSource {
     if (hit) {
       const age = now - hit.at;
       if (!opts.forceRefresh && age < (this.cfg.ttlMs ?? SECRET_CACHE_TTL_MS)) return { ok: true, token: hit.value };
-      if (opts.forceRefresh && age < FORCE_REFRESH_MIN_INTERVAL_MS) return { ok: true, token: hit.value };
+      if (opts.forceRefresh && age < FORCE_REFRESH_MIN_INTERVAL_MS) return { ok: true, token: hit.value, throttled: true };
     }
+    const failed = failures.get(arn);
+    if (failed && now - failed.at < FAILURE_CACHE_MS) return failed.result;
     const running = inflight.get(arn);
     if (running) return running;
     const p = this.read(arn, now).finally(() => { inflight.delete(arn); });
@@ -60,16 +66,22 @@ export class SecretTokenSource implements TokenSource {
       this.client ??= new SecretsManagerClient({ region: 'ap-northeast-2' }) as unknown as SecretsClientLike;
       const out = await this.client.send(new GetSecretValueCommand({ SecretId: arn }));
       const value = out.SecretString?.trim();
-      if (!value) { cache.delete(arn); warn('secret.empty', maskArn(arn)); return { ok: false, reason: 'NOT_CONFIGURED' }; }
+      if (!value) { cache.delete(arn); warn('secret.empty', maskArn(arn)); return this.fail(arn, now, 'NOT_CONFIGURED'); }
       cache.set(arn, { value, at: now });
+      failures.delete(arn);
       return { ok: true, token: value };
     } catch (e) {
-      // Only the SDK error NAME is read; its message may hold the ARN or more.
-      const name = typeof (e as { name?: unknown })?.name === 'string' ? (e as { name: string }).name : 'Error';
-      const safe = /^[A-Za-z]{1,60}$/.test(name) ? name : 'Error';
-      warn('secret.read_failed', `${safe} ${maskArn(arn)}`);
-      if (NOT_CONFIGURED_ERRORS.has(safe)) { cache.delete(arn); return { ok: false, reason: 'NOT_CONFIGURED' }; }
-      return { ok: false, reason: 'PROVIDER_ERROR' };
+      // Only a listed error NAME (as a fixed label) is read; the message may hold the ARN or more.
+      const name = (e as { name?: unknown })?.name;
+      const label = errorLabel(name);
+      warn('secret.read_failed', `${label} ${maskArn(arn)}`);
+      if (typeof name === 'string' && NOT_CONFIGURED_ERRORS.has(name)) { cache.delete(arn); return this.fail(arn, now, 'NOT_CONFIGURED'); }
+      return this.fail(arn, now, 'PROVIDER_ERROR');
     }
+  }
+  private fail(arn: string, now: number, reason: 'NOT_CONFIGURED' | 'PROVIDER_ERROR'): TokenResult {
+    const result = { ok: false, reason } as const;
+    failures.set(arn, { at: now, result });
+    return result;
   }
 }

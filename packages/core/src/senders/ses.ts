@@ -4,7 +4,7 @@
  */
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import type { NotificationSender, OutboundMessage, SendResult } from '../notify.js';
-import { ADAPTER_TIMEOUT_MS, KeyedSerializer, assertLane, failure, warn, withTimeout, type SentMessageLookup } from './common.js';
+import { ADAPTER_TIMEOUT_MS, KeyedSerializer, assertLane, errorLabel, failure, warn, withTimeout, type SentMessageLookup } from './common.js';
 
 export const SES_REGION = 'ap-northeast-2';
 
@@ -51,7 +51,6 @@ export function createSesSender(cfg: SesSenderConfig): NotificationSender {
   };
 
   async function sendOne(msg: OutboundMessage): Promise<SendResult> {
-    {
       const customerId = msg.customerId ?? null;
       try {
         const existing = await cfg.lookup.findByKey(msg.idempotencyKey, customerId);
@@ -72,15 +71,17 @@ export function createSesSender(cfg: SesSenderConfig): NotificationSender {
       try {
         out = await withTimeout(timeoutMs, (abortSignal) => c.send(new SendEmailCommand(input), { abortSignal }));
       } catch (e) {
-        // Only the error NAME and HTTP status are read; the message can carry the recipient address.
-        const name = typeof (e as { name?: unknown })?.name === 'string' && /^[A-Za-z]{1,60}$/.test((e as { name: string }).name) ? (e as { name: string }).name : 'Error';
+        // Only a listed error NAME (as a label) and the HTTP status are read; the message can carry the recipient address.
+        const name = (e as { name?: unknown })?.name;
         const status = Number((e as { $metadata?: { httpStatusCode?: unknown } })?.$metadata?.httpStatusCode) || 0;
-        if (ACCOUNT_STATE.has(name)) return failure('PROVIDER_ERROR', true, `ses ${name}`);
-        if (THROTTLE.has(name) || status === 429) return failure('RATE_LIMITED', true, `ses ${name}`);
-        if (NOT_CONFIGURED.has(name) || status === 403) return failure('NOT_CONFIGURED', false, `ses ${name}`);
-        if (name === 'MessageRejected') return failure('PROVIDER_REJECTED', false, 'ses MessageRejected');
-        if (status >= 500 || status === 0) return failure('PROVIDER_ERROR', true, `ses ${name}`);
-        return failure('PROVIDER_REJECTED', false, `ses ${name}`);
+        const n = typeof name === 'string' ? name : '';
+        const text = `ses ${errorLabel(name, status)}`;
+        if (ACCOUNT_STATE.has(n)) return failure('PROVIDER_ERROR', true, text);
+        if (THROTTLE.has(n) || status === 429) return failure('RATE_LIMITED', true, text);
+        if (NOT_CONFIGURED.has(n) || status === 403) return failure('NOT_CONFIGURED', false, text);
+        if (n === 'MessageRejected') return failure('PROVIDER_REJECTED', false, text);
+        if (status >= 500 || status === 0) return failure('PROVIDER_ERROR', true, text);
+        return failure('PROVIDER_REJECTED', false, text);
       }
       if (out === 'timeout') return failure('TIMEOUT', true, 'ses timeout');
       const id = out.value.MessageId;
@@ -91,6 +92,5 @@ export function createSesSender(cfg: SesSenderConfig): NotificationSender {
         warn('ses.record_failed');
       }
       return { ok: true, providerMessageId: id };
-    }
   }
 }
