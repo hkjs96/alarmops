@@ -942,7 +942,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    - 확인: 출력에 `VersionId`가 있다. 토큰 값은 출력되지 않는다.
    - Vercel 환경변수에는 토큰을 넣지 않는다. 콘솔과 감시자가 이 비밀을 직접 읽는다(D-66 보충).
 3. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널로도 보낼 거면 그 채널에도 초대한다.
-4. **MSP 공용 채널 멤버 확인.** 채널 멤버가 **MSP 직원(ADMIN·OPERATOR)**과 봇뿐인지 본다. 고객사 포털 사용자는 넣지 않는다(직원은 늘 전 고객 범위다, API-CONTRACT). 콘솔 Settings → Users의 범위 열(#39 콘솔 PR에서 추가)이 "All customers"인 사람이다. 범위가 좁은 직원이나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다. 콘솔 PR이 아직 병합 전이면 이 4번만 그 뒤에 한다(그동안 요약은 발송하지 않는다).
+4. **MSP 공용 채널 멤버 확인.** 채널 멤버가 콘솔 Settings → Users에서 Type이 "Staff"인 사람과 봇뿐인지 본다. Type이 "Portal · <고객사>"인 포털 사용자는 넣지 않는다(직원은 늘 전 고객 범위다, API-CONTRACT 구현 메모 #69). 포털 사용자나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다. 
 5. **채널 ID 알리기.** 채널 정보 맨 아래의 Channel ID(`C`로 시작)를 허브에 알린다. 비밀이 아니다. 콘솔 채널 행(`NotificationChannel`) 등록 방법은 #39 PR에 적힌다.
 6. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충) 그 연결 문자열을 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. 만드는 법은 4-4의 수집 사용자와 같다(transaction 풀러 `:6543`). 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
 7. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.

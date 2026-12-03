@@ -29,7 +29,7 @@ import * as retention from './retentionSql.js';
 class Abort<T> { constructor(readonly value: T) {} }
 
 const ALL_CHANNELS = Object.values(LANE_CHANNELS).flat();
-const SLACK_CHANNEL_KINDS = ['SLACK_BOT'];
+export const SLACK_CHANNEL_KINDS: readonly string[] = ['SLACK_BOT'];
 /** `(ARRAY[30,60,120,300,600])[attempt]` — retryAt() of core as SQL. */
 const RETRY_SQL = `(ARRAY[${RETRY_DELAYS_SEC.join(',')}])`;
 
@@ -584,7 +584,7 @@ export class SqlTickStore implements TickRepository, RetentionRepository {
                 "nextAttemptAt" = CASE WHEN $3::"JobStatus" = 'QUEUED' AND $7::int > 0 THEN GREATEST("nextAttemptAt", ${this.sql.now()} + make_interval(secs => LEAST($7::int, ${RELEASE_HOLD_MAX_SEC}))) ELSE "nextAttemptAt" END,
                 "dueAt" = CASE WHEN $3::"JobStatus" = 'QUEUED' AND $7::int > 0 THEN GREATEST("dueAt", ${this.sql.now()} + make_interval(secs => LEAST($7::int, ${RELEASE_HOLD_MAX_SEC}))) ELSE "dueAt" END
           WHERE "id" = $1 AND "status" = 'SENDING' AND "claimSeq" = $2 RETURNING "id"`,
-        [jobId, claimSeq, r.status, r.providerMessageId || null, hasError, error, r.status === 'QUEUED' && r.retryAfterSec && r.retryAfterSec > 0 ? Math.floor(r.retryAfterSec) : 0],
+        [jobId, claimSeq, r.status, r.providerMessageId || null, hasError, error, r.status === 'QUEUED' && typeof r.retryAfterSec === 'number' && Number.isFinite(r.retryAfterSec) && r.retryAfterSec >= 1 ? Math.min(Math.floor(r.retryAfterSec), RELEASE_HOLD_MAX_SEC) : 0],
       );
       if (!rows.length) return false; // the claim moved on: nothing is written (a SENT job can never go back to QUEUED)
       if (log) await insertLogs(q, [{ ...log, at: log.at.toISOString() }], null);

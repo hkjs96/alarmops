@@ -1,6 +1,6 @@
 import "server-only";
 import type { Senders } from "@alarmops/core";
-import { SecretTokenSource, createSesSender, createSlackSender, type SecretsClientLike, type SentMessageLookup, type SesClientLike } from "@alarmops/core/senders";
+import { SecretTokenSource, createSesSender, isSingleAddress, createSlackSender, type SecretsClientLike, type SentMessageLookup, type SesClientLike } from "@alarmops/core/senders";
 import { SqlEmailSentLookup, SqlSlackSentLookup, type SqlExecutor } from "@alarmops/store-sql";
 
 type Env = Record<string, string | undefined>;
@@ -60,7 +60,9 @@ export function sendersFromEnv(env: Env, deps: SenderDeps): Senders {
   const identityArn = set(env.SES_IDENTITY_ARN);
   const fromAddress = set(env.SES_FROM_ADDRESS);
   if (identityArn && fromAddress) {
-    out.EMAIL = createSesSender({ client: deps.sesClient, credentials, identityArn, fromAddress, lookup: deps.emailLookup });
+    if (!identityArn.startsWith("arn:")) console.warn("[senders] SES_IDENTITY_ARN is not an ARN: e-mail stays NOT_CONFIGURED"); // values are never printed
+    else if (!isSingleAddress(fromAddress)) console.warn("[senders] SES_FROM_ADDRESS is not a single address: e-mail stays NOT_CONFIGURED");
+    else out.EMAIL = createSesSender({ client: deps.sesClient, credentials, identityArn, fromAddress, lookup: deps.emailLookup });
   }
   return out;
 }

@@ -48,8 +48,9 @@ export function retryAt(attempt: number, now: Date): Date {
 }
 
 export type SenderKind = 'SLACK' | 'SMS' | 'VOICE' | 'EMAIL';
-export const senderKind = (c: NotifyChannel): SenderKind =>
-  c === 'SMS' ? 'SMS' : c === 'VOICE' ? 'VOICE' : c === 'EMAIL' ? 'EMAIL' : 'SLACK';
+/** Exhaustive: a channel this code does not know (a legacy SLACK_WEBHOOK row) has no lane and no sender. */
+export const senderKind = (c: NotifyChannel): SenderKind | null =>
+  c === 'SMS' ? 'SMS' : c === 'VOICE' ? 'VOICE' : c === 'EMAIL' ? 'EMAIL' : c === 'SLACK_BOT' || c === 'SLACK_DM' ? 'SLACK' : null;
 
 export interface OutboundMessage {
   /** Provider-side dedup key where the provider supports one. Same for every retry of a job. */
@@ -214,7 +215,7 @@ export type DeliveryWarning = 'UNVERIFIED_ADDRESS';
 
 export type Destination =
   | { ok: true; to: string[]; warnings: DeliveryWarning[] }
-  | { ok: false; reason: 'NO_CONTACT' | 'CONTACT_INACTIVE' | 'NO_ADDRESS' | 'NO_CHANNEL' | 'TENANT_MISMATCH' | 'UNVERIFIED' };
+  | { ok: false; reason: 'NO_CONTACT' | 'CONTACT_INACTIVE' | 'NO_ADDRESS' | 'NO_CHANNEL' | 'TENANT_MISMATCH' | 'UNVERIFIED' | 'UNSUPPORTED_CHANNEL' };
 
 /**
  * N-20: a verification time counts only when it is a real date that is not in the future. An Invalid Date, a
@@ -236,6 +237,7 @@ export function resolveDestination(
   slackChannels: string[],
   opts: { requireVerifiedPhone?: boolean; now?: Date } = {},
 ): Destination {
+  if (senderKind(job.channel) === null) return { ok: false, reason: 'UNSUPPORTED_CHANNEL' }; // before the contact is looked at: a legacy row never borrows a person's address
   if (job.channel === 'SLACK_BOT') {
     return slackChannels.length ? { ok: true, to: slackChannels, warnings: [] } : { ok: false, reason: 'NO_CHANNEL' };
   }
@@ -376,6 +378,7 @@ export async function dispatchJob(job: NotificationJob, ctx: DispatchContext): P
   const dest = resolveDestination(job, ctx.contact, ctx.slackChannels, { requireVerifiedPhone: ctx.requireVerifiedPhone, now: ctx.now });
   if (!dest.ok) return { status: 'SKIPPED', reason: dest.reason.toLowerCase() };
   const kind = senderKind(job.channel);
+  if (!kind) return { status: 'SKIPPED', reason: 'unsupported_channel' };
   // Fail closed: a seed number must not reach a real SMS/voice adapter, whatever sender is wired (HANDOFF). Checked on the
   // address actually used, so a FakeSender in tests still sees non-seed numbers only.
   if ((kind === 'SMS' || kind === 'VOICE') && isSeedPhone(dest.to[0], ctx.contact?.phoneVerifiedVia)) return { status: 'SKIPPED', reason: SEED_PHONE_REASON };
