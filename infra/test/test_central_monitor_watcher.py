@@ -33,14 +33,13 @@ def _load(path: Path) -> dict:
 T = _load(CENTRAL)
 R = T["Resources"]
 FN = R["MonitorWatcherFunction"]["Properties"]
-ROLE = R["MonitorWatcherRole"]["Properties"]
 BOUNDARY = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"}
 
 
 def statements():
     out = []
-    for pol in ROLE["Policies"]:
-        out.extend(pol["PolicyDocument"]["Statement"])
+    for pol in FN["Policies"]:
+        out.extend(pol["Statement"])
     return out
 
 
@@ -53,23 +52,23 @@ def flat(st):
 
 
 class Role(unittest.TestCase):
-    def test_dedicated_role_not_central_role(self):
-        self.assertNotEqual(FN["Role"], {"Fn::GetAtt": ["CentralRole", "Arn"]})
+    """The watcher uses the SAM-generated function role (like the ingest functions): no explicit Role, no own IAM resource."""
+
+    def test_no_explicit_role_and_no_own_role_resource(self):
+        self.assertNotIn("Role", FN)
+        self.assertNotIn("MonitorWatcherRole", R)
         self.assertNotIn("CentralRole", json.dumps(FN))
         self.assertNotIn("AlarmOpsCentral-Engine", json.dumps(FN))
-        self.assertEqual(FN["Role"], {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-MonitorWatcher"})
-        self.assertEqual(ROLE["RoleName"], "AlarmOpsCentral-MonitorWatcher")
-        self.assertNotEqual(ROLE["RoleName"], R["CentralRole"]["Properties"]["RoleName"])
 
-    def test_boundary_and_session(self):
-        self.assertEqual(ROLE["PermissionsBoundary"], BOUNDARY)
-        self.assertLessEqual(ROLE["MaxSessionDuration"], 3600)
+    def test_boundary_comes_from_globals_and_is_not_overridden(self):
+        self.assertEqual(T["Globals"]["Function"]["PermissionsBoundary"], BOUNDARY)
+        self.assertNotIn("PermissionsBoundary", FN)
 
-    def test_trust_is_lambda_service_in_this_account_only(self):
-        (st,) = ROLE["AssumeRolePolicyDocument"]["Statement"]
-        self.assertEqual(st["Principal"], {"Service": "lambda.amazonaws.com"})
-        self.assertEqual(st["Action"], "sts:AssumeRole")
-        self.assertEqual(st["Condition"], {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}})
+    def test_no_managed_policies(self):
+        self.assertNotIn("ManagedPolicyArns", FN)
+        for p in FN["Policies"]:
+            self.assertIsInstance(p, dict)
+            self.assertEqual(list(p), ["Statement"])
 
     def test_exact_actions_and_resources(self):
         got = {}
@@ -78,13 +77,8 @@ class Role(unittest.TestCase):
             self.assertEqual(s["Effect"], "Allow")
             acts = s["Action"] if isinstance(s["Action"], list) else [s["Action"]]
             got[tuple(sorted(acts))] = (cond, s["Resource"], s.get("Condition"))
-        self.assertEqual(set(got), {
-            ("logs:CreateLogStream", "logs:PutLogEvents"),
-            ("secretsmanager:GetSecretValue",),
-            ("ses:SendEmail",),
-        })
-        _, res, _ = got[("logs:CreateLogStream", "logs:PutLogEvents")]
-        self.assertEqual(res, {"Fn::Sub": "${MonitorWatcherLogGroup.Arn}:*"})
+        # logs come from SAM's AWSLambdaBasicExecutionRole (bounded by the boundary to /aws/lambda/alarmops-*)
+        self.assertEqual(set(got), {("secretsmanager:GetSecretValue",), ("ses:SendEmail",)})
         _, res, _ = got[("secretsmanager:GetSecretValue",)]
         self.assertEqual(res, [{"Ref": "MonitorDbSecret"}, {"Ref": "SlackBotTokenSecret"}])
         cond, res, c = got[("ses:SendEmail",)]
@@ -93,12 +87,11 @@ class Role(unittest.TestCase):
         self.assertEqual(c, {"StringEquals": {"ses:FromAddress": {"Ref": "SesFromAddress"}}})
 
     def test_no_wildcards_or_extra_grants(self):
-        text = json.dumps(ROLE["Policies"])
+        text = json.dumps(FN["Policies"])
         for bad in ('"*"', "ses:*", "SendRawEmail", "secretsmanager:*", "sts:", "sqs:", "events:", "lambda:"):
             self.assertNotIn(bad, text)
         self.assertNotIn("EngineDbSecret", text)
         self.assertNotIn("IngestDbSecret", text)
-        self.assertNotIn("ManagedPolicyArns", ROLE)
 
 
 class Function(unittest.TestCase):
@@ -131,6 +124,8 @@ class Schedule(unittest.TestCase):
         rule = R["MonitorWatcherRule"]["Properties"]
         self.assertEqual(rule["ScheduleExpression"], "rate(1 minute)")
         self.assertEqual(rule["State"], "ENABLED")
+        # default-bus rule: the deploy role may PutRule only on rule/<prefix>-sync-* there (central-bootstrap.yaml, no widening)
+        self.assertEqual(rule["Name"], {"Fn::Sub": "${ResourcePrefix}-sync-monitor-watcher"})
         (tgt,) = rule["Targets"]
         self.assertEqual(tgt["Arn"], {"Fn::GetAtt": "MonitorWatcherFunction.Arn"})
 
