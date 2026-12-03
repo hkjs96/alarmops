@@ -454,6 +454,22 @@ enum RevealMode {
   EMERGENCY
 }
 
+enum MonitorState {
+  OK
+  PROBLEM
+}
+
+enum DigestKind {
+  SLACK
+  EMAIL
+}
+
+enum DigestStatus {
+  CLAIMED
+  SENT
+  FAILED
+}
+
 enum TickStatus {
   OK
   ERROR
@@ -1396,16 +1412,18 @@ model NotificationChannel {
   id               String      @id @default(cuid())
   customerId       String?
   customer         Customer?   @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  scopeType        ScopeType
-  scopeId          String
+  /// NULL with customerId NULL (the MSP-wide channel of the D-46 digest); CHECK NotificationChannel_scope_chk (raw SQL)
+  scopeType        ScopeType?
+  scopeId          String?
   kind             ChannelKind
   slackChannelId   String?
-  webhookSecretRef String? // Q-DM-09
+  webhookSecretRef String? // unused (D-66); removed in a later migration
   conditions       Json?
   verifiedAt       DateTime?   @db.Timestamptz(3)
   enabled          Boolean     @default(true)
 
   @@unique([scopeType, scopeId, kind, slackChannelId])
+  // partial UQ for the MSP-wide rows (customerId IS NULL): NotificationChannel_msp_channel_key (raw SQL)
 }
 
 model ChannelVerification {
@@ -1497,6 +1515,8 @@ model SlackMessage {
   channelId     String
   ts            String
   threadTs      String?
+  /// NotificationJob.idempotencyKey of the job that sent it (#39). NULL on rows written before.
+  idempotencyKey String?         @unique
   kind          SlackMessageKind
   text          String
   blocks        Json?
@@ -1537,6 +1557,28 @@ model TickHeartbeat {
   lastStats           Json?
   consecutiveFailures Int         @default(0)
   lastScheduledAt     DateTime?   @db.Timestamptz(3) // per-minute claim (API-CONTRACT §5)
+}
+
+/// D-44 watcher state per watched name (heartbeat names, `holiday-data`). Global (no customerId); written only by alarmops_monitor.
+model MonitorAlertState {
+  name       String            @id
+  state      MonitorState
+  openedAt   DateTime?         @db.Timestamptz(3)
+  lastSentAt DateTime?         @db.Timestamptz(3)
+}
+
+/// D-46 10:00 digest delivery record: the INSERT ... ON CONFLICT DO NOTHING claim is the at-most-once guard. Global; written only by alarmops_monitor.
+model DigestDelivery {
+  businessDay       DateTime       @db.Date
+  kind              DigestKind
+  /// NotificationChannel.id (SLACK) or Contact.id (EMAIL); no FK, the row outlives its target.
+  targetId          String
+  slackTs           String?
+  providerMessageId String?
+  sentAt            DateTime?      @db.Timestamptz(3)
+  status            DigestStatus
+
+  @@id([businessDay, kind, targetId])
 }
 
 /// One row per minute a tick call claimed (API-CONTRACT §5 "같은 분은 한 번"). Rows older than a day are removed by the claim itself.
