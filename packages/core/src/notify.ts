@@ -77,8 +77,10 @@ export type SendResult =
    * retryable=false: bad number, unknown channel, auth revoked — do not retry (R1-2 "채널 설정이 사라진 잡").
    * `error` is the provider's text; it is sanitised before it is stored and never shown to non-internal users.
    * `code` (optional) is the adapter's own classification; without it the failure is PROVIDER_REJECTED / PROVIDER_ERROR.
+   * `retryAfterSec` (optional, a retryable failure): the provider's own wait (Slack Retry-After). The next try is never earlier
+   * than the RETRY_DELAYS_SEC table says, and the store caps how far out it may go (RELEASE_HOLD_MAX_SEC).
    */
-  | { ok: false; error: string; retryable: boolean; code?: DeliveryReason };
+  | { ok: false; error: string; retryable: boolean; code?: DeliveryReason; retryAfterSec?: number };
 
 /**
  * Provider text → storable text (R-4, R-13, D-35). The mapped `DeliveryReason` is what the API exposes to everyone;
@@ -234,7 +236,7 @@ export function resolveDestination(
   slackChannels: string[],
   opts: { requireVerifiedPhone?: boolean; now?: Date } = {},
 ): Destination {
-  if (job.channel === 'SLACK_BOT' || job.channel === 'SLACK_WEBHOOK') {
+  if (job.channel === 'SLACK_BOT') {
     return slackChannels.length ? { ok: true, to: slackChannels, warnings: [] } : { ok: false, reason: 'NO_CHANNEL' };
   }
   if (!contact) return { ok: false, reason: 'NO_CONTACT' };
@@ -281,7 +283,7 @@ export interface DeliveryLog {
 export type DeliveryOutcome =
   | { status: 'SENT'; providerMessageId: string; warnings: DeliveryWarning[]; log: DeliveryLog }
   /** Stays QUEUED; nextAttemptAt was already written by beginSend. */
-  | { status: 'RETRY'; error: string; errorCode: DeliveryReason }
+  | { status: 'RETRY'; error: string; errorCode: DeliveryReason; retryAfterSec?: number }
   | { status: 'FAILED'; error: string; errorCode: DeliveryReason; log: DeliveryLog }
   | { status: 'SKIPPED'; reason: string }
   /** Held by a maintenance window (N-13): goes back to the outbox, due at `until`, no attempt counted. */
@@ -377,7 +379,7 @@ export async function dispatchJob(job: NotificationJob, ctx: DispatchContext): P
   // Fail closed: a seed number must not reach a real SMS/voice adapter, whatever sender is wired (HANDOFF). Checked on the
   // address actually used, so a FakeSender in tests still sees non-seed numbers only.
   if ((kind === 'SMS' || kind === 'VOICE') && isSeedPhone(dest.to[0], ctx.contact?.phoneVerifiedVia)) return { status: 'SKIPPED', reason: SEED_PHONE_REASON };
-  const toChannel = job.channel === 'SLACK_BOT' || job.channel === 'SLACK_WEBHOOK';
+  const toChannel = job.channel === 'SLACK_BOT';
   const targetKind: DeliveryTargetKind = toChannel ? (ctx.slackOwner === 'CUSTOMER' ? 'CUSTOMER_CHANNEL' : 'MSP_CHANNEL') : ctx.contact?.kind === 'CUSTOMER' ? 'CUSTOMER_PERSON' : 'STAFF';
   const targetSummary = toChannel ? (targetKind === 'CUSTOMER_CHANNEL' ? 'Customer Slack channel' : 'MSP Slack channel') : job.contactName ?? ctx.contact?.name ?? 'Unknown person';
 
@@ -405,19 +407,21 @@ export async function dispatchJob(job: NotificationJob, ctx: DispatchContext): P
   const ids: string[] = [];
   const errors: string[] = [];
   let retryable = false;
+  let retryAfterSec: number | undefined;
   let code: DeliveryReason | null = null;
   for (const r of results) {
     if (r.ok) ids.push(r.providerMessageId);
     else {
       errors.push(providerText(r.error, ctx.storeProviderText));
       retryable ||= r.retryable;
+      if (r.retryable && typeof r.retryAfterSec === 'number' && Number.isFinite(r.retryAfterSec) && r.retryAfterSec > 0) retryAfterSec = Math.max(retryAfterSec ?? 0, Math.floor(r.retryAfterSec));
       code ??= r.code ?? (r.retryable ? 'PROVIDER_ERROR' : 'PROVIDER_REJECTED');
     }
   }
   if (ids.length) return { status: 'SENT', providerMessageId: ids.join(','), warnings: dest.warnings, log: log('SENT', ids.join(','), errors.length ? providerText(errors.join('; '), ctx.storeProviderText) : null, null) };
   const error = providerText(errors.join('; '), ctx.storeProviderText);
   const errorCode = code ?? 'PROVIDER_ERROR';
-  if (retryable && attempt < MAX_ATTEMPTS) return { status: 'RETRY', error, errorCode };
+  if (retryable && attempt < MAX_ATTEMPTS) return { status: 'RETRY', error, errorCode, ...(retryAfterSec ? { retryAfterSec } : {}) };
   return { status: 'FAILED', error, errorCode, log: log('FAILED', null, error, errorCode) };
 }
 
@@ -491,5 +495,5 @@ export function selectForClaim<T extends Orderable>(due: T[], limit: number, rot
 /** One lane per provider kind. Voice first only matters for the order lanes are started in; they run side by side. */
 export const LANES: readonly SenderKind[] = ['VOICE', 'SMS', 'SLACK', 'EMAIL'];
 export const LANE_CHANNELS: Record<SenderKind, readonly NotifyChannel[]> = {
-  VOICE: ['VOICE'], SMS: ['SMS'], EMAIL: ['EMAIL'], SLACK: ['SLACK_BOT', 'SLACK_WEBHOOK', 'SLACK_DM'],
+  VOICE: ['VOICE'], SMS: ['SMS'], EMAIL: ['EMAIL'], SLACK: ['SLACK_BOT', 'SLACK_DM'],
 };

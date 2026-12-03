@@ -12,6 +12,15 @@ export const ROLE_HELP: Record<Role, string> = {
   OPERATOR: "Can acknowledge, escalate and resolve incidents.",
   VIEWER: "Can only read.",
 };
+/**
+ * The Scope column (GO-LIVE 5-2 step 4): which customers this login sees. Staff see every customer (D-34, API-CONTRACT "사람과 범위":
+ * the API has no field for a narrower staff scope), a portal user sees the one customer it belongs to. Derived, not invented:
+ * a row that names a customer is never shown as "All customers".
+ */
+export function userScope(u: Pick<UserItem, "kind" | "customerId">): { all: boolean; text: string } {
+  if (u.kind === "INTERNAL" && !u.customerId) return { all: true, text: "All customers" };
+  return { all: false, text: "1 customer" };
+}
 export const STATUS_LABEL: Record<UserStatus, string> = { ACTIVE: "Active", DISABLED: "Disabled", PENDING: "Pending" };
 /** a shape next to the text: the status never relies on colour */
 export const STATUS_MARK: Record<UserStatus, string> = { ACTIVE: "✓", DISABLED: "⊘", PENDING: "◔" };

@@ -479,7 +479,7 @@ export function incidentMute(t: MuteTarget, windows: MaintenanceWindow[], at: Da
 
 export type NotifyPurpose = 'INITIAL' | 'ESCALATION' | 'RENOTIFY';
 /** DATA-MODEL NotificationJob.channel. Step channel SLACK_CHANNEL becomes SLACK_BOT (destination resolved at send time). */
-export type NotifyChannel = 'SLACK_BOT' | 'SLACK_WEBHOOK' | 'SLACK_DM' | 'EMAIL' | 'SMS' | 'VOICE';
+export type NotifyChannel = 'SLACK_BOT' | 'SLACK_DM' | 'EMAIL' | 'SMS' | 'VOICE';
 
 export interface NotificationIntent {
   /** `{incidentId}:{purpose}:{step}:{repeat}:{channel}:{targetRef}` (DATA-MODEL NotificationJob.idempotencyKey). */

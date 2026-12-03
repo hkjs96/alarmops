@@ -174,7 +174,7 @@ describe('Slack adapter', () => {
   });
   it('SLACK_WEBHOOK (retired, D-66) is never posted: NOT_CONFIGURED, not retryable', async () => {
     const { sender, f } = setup([slackOk('1')]);
-    expect(await sender.send(slackMsg({ channel: 'SLACK_WEBHOOK' }))).toMatchObject({ ok: false, retryable: false, code: 'NOT_CONFIGURED' });
+    expect(await sender.send(slackMsg({ channel: 'SLACK_WEBHOOK' as never }))).toMatchObject({ ok: false, retryable: false, code: 'NOT_CONFIGURED' });
     expect(f.calls).toHaveLength(0);
   });
   it('SLACK_DM posts to the user id', async () => {

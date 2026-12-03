@@ -1,6 +1,6 @@
 /** #39 PR D: an adapter's `retryAfterSec` (Slack Retry-After) moves the next try of the job; the 30s/1m/2m/5m/10m table is the floor. */
 import { describe, expect, it } from 'vitest';
-import { RELEASE_HOLD_MAX_SEC, dispatchJob, type FakeSender, type NotificationSender, type SendResult } from '../src/index.js';
+import { RELEASE_HOLD_MAX_SEC, dispatchJob, type FakeSender, type NotificationSender, type OutboundMessage, type SendResult } from '../src/index.js';
 import { Sim, T0, at, closedGroup, config, step } from './world.js';
 
 const limited = (sec: number | undefined): NotificationSender => ({
@@ -13,7 +13,7 @@ const limited = (sec: number | undefined): NotificationSender => ({
 async function attemptSeconds(sender: NotificationSender, untilSec = 900): Promise<number[]> {
   const sim = new Sim();
   const seen: number[] = [];
-  sim.sms = { send: async (m) => { seen.push(Math.round((sim.now.getTime() - T0.getTime()) / 1000)); return sender.send(m); } } as unknown as FakeSender;
+  sim.sms = { send: async (m: OutboundMessage) => { seen.push(Math.round((sim.now.getTime() - T0.getTime()) / 1000)); return sender.send(m); } } as unknown as FakeSender;
   sim.store.configs.push(config('cus_mirae', [step(0, 0, 'PERSON', 'ct_haeun', ['SMS'])], { repeatCount: 0 }));
   closedGroup(sim.store, { customerId: 'cus_mirae', at: T0, alerts: [{ id: 'al_1' }] });
   sim.store.dedupeTicks = false;

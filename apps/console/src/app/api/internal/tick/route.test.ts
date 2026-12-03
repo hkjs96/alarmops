@@ -10,7 +10,7 @@ const sql = { query: vi.fn(), transaction: vi.fn(), now: () => "now()" };
 vi.mock("@/lib/server/backend", () => ({ backend: () => ({ repo: { tag: "repo" }, sql }) }));
 vi.mock("@/lib/server/wiring", () => ({ retention: () => ({ tag: "retention" }) }));
 const fakeSenders = { SLACK: { send: vi.fn() }, EMAIL: { send: vi.fn() } };
-const tickSenders = vi.fn((..._a: unknown[]) => fakeSenders);
+const tickSenders = vi.fn<(...a: unknown[]) => unknown>(() => fakeSenders);
 vi.mock("@/lib/server/senders", () => ({ tickSenders: (...a: unknown[]) => tickSenders(...a) }));
 
 import { POST } from "./route";

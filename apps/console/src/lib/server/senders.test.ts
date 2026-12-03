@@ -1,7 +1,8 @@
 // @vitest-environment node
 /** #39 PR D: the Slack and SES senders the tick gets, built from env. Missing config = no sender (the job stays NOT_CONFIGURED). No network. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { _resetSecretCache, type OutboundMessage, type SentMessageLookup } from "@alarmops/core/senders";
+import type { OutboundMessage } from "@alarmops/core";
+import { _resetSecretCache, type SentMessageLookup } from "@alarmops/core/senders";
 
 vi.mock("server-only", () => ({}));
 import { sendersFromEnv, type SenderDeps } from "./senders";

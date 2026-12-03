@@ -3,7 +3,7 @@
  * for ~5 minutes, one forced re-read on invalid_auth / token_revoked. The value, the raw SDK error and the ARN
  * are never logged or returned; a missing ARN or value is NOT_CONFIGURED (fail-closed).
  */
-import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { GetSecretValueCommand, SecretsManagerClient, type SecretsManagerClientConfig } from '@aws-sdk/client-secrets-manager';
 import { errorLabel, warn } from './common.js';
 
 export const SECRET_CACHE_TTL_MS = 5 * 60_000;
@@ -40,7 +40,7 @@ const NOT_CONFIGURED_ERRORS = new Set(['ResourceNotFoundException', 'AccessDenie
 
 export class SecretTokenSource implements TokenSource {
   private client: SecretsClientLike | undefined;
-  constructor(private readonly cfg: { arn: string | undefined; client?: SecretsClientLike; now?: () => number; ttlMs?: number }) {
+  constructor(private readonly cfg: { arn: string | undefined; client?: SecretsClientLike; credentials?: SecretsManagerClientConfig['credentials']; now?: () => number; ttlMs?: number }) {
     this.client = cfg.client;
   }
   async get(opts: { forceRefresh?: boolean } = {}): Promise<TokenResult> {
@@ -63,7 +63,7 @@ export class SecretTokenSource implements TokenSource {
   }
   private async read(arn: string, now: number): Promise<TokenResult> {
     try {
-      this.client ??= new SecretsManagerClient({ region: 'ap-northeast-2' }) as unknown as SecretsClientLike;
+      this.client ??= new SecretsManagerClient({ region: 'ap-northeast-2', ...(this.cfg.credentials ? { credentials: this.cfg.credentials } : {}) }) as unknown as SecretsClientLike;
       const out = await this.client.send(new GetSecretValueCommand({ SecretId: arn }));
       const value = out.SecretString?.trim();
       if (!value) { cache.delete(arn); warn('secret.empty', maskArn(arn)); return this.fail(arn, now, 'NOT_CONFIGURED'); }

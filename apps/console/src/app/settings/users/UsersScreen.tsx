@@ -6,7 +6,7 @@ import { Card, ConfirmDialog, EmptyState } from "@alarmops/design-system";
 import type { CustomerStatusValue, Role, UserItem, UserKind, UserStatus } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
 import { callAction } from "@/lib/session-ended";
-import { NAME_MAX, ROLE_HELP, ROLE_LABEL, STATUS_LABEL, STATUS_MARK, linkConfirmText, linkErrorText, newUserProblems, normalizeEmail, outsideFence, rowRules, unlinkConfirmText, userErrorText } from "@/lib/users";
+import { NAME_MAX, ROLE_HELP, ROLE_LABEL, STATUS_LABEL, STATUS_MARK, userScope, linkConfirmText, linkErrorText, newUserProblems, normalizeEmail, outsideFence, rowRules, unlinkConfirmText, userErrorText } from "@/lib/users";
 import { addUserAccount, changeUserAccount, linkUserContact } from "./actions";
 import { buildLinkOptions, type LinkContact } from "./link-options";
 import "./users.css";
@@ -151,7 +151,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
         ) : (
           <table className="us-table" data-testid="us-table">
             <thead><tr>
-              <th scope="col">Name</th><th scope="col">E-mail</th><th scope="col">Type</th><th scope="col">Role</th><th scope="col">Status</th>
+              <th scope="col">Name</th><th scope="col">E-mail</th><th scope="col">Type</th><th scope="col">Role</th><th scope="col">Scope</th><th scope="col">Status</th>
               <th scope="col">Acts as</th><th scope="col">Last sign-in</th><th scope="col">Google linked</th><th scope="col">Actions</th>
             </tr></thead>
             <tbody>
@@ -165,6 +165,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
                     <td data-label="E-mail" className="us-mail">{u.emailMasked.split("@")[0]}@<wbr />{u.emailMasked.split("@")[1]}</td>
                     <td data-label="Type">{u.kind === "INTERNAL" ? "Staff" : `Portal · ${cname(u.customerId)}`}</td>
                     <td data-label="Role" data-testid="us-role">{ROLE_LABEL[u.role]}{u.kind === "CUSTOMER" ? " (read-only)" : ""}</td>
+                    <td data-label="Scope" data-testid="us-scope">{userScope(u).text}</td>
                     <td data-label="Status"><span className={`us-st ${u.status}`} data-testid="us-status"><span aria-hidden="true">{STATUS_MARK[u.status]}</span>{STATUS_LABEL[u.status]}</span></td>
                     <td data-label="Acts as" data-testid="us-person">{u.kind === "CUSTOMER" ? "—" : u.contactName ?? (u.contactId ? "A person" : "Nobody yet")}</td>
                     <td data-label="Last sign-in">{u.lastLoginAt ? kstDateTime(u.lastLoginAt) : "Never"}</td>
