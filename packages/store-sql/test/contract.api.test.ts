@@ -14,6 +14,7 @@ import { overridesContract } from '../../api/test/contract/overridesContract.js'
 import { userContactLinkContract } from '../../api/test/contract/userContactLinkContract.js';
 import { userContactLinkListContract } from '../../api/test/contract/userContactLinkListContract.js';
 import { inactiveLinkContract } from '../../api/test/contract/inactiveLinkContract.js';
+import { mspChannelContract } from '../../api/test/contract/mspChannelContract.js';
 import { openTestDb, type TestDb } from './db.js';
 import { sqlFixture } from './sqlFixture.js';
 
@@ -36,4 +37,5 @@ describe(`api store contract: sql (${process.env.TEST_DATABASE_URL ? 'postgres' 
   userContactLinkContract((seed) => sqlFixture(db, seed));
   userContactLinkListContract((seed) => sqlFixture(db, seed));
   inactiveLinkContract((seed) => sqlFixture(db, seed));
+  mspChannelContract((seed) => sqlFixture(db, seed));
 });
