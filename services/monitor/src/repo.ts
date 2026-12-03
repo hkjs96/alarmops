@@ -13,7 +13,8 @@
  * - Claims are single statements: the row lock inside the statement makes overlapping invocations take turns, and the
  *   loser re-checks the WHERE on the winner's committed row (READ COMMITTED), so it updates nothing.
  */
-import type { Leave, Override, Rotation } from '@alarmops/core';
+import type { DigestData, Leave, Override, Rotation } from '@alarmops/core';
+import type { DigestChannel, DigestKind, DigestRowCounts, DigestStaff, DigestStore } from './digest.js';
 import type { Claim, HeartbeatRow, MonitorStore, StaffContact, StaffWorld } from './types.js';
 
 /** Every statement, by name. test/grants.test.ts iterates this object. */
@@ -63,6 +64,26 @@ FROM "Leave" WHERE "cancelledAt" IS NULL AND "endDate" >= ((now() AT TIME ZONE '
   // MSP staff only; no name, phone or verification-via columns.
   contacts: `SELECT "id", "kind", "customerId", "userId", "email", "slackUserId", "emailVerifiedAt", "slackVerifiedAt", "active"
 FROM "Contact" WHERE "kind" = 'INTERNAL' AND "customerId" IS NULL AND "active" = true ORDER BY "id"`,
+  // --- D-46 digest (all customers by design: the role is BYPASSRLS for this; nothing below reads a title, an account id or a person's phone) ---
+  digestSuspended: `SELECT "customerId", count(*)::int AS n, min("triggeredAt") AS "firstAt", max("triggeredAt") AS "lastAt"
+FROM "Incident" WHERE "pagingSuppressed" = 'CUSTOMER_SUSPENDED' AND "customerId" IS NOT NULL AND "triggeredAt" >= $1::timestamptz AND "triggeredAt" < $2::timestamptz
+GROUP BY "customerId"`,
+  // sources / lastEventAt only inside the window; total = the cumulative count (OffboardResidual keeps no per-day counts).
+  digestResiduals: `SELECT "customerId", (count(*) FILTER (WHERE "lastAt" >= $1::timestamptz AND "lastAt" < $2::timestamptz))::int AS sources,
+  max("lastAt") FILTER (WHERE "lastAt" >= $1::timestamptz AND "lastAt" < $2::timestamptz) AS "lastEventAt", COALESCE(sum("count"), 0)::int AS total
+FROM "OffboardResidual" GROUP BY "customerId" HAVING count(*) FILTER (WHERE "lastAt" >= $1::timestamptz AND "lastAt" < $2::timestamptz) > 0`,
+  digestCustomerNames: `SELECT "id", "name" FROM "Customer" WHERE "id" = ANY($1::text[])`,
+  // The MSP-wide channel (customerId IS NULL), read twice: when deciding who to claim for and right before sending.
+  digestChannels: `SELECT "id", "slackChannelId" FROM "NotificationChannel"
+WHERE "customerId" IS NULL AND "kind" = 'SLACK_BOT' AND "enabled" = true AND "slackChannelId" IS NOT NULL ORDER BY "id"`,
+  digestUsers: `SELECT "id", "role", "status", "customerId" FROM "User" WHERE "customerId" IS NULL AND "status" = 'ACTIVE' ORDER BY "id"`,
+  digestRows: `SELECT "status", count(*)::int AS n FROM "DigestDelivery" WHERE "businessDay" = $1::date GROUP BY "status"`,
+  // The claim: the primary key (businessDay, kind, targetId) decides who sends. No row back = somebody else has it.
+  digestClaim: `INSERT INTO "DigestDelivery"("businessDay", "kind", "targetId", "status") VALUES ($1::date, $2::"DigestKind", $3, 'CLAIMED')
+ON CONFLICT ("businessDay", "kind", "targetId") DO NOTHING RETURNING "targetId"`,
+  // Only a CLAIMED row is finished; a final row is never rewritten.
+  digestFinish: `UPDATE "DigestDelivery" SET "status" = $4::"DigestStatus", "slackTs" = $5, "providerMessageId" = $6, "sentAt" = CASE WHEN $7::boolean THEN now() ELSE NULL END
+WHERE "businessDay" = $1::date AND "kind" = $2::"DigestKind" AND "targetId" = $3 AND "status" = 'CLAIMED'`,
   admins: `SELECT "id" FROM "User" WHERE "role" = 'ADMIN' AND "status" = 'ACTIVE' AND "customerId" IS NULL ORDER BY "id"`,
 } as const;
 
@@ -74,7 +95,7 @@ export interface Queryable {
 type Row = Record<string, unknown>;
 const date = (v: unknown): Date | null => (v instanceof Date ? v : null);
 
-export class PgMonitorStore implements MonitorStore {
+export class PgMonitorStore implements MonitorStore, DigestStore {
   constructor(private readonly db: Queryable) {}
 
   private async rows(sql: string, values: unknown[] = []): Promise<Row[]> {
@@ -164,5 +185,48 @@ export class PgMonitorStore implements MonitorStore {
     }));
     const adminUserIds = new Set((await this.rows(SQL.admins)).map((u) => String(u.id)));
     return { rotations, overrides, leaves, contacts, adminUserIds };
+  }
+
+  // ------------------------------------------------------------------ D-46 digest
+
+  async digestData(from: Date, to: Date): Promise<DigestData> {
+    const [sus, res] = await Promise.all([this.rows(SQL.digestSuspended, [from, to]), this.rows(SQL.digestResiduals, [from, to])]);
+    const ids = [...new Set([...sus, ...res].map((r) => String(r.customerId)))];
+    const names = new Map<string, string>();
+    if (ids.length) for (const r of await this.rows(SQL.digestCustomerNames, [ids])) names.set(String(r.id), String(r.name));
+    return {
+      suspended: sus.map((r) => ({ customerId: String(r.customerId), customerName: names.get(String(r.customerId)) ?? '', incidents: Number(r.n), firstAt: date(r.firstAt)!, lastAt: date(r.lastAt)! })),
+      terminatedResiduals: res.map((r) => ({ customerId: String(r.customerId), customerName: names.get(String(r.customerId)) ?? '', sources: Number(r.sources), lastEventAt: date(r.lastEventAt)!, totalEvents: Number(r.total) })),
+    };
+  }
+
+  async digestChannels(): Promise<DigestChannel[]> {
+    return (await this.rows(SQL.digestChannels)).map((r) => ({ id: String(r.id), slackChannelId: String(r.slackChannelId) }));
+  }
+
+  async digestStaff(): Promise<DigestStaff> {
+    const contacts: StaffContact[] = (await this.rows(SQL.contacts)).map((c) => ({
+      id: String(c.id), kind: c.kind === 'INTERNAL' ? 'INTERNAL' : 'CUSTOMER', customerId: c.customerId === null ? null : String(c.customerId), name: '', active: c.active === true,
+      userId: c.userId === null ? null : String(c.userId), email: c.email === null ? null : String(c.email), slackUserId: c.slackUserId === null ? null : String(c.slackUserId),
+      emailVerifiedAt: date(c.emailVerifiedAt), slackVerifiedAt: date(c.slackVerifiedAt),
+    }));
+    const users = (await this.rows(SQL.digestUsers)).map((u) => ({
+      id: String(u.id), role: String(u.role), status: String(u.status), customerId: u.customerId === null ? null : String(u.customerId),
+    }));
+    return { contacts, users };
+  }
+
+  async digestRows(businessDay: string): Promise<DigestRowCounts> {
+    const out: DigestRowCounts = { CLAIMED: 0, SENT: 0, FAILED: 0 };
+    for (const r of await this.rows(SQL.digestRows, [businessDay])) if (r.status === 'CLAIMED' || r.status === 'SENT' || r.status === 'FAILED') out[r.status] = Number(r.n);
+    return out;
+  }
+
+  async claimDigest(businessDay: string, kind: DigestKind, targetId: string): Promise<boolean> {
+    return (await this.rows(SQL.digestClaim, [businessDay, kind, targetId])).length > 0;
+  }
+
+  async finishDigest(businessDay: string, kind: DigestKind, targetId: string, r: { status: 'SENT' | 'FAILED'; slackTs: string | null; providerMessageId: string | null }): Promise<void> {
+    await this.db.query(SQL.digestFinish, [businessDay, kind, targetId, r.status, r.slackTs, r.providerMessageId, r.status === 'SENT']);
   }
 }

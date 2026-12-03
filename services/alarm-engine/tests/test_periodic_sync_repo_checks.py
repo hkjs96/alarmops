@@ -89,8 +89,11 @@ def sync_rules() -> dict[str, dict]:
     for lid, r in RES.items():
         if r["Type"] != "AWS::Events::Rule":
             continue
-        name = r["Properties"].get("Name")
-        if isinstance(name, dict) and str(name.get("Fn::Sub", "")).startswith("${ResourcePrefix}-sync-"):
+        p = r["Properties"]
+        # By meaning, not by name: a default-bus schedule rule whose target is the commands queue. (The #39 watcher rule is also
+        # named alarmops-sync-* because of the deploy role's PutRule range, but it targets a function and is not a sync rule.)
+        targets = p.get("Targets", [])
+        if "ScheduleExpression" in p and "EventBusName" not in p and any("CommandsQueue" in json.dumps(t.get("Arn")) for t in targets):
             out[lid] = r
     return out
 
