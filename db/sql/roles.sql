@@ -3,9 +3,10 @@
 --   alarmops_engine  the alarm engine Lambda (services/alarm-engine, psycopg, secret EngineDbSecret)
 --   alarmops_ingest  the ingest Lambdas webhook / eventbridge / consumer (services/ingest -> packages/store-sql
 --                    SqlIngestStore, secret IngestDbSecret)
+--   alarmops_monitor the D-44 watcher and the D-46 10:00 digest Lambda (D-56 12/3 addendum, secret MonitorDbSecret)
 --
 -- Run as the TABLE OWNER (Supabase: `postgres`), AFTER `prisma migrate deploy`, in the Supabase SQL Editor or with psql.
--- Safe to run again: it resets both roles' table privileges and grants them anew. Run it again after any migration that
+-- Safe to run again: it resets all three roles' table privileges and grants them anew. Run it again after any migration that
 -- adds a table or column one of these services uses. db/scripts/test-roles.mjs pins the exact table- and column-level
 -- privileges below (a change here without the same change there fails CI). It does NOT read the service code: it runs
 -- copies of its statements, so a service that starts using a new table or column is only caught when someone updates
@@ -29,7 +30,7 @@
 DO $$
 DECLARE r text;
 BEGIN
-  FOREACH r IN ARRAY ARRAY['alarmops_engine', 'alarmops_ingest'] LOOP
+  FOREACH r IN ARRAY ARRAY['alarmops_engine', 'alarmops_ingest', 'alarmops_monitor'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
       EXECUTE format('CREATE ROLE %I LOGIN', r);
     END IF;
@@ -107,3 +108,33 @@ GRANT UPDATE ("fingerprintVersion", "sourceId", "awsAccountId", "region", "resou
               "episodeStartedAt", "episodeNotified", "recentEpisodes", "quarantinedUntil", "fireCount", "lastEventAt", "version")
   ON "Alert" TO alarmops_ingest;
 GRANT UPDATE ("status", "closedAt", "sweptReason", "version", "deliveredAt") ON "AlertGroup" TO alarmops_ingest;
+
+-- -------------------------------------------------------------------------------- alarmops_monitor (D-44, D-46, D-56)
+-- The watcher (heartbeat checks, recipients of its alerts) and the 10:00 digest. BYPASSRLS because the digest is computed
+-- over all customers; every table and column below is the limit. Column lists, not whole tables, wherever a table holds
+-- anything the sender does not need: NOT Contact.phone / *VerifiedVia, NOT User.email / googleSub, NOT incident titles or
+-- account ids, NOT CloudAccount, NOT any token hash. Nothing on SlackMessage (it needs an incident; the watcher's and the
+-- digest's Slack ts live in DigestDelivery.slackTs). No DELETE anywhere: a failed digest keeps its row (at most once).
+GRANT SELECT ON "TickHeartbeat" TO alarmops_monitor;
+-- Destination re-check right before sending (the MSP-wide channel is customerId IS NULL, kind SLACK_BOT). No conditions,
+-- verifiedAt or webhookSecretRef.
+GRANT SELECT ("id", "customerId", "scopeType", "scopeId", "kind", "slackChannelId", "enabled") ON "NotificationChannel" TO alarmops_monitor;
+-- Recipients: name (admin list), e-mail, Slack user id, verification, active. No phone, no verification via/tokens.
+GRANT SELECT ("id", "kind", "customerId", "userId", "name", "email", "slackUserId", "emailVerifiedAt", "slackVerifiedAt", "active") ON "Contact" TO alarmops_monitor;
+-- "All-customer staff" test (role, seeAll, status). No e-mail, no Google sub.
+GRANT SELECT ("id", "customerId", "role", "seeAll", "status") ON "User" TO alarmops_monitor;
+-- Who is on call (resolveDestination).
+GRANT SELECT ON "Rotation", "RotationMember", "RotationPin", "Leave" TO alarmops_monitor;
+-- Override: only what the on-call resolution needs. NOT reason, createdBy, respondedBy, requestedAt, respondedAt.
+GRANT SELECT ("id", "rotationId", "contactId", "startAt", "endAt", "kind", "status", "fromContactId", "expiresAt", "pairId") ON "Override" TO alarmops_monitor;
+-- Digest sources (buildDigest, all customers): suspended customers' incidents and terminated customers' residual events.
+-- Incident: counts and times only, never the title, account ids or people.
+GRANT SELECT ("id", "name", "status") ON "Customer" TO alarmops_monitor;
+-- projectId / serviceId: scopeSql (packages/store-sql) names them in its SQL even on the all-customers path.
+GRANT SELECT ("id", "customerId", "projectId", "serviceId", "status", "triggeredAt", "pagingSuppressed", "purgedAt") ON "Incident" TO alarmops_monitor;
+-- OffboardResidual: no sourceKey (it names the customer's source).
+GRANT SELECT ("customerId", "firstAt", "lastAt", "count", "lastNotifiedAt") ON "OffboardResidual" TO alarmops_monitor;
+-- The two tables it owns. The keys (name; businessDay, kind, targetId) are insert-only.
+GRANT SELECT, INSERT ON "MonitorAlertState", "DigestDelivery" TO alarmops_monitor;
+GRANT UPDATE ("state", "openedAt", "lastSentAt") ON "MonitorAlertState" TO alarmops_monitor;
+GRANT UPDATE ("status", "slackTs", "providerMessageId", "sentAt") ON "DigestDelivery" TO alarmops_monitor;
