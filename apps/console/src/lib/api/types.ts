@@ -724,6 +724,13 @@ export interface UserListQuery { kind?: UserKind; customerId?: string; status?: 
 export interface NewUserInput { email: string; name: string; kind: UserKind; role?: Role; customerId?: string }
 /** PATCH /users/{id}: at least one field. `clearGoogleSub` can only be true. */
 export interface UserPatchInput { role?: Role; status?: "ACTIVE" | "DISABLED"; customerId?: string; clearGoogleSub?: true; /** link (a staff Contact id) or unlink (null); sent alone */ contactId?: string | null }
+/* ---- Settings › Integrations: MSP shared Slack channels (API-CONTRACT "구현 메모 #39 MSP 공용 채널") ---- */
+/** One row of GET /notification-channels?scope=MSP. Never deleted: switching it off is the end state. */
+export interface MspChannel { id: string; scope: "MSP"; kind: "SLACK_BOT"; slackChannelId: string; enabled: boolean; verifiedAt: string | null }
+/** PATCH body: at least one. A new slackChannelId resets verifiedAt and switches the channel off; enabled:true needs verifiedAt (409 NOT_VERIFIED). */
+export interface MspChannelPatch { slackChannelId?: string; enabled?: boolean }
+/** POST /{id}/test: 200 either way. `reason` is a code only (INVALID_DESTINATION, NOT_CONFIGURED, RATE_LIMITED, PROVIDER_REJECTED, PROVIDER_ERROR, TIMEOUT, CHANGED). */
+export type MspChannelTest = { ok: true; verifiedAt: string } | { ok: false; reason: string };
 /* ----------------------------------------------------------------------------------------------------------------
  * Customer onboarding (API-CONTRACT 8.4 "구현 메모 #62 / #69", D-07, D-29, D-30, D-47, D-55)
  * ---------------------------------------------------------------------------------------------------------------- */

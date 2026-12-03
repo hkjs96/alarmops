@@ -105,12 +105,12 @@ describe("every server action goes through callAction", () => {
 
   it("finds the actions (ack, resolve, escalate, bulk, undo, call-order save, own steps, Responders, templates, customer status, offboarding)", () => {
     expect(names.sort()).toEqual([
-      "acceptOverride", "accountStatusAction", "ackIncident", "addResponder", "addStaffContact", "addUserAccount", "changeCustomerStatus", "changeUserAccount", "checkAccountAction",
+      "acceptOverride", "accountStatusAction", "ackIncident", "addMspChannel", "addResponder", "addStaffContact", "addUserAccount", "changeCustomerStatus", "changeUserAccount", "checkAccountAction",
       "confirmVerificationAction", "createAccountAction", "createContactAction", "createCustomerAction", "createProjectAction",
       "createRotation", "createServiceAction", "createTemplate", "declineOverride", "deleteRotation", "escalateIncident", "executeBulk", "linkUserContact", "listAccountsAction", "listContactsAction",
       "listTemplatesForCustomer", "markOffboardingStep", "previewBulk", "previewCustomerTemplate", "previewRotation", "previewTemplate",
-      "removeOwnSteps", "removeResponder", "requestOverride", "resolveIncident", "revealContact", "saveCallOrder", "saveRotation", "saveTemplate", "setCapabilityAction",
-      "setCustomerTemplate", "setLegalHold", "setMonitoring", "setResponderRole", "undoBulk", "verifyBulkAction", "verifyContactAction",
+      "removeOwnSteps", "removeResponder", "requestOverride", "resolveIncident", "revealContact", "saveCallOrder", "saveRotation", "saveTemplate", "sendMspChannelTest", "setCapabilityAction",
+      "setCustomerTemplate", "setLegalHold", "setMonitoring", "setResponderRole", "undoBulk", "updateMspChannel", "verifyBulkAction", "verifyContactAction",
     ]);
   });
   it("the rotation actions are among them, and RotationsScreen never calls one outside callAction(() => …)", () => {

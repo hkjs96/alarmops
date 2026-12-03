@@ -12,6 +12,7 @@ import { createStatusApi, createStatusStore, type StatusStore } from "./status-m
 import { createRevealApi, createRevealStore, type RevealStore } from "./reveal-mock";
 import { createRetentionApi, createRetentionStore, type RetentionStore } from "./retention-mock";
 import { createLinkLogApi, createLinkLogStore, type LinkLogStore } from "./link-log-mock";
+import { createMspChannelsApi, createMspChannelsStore, type MspChannelsStore } from "./msp-channels-mock";
 import { createUsersApi, createUsersStore, type UsersStore } from "./users-mock";
 import { createOnboardingApi, createOnboardingStore, type OnboardingStore } from "./onboarding-mock";
 import { createRotationsApi, createRotationsStore, type RotationsStore } from "./rotations-mock";
@@ -24,6 +25,7 @@ interface Store {
   timelines: Record<string, IncidentEvent[]>;
   undo: Map<string, { snapshot: IncidentListItem[]; after: Record<string, number>; by: string; exp: number }>;
   paging: FxPaging;
+  mspChannels: MspChannelsStore;
   customerStatus: StatusStore;
   reveals: RevealStore;
   retention: RetentionStore;
@@ -63,7 +65,7 @@ export function createStore(opts: { customers?: 14 | 34 } = {}): Store {
   const paging = createPaging(customers);
   if (fixtureVariant() === BLOCKED_SAVES) { applyBlockedSavesFixture(customers, paging); applyRotationWritesFixture(customers, paging); applyOverrideScenariosFixture(paging); } // e2e only, off unless E2E_FIXTURE is set
   return {
-    customers, paging, customerStatus: createStatusStore(), reveals: createRevealStore(customers), retention: createRetentionStore(), users: createUsersStore(), links: createLinkLogStore(),
+    customers, paging, customerStatus: createStatusStore(), reveals: createRevealStore(customers), retention: createRetentionStore(), users: createUsersStore(), mspChannels: createMspChannelsStore(), links: createLinkLogStore(),
     onboarding: createOnboardingStore(),
     monitoring: createMonitoringStore(customers),
     templates: createTemplatesStore(),
@@ -220,6 +222,11 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     me: ME, now: nowIso, links: { store: store.links, at: () => new Date(clock === FIXED_NOW ? Date.now() : clock()).toISOString() }, err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
   });
 
+  const mspChannelsApi = createMspChannelsApi({
+    store: store.mspChannels, me: ME, now: nowIso,
+    err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
+  });
+
   const linkLogApi = createLinkLogApi({
     store: store.links, me: ME,
     err: (status, code, message, details) => new ApiError(status, code, message, `req_mock_${++reqSeq}`, details),
@@ -243,6 +250,7 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     ...statusApi,
     ...retentionApi,
     ...usersApi,
+    ...mspChannelsApi,
     ...linkLogApi,
     ...onboardingApi,
     ...monitoringApi,

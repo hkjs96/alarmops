@@ -41,3 +41,45 @@
 ## 미결
 - 고객사 횡단 연동 목록 엔드포인트 없음(Settings › Integrations용)
 - IngestRejection 조회 엔드포인트 없음
+
+## MSP 공용 Slack 채널 (#39)
+
+| 항목 | 내용 |
+|---|---|
+| 경로 | Settings › Integrations (`/settings/integrations`) |
+| 목적 | MSP 자체 알림과 10시 요약이 가는 공용 Slack 채널을 등록·시험·켜기·끄기. 켠 채널이 하나도 없으면 틱에 MSP 목적지가 없다 |
+| 대상 | 전 고객 범위 ADMIN만. OPERATOR·VIEWER·범위가 좁은 ADMIN은 "Not available for your role", 포털 사용자는 404 |
+| 구현 메모 | API-CONTRACT "구현 메모 #39 MSP 공용 채널" (#257) |
+
+### 레이아웃
+| 영역 | 내용 |
+|---|---|
+| 상단 줄 | "n of 10 MSP channels", `Add channel` 버튼(10개면 `aria-disabled` + 이유 글) |
+| 결과 줄 | 끝난 동작을 한 줄로(`role=status`, 포커스가 온다) |
+| 추가 폼 | Slack channel ID 입력, 형식 안내(`C…` 공개 · `G…` 비공개 + 8~14자 대문자·숫자), 잘못된 값은 글로 거절(호출 안 함), "꺼진 채·미확인으로 생긴다" 안내 |
+| 채널 목록 | Slack channel ID · State(●Enabled / ○Disabled) · Verification("Verified at … KST" / "Not verified") · 동작. 휴대폰(≤760px)에서는 카드 |
+| 동작 | `Send test message` · `Enable…`/`Disable…`(확인창) · `Change ID…`(확인창, "꺼지고 검증이 지워진다" 경고) |
+| 안내 | 채널 멤버는 직원 ADMIN·OPERATOR만(포털 사용자·게스트 금지, GO-LIVE 5-2의 5번). 켜기 전에는 MSP 목적지가 없다 |
+
+### 상태
+| 상태 | 표시 |
+|---|---|
+| 빈 | "No MSP channel yet" + 추가 안내 |
+| 미확인 | `Enable…`이 `aria-disabled`, 옆에 "Send a test message first…" 글. 눌러도 아무것도 안 열린다. 서버가 409 `NOT_VERIFIED`로 한 번 더 막는다 |
+| 시험 중 | 버튼이 "Sending…", 다시 눌러도 한 번만 나간다 |
+| 시험 성공 | "The test message was sent… not enabled yet". 시험은 켜지 않는다 |
+| 시험 실패(200 `ok:false`) | `reason`을 쉬운 영어로: `INVALID_DESTINATION`, `NOT_CONFIGURED`, `RATE_LIMITED`, `PROVIDER_REJECTED`(봇 초대 확인), `PROVIDER_ERROR`, `TIMEOUT`(10초), `CHANGED`. 코드는 보이지 않고 검증 상태는 안 바뀐다 |
+| 429 | "Wait N seconds before sending another." (채널당 1분 1회, `retryAfterSec`) |
+| 503 | "Slack is not set up on the server yet…" (`NOT_CONFIGURED`, 발송 시도 없음) |
+| 10개 | 추가 버튼 꺼짐 + "The limit of 10 channels is reached"; 서버는 409 `LIMIT_EXCEEDED` |
+| 마지막 켜진 채널 끄기 | 확인창 경고 "no MSP destination" |
+| 중복 ID | 409 `ALREADY_EXISTS` → "already in the list" |
+
+### 동작 → API
+| 동작 | API |
+|---|---|
+| 목록 | GET `/notification-channels?scope=MSP` |
+| 추가 | POST `/notification-channels` `{ scope:"MSP", kind:"SLACK_BOT", slackChannelId }` (항상 꺼진 채·미확인) |
+| 켜기 / 끄기 | PATCH `/notification-channels/{id}` `{ enabled }` (켜기는 `verifiedAt` 필요) |
+| ID 변경 | PATCH `/notification-channels/{id}` `{ slackChannelId }` (검증 지움·꺼짐) |
+| 시험 발송 | POST `/notification-channels/{id}/test` (본문 없음) |

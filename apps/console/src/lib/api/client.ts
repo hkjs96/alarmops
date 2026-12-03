@@ -5,7 +5,7 @@ import type {
   RespondersResponse, RotationSummary, RotationChange, RotationInput, RotationPreview, RotationSaveResult, RotationShifts, RotationUsage, OverrideRequestInput, OverrideResult, StaffSummary, ResponderWriteOptions, RespondersWriteResult, UndoResult,
   CustomerStatusChange, CustomerStatusInput, CustomerStatusResponse, Offboarding, OffboardStepKey,
   Digest, LegalHold, PurgeLog, RevealChannel, RevealResult, ContactRevealEntry, ContactRevealQuery, UserContactLinkEntry, UserContactLinkQuery,
-  NewUserInput, UserItem, UserListQuery, UserPatchInput,
+  MspChannel, MspChannelPatch, MspChannelTest, NewUserInput, UserItem, UserListQuery, UserPatchInput,
   CustomerRecord, ProjectRecord, ServiceRecord, AccountRecord, AccountStatus, NewAccountInput, AccountCapabilities, ContactRecord, NewContactInput, NewStaffContactInput, ContactListQuery,
   VerifyContactInput, VerifyContactResult, VerifyBulkResult, VerifyPeek, VerifyDone,
   ResponderTemplate, TemplateProposal, TemplatePreview, TemplateSaveResult, CustomerTemplatePreview, CustomerTemplateResult,
@@ -167,6 +167,15 @@ export interface ConsoleApi {
   createUser(body: NewUserInput): Promise<UserItem>;
   /** PATCH /users/{id}. 409 LAST_ADMIN / CONTACT_LINKED, 403 FORBIDDEN (yourself), 404. */
   patchUser(id: string, body: UserPatchInput): Promise<UserItem>;
+  /* ---- MSP shared Slack channels (API-CONTRACT "구현 메모 #39 MSP 공용 채널"): ADMIN with all customers only ---- */
+  /** GET /notification-channels?scope=MSP */
+  listMspChannels(): Promise<{ items: MspChannel[] }>;
+  /** POST /notification-channels → 201, always disabled and not verified. 409 ALREADY_EXISTS / LIMIT_EXCEEDED, 400 VALIDATION_FAILED. */
+  createMspChannel(slackChannelId: string): Promise<MspChannel>;
+  /** PATCH /notification-channels/{id}. 409 NOT_VERIFIED (enable before a test), 409 ALREADY_EXISTS, 404. */
+  patchMspChannel(id: string, body: MspChannelPatch): Promise<MspChannel>;
+  /** POST /notification-channels/{id}/test → 200 {ok, verifiedAt} or {ok:false, reason}. 429 RATE_LIMITED (retryAfterSec), 503 NOT_CONFIGURED. */
+  testMspChannel(id: string): Promise<MspChannelTest>;
   /* ---- Customer onboarding (API-CONTRACT 8.4, #62, #69) ---- */
   /** POST /customers (ADMIN). 409 ALREADY_EXISTS (`details.existingCustomerId` for a name), 422 VALIDATION_FAILED for a public mail login domain. */
   createCustomer(body: { name: string; loginDomains?: string[] }): Promise<CustomerRecord>;
@@ -310,6 +319,10 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     listUsers: (q = {}) => call("GET", "/users" + toQuery({ ...q })),
     createUser: (body) => call("POST", "/users", body),
     patchUser: (id, body) => call("PATCH", `/users/${enc(id)}`, body),
+    listMspChannels: () => call("GET", "/notification-channels?scope=MSP"),
+    createMspChannel: (slackChannelId) => call("POST", "/notification-channels", { scope: "MSP", kind: "SLACK_BOT", slackChannelId }),
+    patchMspChannel: (id, body) => call("PATCH", `/notification-channels/${enc(id)}`, body),
+    testMspChannel: (id) => call("POST", `/notification-channels/${enc(id)}/test`),
     createCustomer: (body) => call("POST", "/customers", body),
     getCustomer: (id) => call("GET", `/customers/${enc(id)}`),
     listProjects: async (id) => (await call<{ items: ProjectRecord[] }>("GET", `/customers/${enc(id)}/projects`)).items,
