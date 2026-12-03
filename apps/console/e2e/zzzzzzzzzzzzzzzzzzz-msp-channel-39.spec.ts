@@ -137,7 +137,32 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
       await signIn(page, "operator");
       await expect(page.getByTestId("mc-unavailable")).toContainText("Only admins with access to all customers");
       await expect(page.getByTestId("mc-row")).toHaveCount(0);
+      await expect(page.getByTestId("mc-unavailable")).toContainText("Ask an admin with access to all customers.");
       await noHScroll(page);
+    });
+  });
+}
+
+// qa-ux P1: at tablet widths a word of the ID or the state must never break in the middle; the page does not scroll sideways
+// (a table that is too wide scrolls inside its own labelled region).
+for (const [w, h] of [[768, 1024], [1024, 768]] as const) {
+  test.describe(`Settings › Integrations (MSP Slack channel) at ${w}`, () => {
+    test.use({ viewport: { width: w, height: h } });
+    test("ID and state words are never broken in the middle; no sideways page scroll; the table region is keyboard reachable", async ({ page }) => {
+      await signIn(page);
+      await expect(page.getByTestId("mc-row").first()).toBeVisible();
+      const broken = await page.locator('[data-testid="mc-id"], [data-testid="mc-state"]').evaluateAll((els) => els.filter((el) => {
+        // only the text nodes (the shape mark is a separate flex item): a word is broken when one text node has lines at two heights
+        return Array.from(el.childNodes).some((n) => {
+          if (n.nodeType !== 3) return false;
+          const r = document.createRange();
+          r.selectNodeContents(n);
+          return new Set(Array.from(r.getClientRects()).map((x) => Math.round(x.top))).size > 1;
+        });
+      }).map((el) => el.textContent));
+      expect(broken, "ID or state text on more than one line").toEqual([]);
+      await noHScroll(page);
+      await expect(page.getByRole("region", { name: "MSP Slack channels list" })).toHaveAttribute("tabindex", "0");
     });
   });
 }

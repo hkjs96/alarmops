@@ -35,7 +35,7 @@ export default async function Page() {
         <div className="ph"><div><h1 tabIndex={-1}>Integrations</h1></div></div>
         <SubNav />
         <Card title="Not available for your role">
-          <div className="mc-unavailable" data-testid="mc-unavailable"><EmptyState title="Not available for your role" detail="Only admins with access to all customers can manage the MSP Slack channels." /></div>
+          <div className="mc-unavailable" data-testid="mc-unavailable"><EmptyState title="Not available for your role" detail="Only admins with access to all customers can manage the MSP Slack channels. Ask an admin with access to all customers." /></div>
         </Card>
       </div>
     );
