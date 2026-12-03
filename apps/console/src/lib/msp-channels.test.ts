@@ -14,6 +14,11 @@ describe("channelIdProblem", () => {
     ["C123", /C or G/], ["C0123456789ABCDE", /C or G/], ["C0123 ABCDE", /C or G/], ["C0123\nABCDE", /C or G/],
   ])("%j is refused in words", (v, re) => expect(channelIdProblem(v)).toMatch(re));
   it("trims the ends before checking", () => expect(channelIdProblem("  C0123ABCDEF ")).toBeNull());
+  it("a newline at an end is accepted because the ends are trimmed; a newline inside the ID is refused", () => {
+    expect(channelIdProblem("C0123ABCDEF\n")).toBeNull();
+    expect(channelIdProblem("\nC0123ABCDEF")).toBeNull();
+    expect(channelIdProblem("C0123\nABCDEF")).toMatch(/C or G/);
+  });
 });
 
 describe("testResultText", () => {
@@ -52,7 +57,11 @@ describe("channelErrorText", () => {
   it("LIMIT_EXCEEDED names the cap", () => expect(channelErrorText(fail("LIMIT_EXCEEDED"), { what: "x" })).toContain(String(MAX_MSP_CHANNELS)));
   it("ALREADY_EXISTS says it is in the list", () => expect(channelErrorText(fail("ALREADY_EXISTS"), { what: "x" })).toMatch(/already in the list/i));
   it("NOT_FOUND asks to reload", () => expect(channelErrorText(fail("NOT_FOUND"), { what: "x" })).toMatch(/reload/i));
-  it("VALIDATION_FAILED uses the field message", () => expect(channelErrorText(fail("VALIDATION_FAILED", { fields: [{ field: "slackChannelId", message: "bad id" }] }), { what: "x" })).toMatch(/bad id/));
+  it("VALIDATION_FAILED (the action checks the ID first, so it is rare) falls to the shared words, never a raw code", () => {
+    const t = channelErrorText(fail("VALIDATION_FAILED", undefined, "bad id"), { what: "x" });
+    expect(t).toContain("bad id");
+    expect(t).not.toContain("VALIDATION_FAILED");
+  });
   it("a role refusal falls to the shared words", () => expect(channelErrorText(fail("ROLE_REQUIRED", { role: "ADMIN" }), { what: "Managing channels" })).toMatch(/Admin|ADMIN/));
 });
 

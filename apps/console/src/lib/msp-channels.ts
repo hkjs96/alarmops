@@ -56,10 +56,6 @@ export function channelErrorText(f: Failure, ctx: { what: string }): string {
     case "LIMIT_EXCEEDED": return `Nothing was added. There can be at most ${MAX_MSP_CHANNELS} MSP channels, including the ones that are off. Change the ID of one you no longer use instead.`;
     case "ALREADY_EXISTS": return "Nothing was changed. This channel ID is already in the list.";
     case "NOT_FOUND": return "This channel was not found any more. Reload the page.";
-    case "VALIDATION_FAILED": {
-      const first = Array.isArray(d.fields) ? (d.fields as { message?: unknown }[])[0] : undefined;
-      return first && typeof first.message === "string" && first.message ? `${first.message} Nothing was changed.` : "A value is not valid. Nothing was changed.";
-    }
     default: return errorLine(f, { what: ctx.what });
   }
 }
