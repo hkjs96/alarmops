@@ -146,11 +146,11 @@ describe('SLACK_WEBHOOK is retired (D-66): legacy rows are dormant, never claime
 
   const channel = (id: string, kind: string, slackChannelId: string) => q(
     `INSERT INTO "NotificationChannel"("id", "customerId", "scopeType", "scopeId", "kind", "slackChannelId", "verifiedAt", "enabled")
-     VALUES ($1, 'cus_a', 'CUSTOMER', 'cus_a', $2::"NotificationChannelType", $3, now(), true)`, [id, kind, slackChannelId]);
+     VALUES ($1, 'cus_a', 'CUSTOMER', 'cus_a', $2::"ChannelKind", $3, now(), true)`, [id, kind, slackChannelId]);
   const slackJob = { id: 'j', customerId: 'cus_a', incidentId: 'inc_a', targetRef: 'x', channel: 'SLACK_BOT' } as never;
 
   it('slackDestinations ignores a SLACK_WEBHOOK NotificationChannel row (falls back to the MSP channel)', async () => {
-    await q(`INSERT INTO "MspOrg"("id", "defaultSlackChannelId") VALUES ('msp', 'CMSP') ON CONFLICT ("id") DO UPDATE SET "defaultSlackChannelId" = 'CMSP'`);
+    await q(`INSERT INTO "MspOrg"("id", "name", "updatedAt", "defaultSlackChannelId") VALUES ('msp', 'MSP', now(), 'CMSP') ON CONFLICT ("id") DO UPDATE SET "defaultSlackChannelId" = 'CMSP'`);
     await channel('nc_old', 'SLACK_WEBHOOK', 'CWEBHOOK');
     expect(await new SqlTickStore(db.client).slackDestinations(slackJob)).toEqual({ channels: ['CMSP'], owner: 'MSP' });
     await channel('nc_new', 'SLACK_BOT', 'CBOT');

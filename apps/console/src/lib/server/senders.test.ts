@@ -133,17 +133,12 @@ describe("tickSenders cache", () => {
 
   it("lookups are wired to the right lanes: Slack reads SlackMessage, e-mail reads NotificationJob", async () => {
     const seen: string[] = [];
-    const sql = { query: vi.fn(async (t: string) => { seen.push(t); return []; }) } as never;
-    const s = tickSenders(sql, ENV);
-    const { d } = deps();
-    // the adapters call the lookup before any provider call; the AWS clients are never reached because the lookup answers
+    // the adapters ask the lookup before any provider call, so the AWS clients are never reached when it answers
     const found = { query: async (t: string) => { seen.push(t); return /SlackMessage/.test(t) ? [{ ts: "9.9" }] : [{ providerMessageId: "m-9" }]; } } as never;
-    delete g.__aoSenders;
     const s2 = tickSenders(found, ENV);
     expect(await s2.SLACK!.send(msg({}))).toEqual({ ok: true, providerMessageId: "9.9" });
     expect(await s2.EMAIL!.send(msg({ kind: "EMAIL", channel: "EMAIL", to: "oncall@example.test" }))).toEqual({ ok: true, providerMessageId: "m-9" });
     expect(seen.filter((t) => /FROM "SlackMessage"/.test(t))).not.toHaveLength(0);
     expect(seen.filter((t) => /FROM "NotificationJob"/.test(t))).not.toHaveLength(0);
-    void s; void d;
   });
 });
