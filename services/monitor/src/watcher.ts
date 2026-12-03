@@ -36,7 +36,7 @@ export class DeliveryFailedError extends Error {
 const PRIORITY: DeliveryFailure[] = ['rollback_failed', 'no_recipient', 'all_failed'];
 
 /** Failures after which it is certain nothing was delivered: only these allow a rollback. A timeout or an unclassified error may have been delivered. */
-const SURE_NOT_SENT = new Set(['NOT_CONFIGURED', 'INVALID_DESTINATION', 'PROVIDER_REJECTED']);
+const SURE_NOT_SENT = new Set(['NOT_CONFIGURED', 'INVALID_DESTINATION', 'PROVIDER_REJECTED', 'RATE_LIMITED']);
 
 export interface WatcherDeps {
   store: MonitorStore;
