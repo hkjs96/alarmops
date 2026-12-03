@@ -133,6 +133,8 @@ code, .code { font: 400 12px var(--mono); background: var(--hair); padding: 1px 
 .tabs button, .tabs a { padding: 10px; color: var(--mut); font-weight: 500; white-space: nowrap; text-decoration: none; display: flex; align-items: center; gap: 7px; background: none; border: 0; font-size: 14px; min-height: 44px; }
 .tabs [aria-selected="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
 .tabs .n { font: 700 11px var(--mono); color: var(--faint); }
+/* the strip scrolls sideways (overflow-x: auto clips the other axis too): a ring drawn outside the tab would lose three edges. Draw it inside the tab, so all four edges show. */
+.tabs a:focus-visible, .tabs button:focus-visible { outline-offset: -2px; }
 
 /* ---------- tiles ---------- */
 .tiles { display: grid; grid-template-columns: repeat(5, 1fr); background: var(--surface); border: 1px solid var(--rule); margin-bottom: 16px; }

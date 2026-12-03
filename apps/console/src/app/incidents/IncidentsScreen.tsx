@@ -9,6 +9,7 @@ import { incidentPanelPath, panelRouteMatches, parseScopeParams, scopeQuery, typ
 import { age, groupDigits, kstHeading, kstTime } from "@/lib/format";
 import { OutsideSlot } from "@/components/ShellContext";
 import { IncidentsTable } from "./IncidentsTable";
+import { plural } from "@/lib/plural";
 import { FilterBar } from "./FilterBar";
 import { IncidentPanel } from "./IncidentPanel";
 import { IncidentDetailBody } from "./IncidentDetailBody";
@@ -93,7 +94,7 @@ export async function IncidentsScreen({ sp, panel }: { sp: SP; panel?: PanelRout
           <div className="inc-unmapped">
             {data.unmapped.map((u) => (
               <Banner key={u.awsAccountId} tone="amber" action={<Link className="btn sm" href={`/customers?mapAccount=${u.awsAccountId}`}>Map account →</Link>}>
-                <b>{u.alertCount} alerts from an unmapped AWS account</b> <span className="mono sm">{groupDigits(u.awsAccountId)}</span> have no owner and won&apos;t escalate.
+                <b>{plural(u.alertCount, "alert")} from an unmapped AWS account</b> <span className="mono sm">{groupDigits(u.awsAccountId)}</span> {u.alertCount === 1 ? "has" : "have"} no owner and won&apos;t escalate.
               </Banner>
             ))}
           </div>
