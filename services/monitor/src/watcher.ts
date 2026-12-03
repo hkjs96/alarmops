@@ -20,6 +20,8 @@ export type Logger = (level: 'info' | 'warn' | 'error', msg: string, data?: Reco
 export const REPEAT_MINUTES = 30;
 /** The holiday warning lasts a month: once a day, not every 30 minutes (decision pending, see the PR). */
 export const HOLIDAY_REPEAT_MINUTES = 24 * 60;
+/** Names that repeat once a day instead of every 30 minutes (long-lasting, not an outage of the paging path). */
+const DAILY_NAMES = new Set([HOLIDAY_STATE_NAME, 'digest-stale']);
 
 /**
  * A delivery that did not happen (or could not be undone). The run THROWS it after every name was handled, so the Lambda
@@ -44,6 +46,8 @@ export interface WatcherDeps {
   log?: Logger;
   /** Default: SEND_TIMEOUT_MS (core). */
   sendTimeoutMs?: number;
+  /** More problems to watch, judged at the DB clock (the digest-stale check). A failure here fails the run after the other names were handled. */
+  extraProblems?: (now: Date) => Promise<Problem[]>;
 }
 
 export interface WatchSummary {
@@ -74,8 +78,8 @@ export function sendWithTimeout(sender: NotificationSender, msg: OutboundMessage
 export function buildMessage(claim: Claim, target: Target, problem: Problem | undefined): OutboundMessage {
   if ((target.channel as string) !== 'SLACK_DM' && (target.channel as string) !== 'EMAIL') throw new Error(`watcher: lane ${String(target.channel)} is not allowed`);
   const tag = claim.kind === 'recover' ? 'recovered' : String(claim.repeat);
-  const holiday = claim.name === HOLIDAY_STATE_NAME;
-  const label = holiday ? '공휴일 데이터' : `틱 작업 ${claim.name}`;
+  const holiday = DAILY_NAMES.has(claim.name);
+  const label = claim.name === HOLIDAY_STATE_NAME ? '공휴일 데이터' : holiday ? '10시 요약 발송' : `틱 작업 ${claim.name}`;
   const title = claim.kind === 'recover' ? `[AlarmOps] 복구: ${label}` : claim.kind === 'repeat' ? `[AlarmOps] 계속: ${label}` : `[AlarmOps] 이상: ${label}`;
   const text = claim.kind === 'recover'
     ? `${label}이(가) 정상으로 돌아왔습니다.`
@@ -107,6 +111,8 @@ export async function runWatcher(deps: WatcherDeps): Promise<WatchSummary> {
   const problems = judgeHeartbeats(await store.heartbeats());
   const holiday = judgeHolidayData(now);
   if (holiday) problems.push(holiday);
+  const errors: unknown[] = [];
+  if (deps.extraProblems) { try { problems.push(...(await deps.extraProblems(now))); } catch (e) { errors.push(e); } }
   summary.problems = problems.length;
   const open = new Set(await store.problemNames());
 
@@ -145,11 +151,10 @@ export async function runWatcher(deps: WatcherDeps): Promise<WatchSummary> {
     }
   }
 
-  const errors: unknown[] = [];
   for (const p of problems) {
     try {
       await store.ensureState(p.name);
-      const interval = p.name === HOLIDAY_STATE_NAME ? HOLIDAY_REPEAT_MINUTES : REPEAT_MINUTES;
+      const interval = DAILY_NAMES.has(p.name) ? HOLIDAY_REPEAT_MINUTES : REPEAT_MINUTES;
       const opened = await store.claimOpen(p.name);
       if (opened) { summary.opened++; await deliver(opened, p); continue; }
       const repeated = await store.claimRepeat(p.name, interval);

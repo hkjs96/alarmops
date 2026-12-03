@@ -2,6 +2,7 @@ import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { SecretTokenSource, createSesSender, createSlackSender, errorLabel, type SecretsClientLike, type SesClientLike } from '@alarmops/core/senders';
 import pg from 'pg';
 import { NotConfiguredError, loadConfig } from '../config.js';
+import { DigestFailedError, isDigestStore, judgeDigest, runDigest } from '../digest.js';
 import { createInvocationLookup } from '../lookup.js';
 import { PgMonitorStore } from '../repo.js';
 import type { MonitorStore } from '../types.js';
@@ -41,7 +42,7 @@ function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
  * The Lambda handler (EventBridge `rate(1 minute)`; the event is ignored). Order: configuration (a missing setting ends
  * the invocation with NotConfiguredError, before any DB or provider call, so the CloudWatch alarm on Lambda errors
  * reports it), then the watcher. Any failure of the run is thrown (as a MonitorFailedError that names only the error
- * class) for the same reason. The 10:00 digest (D-46) will run after this, with its own try/catch.
+ * class) for the same reason. The 10:00 digest (D-46) runs after it in its own try/catch (digest.ts); its failure is thrown at the end, never before the watch step.
  * The DB store is built once per container; a failed start is not cached (the next minute tries again).
  */
 export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Promise<WatchSummary> {
@@ -63,8 +64,24 @@ export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Prom
         SLACK: createSlackSender({ tokens: new SecretTokenSource({ arn: cfg.slackBotTokenSecretArn, client: secrets }), fetch: deps.fetch ?? fetch, lookup }),
         EMAIL: createSesSender({ client: deps.sesClient, fromAddress: cfg.sesFromAddress, identityArn: cfg.sesIdentityArn, lookup }),
       };
-      return await runWatcher({ store: st, senders, log });
+      // Watch first. Whatever it does, the digest step still runs (a digest is due even when watching failed), and a
+      // digest failure never changes what the watch step did. Both errors surface: the watch error first.
+      let summary: WatchSummary | undefined;
+      let watchError: unknown;
+      try { summary = await runWatcher({ store: st, senders, log, extraProblems: isDigestStore(st) ? async (now) => { const p = await judgeDigest(st, now); return p ? [p] : []; } : undefined }); } catch (e) { watchError = e; }
+      let digestError: unknown;
+      if (isDigestStore(st)) {
+        try { await runDigest({ store: st, senders, log }); } catch (e) { digestError = e; }
+      }
+      if (watchError !== undefined) throw watchError;
+      if (digestError !== undefined) {
+        if (digestError instanceof DigestFailedError) throw digestError;
+        log('error', 'digest.failed', { error: errorLabel((digestError as { name?: unknown })?.name) }); // the driver's text can hold hosts and user names
+        throw new DigestFailedError('error');
+      }
+      return summary!;
     } catch (e) {
+      if (e instanceof DigestFailedError) { log('error', 'monitor.digest_failed', { label: e.label }); throw e; }
       if (e instanceof DeliveryFailedError) { log('error', 'monitor.delivery_failed', { label: e.label }); throw e; } // fixed label, already safe
       if (e instanceof NotConfiguredError) { log('error', 'monitor.not_configured', { setting: e.setting.split(' ')[0] }); throw e; }
       const label = errorLabel((e as { name?: unknown })?.name);
