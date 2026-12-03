@@ -2,7 +2,7 @@ import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { SecretTokenSource, createSesSender, createSlackSender, errorLabel, type SecretsClientLike, type SesClientLike } from '@alarmops/core/senders';
 import pg from 'pg';
 import { NotConfiguredError, loadConfig } from '../config.js';
-import { DigestFailedError, isDigestStore, runDigest } from '../digest.js';
+import { DigestFailedError, isDigestStore, judgeDigest, runDigest } from '../digest.js';
 import { createInvocationLookup } from '../lookup.js';
 import { PgMonitorStore } from '../repo.js';
 import type { MonitorStore } from '../types.js';
@@ -68,7 +68,7 @@ export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Prom
       // digest failure never changes what the watch step did. Both errors surface: the watch error first.
       let summary: WatchSummary | undefined;
       let watchError: unknown;
-      try { summary = await runWatcher({ store: st, senders, log }); } catch (e) { watchError = e; }
+      try { summary = await runWatcher({ store: st, senders, log, extraProblems: isDigestStore(st) ? async (now) => { const p = await judgeDigest(st, now); return p ? [p] : []; } : undefined }); } catch (e) { watchError = e; }
       let digestError: unknown;
       if (isDigestStore(st)) {
         try { await runDigest({ store: st, senders, log }); } catch (e) { digestError = e; }

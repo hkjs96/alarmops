@@ -14,7 +14,7 @@
  *   loser re-checks the WHERE on the winner's committed row (READ COMMITTED), so it updates nothing.
  */
 import type { DigestData, Leave, Override, Rotation } from '@alarmops/core';
-import type { DigestChannel, DigestKind, DigestStaff, DigestStore } from './digest.js';
+import type { DigestChannel, DigestKind, DigestRowCounts, DigestStaff, DigestStore } from './digest.js';
 import type { Claim, HeartbeatRow, MonitorStore, StaffContact, StaffWorld } from './types.js';
 
 /** Every statement, by name. test/grants.test.ts iterates this object. */
@@ -76,7 +76,8 @@ FROM "OffboardResidual" GROUP BY "customerId" HAVING count(*) FILTER (WHERE "las
   // The MSP-wide channel (customerId IS NULL), read twice: when deciding who to claim for and right before sending.
   digestChannels: `SELECT "id", "slackChannelId" FROM "NotificationChannel"
 WHERE "customerId" IS NULL AND "kind" = 'SLACK_BOT' AND "enabled" = true AND "slackChannelId" IS NOT NULL ORDER BY "id"`,
-  digestUsers: `SELECT "id", "role", "seeAll", "status", "customerId" FROM "User" WHERE "customerId" IS NULL AND "status" = 'ACTIVE' ORDER BY "id"`,
+  digestUsers: `SELECT "id", "role", "status", "customerId" FROM "User" WHERE "customerId" IS NULL AND "status" = 'ACTIVE' ORDER BY "id"`,
+  digestRows: `SELECT "status", count(*)::int AS n FROM "DigestDelivery" WHERE "businessDay" = $1::date GROUP BY "status"`,
   // The claim: the primary key (businessDay, kind, targetId) decides who sends. No row back = somebody else has it.
   digestClaim: `INSERT INTO "DigestDelivery"("businessDay", "kind", "targetId", "status") VALUES ($1::date, $2::"DigestKind", $3, 'CLAIMED')
 ON CONFLICT ("businessDay", "kind", "targetId") DO NOTHING RETURNING "targetId"`,
@@ -210,9 +211,15 @@ export class PgMonitorStore implements MonitorStore, DigestStore {
       emailVerifiedAt: date(c.emailVerifiedAt), slackVerifiedAt: date(c.slackVerifiedAt),
     }));
     const users = (await this.rows(SQL.digestUsers)).map((u) => ({
-      id: String(u.id), role: String(u.role), seeAll: u.seeAll === true, status: String(u.status), customerId: u.customerId === null ? null : String(u.customerId),
+      id: String(u.id), role: String(u.role), status: String(u.status), customerId: u.customerId === null ? null : String(u.customerId),
     }));
     return { contacts, users };
+  }
+
+  async digestRows(businessDay: string): Promise<DigestRowCounts> {
+    const out: DigestRowCounts = { CLAIMED: 0, SENT: 0, FAILED: 0 };
+    for (const r of await this.rows(SQL.digestRows, [businessDay])) if (r.status === 'CLAIMED' || r.status === 'SENT' || r.status === 'FAILED') out[r.status] = Number(r.n);
+    return out;
   }
 
   async claimDigest(businessDay: string, kind: DigestKind, targetId: string): Promise<boolean> {

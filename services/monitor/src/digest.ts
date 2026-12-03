@@ -15,15 +15,17 @@
 import { SEND_TIMEOUT_MS, buildDigest, digestInstant, digestWindowFor, isBusinessDay, kstDay, verifiedAt } from '@alarmops/core';
 import type { Digest, DigestData, NotificationSender, OutboundMessage } from '@alarmops/core';
 import type { StaffContact } from './types.js';
+import type { Problem } from './types.js';
 import { sendWithTimeout, type Logger } from './watcher.js';
 
 export type DigestKind = 'SLACK' | 'EMAIL';
 export type DigestStatus = 'CLAIMED' | 'SENT' | 'FAILED';
 
 export interface DigestChannel { id: string; slackChannelId: string }
-export interface DigestUser { id: string; role: string; seeAll: boolean; status: string; customerId: string | null }
+export interface DigestUser { id: string; role: string; status: string; customerId: string | null }
 /** What the e-mail recipient decision needs: MSP contacts (no phone, no name) and MSP users (role, scope flag). */
 export interface DigestStaff { contacts: StaffContact[]; users: DigestUser[] }
+export type DigestRowCounts = Record<DigestStatus, number>;
 export interface DigestRecipient { contactId: string; email: string }
 
 /** The digest's only door to the database. PgMonitorStore implements it with alarmops_monitor's grants. */
@@ -35,6 +37,8 @@ export interface DigestStore {
   /** Enabled MSP-wide Slack bot channels (customerId NULL). */
   digestChannels(): Promise<DigestChannel[]>;
   digestStaff(): Promise<DigestStaff>;
+  /** DigestDelivery rows of one business day by status (for the watcher's digest-stale judgment). */
+  digestRows(businessDay: string): Promise<DigestRowCounts>;
   /** INSERT ... ON CONFLICT DO NOTHING: true = this call won the claim. */
   claimDigest(businessDay: string, kind: DigestKind, targetId: string): Promise<boolean>;
   /** CLAIMED -> SENT / FAILED (a final row is not rewritten). */
@@ -74,7 +78,7 @@ export interface DigestSummary {
 /**
  * Who gets an e-mail copy: INTERNAL contacts without a customer (MSP staff), active, with an e-mail that was verified
  * (a real, not-future time), whose console user is an ACTIVE MSP user (no customerId) that sees every customer
- * (any role: an MSP user always sees every customer, D-55). A customer's contact is never chosen, whatever its user row says. Sorted by id, capped.
+ * (any role: an MSP user always sees every customer, API-CONTRACT 구현 메모 #69). If a staff scope restriction is ever introduced, pickEmailRecipients AND digestText (the body is the all-customer digest) must be changed together. A customer's contact is never chosen, whatever its user row says. Sorted by id, capped.
  */
 export function pickEmailRecipients(staff: DigestStaff, now: Date): DigestRecipient[] {
   const users = new Map(staff.users.map((u) => [u.id, u]));
@@ -193,4 +197,33 @@ export async function runDigest(deps: DigestDeps): Promise<DigestSummary> {
   const worst = (['send_failed', 'record_failed', 'error'] as const).find((f) => sendFailures.has(f));
   if (worst) throw new DigestFailedError(worst);
   return { businessDay: day, sent, failed };
+}
+
+/** MonitorAlertState name of the "the digest did not go out" watch (D-46, security recommendation 1). */
+export const DIGEST_STATE_NAME = 'digest-stale';
+/** The digest should have been delivered this long after 10:00 KST; after that, no row / FAILED is a problem. */
+export const DIGEST_DEADLINE_MIN = 30;
+/** A CLAIMED row still there this long after the deadline counts as stuck (DigestDelivery has no claim time, so the age is measured from the deadline). */
+export const DIGEST_CLAIM_STUCK_MIN = 15;
+
+/**
+ * digest-stale (watcher step): on a business day, after 10:30 KST, the digest is a problem when there is somewhere to send it
+ * and (a) no DigestDelivery row exists for the day, or (b) a row is FAILED, or (c) a row is still CLAIMED 15 minutes after
+ * the deadline. A day without targets (no channel, no recipient: `digest.no_targets`) is not a problem. Reasons are fixed text.
+ * Known limit: a FAILED row stays a problem for the rest of the day (a person re-sends; recovery comes with the next business day).
+ */
+export async function judgeDigest(store: DigestStore, at?: Date): Promise<Problem | null> {
+  const now = at ?? (await store.dbNow());
+  const day = kstDay(now);
+  if (!isBusinessDay(day)) return null;
+  const deadline = digestInstant(day).getTime() + DIGEST_DEADLINE_MIN * 60_000;
+  if (now.getTime() < deadline) return null;
+  const rows = await store.digestRows(day);
+  if (rows.FAILED > 0) return { name: DIGEST_STATE_NAME, reason: '10시 요약 발송에 실패한 항목이 있습니다. 콘솔에서 확인하고 필요하면 다시 보내 주세요' };
+  if (rows.CLAIMED > 0 && now.getTime() >= deadline + DIGEST_CLAIM_STUCK_MIN * 60_000) return { name: DIGEST_STATE_NAME, reason: '10시 요약이 발송 선점 후 끝나지 않았습니다(중간에 멈췄을 수 있음)' };
+  if (rows.CLAIMED + rows.SENT + rows.FAILED === 0) {
+    const [channels, staff] = await Promise.all([store.digestChannels(), store.digestStaff()]);
+    if (channels.length > 0 || pickEmailRecipients(staff, now).length > 0) return { name: DIGEST_STATE_NAME, reason: '10시 요약이 오늘 한 건도 발송되지 않았습니다' };
+  }
+  return null;
 }
