@@ -102,14 +102,14 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
   async slackChannelVerified(customerId: string): Promise<boolean> { return this.slackVerifiedVia(this.sql, customerId); }
   private async slackVerifiedVia(q: SqlExecutor, customerId: string): Promise<boolean> {
     return (await q.query(
-      `SELECT 1 FROM "NotificationChannel" WHERE "customerId" = $1 AND "scopeType" = 'CUSTOMER' AND "scopeId" = $1 AND "kind" IN ('SLACK_BOT', 'SLACK_WEBHOOK') AND "enabled" AND "verifiedAt" IS NOT NULL LIMIT 1`,
+      `SELECT 1 FROM "NotificationChannel" WHERE "customerId" = $1 AND "scopeType" = 'CUSTOMER' AND "scopeId" = $1 AND "kind" = 'SLACK_BOT' AND "enabled" AND "verifiedAt" IS NOT NULL LIMIT 1`,
       [customerId],
     )).length > 0;
   }
   private async slackVerifiedMany(q: SqlExecutor, customerIds: string[]): Promise<Set<string>> {
     if (!customerIds.length) return new Set();
     const rows = await q.query(
-      `SELECT DISTINCT "customerId" FROM "NotificationChannel" WHERE "customerId" = ANY($1::text[]) AND "scopeType" = 'CUSTOMER' AND "scopeId" = "customerId" AND "kind" IN ('SLACK_BOT', 'SLACK_WEBHOOK') AND "enabled" AND "verifiedAt" IS NOT NULL`,
+      `SELECT DISTINCT "customerId" FROM "NotificationChannel" WHERE "customerId" = ANY($1::text[]) AND "scopeType" = 'CUSTOMER' AND "scopeId" = "customerId" AND "kind" = 'SLACK_BOT' AND "enabled" AND "verifiedAt" IS NOT NULL`,
       [customerIds]);
     return new Set(rows.map((r) => r.customerId as string));
   }

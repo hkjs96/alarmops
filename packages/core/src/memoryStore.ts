@@ -366,7 +366,7 @@ export class MemoryTickStore implements TickRepository, RetentionRepository {
       if (j.attempts >= MAX_ATTEMPTS) {
         // Every allowed send was started and the last one never reported back: give up, on the record (R-3).
         j.status = 'FAILED'; j.lastError = j.lastError ?? 'gave up after a send that never finished';
-        const channel = j.channel === 'SLACK_BOT' || j.channel === 'SLACK_WEBHOOK';
+        const channel = j.channel === 'SLACK_BOT';
         this.logs.push({
           id: this.nextId('log'), at: now, customerId: j.customerId, incidentId: j.incidentId, jobId: j.id, channel: j.channel, status: 'FAILED',
           targetSummary: channel ? 'Slack channel' : j.contactName ?? 'Unknown person', targetKind: channel ? 'MSP_CHANNEL' : 'STAFF', contactId: channel ? null : j.contactId,
@@ -424,12 +424,17 @@ export class MemoryTickStore implements TickRepository, RetentionRepository {
   }
   async completeJob(
     jobId: string, claimSeq: number,
-    r: { status: 'SENT' | 'FAILED' | 'SKIPPED' | 'QUEUED'; providerMessageId?: string | null; error?: string | null; errorCode?: DeliveryReason | null },
+    r: { status: 'SENT' | 'FAILED' | 'SKIPPED' | 'QUEUED'; providerMessageId?: string | null; error?: string | null; errorCode?: DeliveryReason | null; retryAfterSec?: number },
     log?: DeliveryLog, event?: IncidentEventInput,
   ) {
     const j = this.jobById(jobId, claimSeq);
     if (!j) return false; // WHERE status='SENDING' AND claimSeq=? matched nothing
     j.status = r.status;
+    if (r.status === 'QUEUED' && r.retryAfterSec && r.retryAfterSec > 0) {
+      // The provider's own wait (Slack Retry-After): never earlier than beginSend wrote, never further than the store's own cap (R-2).
+      const t = new Date(this.clock().getTime() + Math.min(r.retryAfterSec, RELEASE_HOLD_MAX_SEC) * 1000);
+      if (t.getTime() > j.nextAttemptAt.getTime()) { j.nextAttemptAt = t; j.dueAt = t; }
+    }
     if (r.providerMessageId) j.providerMessageId = r.providerMessageId;
     j.lastError = r.error != null ? (r.status === 'SKIPPED' ? r.error : sanitizeProviderError(r.error)) : r.status === 'SENT' ? null : j.lastError;
     // R-9: the store masks the provider text itself, whatever the caller did (masking twice only ever masks more).

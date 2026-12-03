@@ -10,7 +10,7 @@ export type { Severity };
 export type IncidentStatus = "TRIGGERED" | "ACKNOWLEDGED" | "RESOLVED";
 export type AlertSource = "CLOUDWATCH" | "PROMETHEUS" | "GRAFANA";
 export type StepTargetType = "PERSON" | "ROTATION" | "ALL_RESPONDERS";
-export type Channel = "SLACK_BOT" | "SLACK_WEBHOOK" | "SLACK_DM" | "EMAIL" | "SMS" | "VOICE";
+export type Channel = "SLACK_BOT" | "SLACK_DM" | "EMAIL" | "SMS" | "VOICE";
 
 export interface Paginated<T> {
   items: T[];

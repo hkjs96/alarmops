@@ -243,7 +243,7 @@ export interface TickRepository extends Partial<RetentionRepository> {
    */
   completeJob(
     jobId: string, claimSeq: number,
-    r: { status: 'SENT' | 'FAILED' | 'SKIPPED' | 'QUEUED'; providerMessageId?: string | null; error?: string | null; errorCode?: DeliveryReason | null },
+    r: { status: 'SENT' | 'FAILED' | 'SKIPPED' | 'QUEUED'; providerMessageId?: string | null; error?: string | null; errorCode?: DeliveryReason | null; retryAfterSec?: number },
     log?: DeliveryLog, event?: IncidentEventInput,
   ): Promise<boolean>;
 
@@ -1069,7 +1069,7 @@ async function sendOne(c: Ctx, job: NotificationJob, windows: Map<string, Promis
     const now = c.at();
     const inc = await c.repo.findIncidentById(job.incidentId);
     const person = job.contactId ? await c.repo.getContact(job.contactId) : null;
-    const slack = job.channel === 'SLACK_BOT' || job.channel === 'SLACK_WEBHOOK' ? await c.repo.slackDestinations(job) : { channels: [], owner: 'MSP' as const };
+    const slack = job.channel === 'SLACK_BOT' ? await c.repo.slackDestinations(job) : { channels: [], owner: 'MSP' as const };
     let mutedUntil: Date | null = null;
     if (inc && inc.status !== 'RESOLVED' && inc.severity !== 'SEV_1') {
       const k = inc.customerId ?? '';
@@ -1105,7 +1105,7 @@ async function sendOne(c: Ctx, job: NotificationJob, windows: Map<string, Promis
       if (written) c.sum.notify.failed++;
     } else if (out.status === 'RETRY') {
       signal = out.errorCode === 'TIMEOUT' ? 'TIMEOUT' : 'ANSWERED';
-      written = await c.repo.completeJob(job.id, job.claimSeq, { status: 'QUEUED', error: out.error, errorCode: out.errorCode });
+      written = await c.repo.completeJob(job.id, job.claimSeq, { status: 'QUEUED', error: out.error, errorCode: out.errorCode, ...(out.retryAfterSec ? { retryAfterSec: out.retryAfterSec } : {}) });
       if (written) c.sum.notify.retried++;
     } else {
       written = await c.repo.completeJob(job.id, job.claimSeq, { status: 'SKIPPED', error: out.reason }, undefined, inc ? skipEvent(job, out.reason, now) : undefined);
@@ -1125,7 +1125,7 @@ async function sendOne(c: Ctx, job: NotificationJob, windows: Map<string, Promis
       if (attempt != null) {
         const error = providerText(`internal error before or after the send: ${errMsg(err)}`, c.storeProviderText);
         if (attempt >= MAX_ATTEMPTS) {
-          const channel = job.channel === 'SLACK_BOT' || job.channel === 'SLACK_WEBHOOK';
+          const channel = job.channel === 'SLACK_BOT';
           const ok = await c.repo.completeJob(job.id, job.claimSeq, { status: 'FAILED', error, errorCode: 'GAVE_UP' }, {
             at: c.at(), customerId: job.customerId, incidentId: job.incidentId, jobId: job.id, channel: job.channel, status: 'FAILED',
             targetSummary: channel ? 'Slack channel' : job.contactName ?? 'Unknown person', targetKind: channel ? 'MSP_CHANNEL' : 'STAFF', contactId: channel ? null : job.contactId,

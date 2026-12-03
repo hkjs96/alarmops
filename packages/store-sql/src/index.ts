@@ -6,3 +6,4 @@ export { pgliteClient, type PGliteLike } from './drivers/pglite.js';
 export { prismaClient, type PrismaLike } from './drivers/prisma.js';
 export { newId } from './rows.js';
 export { SqlIngestStore } from './ingestRepo.js';
+export { SqlSlackSentLookup, SqlEmailSentLookup } from './sentLookup.js';

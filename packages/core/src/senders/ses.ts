@@ -2,7 +2,7 @@
  * SES e-mail adapter (D-52, D-66): `@aws-sdk/client-sesv2` SendEmail, Seoul, IAM only. From and identity ARN come
  * from config and are fixed; one job = one recipient. The recipient address never appears in a log or error text.
  */
-import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
+import { SESv2Client, SendEmailCommand, type SESv2ClientConfig } from '@aws-sdk/client-sesv2';
 import type { NotificationSender, OutboundMessage, SendResult } from '../notify.js';
 import { ADAPTER_TIMEOUT_MS, KeyedSerializer, assertLane, errorLabel, failure, warn, withTimeout, type SentMessageLookup } from './common.js';
 
@@ -12,12 +12,15 @@ export interface SesClientLike {
   send(cmd: { input: unknown }, opts?: { abortSignal?: AbortSignal }): Promise<{ MessageId?: string }>;
 }
 
-export function createSesClient(region = SES_REGION): SesClientLike {
-  return new SESv2Client({ region }) as unknown as SesClientLike;
+/** `credentials`: the caller's provider (the console passes the Vercel OIDC one); without it the SDK's default chain. */
+export function createSesClient(region = SES_REGION, credentials?: SESv2ClientConfig['credentials']): SesClientLike {
+  return new SESv2Client({ region, ...(credentials ? { credentials } : {}) }) as unknown as SesClientLike;
 }
 
 export interface SesSenderConfig {
   client?: SesClientLike;
+  /** Used when `client` is not given. */
+  credentials?: SESv2ClientConfig['credentials'];
   /** SES_FROM_ADDRESS */
   fromAddress: string | undefined;
   /** SES_IDENTITY_ARN */
@@ -59,7 +62,7 @@ export function createSesSender(cfg: SesSenderConfig): NotificationSender {
         warn('ses.lookup_failed');
         return failure('PROVIDER_ERROR', true, 'ses idempotency lookup failed');
       }
-      client ??= createSesClient();
+      client ??= createSesClient(SES_REGION, cfg.credentials);
       const c = client;
       const input = {
         FromEmailAddress: cfg.fromAddress,
