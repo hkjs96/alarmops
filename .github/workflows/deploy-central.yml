@@ -14,7 +14,7 @@ run-name: deploy-central ${{ github.event.workflow_run.head_sha || github.sha }}
 # Five jobs; only `plan` and `apply` can reach AWS, and only they run in the `central` environment (branch main only):
 #   gate    no environment, contents: read only. Skips everything when the merged commit touched no central path.
 #   build   no environment, contents: read only, NO id-token. Runs repository and package-registry code (npm, esbuild, pip):
-#           builds the four Lambda bundles and writes the sha256 manifest right after bundling. It cannot mint the
+#           builds the five Lambda bundles and writes the sha256 manifest right after bundling. It cannot mint the
 #           AWS OIDC token, so a compromised dependency cannot become the central deploy role.
 #   checks  no environment, contents: read only. cfn-lint (installed from infra/requirements-ci.txt, --require-hashes)
 #           and the template tests.
@@ -31,7 +31,7 @@ run-name: deploy-central ${{ github.event.workflow_run.head_sha || github.sha }}
 # bundle; .github/scripts/bundle_manifest.py), exposes its checksum as a job output and uploads bundles + manifest as the
 # artifact `central-code`. `plan` and `apply` compare against the job output (the artifact store cannot swap the files);
 # `apply` reads the PROCESSED template of the change set, downloads every Lambda code zip it references and requires each
-# zip's per-file sha256 list to equal exactly one manifest entry (all four used; symlinks and special files rejected).
+# zip's per-file sha256 list to equal exactly one manifest entry (all five used; symlinks and special files rejected).
 # The deploy role therefore also needs cloudformation:GetTemplate on the stack and s3:GetObject on the SAM bucket
 # (infra/aws/README.md). The manifest does not cover file modes.
 #
@@ -115,8 +115,10 @@ jobs:
       - run: npm ci --ignore-scripts
       # The ingest bundle (esbuild) does not import @prisma/client, so no `prisma generate` is needed. If a Lambda ever
       # imports it, add `npx prisma generate --schema db/prisma/schema.prisma` here before the build.
-      - name: Build the ingest Lambda bundles
-        run: npm run build:lambda -w @alarmops/ingest
+      - name: Build the ingest and monitor Lambda bundles
+        run: |
+          npm run build:lambda -w @alarmops/ingest
+          npm run build:lambda -w @alarmops/monitor
       # Fingerprint right after bundling, before any other third-party code (setup-python, pip) runs.
       - name: Stage and fingerprint the ingest bundles
         run: |
@@ -127,6 +129,9 @@ jobs:
             cp -R --no-dereference "services/ingest/dist/$name" "$art/bundle/$name"
             python3 -I .github/scripts/bundle_manifest.py manifest "$art/bundle/$name" "$art/manifest/$name.sha256"
           done
+          [ -f services/monitor/dist/watcher/index.mjs ] || { echo "::error::Missing build output: services/monitor/dist/watcher/index.mjs"; exit 1; }
+          cp -R --no-dereference services/monitor/dist/watcher "$art/bundle/monitor"
+          python3 -I .github/scripts/bundle_manifest.py manifest "$art/bundle/monitor" "$art/manifest/monitor.sha256"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -142,7 +147,7 @@ jobs:
           [ -f services/alarm-engine/build/alarm_engine/handler.py ] || { echo "::error::Missing build output: services/alarm-engine/build/alarm_engine/handler.py"; exit 1; }
           cp -R --no-dereference services/alarm-engine/build "$art/bundle/engine"
           python3 -I .github/scripts/bundle_manifest.py manifest "$art/bundle/engine" "$art/manifest/engine.sha256"
-          (cd "$art/manifest" && sha256sum webhook.sha256 eventbridge.sha256 consumer.sha256 engine.sha256 > MANIFEST.sha256)
+          (cd "$art/manifest" && sha256sum webhook.sha256 eventbridge.sha256 consumer.sha256 engine.sha256 monitor.sha256 > MANIFEST.sha256)
           sum=$(sha256sum "$art/manifest/MANIFEST.sha256" | cut -d' ' -f1)
           echo "manifest_sha256=$sum" >> "$GITHUB_OUTPUT"
           { echo "## Built code"; echo; echo "commit \`$(git rev-parse HEAD)\`, manifest sha256 \`$sum\`"; echo; echo '```'; cat "$art/manifest/MANIFEST.sha256"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -208,15 +213,17 @@ jobs:
           [ -n "$EXPECTED" ] || { echo "::error::build did not output a manifest checksum"; exit 1; }
           [ "$(sha256sum "$art/manifest/MANIFEST.sha256" | cut -d' ' -f1)" = "$EXPECTED" ] || { echo "::error::manifest artifact does not match the build job output"; exit 1; }
           (cd "$art/manifest" && sha256sum -c MANIFEST.sha256 >/dev/null)
-          for name in webhook eventbridge consumer engine; do
+          for name in webhook eventbridge consumer engine monitor; do
             python3 -I "$v" check-dir "$art/bundle/$name" "$art/manifest/$name.sha256"
           done
           [ -z "$(find "$art" -mindepth 1 -not -type f -not -type d)" ] || { echo "::error::artifact contains non-regular files"; exit 1; }
           mkdir -p services/ingest/dist
           for name in webhook eventbridge consumer; do cp -R --no-dereference "$art/bundle/$name" "services/ingest/dist/$name"; done
           cp -R --no-dereference "$art/bundle/engine" services/alarm-engine/build
+          mkdir -p services/monitor/dist
+          cp -R --no-dereference "$art/bundle/monitor" services/monitor/dist/watcher
           # CodeUri paths (infra/aws/central.yaml) hold exactly the verified files.
-          for pair in webhook=services/ingest/dist/webhook eventbridge=services/ingest/dist/eventbridge consumer=services/ingest/dist/consumer engine=services/alarm-engine/build; do
+          for pair in webhook=services/ingest/dist/webhook eventbridge=services/ingest/dist/eventbridge consumer=services/ingest/dist/consumer engine=services/alarm-engine/build monitor=services/monitor/dist/watcher; do
             python3 -I "$v" check-dir "${pair#*=}" "$art/manifest/${pair%%=*}.sha256"
           done
           echo "Verified artifact, manifest sha256 $EXPECTED" >> "$GITHUB_STEP_SUMMARY"
@@ -372,7 +379,7 @@ jobs:
             --query TemplateBody --output json > "$RUNNER_TEMP/processed.json"
           jq -r '.Resources[] | select(.Type=="AWS::Lambda::Function") | "\(.Properties.Code.S3Bucket) \(.Properties.Code.S3Key)"' \
             "$RUNNER_TEMP/processed.json" | sort -u > "$RUNNER_TEMP/code-refs.txt"
-          [ "$(wc -l < "$RUNNER_TEMP/code-refs.txt")" -eq 4 ] || { echo "::error::expected 4 distinct Lambda code objects"; cat "$RUNNER_TEMP/code-refs.txt"; exit 1; }
+          [ "$(wc -l < "$RUNNER_TEMP/code-refs.txt")" -eq 5 ] || { echo "::error::expected 5 distinct Lambda code objects"; cat "$RUNNER_TEMP/code-refs.txt"; exit 1; }
           used=""
           n=0
           while read -r bucket key; do
@@ -382,7 +389,7 @@ jobs:
             hit=$(python3 -I .github/scripts/bundle_manifest.py check-zip "$RUNNER_TEMP/code-$n.zip" "$m") || { echo "::error::Lambda code object $n (s3://$bucket/$key) does not match any bundle the build produced"; exit 1; }
             used="$used $hit"
           done < "$RUNNER_TEMP/code-refs.txt"
-          for b in webhook eventbridge consumer engine; do
+          for b in webhook eventbridge consumer engine monitor; do
             case " $used " in *" $b "*) ;; *) echo "::error::bundle $b is not in the change set"; exit 1;; esac
           done
           echo "Verified: change set code = build output (manifest $EXPECTED)" | tee -a "$GITHUB_STEP_SUMMARY"

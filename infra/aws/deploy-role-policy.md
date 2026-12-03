@@ -152,6 +152,7 @@
 | `AlarmOpsCentral-Engine` (엔진 Lambda 실행 역할) | 명령 큐 Receive/Delete/GetQueueAttributes/ChangeMessageVisibility, 엔진 DB 비밀 `GetSecretValue`, 자기 로그 그룹 `CreateLogStream`/`PutLogEvents`, `sts:AssumeRole`(고객 `AlarmOps-*`, ExternalId 필수), 선택 `AlarmOpsCentral-RemediatorCaller` | 예 |
 | `AlarmOpsCentral-RemediatorCaller` | 고객 `AlarmOps-Remediator` `sts:AssumeRole`(ExternalId 필수) | 예(`AlarmOps-*`) |
 | `AlarmOpsCentral-VercelConsole` | 명령 큐 `SendMessage`, Slack 봇 토큰 비밀 `GetSecretValue`(비밀 하나, D-66 보충), 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건) | 예 |
+| `AlarmOpsCentral-MonitorWatcher` (감시자 Lambda 실행 역할, #39) | 자기 로그 그룹 `CreateLogStream`/`PutLogEvents`, 감시자 DB 비밀과 Slack 봇 토큰 비밀 `GetSecretValue`(ARN 둘), 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건) | 예. 경계·배포 역할 확장 불필요(`events:PutRule`·`lambda:AddPermission`·`cloudwatch:PutMetricAlarm`은 이미 있음). `lambda:*FunctionEventInvokeConfig`는 넣지 않았으므로 비동기 재시도는 기본값 |
 | SAM 함수 역할 3개 (`alarmops-central-…FunctionRole-…`) | 알림 큐 `SendMessage`, 수집 DB 비밀 `GetSecretValue`, 로그. 소비자는 SQS 이벤트 소스라 SAM이 붙이는 `AWSLambdaSQSQueueExecutionRole`(Receive/Delete/GetQueueAttributes)와 `AWSLambdaBasicExecutionRole`(로그) | 예 |
 
 ### GO-LIVE 목록과 다른 점 (틈)

@@ -756,6 +756,48 @@ Resources:
                     StringEquals: { "ses:FromAddress": !Ref SesFromAddress }
                 - !Ref AWS::NoValue
 
+  # D-44/D-66 Slack delivery watcher: its own role (never CentralRole). Reads only its own DB secret and the Slack bot token secret,
+  # writes its log group, and sends email through the one SES identity with the one From address (only when HasSes). Nothing else.
+  MonitorWatcherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
+      RoleName: AlarmOpsCentral-MonitorWatcher
+      Description: Slack delivery watcher Lambda. GetSecretValue on the monitor DB secret and the Slack bot token secret, own logs, ses:SendEmail (one identity). Nothing else.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" }
+      Policies:
+        - PolicyName: watcher
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${MonitorWatcherLogGroup.Arn}:*"
+              - Sid: ReadWatcherSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref MonitorDbSecret
+                  - !Ref SlackBotTokenSecret
+              - !If
+                - HasSes
+                - Sid: SendEmailFromVerifiedIdentity
+                  Effect: Allow
+                  Action: ses:SendEmail
+                  Resource: !Ref SesIdentityArn
+                  Condition:
+                    StringEquals: { "ses:FromAddress": !Ref SesFromAddress }
+                - !Ref AWS::NoValue
+
   # ================================================================ log groups
   EngineLogGroup:
     Type: AWS::Logs::LogGroup
@@ -779,6 +821,12 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-alert-consumer"
+      RetentionInDays: !Ref LogRetentionDays
+
+  MonitorWatcherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-monitor-watcher"
       RetentionInDays: !Ref LogRetentionDays
 
   # ================================================================ alarm engine
@@ -820,6 +868,53 @@ Resources:
             FunctionResponseTypes: [ReportBatchItemFailures]
             ScalingConfig:
               MaximumConcurrency: !Ref EngineMaxConcurrency
+
+  # ================================================================ monitor watcher (D-44, D-66)
+  # Runs every minute, independent of the tick. Reserved concurrency 1: overlapping runs cannot happen.
+  # Lambda's default async retries (up to 2) stay on: no EventInvokeConfig, because the deploy role has no
+  # lambda:*FunctionEventInvokeConfig and is not widened for this. Safe by design (security review): a sure failure rolls the
+  # claim back so the retry sends again; if the claim stayed, the retry does nothing; concurrency 1 prevents overlap.
+  MonitorWatcherFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: [MonitorWatcherRole]
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-monitor-watcher"
+      CodeUri: ../../services/monitor/dist/watcher/
+      Handler: index.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Timeout: 45
+      ReservedConcurrentExecutions: 1
+      Role: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-MonitorWatcher"
+      LoggingConfig:
+        LogGroup: !Ref MonitorWatcherLogGroup
+      Environment:
+        Variables:
+          # Values are read from Secrets Manager at run time; only ARNs / the From address are set here.
+          DATABASE_URL_SECRET_ARN: !Ref MonitorDbSecret
+          SLACK_BOT_TOKEN_SECRET_ARN: !Ref SlackBotTokenSecret
+          SES_IDENTITY_ARN: !Ref SesIdentityArn
+          SES_FROM_ADDRESS: !Ref SesFromAddress
+
+  # Explicit rule (not a SAM schedule event) so the invoke permission is scoped to this rule's ARN.
+  MonitorWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${ResourcePrefix}-monitor-watcher"
+      Description: Runs the Slack delivery watcher every minute.
+      ScheduleExpression: rate(1 minute)
+      State: ENABLED
+      Targets:
+        - Id: monitor-watcher
+          Arn: !GetAtt MonitorWatcherFunction.Arn
+
+  MonitorWatcherInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MonitorWatcherFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt MonitorWatcherRule.Arn
 
   # ================================================================ ingest
   # Function roles (SAM-generated) get exactly: send to alert-events, read the ingest DB secret, logs.
@@ -1034,6 +1129,25 @@ Resources:
       Statistic: Maximum
       Period: 300
       EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
+
+  MonitorWatcherErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ResourcePrefix}-monitor-watcher-errors"
+      AlarmDescription: The Slack delivery watcher failed (DB or config error). The topic must be an email subscription; Slack/SES cannot carry this alarm because the watcher is the path that sends them.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref MonitorWatcherFunction
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 1
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching

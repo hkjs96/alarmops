@@ -132,14 +132,14 @@ class Schedule(unittest.TestCase):
         self.assertEqual(rule["ScheduleExpression"], "rate(1 minute)")
         self.assertEqual(rule["State"], "ENABLED")
         (tgt,) = rule["Targets"]
-        self.assertEqual(tgt["Arn"], {"Fn::GetAtt": ["MonitorWatcherFunction", "Arn"]})
+        self.assertEqual(tgt["Arn"], {"Fn::GetAtt": "MonitorWatcherFunction.Arn"})
 
     def test_permission_scoped_to_the_rule(self):
         p = R["MonitorWatcherInvokePermission"]["Properties"]
         self.assertEqual(p["FunctionName"], {"Ref": "MonitorWatcherFunction"})
         self.assertEqual(p["Action"], "lambda:InvokeFunction")
         self.assertEqual(p["Principal"], "events.amazonaws.com")
-        self.assertEqual(p["SourceArn"], {"Fn::GetAtt": ["MonitorWatcherRule", "Arn"]})
+        self.assertEqual(p["SourceArn"], {"Fn::GetAtt": "MonitorWatcherRule.Arn"})
 
 
 class ErrorsAlarm(unittest.TestCase):
