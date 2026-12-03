@@ -574,7 +574,7 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 | GET `/verify/{token}` | 1회용 확인 링크(세션 불필요, 토큰 해시 대조) | 토큰 |
 | GET/POST `/customers/{id}/integrations`, PATCH/DELETE `/integrations/{id}` | Prometheus/Grafana. 생성 응답에만 평문 토큰 1회 | A |
 | POST `/integrations/{id}/rotate-token` | 이전 토큰 즉시 무효(R5-1) | A |
-| GET/POST `/notification-channels`, PATCH/DELETE `/{id}`, POST `/{id}/test` | 중복 409 | A, P(channels) |
+| GET/POST `/notification-channels`, PATCH/DELETE `/{id}`, POST `/{id}/test` | 중복 409. **MSP 공용 채널 부분만 구현(#39, 아래 "구현 메모 #39 MSP 공용 채널").** 고객별 채널·DELETE는 아직 없다 | A, P(channels) |
 | GET/POST `/users`, GET/PATCH `/users/{id}` | **구현됨(#69; 아래 "구현 메모 #69").** 전 고객 범위 ADMIN만(다른 직원 403, 범위가 좁은 ADMIN 403 `FORBIDDEN`, 포털 404). 목록 `{ items[{ id, name, kind: INTERNAL\|CUSTOMER, customerId, role, status: PENDING\|ACTIVE\|DISABLED, emailMasked, googleBound, lastLoginAt, createdAt, contactId: string\|null, contactName: string\|null }] }`(필터 `kind`·`customerId`·`status`·`role`·`q`). POST `{ email, name, kind, role?, customerId? }`, PATCH `{ role?, status?: ACTIVE\|DISABLED, customerId?, clearGoogleSub?: true }` 또는 `{ contactId: string\|null }`(혼자 보낸다; 아래 "직원-Contact 연결") | A |
 | GET `/me` | 세션 사용자 `{ id, name, email, role, kind: INTERNAL\|CUSTOMER, contactId: string\|null }`. `contactId`는 직원 로그인에 연결된 **활성** Contact의 id(연결이 없거나 그 Contact가 비활성이면 null, 포털 사용자는 항상 null). `role`은 실제로 적용되는 역할(포털 사용자는 VIEWER, 유효한 역할이 없는 직원도 VIEWER로 표시하되 쓰기는 거부). 범위 고객 목록은 `/scope-tree`가 준다 | 세션 |
 
@@ -710,3 +710,18 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 | Q-API-14 | **(현재 처리로 구현됨, §8.4 메모; 실제 발송은 아웃박스 자리가 정해지면)** D-35의 "주 Responder"(비상 열람 알림 대상)를 무엇으로 정하나: 고객 호출 순서 1단계의 첫 대상 vs 고객마다 지정하는 컬럼. 비상 `reason` 최소 길이, 비상 호출 한도 | 호출 순서 1단계 첫 대상(없으면 다른 ADMIN 전원), 1자 이상, 시간당 10회. security 검토 |
 | ~~Q-API-15~~ | ~~`alarm-commands` 표준 vs FIFO~~ | **닫힘(11/13): D-48.** 표준 큐 + `commandId` 멱등 + DLQ |
 | (DATA-MODEL Q-DM-01~19) | | DATA-MODEL §9 |
+
+### 구현 메모 #39 MSP 공용 채널 (D-46, D-66 보충)
+
+MSP 공용 Slack 채널(`NotificationChannel`의 `customerId` NULL, `scopeType`·`scopeId` NULL, `kind=SLACK_BOT`) 등록·수정·끔·테스트 발송. **전 고객 범위 ADMIN만**: 포털 사용자 404, 다른 직원 403 `ROLE_REQUIRED`(`details.role: ADMIN`), 범위가 좁은 ADMIN 403 `FORBIDDEN`(검사 순서는 `/users`와 같다: 세션 401 → 포털 404 → 역할 403 → 범위 403 → 입력 400). 고객 행(`customerId`가 있는 행)은 이 경로에서 보이지도 바뀌지도 않는다(id를 알아도 404).
+
+| 경로 | 요청 / 응답 |
+|---|---|
+| GET `/notification-channels?scope=MSP` | `scope`는 필수이고 `MSP`만 받는다(아니면 400). 응답 `{ items: ChannelView[] }`, id 순 |
+| POST `/notification-channels` | `{ scope: "MSP", kind: "SLACK_BOT", slackChannelId, enabled?: boolean }`(`enabled` 기본 true). 201 + `Location` + `ChannelView`, `verifiedAt: null`. 같은 `slackChannelId`가 이미 있으면 409 `ALREADY_EXISTS`(조용한 덮어쓰기 금지). 감사 `notification_channel.create` |
+| PATCH `/notification-channels/{id}` | `{ slackChannelId?, enabled? }`(하나 이상). `slackChannelId`가 바뀌면 `verifiedAt`을 `null`로 되돌린다(새 채널은 다시 테스트). 같은 값이면 변경 없음(감사 행 없음). 다른 행과 겹치면 409 `ALREADY_EXISTS`. 감사 `notification_channel.update`. **삭제는 없다: 끄기(`enabled:false`)가 끝 상태** |
+| POST `/notification-channels/{id}/test` | 본문 없음. Slack 어댑터로 테스트 메시지 1건(고정 문구, 사용자 입력 없음)을 보낸다. 성공 200 `{ ok: true, verifiedAt }`(`verifiedAt` = 서버 시계, 감사 `notification_channel.verify`). 실패 200 `{ ok: false, reason }`: `reason`은 `INVALID_DESTINATION \| NOT_CONFIGURED \| RATE_LIMITED \| PROVIDER_REJECTED \| PROVIDER_ERROR \| TIMEOUT` 코드뿐(업체 문구 없음), `verifiedAt`은 바뀌지 않는다(이미 확인된 채널이 실패해도 지우지 않음). 어댑터가 설정되지 않았으면 503 `NOT_CONFIGURED`(발송 시도·시도 기록 없음). **채널당 1분에 1회**: 성공·실패 모두 시도로 세고, 1분 안의 두 번째 호출은 429 `RATE_LIMITED`(`Retry-After`, `details.retryAfterSec`)이며 발송하지 않는다. 시도 기록은 감사 행 `notification_channel.test`(`after: { slackChannelId }`)이고 발송 전에 같은 트랜잭션에서 선점해 동시 호출에도 한 건만 나간다. 꺼진 채널도 테스트할 수 있다. 응답은 재생(`Idempotency-Key`)하지 않는다 |
+
+`ChannelView` = `{ id, scope: "MSP", kind: "SLACK_BOT", slackChannelId, enabled, verifiedAt: ISO \| null }`. 입력 검증: `slackChannelId`는 `^[CG][A-Z0-9]{8,14}$`(Slack 공개 채널 `C…`, 비공개 `G…`)이고 아니면 400 `VALIDATION_FAILED`. 모르는 키는 400. `kind`는 `SLACK_BOT`만(`SLACK_WEBHOOK`은 폐기, D-66). 감사 행은 `customerId` NULL, `targetType: "NotificationChannel"`, 채널 ID는 비밀이 아니라 `before`·`after`에 넣는다(봇 토큰은 어디에도 없다).
+
+**발송 목적지 통일(틱).** `tickRepo.slackDestinations`의 MSP 기본 목적지(`targetRef: 'msp-default'`이거나 고객 채널이 없을 때의 대체)는 이 MSP 행(`customerId` NULL, `SLACK_BOT`, `enabled`, `slackChannelId` 있음)을 읽는다. D-46 요약도 같은 행을 읽는다. **대체(임시):** MSP 행이 **하나도 없을 때만** `MspOrg.defaultSlackChannelId`를 쓴다. 행이 있으면(전부 꺼져 있어도) 대체하지 않는다: 끈 것은 의도된 변경이다. 대체는 콘솔 MSP 채널 화면이 들어가고 파일럿 MSP 행을 등록한 뒤(파일럿 실운영 전) 후속 마이그레이션에서 `MspOrg.defaultSlackChannelId`와 함께 제거한다.
