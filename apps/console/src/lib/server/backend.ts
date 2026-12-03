@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { authFromPrincipal, createApi, normalizeAuth, loadApiConfig, type ApiRequest, type ApiResponse, type AuthContext } from "@alarmops/api";
-import { SqlApiStore, pgClient } from "@alarmops/store-sql";
+import { SqlApiStore, pgClient, type SqlClient } from "@alarmops/store-sql";
 import { NotConfiguredError } from "../mode";
 import { databaseConfig } from "./db-config";
 import { commands, resolvePartition, retention, verificationSecret } from "./wiring";
@@ -30,7 +30,7 @@ class ConsoleStore extends SqlApiStore {
   }
 }
 
-interface Backend { repo: ConsoleStore; api: ReturnType<typeof createApi>; close(): Promise<void> }
+interface Backend { repo: ConsoleStore; /** the same pool the repo uses (the tick's sent-message lookups run on it) */ sql: SqlClient; api: ReturnType<typeof createApi>; close(): Promise<void> }
 const g = globalThis as unknown as { __aoBackend?: Backend };
 
 export function backend(env: Record<string, string | undefined> = process.env): Backend {
@@ -50,7 +50,7 @@ export function backend(env: Record<string, string | undefined> = process.env): 
     repo, config, partition, retention: retentionConfig, commands: commandPublisher, verificationSecret: verifySecret,
     log: (level, msg, data) => console[level === "error" ? "error" : "warn"](`[api] ${msg}`, data ?? {}),
   });
-  g.__aoBackend = { repo, api, close: () => client.close?.() ?? Promise.resolve() };
+  g.__aoBackend = { repo, sql: client, api, close: () => client.close?.() ?? Promise.resolve() };
   return g.__aoBackend;
 }
 

@@ -618,7 +618,7 @@
 }
 ```
 
-- `EventsRulesOnCentralBus`의 두 번째 Resource `rule/alarmops-sync-*`는 #123 주기 동기화 스케줄 규칙(기본 버스)용이다. 스케줄 규칙은 기본 버스에만 만들 수 있어 중앙 버스 경로로는 부족하고, 범위는 `alarmops-sync-` 접두 규칙뿐이다.
+- `EventsRulesOnCentralBus`의 두 번째 Resource `rule/alarmops-sync-*`는 #123 주기 동기화 스케줄 규칙(기본 버스)과 #39 감시자 1분 규칙 `alarmops-sync-monitor-watcher`용이다(범위를 좁히면 감시자 규칙이 깨진다). 스케줄 규칙은 기본 버스에만 만들 수 있어 중앙 버스 경로로는 부족하고, 범위는 `alarmops-sync-` 접두 규칙뿐이다.
 
 ### 문장별 요약
 
@@ -1288,7 +1288,7 @@ aws secretsmanager describe-secret --region ap-northeast-2 \
 | `IamPassRoleToLambdaOnly` | deploy-central | `apply` / 실행 | 함수 생성 시 실행 역할 전달(Lambda 서비스로만) |
 | `LambdaFunctions`, `LambdaEventSourceMappings*` 3개 | deploy-central | `apply` / 실행 | 함수 5개, SQS 이벤트 소스 2개, 규칙 호출 권한 |
 | `Sqs` | deploy-central | `apply` / 실행 | 큐 6개와 큐 정책 |
-| `EventsRulesOnCentralBus`, `EventsCentralBusRead` | deploy-central | `apply` / 실행 | 규칙 3개(감시자 1분 규칙 `alarmops-sync-monitor-watcher` 포함)와 대상·DLQ 설정 |
+| `EventsRulesOnCentralBus`, `EventsCentralBusRead` | deploy-central | `apply` / 실행 | 규칙 5개(중앙 버스 2, 기본 버스 `alarmops-sync-*` 3: 시간별·매일 동기화, 감시자 1분 `alarmops-sync-monitor-watcher`)와 대상·DLQ 설정 |
 | `LogGroups`, `LogsDescribe` | deploy-central | `apply` / 실행 | 로그 그룹 5개 |
 | `SecretsManagerSecretsNoValues` | deploy-central | `apply` / 실행 | 비밀 4개(DB 3개, Slack 봇 토큰 1개, 값 없이) |
 | `CloudWatchAlarms`, `CloudWatchDescribe` | deploy-central | `apply` / 실행 | 알람 6개(DLQ 5개, 감시자 오류 1개) |

@@ -13,9 +13,9 @@ import { attachBlocking, planTemplateAttach, planTemplateChange, templateBlockin
 import type { ResponderTemplateView, TemplateAttachInput, TemplateAttachOutcome, TemplateAttachWrite, TemplateCreate, TemplateImpactInput, TemplatePaging, TemplateRef, TemplateUpdate, TemplateUpdateOutcome } from './repo.js';
 import type { UserInfo } from './audience.js';
 import type { AlarmStateValue, ManagedAlarmFilter, ManagedAlarmRecord, MonitoringCursor, MonitoringOutside, MonitoringPage, MonitoringStateValue, ResourceFilter, ResourceRecord, ValueSourceValue } from './repo.js';
-import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome, UserContactOutcome } from './repo.js';
+import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome, UserContactOutcome, MspChannelRecord, MspChannelWriteOutcome, MspChannelTestClaim } from './repo.js';
 import type { AccountPatch, AccountWriteOutcome, AuditTemplate, CloudAccountRecord, ContactPatch, ContactScopeInfo, ContactWriteOutcome, ContactsWorld, NewAccount, NewContact, VerificationIssue, VerificationLimits, IssueOutcome, VerificationLink, VerificationTaken, VerifyChannelValue, ExportIncidentRow, RetentionView, RevealLogFilter, RevealLogRow, UserContactLinkFilter, UserContactLinkRow, RevealWrite, RevealWriteOutcome } from './repo.js';
-import { OFFBOARD_STEP_KEYS, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type MarkStepOutcome, type OffboardStepKey, type OffboardingState, type Principal, ResponderOp, ResponderWriteOutcome, RespondersState, RotationsWorld, AlertMemberRow, ApiRepository, IdempotentEntry, IncidentFilter, IncidentPage, NodeFilter, NotifiedPerson, OpenCounts, StatusCounts, UndoRecord } from './repo.js';
+import { MSP_CHANNEL_MAX, OFFBOARD_STEP_KEYS, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type MarkStepOutcome, type OffboardStepKey, type OffboardingState, type Principal, ResponderOp, ResponderWriteOutcome, RespondersState, RotationsWorld, AlertMemberRow, ApiRepository, IdempotentEntry, IncidentFilter, IncidentPage, NodeFilter, NotifiedPerson, OpenCounts, StatusCounts, UndoRecord } from './repo.js';
 
 /** Seed rows of the Monitoring API (memory store). The account is the tick store's account (`awsAccountId`); org position and capability flags are derived from it. */
 export interface MemoryResourceSeed {
@@ -776,6 +776,52 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
   }
   private emailTaken(email: string, exceptId?: string): boolean {
     return [...this.users.values()].some((u) => u.id !== exceptId && this.userRecord(u).email === email);
+  }
+  // ── MSP-wide Slack channel (#39) ──
+  private mspChannels = new Map<string, MspChannelRecord>();
+  private mspChannelSeq = 0;
+  async listMspChannels(): Promise<MspChannelRecord[]> {
+    return [...this.mspChannels.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).map((c) => ({ ...c }));
+  }
+  async createMspChannel(n: { slackChannelId: string }, audit: AuditTemplate): Promise<MspChannelWriteOutcome> {
+    if ([...this.mspChannels.values()].some((c) => c.slackChannelId === n.slackChannelId)) return 'ALREADY_EXISTS';
+    if (this.mspChannels.size >= MSP_CHANNEL_MAX) return 'LIMIT_EXCEEDED';
+    const id = `nc_msp_${++this.mspChannelSeq}`;
+    const row = { id, slackChannelId: n.slackChannelId, enabled: false, verifiedAt: null };
+    this.mspChannels.set(id, row);
+    this.audits.push({ ...audit, customerId: null, targetId: id });
+    return { ...row };
+  }
+  async updateMspChannel(id: string, patch: { slackChannelId?: string; enabled?: boolean }, audit: AuditTemplate): Promise<MspChannelWriteOutcome> {
+    const cur = this.mspChannels.get(id);
+    if (!cur) return 'NOT_FOUND';
+    const slackChannelId = patch.slackChannelId ?? cur.slackChannelId;
+    const moved = slackChannelId !== cur.slackChannelId;
+    const enabled = moved ? false : (patch.enabled ?? cur.enabled);
+    if (patch.enabled === true && (moved || !cur.verifiedAt)) return 'NOT_VERIFIED';
+    if (!moved && enabled === cur.enabled) return { ...cur };
+    if ([...this.mspChannels.values()].some((c) => c.id !== id && c.slackChannelId === slackChannelId)) return 'ALREADY_EXISTS';
+    const before = { slackChannelId: cur.slackChannelId, enabled: cur.enabled };
+    if (moved) cur.verifiedAt = null;
+    cur.slackChannelId = slackChannelId; cur.enabled = enabled;
+    this.audits.push({ ...audit, customerId: null, targetId: id, before, after: { slackChannelId, enabled } });
+    return { ...cur };
+  }
+  async claimMspChannelTest(id: string, at: Date, audit: AuditTemplate): Promise<MspChannelTestClaim> {
+    const cur = this.mspChannels.get(id);
+    if (!cur) return { kind: 'NOT_FOUND' };
+    const last = Math.max(0, ...this.audits.filter((a) => a.action === 'notification_channel.test' && a.targetType === 'NotificationChannel' && a.targetId === id).map((a) => a.at.getTime()));
+    if (last > 0 && at.getTime() - last < 60_000) return { kind: 'LIMITED', retryAfterSec: Math.max(1, Math.ceil((last + 60_000 - at.getTime()) / 1000)) };
+    this.audits.push({ ...audit, customerId: null, targetId: id, after: { slackChannelId: cur.slackChannelId } });
+    return { kind: 'CLAIMED', channel: { ...cur } };
+  }
+  async markMspChannelVerified(id: string, at: Date, slackChannelId: string, audit: AuditTemplate): Promise<MspChannelWriteOutcome> {
+    const cur = this.mspChannels.get(id);
+    if (!cur) return 'NOT_FOUND';
+    if (cur.slackChannelId !== slackChannelId) return 'CHANGED';
+    cur.verifiedAt = at;
+    this.audits.push({ ...audit, customerId: null, targetId: id });
+    return { ...cur };
   }
   async listUsers(f: UserFilter): Promise<UserRecord[]> {
     const needle = f.q?.toLowerCase();

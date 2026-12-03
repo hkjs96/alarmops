@@ -3,7 +3,7 @@
  * `createApi(deps).handle(request)` is all an adapter needs.
  */
 import { createHash } from 'node:crypto';
-import { IDEMPOTENCY_MAX_PER_USER, errorTag, type RetentionConfig } from '@alarmops/core';
+import { IDEMPOTENCY_MAX_PER_USER, errorTag, type NotificationSender, type RetentionConfig } from '@alarmops/core';
 import { isPartition, type Partition } from './partition.js';
 import { strictApiConfig, type ApiConfig } from './audience.js';
 import { requireAuth, scopeKey } from './auth.js';
@@ -19,6 +19,7 @@ import { createCustomer, listAccounts, createAccount, patchAccount, deleteAccoun
 import { listContacts, createContact, patchContact, deleteContact, verifyContact, verifyBulk, useVerifyLink, peekVerifyLink, type VerificationSender } from './contactsApi.js';
 import { createProject, createService, getCustomer, listCustomers, listProjects, listServices, patchCustomer, patchProject, patchService } from './orgApi.js';
 import { getResource, listManagedAlarms, listResources, postMonitoring } from './monitoringApi.js';
+import { createChannel, listChannels, patchChannel, testChannel } from './channelsApi.js';
 import { createUser, getUser, listUsers, listUserContactLinks, patchUser } from './usersApi.js';
 import { createTemplate, listTemplates, patchTemplate, previewCustomerTemplate, previewTemplate, putCustomerTemplate } from './templatesApi.js';
 import { acceptOverride, createOverride, declineOverride } from './overridesApi.js';
@@ -43,10 +44,14 @@ export interface ApiDeps {
   verification?: VerificationSender;
   /** Server secret (>= 32 chars) that keys the per-destination send cap (HMAC-SHA-256). Required when `verification` is set; otherwise link requests are 503 NOT_CONFIGURED. The console passes e.g. an env secret `VERIFY_HASH_SECRET`. */
   verificationSecret?: string;
+  /** Slack adapter for the MSP channel test send (POST /notification-channels/{id}/test, #39). Without it the test is 503 NOT_CONFIGURED. */
+  slackSender?: NotificationSender;
+  /** Gives up a channel test send after this many ms (reason TIMEOUT). Default 10000. */
+  slackTestTimeoutMs?: number;
   log?: (level: 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void;
 }
 
-type Handler = (req: ApiRequest, deps: { repo: ApiRepository; now: () => Date; config: ApiConfig; commands?: CommandPublisher; partition?: Partition; retention?: RetentionConfig; verification?: VerificationSender; verificationSecret?: string; log?: ApiDeps['log'] }, p: string[]) => Promise<ApiResponse>;
+type Handler = (req: ApiRequest, deps: { repo: ApiRepository; now: () => Date; config: ApiConfig; commands?: CommandPublisher; partition?: Partition; retention?: RetentionConfig; verification?: VerificationSender; verificationSecret?: string; slackSender?: NotificationSender; slackTestTimeoutMs?: number; log?: ApiDeps['log'] }, p: string[]) => Promise<ApiResponse>;
 interface Route {
   method: ApiRequest['method']; pattern: string[]; run: Handler;
   /** true → no session is required (the credential is in the path: GET /verify/{token}). Everything else answers 401 without one. */
@@ -118,6 +123,11 @@ export const ROUTES: Route[] = [
   route('POST', '/rotations/:id/overrides', (r, d, p) => createOverride(r, d, p[0]!)),
   route('POST', '/rotations/:id/overrides/:oid/accept', (r, d, p) => acceptOverride(r, d, p[0]!, p[1]!)),
   route('POST', '/rotations/:id/overrides/:oid/decline', (r, d, p) => declineOverride(r, d, p[0]!, p[1]!)),
+  // #39 MSP-wide Slack channel. A test send is never replayed: a second call is a second attempt (and hits the 1-per-minute limit).
+  route('GET', '/notification-channels', (r, d) => listChannels(r, d)),
+  route('POST', '/notification-channels', (r, d) => createChannel(r, d)),
+  route('PATCH', '/notification-channels/:id', (r, d, p) => patchChannel(r, d, p[0]!)),
+  route('POST', '/notification-channels/:id/test', (r, d, p) => testChannel(r, d, p[0]!), () => false),
   route('GET', '/staff', (r, d) => listStaff(r, d)),
   // D-35. The reveal response carries a contact value: never stored for replay (security review SQL R-7), a second call runs and is logged again.
   route('POST', '/contacts/:id/reveal', (r, d, p) => revealContact(r, d, p[0]!), () => false),
@@ -206,7 +216,7 @@ function checkedPartition(p: unknown): Partition {
 }
 
 export function createApi(deps: ApiDeps) {
-  const inner = { repo: deps.repo, now: deps.now ?? (() => new Date()), config: strictApiConfig(deps.config), commands: deps.commands, partition: deps.partition === undefined ? undefined : checkedPartition(deps.partition), retention: deps.retention, verification: deps.verification, verificationSecret: deps.verificationSecret, log: deps.log };
+  const inner = { repo: deps.repo, now: deps.now ?? (() => new Date()), config: strictApiConfig(deps.config), commands: deps.commands, partition: deps.partition === undefined ? undefined : checkedPartition(deps.partition), retention: deps.retention, verification: deps.verification, verificationSecret: deps.verificationSecret, slackSender: deps.slackSender, slackTestTimeoutMs: deps.slackTestTimeoutMs, log: deps.log };
   async function handle(req: ApiRequest): Promise<ApiResponse> {
     try {
       const m = match(req.method, req.path);

@@ -29,7 +29,7 @@ import * as retention from './retentionSql.js';
 class Abort<T> { constructor(readonly value: T) {} }
 
 const ALL_CHANNELS = Object.values(LANE_CHANNELS).flat();
-const SLACK_CHANNEL_KINDS = ['SLACK_BOT', 'SLACK_WEBHOOK'];
+export const SLACK_CHANNEL_KINDS: readonly string[] = ['SLACK_BOT'];
 /** `(ARRAY[30,60,120,300,600])[attempt]` — retryAt() of core as SQL. */
 const RETRY_SQL = `(ARRAY[${RETRY_DELAYS_SEC.join(',')}])`;
 
@@ -551,6 +551,11 @@ export class SqlTickStore implements TickRepository, RetentionRepository {
    */
   async slackDestinations(job: NotificationJob): Promise<{ channels: string[]; owner: 'CUSTOMER' | 'MSP' }> {
     const mspOf = async (): Promise<{ channels: string[]; owner: 'MSP' }> => {
+      // One source with the console and the D-46 digest: the MSP-wide NotificationChannel rows (customerId NULL). Any row, even a disabled one, means
+      // the operator manages it there: only enabled ones are used and MspOrg is NOT consulted. MspOrg.defaultSlackChannelId is a temporary fallback
+      // for "no MSP row at all" (removed with that column once the pilot MSP row is registered; API-CONTRACT 구현 메모 #39).
+      const rows = await this.sql.query(`SELECT "slackChannelId", "enabled" FROM "NotificationChannel" WHERE "customerId" IS NULL AND "kind" = 'SLACK_BOT' AND "slackChannelId" IS NOT NULL ORDER BY "id"`);
+      if (rows.length) return { channels: rows.filter((r) => r.enabled === true).map((r) => r.slackChannelId as string), owner: 'MSP' };
       const [m] = await this.sql.query(`SELECT "defaultSlackChannelId" FROM "MspOrg" WHERE "id" = 'msp'`);
       return { channels: m?.defaultSlackChannelId ? [m.defaultSlackChannelId as string] : [], owner: 'MSP' };
     };
@@ -558,7 +563,7 @@ export class SqlTickStore implements TickRepository, RetentionRepository {
     const rows = await this.sql.query(
       `SELECT nc."scopeType", nc."slackChannelId" FROM "NotificationChannel" nc
          JOIN "Incident" i ON i."id" = $2 AND i."customerId" = $1
-        WHERE nc."customerId" = $1 AND nc."kind" IN ('SLACK_BOT', 'SLACK_WEBHOOK') AND nc."enabled" AND nc."slackChannelId" IS NOT NULL
+        WHERE nc."customerId" = $1 AND nc."kind" = 'SLACK_BOT' AND nc."enabled" AND nc."slackChannelId" IS NOT NULL
           AND ((nc."scopeType" = 'SERVICE' AND nc."scopeId" = i."serviceId") OR (nc."scopeType" = 'PROJECT' AND nc."scopeId" = i."projectId") OR (nc."scopeType" = 'CUSTOMER' AND nc."scopeId" = $1))
         ORDER BY nc."id"`,
       [job.customerId, job.incidentId],
@@ -572,7 +577,7 @@ export class SqlTickStore implements TickRepository, RetentionRepository {
 
   async completeJob(
     jobId: string, claimSeq: number,
-    r: { status: 'SENT' | 'FAILED' | 'SKIPPED' | 'QUEUED'; providerMessageId?: string | null; error?: string | null; errorCode?: DeliveryReason | null },
+    r: { status: 'SENT' | 'FAILED' | 'SKIPPED' | 'QUEUED'; providerMessageId?: string | null; error?: string | null; errorCode?: DeliveryReason | null; retryAfterSec?: number },
     log?: DeliveryLog, event?: IncidentEventInput,
   ): Promise<boolean> {
     const hasError = r.error != null;
@@ -580,9 +585,11 @@ export class SqlTickStore implements TickRepository, RetentionRepository {
     const run = async (q: SqlExecutor): Promise<boolean> => {
       const rows = await q.query(
         `UPDATE "NotificationJob" SET "status" = $3::"JobStatus", "providerMessageId" = COALESCE($4, "providerMessageId"),
-                "lastError" = CASE WHEN $5::boolean THEN $6 WHEN $3 = 'SENT' THEN NULL ELSE "lastError" END
+                "lastError" = CASE WHEN $5::boolean THEN $6 WHEN $3 = 'SENT' THEN NULL ELSE "lastError" END,
+                "nextAttemptAt" = CASE WHEN $3::"JobStatus" = 'QUEUED' AND $7::int > 0 THEN GREATEST("nextAttemptAt", ${this.sql.now()} + make_interval(secs => LEAST($7::int, ${RELEASE_HOLD_MAX_SEC}))) ELSE "nextAttemptAt" END,
+                "dueAt" = CASE WHEN $3::"JobStatus" = 'QUEUED' AND $7::int > 0 THEN GREATEST("dueAt", ${this.sql.now()} + make_interval(secs => LEAST($7::int, ${RELEASE_HOLD_MAX_SEC}))) ELSE "dueAt" END
           WHERE "id" = $1 AND "status" = 'SENDING' AND "claimSeq" = $2 RETURNING "id"`,
-        [jobId, claimSeq, r.status, r.providerMessageId || null, hasError, error],
+        [jobId, claimSeq, r.status, r.providerMessageId || null, hasError, error, r.status === 'QUEUED' && typeof r.retryAfterSec === 'number' && Number.isFinite(r.retryAfterSec) && r.retryAfterSec >= 1 ? Math.min(Math.floor(r.retryAfterSec), RELEASE_HOLD_MAX_SEC) : 0],
       );
       if (!rows.length) return false; // the claim moved on: nothing is written (a SENT job can never go back to QUEUED)
       if (log) await insertLogs(q, [{ ...log, at: log.at.toISOString() }], null);
