@@ -49,7 +49,7 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
       const enable = r.getByTestId("mc-enable");
       await expect(enable).toHaveAttribute("aria-disabled", "true");
       await expect(r.getByTestId("mc-why")).toContainText("Send a test message first");
-      await enable.click();
+      await enable.click({ force: true }); // aria-disabled: Playwright treats it as not enabled, a real press must still open nothing
       await expect(dialog(page)).toHaveCount(0);
       await noHScroll(page);
     });
