@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SecretTokenSource, _resetSecretCache, maskArn } from '../../src/senders/index.js';
-import { ARN, NEW_TOKEN, TOKEN } from './harness.js';
+import { ARN, NEW_TOKEN, TOKEN, inspectCalls } from './harness.js';
 
 const mk = (...vals: Array<string | undefined | Error>) => {
   let i = 0; const seen: any[] = [];
@@ -13,7 +13,7 @@ beforeEach(() => {
   spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
 });
 afterEach(() => { vi.useRealTimers(); spies.forEach((s) => s.mockRestore()); });
-const logged = () => JSON.stringify(spies.flatMap((s) => s.mock.calls));
+const logged = () => inspectCalls(spies);
 
 describe('SecretTokenSource', () => {
   it('reads the secret by ARN and caches it for ~5 minutes', async () => {
@@ -35,6 +35,7 @@ describe('SecretTokenSource', () => {
   it('forceRefresh reads again and returns the new value', async () => {
     const m = mk(TOKEN, NEW_TOKEN); const src = new SecretTokenSource({ arn: ARN, client: m.client });
     await src.get();
+    vi.advanceTimersByTime(31_000);
     expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: NEW_TOKEN });
     expect(await src.get()).toEqual({ ok: true, token: NEW_TOKEN });
     expect(m.seen).toHaveLength(2);
@@ -64,5 +65,40 @@ describe('SecretTokenSource', () => {
   it('maskArn keeps no account id', () => {
     expect(maskArn(ARN)).not.toContain('111122223333');
     expect(maskArn(ARN)).toMatch(/secretsmanager/);
+  });
+  it('empty string and whitespace-only values are NOT_CONFIGURED and not cached', async () => {
+    const nc = { ok: false, reason: 'NOT_CONFIGURED' };
+    expect(await new SecretTokenSource({ arn: ARN, client: mk('').client }).get()).toEqual(nc);
+    expect(await new SecretTokenSource({ arn: ARN, client: mk('   \n ').client }).get()).toEqual(nc);
+    const m = mk(TOKEN);
+    expect(await new SecretTokenSource({ arn: ARN, client: m.client }).get()).toEqual({ ok: true, token: TOKEN });
+  });
+  it('forceRefresh reads at most once per 30 s per ARN; inside the window the cached value is returned', async () => {
+    const m = mk(TOKEN, NEW_TOKEN, 'third'); const src = new SecretTokenSource({ arn: ARN, client: m.client });
+    await src.get();
+    vi.advanceTimersByTime(10_000);
+    expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: TOKEN });
+    expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: TOKEN });
+    expect(m.seen).toHaveLength(1);
+    vi.advanceTimersByTime(21_000);
+    expect(await src.get({ forceRefresh: true })).toEqual({ ok: true, token: NEW_TOKEN });
+    expect(m.seen).toHaveLength(2);
+    const other = mk('other'); // a different ARN has its own window
+    expect(await new SecretTokenSource({ arn: ARN + '-b', client: other.client }).get({ forceRefresh: true })).toEqual({ ok: true, token: 'other' });
+  });
+  it('concurrent reads share one in-flight request', async () => {
+    let calls = 0; let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const client = { async send() { calls++; await gate; return { SecretString: TOKEN }; } };
+    const a = new SecretTokenSource({ arn: ARN, client }); const b = new SecretTokenSource({ arn: ARN, client });
+    const ps = [a.get(), b.get(), a.get({ forceRefresh: true })];
+    release();
+    expect((await Promise.all(ps)).every((r) => r.ok)).toBe(true);
+    expect(calls).toBe(1);
+  });
+  it('a raw SDK error object is never passed to console (inspect, not JSON)', async () => {
+    const err = Object.assign(new Error(`denied ${ARN} ${TOKEN}`), { name: 'InternalServiceError', $response: { body: TOKEN } });
+    await new SecretTokenSource({ arn: ARN, client: mk(err).client }).get();
+    expect(logged()).not.toContain(TOKEN); expect(logged()).not.toContain('111122223333');
   });
 });

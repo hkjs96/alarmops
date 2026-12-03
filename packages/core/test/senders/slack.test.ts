@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEND_TIMEOUT_MS } from '../../src/index.js';
 import { createSlackSender } from '../../src/senders/index.js';
-import { MemoryLookup, NEW_TOKEN, TOKEN, fakeFetch, fakeTokens, slackErr, slackMsg, slackOk, type Reply } from './harness.js';
+import { inspectCalls, MemoryLookup, NEW_TOKEN, TOKEN, fakeFetch, fakeTokens, slackErr, slackMsg, slackOk, type Reply } from './harness.js';
 
 let spies: Array<ReturnType<typeof vi.spyOn>> = [];
 beforeEach(() => { spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {})); });
 afterEach(() => { vi.useRealTimers(); spies.forEach((s) => s.mockRestore()); });
-const logged = () => JSON.stringify(spies.flatMap((s) => s.mock.calls));
+const logged = () => inspectCalls(spies);
 
 function setup(replies: Reply[], tokens: Array<string | null> = [TOKEN, NEW_TOKEN]) {
   const f = fakeFetch(...replies); const lookup = new MemoryLookup(); const t = fakeTokens(...tokens);
@@ -194,5 +194,51 @@ describe('Slack adapter', () => {
     }
     expect(logged()).not.toContain('xoxb-');
     expect(logged()).not.toContain('Bearer');
+  });
+  it.each([401, 403])('HTTP %i -> auth path: one refresh, then NOT_CONFIGURED not retryable', async (status) => {
+    const { f, sender, t } = setup([{ status, json: { ok: false } }]);
+    expect(await sender.send(slackMsg())).toMatchObject({ ok: false, retryable: false, code: 'NOT_CONFIGURED' });
+    expect(t.refreshes).toBe(1); expect(f.calls).toHaveLength(2);
+  });
+  it('another 4xx -> PROVIDER_REJECTED not retryable', async () => {
+    const { sender } = setup([{ status: 400, json: {} }]);
+    expect(await sender.send(slackMsg())).toMatchObject({ ok: false, retryable: false, code: 'PROVIDER_REJECTED' });
+  });
+  it.each(['ratelimited', 'rate_limited'])('200 body %s -> RATE_LIMITED retryable', async (e) => {
+    const { sender } = setup([slackErr(e)]);
+    expect(await sender.send(slackMsg())).toMatchObject({ ok: false, retryable: true, code: 'RATE_LIMITED' });
+  });
+  it.each(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout'])('%s -> PROVIDER_ERROR retryable', async (e) => {
+    const { sender } = setup([slackErr(e)]);
+    expect(await sender.send(slackMsg())).toMatchObject({ ok: false, retryable: true, code: 'PROVIDER_ERROR' });
+  });
+  it.each(['account_inactive', 'not_authed', 'missing_scope'])('%s -> NOT_CONFIGURED not retryable', async (e) => {
+    const { sender } = setup([slackErr(e)]);
+    expect(await sender.send(slackMsg())).toMatchObject({ ok: false, retryable: false, code: 'NOT_CONFIGURED' });
+  });
+  it('a non-machine error string is replaced by a fixed code', async () => {
+    const { sender } = setup([slackErr('Some Long Sentence With Spaces')]);
+    const r = await sender.send(slackMsg());
+    expect(r).toMatchObject({ code: 'PROVIDER_REJECTED' });
+    if (!r.ok) expect(r.error).toContain('unknown_error');
+  });
+  it('mention injection: <!channel>, <@U..>, <!here> and & are escaped in the posted text', async () => {
+    const { f, sender } = setup([slackOk('1700000000.000100')]);
+    await sender.send(slackMsg({ text: 'x <!channel> <!here> <@U123> <#C1|a> a & b' }));
+    const text = body(f.calls[0]!).text as string;
+    expect(text).not.toContain('<'); expect(text).not.toContain('>');
+    expect(text).toContain('&lt;!channel&gt;'); expect(text).toContain('a &amp; b');
+  });
+  it('fetch is called with redirect: error', async () => {
+    const { f, sender } = setup([slackOk('1700000000.000100')]);
+    await sender.send(slackMsg());
+    expect((f.calls[0]!.init as { redirect?: string }).redirect).toBe('error');
+  });
+  it('raw error objects from fetch, lookup and recordSent never reach console', async () => {
+    const a = setup([{ throws: Object.assign(new Error(`ECONN ${TOKEN} ${'alice.kim@example.com'}`), { cause: TOKEN }) }]);
+    await a.sender.send(slackMsg());
+    const b = setup([slackOk('1')]); b.lookup.failFind = true; await b.sender.send(slackMsg());
+    const c = setup([slackOk('1')]); c.lookup.failRecord = true; await c.sender.send(slackMsg());
+    expect(logged()).not.toContain(TOKEN); expect(logged()).not.toContain('xoxb-'); expect(logged()).not.toContain('alice.kim');
   });
 });

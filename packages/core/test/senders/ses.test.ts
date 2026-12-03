@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEND_TIMEOUT_MS } from '../../src/index.js';
 import { createSesSender } from '../../src/senders/index.js';
-import { EMAIL_ADDR, FROM, IDENTITY, MemoryLookup, emailMsg, fakeSes, slackMsg, type SesReply } from './harness.js';
+import { inspectCalls, EMAIL_ADDR, FROM, IDENTITY, MemoryLookup, emailMsg, fakeSes, slackMsg, type SesReply } from './harness.js';
 
 let spies: Array<ReturnType<typeof vi.spyOn>> = [];
 beforeEach(() => { spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {})); });
 afterEach(() => { vi.useRealTimers(); spies.forEach((s) => s.mockRestore()); });
-const logged = () => JSON.stringify(spies.flatMap((s) => s.mock.calls));
+const logged = () => inspectCalls(spies);
 
 function setup(replies: SesReply[], cfg: { fromAddress?: string; identityArn?: string } = {}) {
   const s = fakeSes(...replies); const lookup = new MemoryLookup();
@@ -96,5 +96,44 @@ describe('SES adapter', () => {
     bad.lookup.failRecord = true;
     const rec = setup([{ MessageId: 'ses-9' }]); rec.lookup.failRecord = true; await rec.sender.send(emailMsg());
     expect(logged()).not.toContain('alice.kim');
+  });
+  it.each(['SendingPausedException', 'AccountSuspendedException'])('%s -> PROVIDER_ERROR retryable (account state, not our config)', async (name) => {
+    const { sender } = setup([{ error: { name, status: 400 } }]);
+    const r = await sender.send(emailMsg());
+    expect(r).toMatchObject({ ok: false, retryable: true, code: 'PROVIDER_ERROR' });
+    if (!r.ok) expect(r.error).toContain(name);
+  });
+  it.each(['AccessDeniedException', 'NotFoundException', 'MailFromDomainNotVerifiedException', 'UnrecognizedClientException'])('%s -> NOT_CONFIGURED not retryable', async (name) => {
+    const { sender } = setup([{ error: { name, status: 400 } }]);
+    expect(await sender.send(emailMsg())).toMatchObject({ ok: false, retryable: false, code: 'NOT_CONFIGURED' });
+  });
+  it('an unnamed 403 -> NOT_CONFIGURED', async () => {
+    const { sender } = setup([{ error: { name: 'Error', status: 403 } }]);
+    expect(await sender.send(emailMsg())).toMatchObject({ ok: false, retryable: false, code: 'NOT_CONFIGURED' });
+  });
+  it('an unknown 4xx -> PROVIDER_REJECTED not retryable', async () => {
+    const { sender } = setup([{ error: { name: 'BadRequestException', status: 400 } }]);
+    expect(await sender.send(emailMsg())).toMatchObject({ ok: false, retryable: false, code: 'PROVIDER_REJECTED' });
+  });
+  it('concurrent calls with the same key send once (serialized per key)', async () => {
+    const { s, sender } = setup([{ MessageId: 'ses-1' }, { MessageId: 'ses-2' }]);
+    const [a, b] = await Promise.all([sender.send(emailMsg()), sender.send(emailMsg())]);
+    expect(a).toEqual(b); expect(s.inputs).toHaveLength(1);
+  });
+  it.each([
+    'a@example.com b@example.com', 'a@example.com,b@example.com', 'a@example.com;b@example.com', 'Name <a@example.com>',
+    'a@example.com\r\nBcc: b@example.com', 'a@example.com\n', '', 'no-at-sign', `${'a'.repeat(250)}@example.com`,
+  ])('invalid recipient %j -> INVALID_DESTINATION not retryable, no call', async (to) => {
+    const { s, sender } = setup([{ MessageId: 'ses-1' }]);
+    const r = await sender.send(emailMsg({ to }));
+    expect(r).toMatchObject({ ok: false, retryable: false, code: 'INVALID_DESTINATION' });
+    if (!r.ok) expect(r.error).not.toContain('example.com');
+    expect(s.inputs).toHaveLength(0);
+  });
+  it('raw error objects from SES, lookup and recordSent never reach console', async () => {
+    const a = setup([{ error: { name: 'InternalFailure', message: `x ${EMAIL_ADDR}`, status: 500 } }]); await a.sender.send(emailMsg());
+    const b = setup([{ MessageId: 'x' }]); b.lookup.failFind = true; await b.sender.send(emailMsg());
+    const c = setup([{ MessageId: 'x' }]); c.lookup.failRecord = true; await c.sender.send(emailMsg());
+    expect(logged()).not.toContain('alice.kim'); expect(logged()).not.toContain('xoxb-');
   });
 });

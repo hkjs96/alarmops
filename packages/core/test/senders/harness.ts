@@ -25,7 +25,7 @@ export class MemoryLookup implements SentMessageLookup {
   seenCustomers: Array<string | null> = [];
   async findByKey(key: string, customerId: string | null): Promise<string | null> {
     this.seenCustomers.push(customerId);
-    if (this.failFind) throw new Error('db down');
+    if (this.failFind) throw new Error(`db down ${TOKEN} ${EMAIL_ADDR}`);
     return this.byKey.get(key) ?? null;
   }
   async findThreadTs(incidentId: string, channel: string, customerId: string | null): Promise<string | null> {
@@ -33,7 +33,7 @@ export class MemoryLookup implements SentMessageLookup {
     return this.threads.get(`${incidentId}|${channel}`) ?? null;
   }
   async recordSent(key: string, channel: string, id: string, extra?: { threadTs?: string | null; incidentId?: string; customerId?: string | null }): Promise<void> {
-    if (this.failRecord) throw new Error('db down');
+    if (this.failRecord) throw new Error(`db down ${TOKEN} ${EMAIL_ADDR}`);
     this.byKey.set(key, id);
     this.recorded.push({ key, channel, id, threadTs: extra?.threadTs });
     if (extra?.incidentId && !extra.threadTs && !this.threads.has(`${extra.incidentId}|${channel}`)) this.threads.set(`${extra.incidentId}|${channel}`, id);
@@ -99,3 +99,8 @@ export function fakeSes(...replies: SesReply[]) {
 
 export const FROM = 'alerts@example.org';
 export const IDENTITY = 'arn:aws:ses:ap-northeast-2:111122223333:identity/example.org';
+
+import { inspect } from 'node:util';
+/** Everything written to the spied console methods, with Error objects expanded (JSON.stringify shows them as {}). */
+export const inspectCalls = (spies: Array<{ mock: { calls: unknown[][] } }>): string =>
+  spies.flatMap((s) => s.mock.calls).map((c) => c.map((a) => inspect(a, { depth: 6, showHidden: true })).join(' ')).join('\n');
