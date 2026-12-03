@@ -77,6 +77,7 @@
 | [D-62](#d-62) | 위험이 낮은 PR은 허브가 병합하고, 나머지는 사람이 승인한다 | 11/26 |
 | [D-63](#d-63) | AlarmWriter의 알람 생성 허용은 이름이 `[`로 시작하는 알람으로만 좁힌다 | 11/27 |
 | [D-64](#d-64) | Responder 템플릿: 고객 연결·해제 API, UNREACHABLE이 되는 변경은 막는다, 읽기는 직원 전체 | 11/27 |
+| [D-65](#d-65) | Agentic AIOps(자동 조사·조치 계획)는 PoC 이후 별도 서비스로, alarmops는 인시던트·승인·감사의 기준 | 12/1 |
 
 <a id="topic-1"></a>
 
@@ -1102,6 +1103,35 @@ D-60에서 쓰는 방식:
 - **남는 위험**: 호출 건강은 지금 시각 기준이고(인증 만료·교대표 공백은 14일 창), 저장 뒤 시간이 지나 달라질 수 있다. 연결된 고객이 많으면 미리보기가 고객 수만큼 호출 순서를 읽는다(PoC 규모는 문제없음).
 - **11/27 사용자 결정**: 템플릿 연결 시 비활성 직원은 건너뛰고, 미리보기·응답에 건너뛴 사람을 표시한다.
 - **확정일**: 11/27 (사용자 결정. 세 가지(연결·해제 API, UNREACHABLE 차단·override 없음, 읽기 V·I·A/쓰기 ADMIN)에 이어, 허브가 제안한 두 해석 "새로 UNREACHABLE이 될 때만 막는다"와 "D-38 한도를 새로 넘으면 422"도 같은 날 사용자가 확인했다)
+
+<a id="d-65"></a>
+
+### D-65 Agentic AIOps는 PoC 이후 별도 서비스로 만들고, alarmops는 인시던트·승인·감사의 기준으로 둔다
+
+- **배경**: 알람이 오면 AI가 먼저 조사하고 RCA와 조치 계획을 세운 뒤 엔지니어에게 승인을 받는 설계(Event-driven 기본 + On-demand 보조, 목표 자동화 수준 L3)를 alarmops에 같이 넣을지, 따로 만들지 정해야 했다. 겹치는 화면은 alarmops 콘솔, Slack, AWS DevOps Agent의 Agent Space 웹앱 셋이다.
+- **결정**
+  - **별도 서비스, PoC 이후.** 조사·RCA·조치 계획·실행 조율은 alarmops 밖의 서비스로 만들고, 8주 PoC 범위에는 넣지 않는다. D-14(RCA 에이전트는 PoC 이후, 인시던트 상세에 자리만)는 그대로다.
+  - **alarmops가 맡는 것**: 이벤트 통합(중복 제거·그룹·인시던트 병합·점검 창 억제·심각도 매핑, `docs/specs/grouping-incident.md`·`suppression.md`), 인시던트 기록, 고객별 자동화 수준 설정, 승인, 감사. AI 서비스는 "인시던트가 열렸다"는 이벤트를 받아 조사하고, 결과(요약·증거 링크·조사 id·비용)를 alarmops API로 적어 넣는다.
+  - **단계별 담당**
+    - 트리아지(묶기, 조사할지 결정): alarmops 백엔드. 조사 라우팅·예산은 AI 서비스. 고객별 자동화 수준(L0~L4)은 alarmops 콘솔에서 정한다.
+    - 조사 과정 상세: Agent Space 웹앱. alarmops에서 다시 만들지 않고 링크로만 연결한다. MSP 직원용이며 고객 포털(D-36)에는 내보내지 않는다.
+    - 검토: Slack 스레드(첫 알림은 바로 보내고 RCA는 같은 스레드에 갱신) + alarmops 인시던트 상세의 RCA 자리(D-14)에 요약과 Agent Space 링크.
+    - 승인: Slack만(D-15, API-CONTRACT §9의 사람 판정 규칙). Agent Space 웹앱에서는 승인하지 않는다.
+    - 감사: alarmops `AuditLog` + `RemediationRequest` 하나. Agent Space 쪽 기록은 참고용이다.
+  - **권한**: 조사는 읽기 전용 Reader, 실행은 Remediator만(D-07).
+- **이유**
+  - 설계의 Event Intelligence Layer 상당 부분이 alarmops에 이미 있어 다시 만들 필요가 없다.
+  - PoC 일정(D-02, D-05)과 Slack 어댑터(#39) 미완성. 같이 넣으면 파일럿이 밀린다.
+  - 에이전트 루프·조사 비용·오래 가는 워크플로는 매분 도는 호출 엔진과 배포·장애 범위를 나누는 게 안전하다.
+  - Agent Space 웹앱은 alarmops의 고객 범위·역할을 모르므로 결정과 기록의 기준이 될 수 없다.
+- **PoC 동안 지킬 접점(방향이 갈라지지 않게)**: 아래를 깨는 PoC 변경은 D-65 위반으로 보고 사용자에게 묻는다.
+  1. **인시던트가 단위다.** AI 서비스는 알람이 아니라 인시던트 id(결정적 id, I-2)로 일한다. 인시던트 id·병합 규칙을 바꾸면 이 계약도 같이 고친다.
+  2. **인시던트당 Slack 스레드 하나.** `SlackMessage.threadTs`로 첫 알림 스레드를 찾을 수 있어야 한다(AI 결과를 같은 스레드에 붙인다).
+  3. **승인은 `RemediationRequest` 상태 기계 + Slack §9 한 경로.** 다른 승인 경로(콘솔 버튼, 별도 테이블)를 만들지 않는다. AI 조치 계획은 나중에 이 모델을 넓혀 싣는다.
+  4. **감사는 `AuditLog` 하나.** AI 실행자는 나중에 `AuditActorType`에 값을 더해 남긴다. 별도 감사 저장소를 만들지 않는다.
+  5. **RCA 자리는 `Incident.rcaPlaceholder`와 인시던트 상세의 RCA 카드(D-14).** 이 자리를 다른 용도로 쓰지 않는다.
+- **나중에 정할 것(PoC 이후)**: D-15 조치 종류 확장(지금은 EC2·RDS 중지, ELB 삭제뿐. 예: EBS 확장), 고객사별 Agent Space 구성(격리 단위), 자동화 수준을 `RemediationPolicy`에 넣을지 별도 모델로 둘지. Agent Space의 세부 동작은 AWS 문서로 아직 확인하지 않았다.
+- **확정일**: 12/1 (사용자 결정, "별도 서비스, PoC 이후")
 
 ## 이전을 쉽게 만드는 개발 원칙 (D-09에 딸림)
 1. Postgres 표준 기능만. Supabase Auth·Realtime·Storage·Edge Functions, `auth.uid()` 기반 권한 규칙 금지. 로그인은 앱에서 Google SSO.
