@@ -268,13 +268,16 @@ describe('watcher: message contract (purpose, severity, lanes)', () => {
   it('open: INITIAL / SEV_1; repeat: RENOTIFY / SEV_1; recovery: RESOLVED / SEV_3 (the Slack adapter threads RENOTIFY and RESOLVED)', async () => {
     degraded();
     await run();
-    expect(all().map((m) => [m.purpose, m.severity])).toEqual([['INITIAL', 'SEV_1'], ['INITIAL', 'SEV_1']]);
+    const latest = () => [s.slack.sent.at(-1)!, s.email.sent.at(-1)!].map((m) => [m.purpose as string, m.severity]);
+    expect(latest()).toEqual([['INITIAL', 'SEV_1'], ['INITIAL', 'SEV_1']]);
     store.advance(30 * MIN);
     await run();
-    expect(all().slice(2).map((m) => [m.purpose, m.severity])).toEqual([['RENOTIFY', 'SEV_1'], ['RENOTIFY', 'SEV_1']]);
+    expect(s.slack.sent).toHaveLength(2);
+    expect(latest()).toEqual([['RENOTIFY', 'SEV_1'], ['RENOTIFY', 'SEV_1']]);
     store.rows = healthy();
     await run();
-    expect(all().slice(4).map((m) => [m.purpose as string, m.severity])).toEqual([['RESOLVED', 'SEV_3'], ['RESOLVED', 'SEV_3']]);
+    expect(s.slack.sent).toHaveLength(3);
+    expect(latest()).toEqual([['RESOLVED', 'SEV_3'], ['RESOLVED', 'SEV_3']]);
   });
 
   it('the holiday-data warning is SEV_3', async () => {

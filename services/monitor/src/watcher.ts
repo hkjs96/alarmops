@@ -21,6 +21,23 @@ export const REPEAT_MINUTES = 30;
 /** The holiday warning lasts a month: once a day, not every 30 minutes (decision pending, see the PR). */
 export const HOLIDAY_REPEAT_MINUTES = 24 * 60;
 
+/**
+ * A delivery that did not happen (or could not be undone). The run THROWS it after every name was handled, so the Lambda
+ * Errors alarm fires: a watcher that only logs would stay silent exactly when nobody can be told. Fixed label only: no job
+ * name, address or customer.
+ */
+export type DeliveryFailure = 'no_recipient' | 'all_failed' | 'rollback_failed';
+export class DeliveryFailedError extends Error {
+  constructor(public readonly label: DeliveryFailure) {
+    super(`delivery failed: ${label}`);
+    this.name = 'DeliveryFailedError';
+  }
+}
+const PRIORITY: DeliveryFailure[] = ['rollback_failed', 'no_recipient', 'all_failed'];
+
+/** Failures after which it is certain nothing was delivered: only these allow a rollback. A timeout or an unclassified error may have been delivered. */
+const SURE_NOT_SENT = new Set(['NOT_CONFIGURED', 'INVALID_DESTINATION', 'PROVIDER_REJECTED']);
+
 export interface WatcherDeps {
   store: MonitorStore;
   senders: { SLACK: NotificationSender; EMAIL: NotificationSender };
@@ -53,7 +70,9 @@ export function sendWithTimeout(sender: NotificationSender, msg: OutboundMessage
   });
 }
 
-function build(claim: Claim, target: Target, problem: Problem | undefined): OutboundMessage {
+/** Runtime guard (D-44): only Slack DM and e-mail targets exist; anything else is a bug and must not be sent. */
+export function buildMessage(claim: Claim, target: Target, problem: Problem | undefined): OutboundMessage {
+  if ((target.channel as string) !== 'SLACK_DM' && (target.channel as string) !== 'EMAIL') throw new Error(`watcher: lane ${String(target.channel)} is not allowed`);
   const tag = claim.kind === 'recover' ? 'recovered' : String(claim.repeat);
   const holiday = claim.name === HOLIDAY_STATE_NAME;
   const label = holiday ? '공휴일 데이터' : `틱 작업 ${claim.name}`;
@@ -68,7 +87,8 @@ function build(claim: Claim, target: Target, problem: Problem | undefined): Outb
     to: target.to,
     incidentId: `monitor:${claim.name}`,
     customerId: null,
-    purpose: claim.kind === 'repeat' ? 'RENOTIFY' : 'INITIAL',
+    // the Slack adapter threads RENOTIFY and RESOLVED (core NotifyPurpose has no RESOLVED yet)
+    purpose: (claim.kind === 'repeat' ? 'RENOTIFY' : claim.kind === 'recover' ? 'RESOLVED' : 'INITIAL') as OutboundMessage['purpose'],
     title,
     severity: claim.kind === 'recover' || holiday ? 'SEV_3' : 'SEV_1',
     text,
@@ -93,27 +113,32 @@ export async function runWatcher(deps: WatcherDeps): Promise<WatchSummary> {
   let targets: Promise<Target[]> | undefined;
   const getTargets = (): Promise<Target[]> => (targets ??= store.staffWorld().then((w) => resolveTargets(w, now)));
 
+  const failures: DeliveryFailure[] = [];
   async function rollbackQuietly(claim: Claim): Promise<void> {
     try {
       if (await store.rollback(claim)) { summary.rolledBack++; log('warn', 'monitor.claim_rolled_back', { name: logName(claim.name), kind: claim.kind }); }
-    } catch { log('error', 'monitor.rollback_failed', { name: logName(claim.name), kind: claim.kind }); }
+    } catch { failures.push('rollback_failed'); log('error', 'monitor.rollback_failed', { name: logName(claim.name), kind: claim.kind }); }
   }
 
   async function deliver(claim: Claim, problem: Problem | undefined): Promise<void> {
     log('info', 'monitor.claimed', { name: logName(claim.name), kind: claim.kind, repeat: claim.repeat });
     try {
       const list = await getTargets();
-      if (!list.length) { log('warn', 'monitor.no_recipients', { name: logName(claim.name), kind: claim.kind }); await rollbackQuietly(claim); return; }
+      if (!list.length) { log('warn', 'monitor.no_recipients', { name: logName(claim.name), kind: claim.kind }); failures.push('no_recipient'); await rollbackQuietly(claim); return; }
       const results = await Promise.all(list.map(async (t) => {
         const sender = t.channel === 'EMAIL' ? senders.EMAIL : senders.SLACK;
-        const r = await sendWithTimeout(sender, build(claim, t, problem), timeoutMs);
+        const r = await sendWithTimeout(sender, buildMessage(claim, t, problem), timeoutMs);
         if (!r.ok) log('warn', 'monitor.send_failed', { name: logName(claim.name), channel: t.channel, code: r.code ?? 'UNKNOWN', retryable: r.retryable });
-        return r.ok;
+        return r;
       }));
-      const ok = results.filter(Boolean).length;
+      const ok = results.filter((r) => r.ok).length;
       summary.sent += ok;
       summary.failed += results.length - ok;
-      if (ok === 0) await rollbackQuietly(claim);
+      if (ok === 0) {
+        failures.push('all_failed');
+        // Roll back only when every failure proves nothing was delivered; a timeout may have been (no duplicate storm).
+        if (results.every((r) => !r.ok && r.code !== undefined && SURE_NOT_SENT.has(r.code))) await rollbackQuietly(claim);
+      }
     } catch (e) {
       await rollbackQuietly(claim);
       throw e;
@@ -142,5 +167,7 @@ export async function runWatcher(deps: WatcherDeps): Promise<WatchSummary> {
   // One name failing must not starve the others, but the run still fails so the Lambda error alarm fires.
   if (errors.length) throw errors[0];
   log('info', 'monitor.done', { ...summary });
+  const worst = PRIORITY.find((f) => failures.includes(f));
+  if (worst) throw new DeliveryFailedError(worst);
   return summary;
 }

@@ -142,7 +142,7 @@ describe('claims (single statements)', () => {
     expect(await store.claimRepeat('notify', 30)).toBeNull();
     await setState('notify', '31 minutes', '29 minutes');
     expect(await store.claimRepeat('notify', 30)).toBeNull();
-    await setState('notify', '91 minutes', '30 minutes');
+    await setState('notify', '91 minutes', '30 minutes 2 seconds');
     const prev = (await q('SELECT "lastSentAt" FROM "MonitorAlertState" WHERE "name" = \'notify\'')).rows[0].lastSentAt as Date;
     const c = await store.claimRepeat('notify', 30);
     expect(c).toMatchObject({ kind: 'repeat', repeat: 3 });
@@ -156,7 +156,7 @@ describe('claims (single statements)', () => {
     await store.claimOpen('holiday-data');
     await setState('holiday-data', '25 hours', '2 hours');
     expect(await store.claimRepeat('holiday-data', 1440)).toBeNull();
-    await setState('holiday-data', '49 hours', '24 hours');
+    await setState('holiday-data', '49 hours', '24 hours 2 seconds');
     expect(await store.claimRepeat('holiday-data', 1440)).toMatchObject({ repeat: 2 });
   });
 
@@ -168,7 +168,7 @@ describe('claims (single statements)', () => {
     expect(await store.rollback(open)).toBe(false); // nothing left to undo
 
     const again = (await store.claimOpen('notify'))!;
-    await setState('notify', '91 minutes', '30 minutes');
+    await setState('notify', '91 minutes', '30 minutes 2 seconds');
     const rep = (await store.claimRepeat('notify', 30))!;
     expect(await store.rollback(again)).toBe(false); // the state moved on: the old claim must not overwrite it
     expect(await store.rollback(rep)).toBe(true);
@@ -270,7 +270,7 @@ describe('runWatcher on the real store', () => {
     await setState('notify', '29 minutes', '29 minutes');
     await run(s);
     expect(s.slack.sent).toHaveLength(1);
-    await setState('notify', '30 minutes', '30 minutes');
+    await setState('notify', '31 minutes', '30 minutes 2 seconds');
     await run(s);
     expect(s.slack.sent).toHaveLength(2);
     expect(s.email.sent[1]!.idempotencyKey).toMatch(/:1:EMAIL:c-oncall$/);

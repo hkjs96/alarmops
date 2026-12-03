@@ -94,7 +94,7 @@ describe('handler', () => {
     const failing = vi.fn(async () => new Response(JSON.stringify({ ok: false, error: 'channel_not_found' }), { status: 200 }));
     const { d } = deps(store, { fetch: failing, sesClient: { send: vi.fn(async () => { throw Object.assign(new Error(`rejected ${ADDRESS.oncall}`), { name: 'MessageRejected' }); }) } });
     const h = createHandler(d);
-    const { lines, error } = await captureConsole(async () => { await h(); store.advance(60_000); await h(); });
+    const { lines, error } = await captureConsole(async () => { await h().catch(() => undefined); store.advance(60_000); await h().catch(() => undefined); });
     expect(error).toBeUndefined();
     expect(lines.length).toBeGreaterThan(0);
     const text = lines.join('\n');

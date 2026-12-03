@@ -5,7 +5,7 @@ import { NotConfiguredError, loadConfig } from '../config.js';
 import { createInvocationLookup } from '../lookup.js';
 import { PgMonitorStore } from '../repo.js';
 import type { MonitorStore } from '../types.js';
-import { runWatcher, type Logger, type WatchSummary } from '../watcher.js';
+import { DeliveryFailedError, runWatcher, type Logger, type WatchSummary } from '../watcher.js';
 import { dbConnOptions, readDatabaseUrl, type DbConnOptions } from './db.js';
 
 /** One JSON line per call (CloudWatch Logs). Callers pass fixed names, counts and codes only. */
@@ -49,8 +49,8 @@ export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Prom
   let store: Promise<MonitorStore> | undefined;
   return async function handler(): Promise<WatchSummary> {
     const env = deps.env ?? process.env;
-    const cfg = loadConfig(env);
     try {
+      const cfg = loadConfig(env);
       const secrets = deps.secrets ?? (new SecretsManagerClient({ region: env.AWS_REGION ?? 'ap-northeast-2' }) as unknown as SecretsClientLike);
       store ??= (async () => {
         const url = await readDatabaseUrl(secrets, cfg.databaseUrlSecretArn);
@@ -65,6 +65,7 @@ export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Prom
       };
       return await runWatcher({ store: st, senders, log });
     } catch (e) {
+      if (e instanceof DeliveryFailedError) { log('error', 'monitor.delivery_failed', { label: e.label }); throw e; } // fixed label, already safe
       if (e instanceof NotConfiguredError) { log('error', 'monitor.not_configured', { setting: e.setting.split(' ')[0] }); throw e; }
       const label = errorLabel((e as { name?: unknown })?.name);
       log('error', 'monitor.failed', { error: label });
