@@ -181,6 +181,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 - [ ] 4단계 3·4번: `dev` 환경에 필수 승인자(본인)가 있고, 배포 가능한 브랜치가 `main`뿐이다.
 - [ ] 5단계: Data API가 꺼져 있다(또는 노출 스키마에 `public`이 없다).
 - [ ] 5단계: Postgres 15 이상이고, `_prisma_migrations`가 없거나 비어 있다.
+- [ ] 이미 데이터가 있는 개발 DB에 0010(감시자·요약 표)을 올리기 전: SQL Editor에서 `SELECT count(*) FROM "NotificationChannel" WHERE "customerId" IS NULL;`이 `0`인지 본다. 0이 아니면 실행하지 말고 허브에 알린다(0010의 범위 CHECK가 실패한다). 새 DB에서는 건너뛴다.
 
 ### 실행
 
