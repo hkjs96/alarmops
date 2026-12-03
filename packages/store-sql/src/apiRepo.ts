@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { handoverOf, incidentMute, type DigestData, type PurgeLogEntry, type Contact, type Leave, type Override, type Rotation, type AuditInput, type DeliveryLog, type IncidentEventInput, type IncidentRow, type MaintenanceWindow, type PagingConfig } from '@alarmops/core';
-import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type UserContactLinkFilter, type UserContactLinkRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, type UserContactOutcome, type MspChannelRecord, type MspChannelWriteOutcome, type MspChannelTestClaim, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
+import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type UserContactLinkFilter, type UserContactLinkRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, type UserContactOutcome, type MspChannelRecord, type MspChannelWriteOutcome, type MspChannelTestClaim, MSP_CHANNEL_MAX, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
 import { OVERRIDE_RACE_FKS, PG, ROTATION_NAME_KEY, ROTATION_RACE_FKS, isBusyError, isUniqueOn, pgCode, type SqlExecutor } from './client.js';
 import { purgeLogOf } from './retentionSql.js';
 import { CONTACT_COLS, OVERRIDE_COLS, toContact, toOverride, Params, d, dReq, incidentCols, iso, js, newId, num, toEvent, toIncident, toLog } from './rows.js';
@@ -557,13 +557,19 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
   async listMspChannels(): Promise<MspChannelRecord[]> {
     return (await this.sql.query(`${SqlApiStore.MSP_CH} ORDER BY "id"`)).map(SqlApiStore.toMspChannel);
   }
-  async createMspChannel(n: { slackChannelId: string; enabled: boolean }, audit: AuditTemplate): Promise<MspChannelWriteOutcome> {
+  async createMspChannel(n: { slackChannelId: string }, audit: AuditTemplate): Promise<MspChannelWriteOutcome> {
     try {
       return await this.sql.transaction(async (tx) => {
+        // The cap is counted under a transaction lock so two creates cannot both pass the check.
+        await tx.query(`SELECT pg_advisory_xact_lock(hashtext('msp-notification-channel'))`);
+        const [cnt] = await tx.query(`SELECT count(*)::int AS n FROM "NotificationChannel" WHERE "customerId" IS NULL AND "kind" = 'SLACK_BOT'`);
+        const dup = await tx.query(`SELECT 1 FROM "NotificationChannel" WHERE "customerId" IS NULL AND "kind" = 'SLACK_BOT' AND "slackChannelId" = $1`, [n.slackChannelId]);
+        if (dup.length) return 'ALREADY_EXISTS' as const;
+        if (Number(cnt!.n) >= MSP_CHANNEL_MAX) return 'LIMIT_EXCEEDED' as const;
         const id = newId('nc');
         const [r] = await tx.query(
-          `INSERT INTO "NotificationChannel"("id", "customerId", "scopeType", "scopeId", "kind", "slackChannelId", "enabled") VALUES ($1, NULL, NULL, NULL, 'SLACK_BOT', $2, $3)
-           ON CONFLICT ("kind", "slackChannelId") WHERE "customerId" IS NULL DO NOTHING RETURNING "id"`, [id, n.slackChannelId, n.enabled]);
+          `INSERT INTO "NotificationChannel"("id", "customerId", "scopeType", "scopeId", "kind", "slackChannelId", "enabled") VALUES ($1, NULL, NULL, NULL, 'SLACK_BOT', $2, false)
+           ON CONFLICT ("kind", "slackChannelId") WHERE "customerId" IS NULL DO NOTHING RETURNING "id"`, [id, n.slackChannelId]);
         if (!r) return 'ALREADY_EXISTS' as const;
         await insertAudit(tx, { ...audit, customerId: null, targetId: id });
         const [row] = await tx.query(`${SqlApiStore.MSP_CH} AND "id" = $1`, [id]);
@@ -580,9 +586,10 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
         const [cur] = await tx.query(`${SqlApiStore.MSP_CH} AND "id" = $1 FOR UPDATE`, [id]);
         if (!cur) return 'NOT_FOUND' as const;
         const slackChannelId = patch.slackChannelId ?? (cur.slackChannelId as string);
-        const enabled = patch.enabled ?? cur.enabled === true;
-        if (slackChannelId === cur.slackChannelId && enabled === (cur.enabled === true)) return SqlApiStore.toMspChannel(cur);
         const moved = slackChannelId !== cur.slackChannelId;
+        const enabled = moved ? false : (patch.enabled ?? cur.enabled === true);
+        if (patch.enabled === true && (moved || !cur.verifiedAt)) return 'NOT_VERIFIED' as const;
+        if (!moved && enabled === (cur.enabled === true)) return SqlApiStore.toMspChannel(cur);
         await tx.query(`UPDATE "NotificationChannel" SET "slackChannelId" = $2, "enabled" = $3, "verifiedAt" = CASE WHEN $4::boolean THEN NULL ELSE "verifiedAt" END WHERE "id" = $1 AND "customerId" IS NULL`, [id, slackChannelId, enabled, moved]);
         await insertAudit(tx, { ...audit, customerId: null, targetId: id, before: { slackChannelId: cur.slackChannelId, enabled: cur.enabled === true }, after: { slackChannelId, enabled } });
         const [row] = await tx.query(`${SqlApiStore.MSP_CH} AND "id" = $1`, [id]);
@@ -601,14 +608,18 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       const [last] = await tx.query(`SELECT max("at") AS "at" FROM "AuditLog" WHERE "action" = 'notification_channel.test' AND "targetType" = 'NotificationChannel' AND "targetId" = $1 AND "customerId" IS NULL`, [id]);
       const lastAt = d(last?.at);
       if (lastAt && at.getTime() - lastAt.getTime() < 60_000) return { kind: 'LIMITED' as const, retryAfterSec: Math.max(1, Math.ceil((lastAt.getTime() + 60_000 - at.getTime()) / 1000)) };
-      await insertAudit(tx, { ...audit, customerId: null, targetId: id });
+      await insertAudit(tx, { ...audit, customerId: null, targetId: id, after: { slackChannelId: cur.slackChannelId } });
       return { kind: 'CLAIMED' as const, channel: SqlApiStore.toMspChannel(cur) };
     });
   }
-  async markMspChannelVerified(id: string, at: Date, audit: AuditTemplate): Promise<MspChannelWriteOutcome> {
+  async markMspChannelVerified(id: string, at: Date, slackChannelId: string, audit: AuditTemplate): Promise<MspChannelWriteOutcome> {
     return this.sql.transaction(async (tx) => {
-      const [u] = await tx.query(`UPDATE "NotificationChannel" SET "verifiedAt" = $2::timestamptz WHERE "id" = $1 AND "customerId" IS NULL AND "kind" = 'SLACK_BOT' RETURNING "id"`, [id, iso(at)]);
-      if (!u) return 'NOT_FOUND' as const;
+      // Only the id that was tested: a PATCH of the id during the send must not leave the NEW id verified.
+      const [u] = await tx.query(`UPDATE "NotificationChannel" SET "verifiedAt" = $2::timestamptz WHERE "id" = $1 AND "customerId" IS NULL AND "kind" = 'SLACK_BOT' AND "slackChannelId" = $3 RETURNING "id"`, [id, iso(at), slackChannelId]);
+      if (!u) {
+        const [any] = await tx.query(`SELECT 1 FROM "NotificationChannel" WHERE "id" = $1 AND "customerId" IS NULL AND "kind" = 'SLACK_BOT'`, [id]);
+        return any ? ('CHANGED' as const) : ('NOT_FOUND' as const);
+      }
       await insertAudit(tx, { ...audit, customerId: null, targetId: id });
       const [row] = await tx.query(`${SqlApiStore.MSP_CH} AND "id" = $1`, [id]);
       return SqlApiStore.toMspChannel(row!);

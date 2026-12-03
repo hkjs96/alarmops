@@ -10,9 +10,10 @@
 import type { DeliveryReason, NotificationSender } from '@alarmops/core';
 import { requireAuth, requireRole, type AuthContext } from './auth.js';
 import { ApiError, invalid, isRecord, notFound, ok, q, rateLimited, validation, withoutUndefined, type ApiRequest, type ApiResponse } from './http.js';
-import type { ApiRepository, MspChannelRecord } from './repo.js';
+import { MSP_CHANNEL_MAX, type ApiRepository, type MspChannelRecord } from './repo.js';
 
-interface Deps { repo: ApiRepository; now: () => Date; slackSender?: NotificationSender }
+interface Deps { repo: ApiRepository; now: () => Date; slackSender?: NotificationSender; slackTestTimeoutMs?: number }
+export const CHANNEL_TEST_TIMEOUT_MS = 10_000;
 
 /** Slack public (`C…`) or private (`G…`) channel id. Names (`#alerts`) and user ids (`U…`) are refused. */
 export const SLACK_CHANNEL_ID_RE = /^[CG][A-Z0-9]{8,14}$/;
@@ -52,13 +53,15 @@ export async function createChannel(req: ApiRequest, deps: Deps): Promise<ApiRes
   if (b.kind !== 'SLACK_BOT') throw invalid('kind', 'kind is SLACK_BOT.');
   const slackChannelId = checkChannelId(b.slackChannelId);
   if (b.enabled !== undefined && typeof b.enabled !== 'boolean') throw invalid('enabled', 'enabled is true or false.');
-  const enabled = b.enabled !== false;
-  const r = await deps.repo.createMspChannel({ slackChannelId, enabled }, {
+  if (b.enabled === true) throw invalid('enabled', 'A new channel is disabled until its test send succeeds; enable it with PATCH afterwards.');
+  const enabled = false;
+  const r = await deps.repo.createMspChannel({ slackChannelId }, {
     at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'notification_channel.create', targetType: 'NotificationChannel',
     before: null, after: { scope: 'MSP', kind: 'SLACK_BOT', slackChannelId, enabled }, requestId: req.requestId,
   });
   if (r === 'ALREADY_EXISTS') throw exists();
-  if (r === 'NOT_FOUND') throw notFound();
+  if (r === 'LIMIT_EXCEEDED') throw new ApiError(409, 'LIMIT_EXCEEDED', `At most ${MSP_CHANNEL_MAX} MSP channels.`);
+  if (typeof r === 'string') throw notFound();
   return ok(channelView(r), { location: `/api/v1/notification-channels/${r.id}` }, 201);
 }
 
@@ -77,6 +80,8 @@ export async function patchChannel(req: ApiRequest, deps: Deps, id: string): Pro
   });
   if (r === 'NOT_FOUND') throw notFound();
   if (r === 'ALREADY_EXISTS') throw exists();
+  if (r === 'NOT_VERIFIED') throw new ApiError(409, 'NOT_VERIFIED', 'Enable a channel only after its test send succeeded (and not together with a new Slack channel id).');
+  if (typeof r === 'string') throw notFound();
   return ok(channelView(r));
 }
 
@@ -93,18 +98,26 @@ export async function testChannel(req: ApiRequest, deps: Deps, id: string): Prom
   if (claim.kind === 'NOT_FOUND') throw notFound();
   if (claim.kind === 'LIMITED') throw rateLimited('This channel was tested less than a minute ago.', claim.retryAfterSec);
   const ch = claim.channel;
-  let reason: DeliveryReason | null = null;
+  let reason: DeliveryReason | 'CHANGED' | null = null;
+  const sender = deps.slackSender;
+  const timeoutMs = deps.slackTestTimeoutMs ?? CHANNEL_TEST_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const res = await deps.slackSender.send({
+    const timeout = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), timeoutMs); });
+    const res = await Promise.race([sender.send({
       idempotencyKey: `chtest:${ch.id}:${at.getTime()}`, kind: 'SLACK', channel: 'SLACK_BOT', to: ch.slackChannelId, incidentId: `chtest:${ch.id}`, customerId: null,
       purpose: 'INITIAL', title: 'Test message', severity: 'SEV_3', text: TEST_TEXT, stepLabel: 'channel test', contactId: null,
-    });
-    if (!res.ok) reason = res.code && REASONS.includes(res.code) ? res.code : (res.retryable ? 'PROVIDER_ERROR' : 'PROVIDER_REJECTED');
+    }), timeout]);
+    if (res === 'timeout') reason = 'TIMEOUT';
+    else if (!res.ok) reason = res.code && REASONS.includes(res.code) ? res.code : (res.retryable ? 'PROVIDER_ERROR' : 'PROVIDER_REJECTED');
   } catch {
     reason = 'PROVIDER_ERROR';
+  } finally {
+    clearTimeout(timer);
   }
   if (reason) return ok({ ok: false, reason });
-  const verified = await deps.repo.markMspChannelVerified(ch.id, at, { ...base, at, action: 'notification_channel.verify', before: null, after: { slackChannelId: ch.slackChannelId } });
-  if (verified === 'NOT_FOUND' || verified === 'ALREADY_EXISTS') throw notFound(); // the row vanished meanwhile (rows are never deleted)
+  const verified = await deps.repo.markMspChannelVerified(ch.id, at, ch.slackChannelId, { ...base, at, action: 'notification_channel.verify', before: null, after: { slackChannelId: ch.slackChannelId } });
+  if (verified === 'CHANGED') return ok({ ok: false, reason: 'CHANGED' }); // the id was edited during the send: the new id is NOT verified
+  if (typeof verified === 'string') throw notFound(); // the row vanished meanwhile (rows are never deleted)
   return ok({ ok: true, verifiedAt: verified.verifiedAt!.toISOString() });
 }

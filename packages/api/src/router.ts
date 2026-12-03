@@ -46,10 +46,12 @@ export interface ApiDeps {
   verificationSecret?: string;
   /** Slack adapter for the MSP channel test send (POST /notification-channels/{id}/test, #39). Without it the test is 503 NOT_CONFIGURED. */
   slackSender?: NotificationSender;
+  /** Gives up a channel test send after this many ms (reason TIMEOUT). Default 10000. */
+  slackTestTimeoutMs?: number;
   log?: (level: 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void;
 }
 
-type Handler = (req: ApiRequest, deps: { repo: ApiRepository; now: () => Date; config: ApiConfig; commands?: CommandPublisher; partition?: Partition; retention?: RetentionConfig; verification?: VerificationSender; verificationSecret?: string; slackSender?: NotificationSender; log?: ApiDeps['log'] }, p: string[]) => Promise<ApiResponse>;
+type Handler = (req: ApiRequest, deps: { repo: ApiRepository; now: () => Date; config: ApiConfig; commands?: CommandPublisher; partition?: Partition; retention?: RetentionConfig; verification?: VerificationSender; verificationSecret?: string; slackSender?: NotificationSender; slackTestTimeoutMs?: number; log?: ApiDeps['log'] }, p: string[]) => Promise<ApiResponse>;
 interface Route {
   method: ApiRequest['method']; pattern: string[]; run: Handler;
   /** true → no session is required (the credential is in the path: GET /verify/{token}). Everything else answers 401 without one. */
@@ -214,7 +216,7 @@ function checkedPartition(p: unknown): Partition {
 }
 
 export function createApi(deps: ApiDeps) {
-  const inner = { repo: deps.repo, now: deps.now ?? (() => new Date()), config: strictApiConfig(deps.config), commands: deps.commands, partition: deps.partition === undefined ? undefined : checkedPartition(deps.partition), retention: deps.retention, verification: deps.verification, verificationSecret: deps.verificationSecret, slackSender: deps.slackSender, log: deps.log };
+  const inner = { repo: deps.repo, now: deps.now ?? (() => new Date()), config: strictApiConfig(deps.config), commands: deps.commands, partition: deps.partition === undefined ? undefined : checkedPartition(deps.partition), retention: deps.retention, verification: deps.verification, verificationSecret: deps.verificationSecret, slackSender: deps.slackSender, slackTestTimeoutMs: deps.slackTestTimeoutMs, log: deps.log };
   async function handle(req: ApiRequest): Promise<ApiResponse> {
     try {
       const m = match(req.method, req.path);
