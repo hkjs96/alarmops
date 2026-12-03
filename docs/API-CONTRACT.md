@@ -256,7 +256,7 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 
 | 항목 | 내용 |
 |---|---|
-| 설정 | 환경변수(템플릿 `!Ref`, 비밀 아님): `MONITOR_DB_SECRET_ARN`(Secrets Manager `MonitorDbSecret`, DB 사용자 `alarmops_monitor`의 연결 문자열, D-56 보충), `SLACK_BOT_TOKEN_SECRET_ARN`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`. 필수 값이 없으면 오류로 끝나 CloudWatch 경보(`AlarmTopicArn`)로 알린다 |
+| 설정 | 환경변수(템플릿 `!Ref`, 비밀 아님): `DATABASE_URL_SECRET_ARN`(다른 Lambda와 같은 이름. 스택 출력 `MonitorDbSecretArn`, 비밀 이름 파라미터 `MonitorDbSecretName` 기본 `alarmops/central/monitor-database-url`, DB 사용자 `alarmops_monitor`의 연결 문자열, D-56 보충), `SLACK_BOT_TOKEN_SECRET_ARN`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`. 필수 값이 없으면 오류로 끝나 CloudWatch 경보(`AlarmTopicArn`)로 알린다 |
 | 순서 | 한 호출에서 감시를 먼저, 요약은 따로 오류를 잡는다(요약 실패가 감시를 막지 않음) |
 | 감시 판정 | `TickHeartbeat`(DB `now()` 기준): notify `DEGRADED`, 어떤 작업이든 `lastFinishedAt`이 3분 넘게 묵음, ERROR 연속. DB 연결 3회 연속 실패와 Lambda 오류는 CloudWatch 경보로 |
 | 감시 발송 | 수신자 = 그 시각 온콜 MSP 직원(INTERNAL), 없으면 ADMIN 전원. Slack(사용자)·이메일만, 문자·전화 레인을 부르면 예외(D-44). 정상→문제 즉시 1건, 계속되면 30분마다 1건, 복구 1건 후 닫기. 상태는 `MonitorAlertState`, 선점은 `UPDATE … WHERE lastSentAt <= now() - 30분 RETURNING` 한 문장. 키 `monitor:{name}:{openedAt}:{repeat}:{channel}:{targetId}`, 복구는 `monitor:{name}:{openedAt}:recovered:{channel}:{targetId}` |

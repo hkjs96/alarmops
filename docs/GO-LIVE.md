@@ -95,7 +95,7 @@
    - 채널이 없으면 Slack에서 만든다.
 3. Slack 앱을 누가 만들지 정한다. 봇 토큰 스코프는 `chat:write` 하나다(D-66). 설치와 토큰 넣기는 5-2에서 한다.
 4. 허브에 말할 것: 워크스페이스 이름, 채널 이름, 앱을 만들 사람.
-   - 말하지 않을 것: 봇 토큰, 서명 비밀(Signing Secret). 5단계에서 직접 넣는다. 채널 멤버는 전 고객 범위 ADMIN·OPERATOR만 둔다(5-2의 4번).
+   - 말하지 않을 것: 봇 토큰. 5단계에서 직접 넣는다. 서명 비밀(Signing Secret)은 이번에는 넣지 않는다(버튼·상호작용 B6은 후속). 채널 멤버는 전 고객 범위 ADMIN·OPERATOR만 둔다(5-2의 4번).
 
 - 무엇을 막나: 5단계의 Slack 어댑터·10시 요약·비상 열람 알림(#39).
 
@@ -655,7 +655,7 @@ http://localhost:3107/auth/dev-login?as=admin
    | `VERCEL_TEAM_SLUG` | 필수 | Vercel 팀 슬러그(`--var`) |
    | `VERCEL_PROJECT_NAME` | 필수 | 3-1에서 만든 Vercel 프로젝트 이름(`--var`) |
    | `SAM_ARTIFACT_BUCKET` | 필수 | 스택 출력 `SamArtifactBucketName`(스크립트가 넣음) |
-   | `ALARM_TOPIC_ARN` | 선택 | DLQ가 비어 있지 않을 때 알릴 SNS 주제 ARN(`--var`) |
+   | `ALARM_TOPIC_ARN` | 선택(5단계부터 사실상 필수) | DLQ가 비어 있지 않을 때, 감시자 오류·DB 연결 실패 때 알릴 SNS 주제 ARN(`--var`) |
    | `CENTRAL_BUS_NAME` | 선택 | 기본 `alarmops-central`. 버스 이름을 바꾸지 않았으면 넣지 않는다 |
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 이메일을 쓸 때만 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다 |
 
@@ -924,7 +924,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 3. 문자·전화는 1-1이 정해질 때까지 보류다(#10). Slack·이메일만 먼저 진행한다.
 4. 기다린다. 허브가 #39 PR을 올리면 승인 요청이 온다. 그 PR에 "어떤 변수를 어디에 넣는지"가 적혀 있다.
 
-### 5-2. [사람] 키·연결 넣기 (PR이 머지된 뒤, 40분. 7번은 먼저 시작)
+### 5-2. [사람] 키·연결 넣기 (#39 infra PR 병합 → `deploy-central` 성공 → 4-3 출력표에 `SlackBotTokenSecretArn`이 보인 뒤, 40분. 7번은 먼저 시작)
 
 어디서: Slack 앱 관리 화면, AWS 콘솔(중앙 계정, 서울) 또는 본인 터미널, Vercel 프로젝트의 환경변수 설정(Production).
 
@@ -934,16 +934,17 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    - 확인: Bot Token Scopes 목록에 `chat:write`만 있다. 설치 뒤 Bot User OAuth Token(`xoxb-`로 시작)이 보인다.
 2. **봇 토큰 넣기.** Secrets Manager(서울) → 비밀 `alarmops/central/slack-bot-token` → **비밀 값 검색**(또는 **비밀 값 설정**) → **편집** → **일반 텍스트**에 토큰만 붙이고 저장한다(4-4와 같은 화면). 터미널을 쓰면 토큰이 명령 기록에 남지 않게 한다.
    ```bash
+   aws sso login --profile dev
    read -rs SLACK_TOKEN   # 화면에 보이지 않게 붙여 넣고 Enter
-   aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id alarmops/central/slack-bot-token --secret-string "$SLACK_TOKEN"
+   aws secretsmanager put-secret-value --profile dev --region ap-northeast-2 --secret-id alarmops/central/slack-bot-token --secret-string "$SLACK_TOKEN"
    unset SLACK_TOKEN
    ```
    - 확인: 출력에 `VersionId`가 있다. 토큰 값은 출력되지 않는다.
    - Vercel 환경변수에는 토큰을 넣지 않는다. 콘솔과 감시자가 이 비밀을 직접 읽는다(D-66 보충).
 3. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널로도 보낼 거면 그 채널에도 초대한다.
-4. **MSP 공용 채널 멤버 확인.** 채널 멤버가 **전 고객 범위의 ADMIN·OPERATOR**(콘솔 Users에서 범위가 All customers인 사람)와 봇뿐인지 본다. 범위가 좁은 직원이나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다.
+4. **MSP 공용 채널 멤버 확인.** 채널 멤버가 **ADMIN 전원과 전 고객 범위(`seeAll`)가 켜진 OPERATOR**와 봇뿐인지 본다. 콘솔 Settings → Users의 범위 열(#39 콘솔 PR에서 추가)이 "All customers"인 사람이다. 범위가 좁은 직원이나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다.
 5. **채널 ID 알리기.** 채널 정보 맨 아래의 Channel ID(`C`로 시작)를 허브에 알린다. 비밀이 아니다. 콘솔 채널 행(`NotificationChannel`) 등록 방법은 #39 PR에 적힌다.
-6. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충) 그 연결 문자열을 4-3 출력의 `MonitorDbSecret` 비밀에 넣는다. 만드는 법은 4-4와 같고 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
+6. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충) 그 연결 문자열을 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. 만드는 법은 4-4의 수집 사용자와 같다(transaction 풀러 `:6543`). 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
 7. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.
    - SES 계정 대시보드에서 프로덕션 액세스(sandbox 해제)를 요청한다. 용도는 "사내 직원에게 장애 알림, 받는 사람은 회사 직원만"으로 적는다. 답이 오기까지 하루 이상 걸릴 수 있다.
