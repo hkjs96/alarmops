@@ -15,6 +15,7 @@ pg_cron(1분) ──HTTP──▶ POST /api/internal/tick (Vercel) ─▶ 그룹
 콘솔 화면 ──▶ /api/v1/* (Next.js route handler) ─▶ Postgres
 콘솔 ──SQS send──▶ SQS alarm-commands (+DLQ) ─▶ alarm-engine λ ─▶ 고객 계정(Reader/AlarmWriter/TagWriter/Remediator)
 Slack ──▶ POST /api/slack/interactive        문자·음성 업체 ──▶ POST /api/callbacks/{provider}
+EventBridge 규칙 rate(1 minute) ──▶ monitor λ(감시자·10시 요약) ─▶ Postgres ─▶ Slack chat.postMessage · SES   (HTTP 경로 없음)
 ```
 
 | # | 경로 | 호출자 → 받는 쪽 | 인증 | 근거 |
@@ -29,6 +30,7 @@ Slack ──▶ POST /api/slack/interactive        문자·음성 업체 ──�
 | B8 | `POST /api/callbacks/{provider}` | 문자·음성 업체 → `apps/console` | 업체 서명/비밀(업체 미정) | D-11, notification 새 구현 2 |
 | B9 | SQS `alarm-commands` | 콘솔·틱 → `services/alarm-engine` | IAM(콘솔 쪽 자격증명은 Vercel OIDC 역할, D-49 — 이전 Q-API-03) | D-05, D-08 |
 | B10 | 알람 엔진 ↔ Postgres | `services/alarm-engine` → DB | DB 역할(엔진 전용 사용자) | §7 |
+| B11 | EventBridge 규칙 `rate(1 minute)` → 감시자 Lambda → DB·Slack·SES | 중앙 계정 내부 → `services/` | Lambda 권한(규칙만 호출), DB 사용자 `alarmops_monitor`. **HTTP 경로 없음**(내부 전용) | D-44, D-46, D-66 보충, §5.2 |
 
 "큐는 SQS 하나"(D-09 원칙 2)는 큐 기술이 SQS 하나라는 뜻으로 읽고 큐 2개(+각 DLQ)를 둔다. 해석이 틀리면 Q-API-01에서 바로잡는다.
 
@@ -234,6 +236,34 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 | 점검 창 | 호출이 대기 중에 점검 창에 들어가면(SEV-1 제외) **버리지 않고 창이 끝날 때까지 미룬다**(시도 횟수 불변, 창 취소를 알아채도록 5분마다 재확인, 타임라인 1줄). 창이 끝난 뒤 인시던트가 아직 TRIGGERED면 보내고, Ack·Resolve됐으면 `SKIPPED` |
 
 **발송 포트 요건 (업체 어댑터).** ① 업체 호출에 잡의 `idempotencyKey`를 넘기고 **업체(또는 어댑터)가 그 키로 중복 발송을 막아야 한다**. 타임아웃된 호출은 실제로 전달됐을 수 있고, 재시도와 임대를 넘겨받은 다른 실행기가 같은 키로 다시 호출한다. 업체가 키를 지원하지 않으면 어댑터가 `키 → providerMessageId`를 저장해 같은 답을 돌려준다. ② 어댑터 자체 타임아웃은 10초 미만. ③ 동시 5건 호출을 견딘다(한 틱의 첫 호출은 1건씩 온다). ④ 전달 실패는 예외가 아니라 `{ ok:false, retryable, code? }`로 돌려준다. 오류 문구는 저장 전에 300자로 자르고 번호·주소·비밀값을 가린다.
+
+### 5.1 Slack·이메일 어댑터 설정 (D-66, #39)
+
+어댑터는 위 발송 포트 뒤에 붙는다. 설정이 하나라도 없으면 그 레인은 지금처럼 `NOT_CONFIGURED`로 남는다(fail-closed).
+
+| 항목 | 내용 |
+|---|---|
+| 채널 종류 | `NotificationChannel.kind`는 `SLACK_BOT`·`EMAIL`. **`SLACK_WEBHOOK`은 폐기**(D-66: Incoming Webhook 안 씀). 새 행·새 잡을 만들지 않는다. 코드의 분기 제거와 enum 정리는 어댑터·콘솔 PR(#39 C·D)에서 한다. `webhookSecretRef`는 쓰지 않는다 |
+| Slack 채널 행 | `kind=SLACK_BOT` + `slackChannelId`. 토큰은 행에 없다(워크스페이스 전역 1개). MSP 공용 채널은 `customerId IS NULL` 행(D-46), 고객 채널은 `customerId` 조건 필수. 발송 직전 행을 다시 읽고 고객 일치를 확인한다 |
+| Slack 봇 토큰 | Secrets Manager `alarmops/central/slack-bot-token`(템플릿 리소스 `SlackBotTokenSecret`, 값 없이 생성, 사람이 `put-secret-value`). 읽는 주체는 Vercel 역할과 감시자 역할, 이 비밀 ARN 하나에만 `GetSecretValue`(D-66 보충). 환경변수 `SLACK_BOT_TOKEN_SECRET_ARN`(스택 출력 `SlackBotTokenSecretArn`, 비밀 아님). 토큰은 모듈 변수에 짧게 캐시(예: 5분), `invalid_auth`·`token_revoked`면 1회 다시 읽는다. DB·환경변수·로그·오류에 평문을 싣지 않고 `Authorization` 헤더는 한 곳에서만 만든다 |
+| Slack 호출 | `chat.postMessage`(봇 스코프 `chat:write`만). 인시던트 첫 메시지 ts가 `threadTs`, `RENOTIFY`·`RESOLVED`는 같은 스레드(D-65 접점 2). 멱등: Slack은 서버 멱등 키가 없으므로 `SlackMessage.idempotencyKey`로 먼저 찾아 있으면 다시 보내지 않고 그 ts를 돌려준다. 남는 틈은 "전송 성공 뒤 기록 전 중단" 하나 |
+| Slack 오류 → `reason` | 429 → `RATE_LIMITED`(재시도, `Retry-After` 존중) / `channel_not_found`·`not_in_channel`·`is_archived` → `INVALID_DESTINATION`(재시도 안 함) / `invalid_auth`·`token_revoked` → `NOT_CONFIGURED`(재시도 안 함) / 5xx·네트워크 → `PROVIDER_ERROR`(재시도). 어댑터 안에서는 재시도하지 않는다(재시도는 잡의 간격표만). 저장하는 문구는 `sanitizeProviderError`를 거친 것뿐(D-39) |
+| 이메일(SES) | `@aws-sdk/client-sesv2` `SendEmail`, 서울. API 키 없음, IAM만(D-52). 템플릿 파라미터 `SesIdentityArn`·`SesFromAddress`, 환경변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`(비밀 아님, 둘 다 있어야 켜짐). 권한은 그 신원 ARN 하나 + `ses:FromAddress` 조건. 한 잡 = 수신자 1명. 멱등은 Slack과 같게 잡 키로 `providerMessageId`를 먼저 찾는다. `MessageRejected` → `PROVIDER_REJECTED`(재시도 안 함), Throttling → `RATE_LIMITED`, 5xx → `PROVIDER_ERROR`. 주소는 로그·`targetSummary`에 넣지 않는다 |
+
+### 5.2 감시자·10시 요약 (D-44, D-46, D-66 보충)
+
+틱 밖의 발송 주체다. **HTTP 경로가 없다**: 중앙 계정의 EventBridge 규칙 `rate(1 minute)`이 감시자 Lambda 하나를 부른다(예약 동시성 1). 콘솔·외부에서 부를 수 없다. 아웃박스(`NotificationJob`, 인시던트 FK 필수)를 거치지 않고 §5.1 어댑터를 직접 부른다(틱이 죽으면 아웃박스도 멈추므로).
+
+| 항목 | 내용 |
+|---|---|
+| 설정 | 환경변수(템플릿 `!Ref`, 비밀 아님): `DATABASE_URL_SECRET_ARN`(다른 Lambda와 같은 이름. 스택 출력 `MonitorDbSecretArn`, 비밀 이름 파라미터 `MonitorDbSecretName` 기본 `alarmops/central/monitor-database-url`, DB 사용자 `alarmops_monitor`의 연결 문자열, D-56 보충), `SLACK_BOT_TOKEN_SECRET_ARN`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`. 필수 값이 없으면 오류로 끝나 CloudWatch 경보(`AlarmTopicArn`)로 알린다 |
+| 순서 | 한 호출에서 감시를 먼저, 요약은 따로 오류를 잡는다(요약 실패가 감시를 막지 않음) |
+| 감시 판정 | `TickHeartbeat`(DB `now()` 기준): notify `DEGRADED`, 어떤 작업이든 `lastFinishedAt`이 3분 넘게 묵음, ERROR 연속. DB 연결 3회 연속 실패와 Lambda 오류는 CloudWatch 경보로 |
+| 감시 발송 | 수신자 = 그 시각 온콜 MSP 직원(INTERNAL), 없으면 ADMIN 전원. Slack(사용자)·이메일만, 문자·전화 레인을 부르면 예외(D-44). 정상→문제 즉시 1건, 계속되면 30분마다 1건, 복구 1건 후 닫기. 상태는 `MonitorAlertState`, 선점은 `UPDATE … WHERE lastSentAt <= now() - 30분 RETURNING` 한 문장. 키 `monitor:{name}:{openedAt}:{repeat}:{channel}:{targetId}`, 복구는 `monitor:{name}:{openedAt}:recovered:{channel}:{targetId}` |
+| 요약 시각 | `isBusinessDay`(공휴일 `koreanHolidays.ts`)이고 now ≥ 그날 10:00 KST이며 아직 안 보냈으면 1회. 늦게라도 그날 안에 보내고 다음 업무일로 넘기지 않는다. 공휴일 데이터가 끝나 가면 감시 상태 행 `holiday-data`로 경고 |
+| 요약 내용 | `GET /digests/latest`와 같은 계산(`buildDigest`)을 **전 고객 범위**로. 받는 곳은 MSP 공용 채널(`customerId IS NULL`, `kind=SLACK_BOT`, 발송 직전 재확인)과 이메일 사본(INTERNAL, 확인된 이메일, 전 고객 범위 직원). 본문에 인시던트 제목·AWS 계정 ID 없음. **`empty`여도 "해당 없음" 1줄을 보낸다** |
+| 요약 중복 방지 | `DigestDelivery` PK `(businessDay, kind, targetId)`(`kind` = `SLACK`·`EMAIL`, `targetId` = 채널 행 id 또는 contactId)를 `INSERT … ON CONFLICT DO NOTHING`으로 선점, 이긴 호출만 보낸다. 키 `digest:{businessDay}:{kind}:{targetId}`. **최대 1회**: 실패해도 선점을 풀지 않고 `status=FAILED`로 남긴다(사람이 다시 보냄). 성공하면 `slackTs` 또는 `providerMessageId`, `sentAt`, `status=SENT` |
+| 로그 | 고객 이름·id, 주소, 토큰 없음. 업체 문구는 `sanitizeProviderError`를 거친 것만 |
 
 ## 6. 알람 엔진 명령 (SQS `alarm-commands`, B9)
 
@@ -523,7 +553,7 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 | PUT/DELETE `/customers/{id}/legal-hold` | **구현됨(D-45).** ADMIN만(포털 404). PUT `{ reason }`(필수, 500자 이하), DELETE `{ reason? }`. 응답 `200 { legalHold: { active, at?, byUserId?, byUserName?, reason? }, changed }`. 이미 그 상태면 아무것도 쓰지 않고 `changed:false`. 변경마다 AuditLog 1행(`customer.legal_hold.set|release`, targetType `CustomerLegalHold`)과 RetentionPurgeLog 1행. hold 중에는 보관 작업이 그 고객을 건드리지 않는다 | A |
 | GET `/customers/{id}/purge-log` | **구현됨(D-45).** 파기 확인서 자료: `{ customer{id,name,status,statusChangedAt}, legalHold, entries[{id,at,stage,counts,actor,actorName}], schedule{returnPeriodEndsAt,auditExpiresAt,slaExpiresAt,returnDays,auditDays,slaDays}\|null }`. 건수만, 내용 없음. **이름 필드(2026-11, #37)**: `byUserName`·`actorName`은 서버가 MSP 직원 `User.name`으로 풀어 준 표시 이름이다. `actor`가 `system`이거나 포털 사용자·삭제됨·D-45 보관 정리로 scrub된 사용자면 `null`(이름을 되살리지 않는다). 이메일·전화는 절대 싣지 않는다. 같은 규칙이 legal-hold 응답과 offboarding 단계의 `byUserName`에도 적용 | A |
 | GET `/customers/{id}/export.csv` | **구현됨(D-45).** ADMIN만. TERMINATED가 아니면 409 `CUSTOMER_NOT_TERMINATED`, `statusChangedAt`+`returnDays`(기본 30일) 이후 410 `EXPORT_WINDOW_CLOSED`, 50,000건 초과 413 `EXPORT_TOO_LARGE`(보내기 전에 판정; 중간에 끊긴 이력을 주지 않는다). 응답은 **스트림**(`ApiResponse.stream`, 500건씩 `number` 키셋 페이지; 어댑터는 JSON.stringify 하지 않고 청크를 쓴다), `text/csv; charset=utf-8`, UTF-8 BOM, 열: number,id,title,severity,status,triggeredAt,acknowledgedAt,resolvedAt,mttaSec,mttrSec,memberCount,eventCount,accountIds,resourceTypes,pagingSuppressed. 사람 이름·연락처 없음. `=+-@` 시작 셀은 `'` 접두(CSV 주입). 호출마다 AuditLog(`customer.export`) | A |
-| GET `/digests/latest` | **구현됨(D-46).** MSP 직원 모두(포털 404). **범위 안 고객만**(보안 검토 B-1): 일부 고객으로 좁혀진 직원에게 다른 고객의 이름·건수는 나가지 않고, 정지 인시던트는 보통 범위 규칙, 해지 잔여 이벤트는 고객 전체 범위일 때만 보인다. 지금 기준 가장 최근 업무일 10:00 KST 요약: `{ businessDay, digestAt, from, to, suspended[{customerId,customerName,incidents,firstAt,lastAt}], terminatedResiduals[{customerId,customerName,sources,lastEventAt,totalEvents}], totals, empty }`. 구간 = [이전 업무일 10:00, 그날 10:00) KST, 주말·공휴일(2026–2027 하드코딩, `koreanHolidays.ts` TODO)은 다음 업무일에 합쳐짐. `totalEvents`는 누적(OffboardResidual에 일별 건수 없음). 저장 안 함(읽을 때 계산). Slack 발송은 아직 없음 | V |
+| GET `/digests/latest` | **구현됨(D-46).** MSP 직원 모두(포털 404). **범위 안 고객만**(보안 검토 B-1): 일부 고객으로 좁혀진 직원에게 다른 고객의 이름·건수는 나가지 않고, 정지 인시던트는 보통 범위 규칙, 해지 잔여 이벤트는 고객 전체 범위일 때만 보인다. 지금 기준 가장 최근 업무일 10:00 KST 요약: `{ businessDay, digestAt, from, to, suspended[{customerId,customerName,incidents,firstAt,lastAt}], terminatedResiduals[{customerId,customerName,sources,lastEventAt,totalEvents}], totals, empty }`. 구간 = [이전 업무일 10:00, 그날 10:00) KST, 주말·공휴일(2026–2027 하드코딩, `koreanHolidays.ts` TODO)은 다음 업무일에 합쳐짐. `totalEvents`는 누적(OffboardResidual에 일별 건수 없음). 저장 안 함(읽을 때 계산). Slack·이메일 발송은 감시자 Lambda가 같은 계산을 전 고객 범위로 해서 보낸다(§5.2, #39 구현 전) | V |
 | GET/POST `/customers/{id}/projects`, PATCH `/projects/{id}`, GET/POST `/projects/{id}/services`, PATCH `/services/{id}` | **구현됨(#69, 아래 "구현 메모 #69").** 이름 유일 409(대소문자 무시, 부모 안에서), slug 규칙은 DATA-MODEL "slug 규칙". DELETE는 없음 | A (GET V) |
 | GET/POST `/customers/{id}/accounts`, PATCH/DELETE `/accounts/{id}` | **구현됨(#62).** MSP 직원 전용(포털 404), ADMIN. POST `{ awsAccountId(문자열 12자리), alias?, environment?(PRD\|STG\|DEV), regions?(기본 ap-northeast-2), serviceId?, alarmWriterEnabled?, tagWriterEnabled?, remediatorEnabled?(기본 false, D-15) }` → 201. **`externalId`와 `*RoleArn`은 받지 않는다(400)**: ExternalId는 서버가 무작위 256비트로 발급(`ao-<hex64>`)해 응답(와 ADMIN 목록, `Cache-Control: no-store`)에만 싣고 감사·로그에는 없다. 역할 ARN은 `arn:<파티션>:iam::<계정>:role/AlarmOps-<Reader\|EventForwarder\|AlarmWriter\|TagWriter\|Remediator>`로 서버가 만든다(선택 역할은 켠 것만, 끄면 null). PATCH는 alias·environment·regions·serviceId·토글만(없는 키 400, 토글이 ARN을 채우거나 비움). If-Match 없음(CloudAccount에 버전 없음). AWS 계정 중복은 어느 고객이든 409 `ALREADY_EXISTS`(다른 고객 정보 없음). 다른 고객의 `serviceId`는 없는 id와 같은 404. TERMINATED 고객은 409 `CUSTOMER_TERMINATED`. DELETE는 Resource·ManagedAlarm 행이 없는 계정만, 있으면 409 `IN_USE`(해지로 정리). 응답 `{ id, customerId, serviceId, awsAccountId, alias, environment, regions, externalId, *RoleArn, *Enabled, stackVersion, disabled, lastCheckedAt, createdAt }` | A |
 | POST `/accounts/{id}/check` | **구현됨(#62).** `CHECK_CONNECTION`(`cloudAccountId` = 이 계정, payload `{}`)을 `alarm-commands`에 발행 → `202 { commandId }`(누를 때마다 새 id). 발행기 없으면 503 `COMMANDS_UNAVAILABLE`, 발행 실패 502 `COMMAND_PUBLISH_FAILED`(큐 문구 없음), 해지·비활성 계정 409 `ACCOUNT_DISABLED`, **계정당 30초에 1번**(계정 단위 잠금 아래서 `account.check` 감사 행을 확인하고 곧바로 기록한 뒤 발행한다 — 병렬 요청이 모두 통과하지 못한다. 발행이 실패해도 30초는 유지. 초과 429 + `Retry-After`). 결과는 엔진이 DB에 쓰므로 `GET /accounts/{id}/status`를 `lastCheckedAt`이 바뀔 때까지 폴링한다. 감사 `account.check` | A |

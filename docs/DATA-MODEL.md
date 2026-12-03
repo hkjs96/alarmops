@@ -12,14 +12,14 @@
 | 원칙 | 내용 | 근거 |
 |---|---|---|
 | 테넌트 컬럼 | 고객사 데이터 테이블은 모두 `customerId`를 직접 가진다(트리를 거슬러 구하지 않고 비정규화). 조회 범위는 앱 계층의 `scope()`가 구한 customerId 집합을 모든 질의에 `WHERE customerId IN (...)`로 붙인다. 범위 조회 실패 시 빈 집합(닫는 쪽) | org-tenant R3-1, R3-3, 새 구현 2; D-09 원칙 1 |
-| 테넌트 예외 | MSP 전역 설정 테이블(`SeverityMapping`, `SuppressionPolicy`, `ThresholdDefault`의 MSP 행, `TickHeartbeat`, `MspOrg`)은 customerId가 없거나 null. 미매핑 계정 알림(`RawEvent`, `Alert`, `AlertGroup`, `Incident`)은 `customerId = null` 허용, 전체 범위 사용자만 조회 | org-tenant R2-1, R2-2 |
+| 테넌트 예외 | MSP 전역 설정 테이블(`SeverityMapping`, `SuppressionPolicy`, `ThresholdDefault`의 MSP 행, `TickHeartbeat`, `MspOrg`, `MonitorAlertState`, `DigestDelivery`)은 customerId가 없거나 null. 미매핑 계정 알림(`RawEvent`, `Alert`, `AlertGroup`, `Incident`)은 `customerId = null` 허용, 전체 범위 사용자만 조회 | org-tenant R2-1, R2-2 |
 | 시간 | 모두 `timestamptz`, UTC 저장, 화면 표시는 KST | 기존 DATA-MODEL 원칙 |
 | ID | `cuid` 문자열. 결정적이어야 하는 키(그룹 ID, 인시던트 ID 등)는 명세 공식 그대로 | grouping G-4, I-2 |
 | 동시성 | 경합하는 상태 행(`Alert`, `AlertGroup`, `Incident`, `ManagedAlarm`)은 `version int`를 두고 `UPDATE ... WHERE id=? AND version=?`로 쓴다. 충돌 시 재읽기 최대 3회 | grouping I-7, fingerprint F-4, known-bugs 3-2 |
 | 중복 흡수 | 생성 경합은 `INSERT ... ON CONFLICT`(Prisma `upsert`/P2002 흡수)로 처리. 상태 전이는 상태 조건 `updateMany` | fingerprint F-7, known-bugs 1-6 |
 | 부분 갱신 | 빈약한 후속 페이로드는 이미 아는 필드를 null로 덮지 않는다(`COALESCE` 갱신) | known-bugs 1-5 |
 | 추가만 | `RawEvent`, `IncidentEvent`, `ThresholdChange`, `AuditLog`, `ContactRevealLog`, `NotificationLog`는 INSERT만. 예외: `AuditLog`·`ContactRevealLog`에 한해 dev DB 데모 데이터(id가 `demo_`로 시작, `db/scripts/demo-data.mjs remove`)만 예외로 지운다 — 12/1 사용자 결정. 실제 기록은 지우지 않는다. | fingerprint F-3, D-08 |
-| 비밀값 | 토큰·서명 비밀은 평문 저장 금지. 수집 토큰은 SHA-256 해시 + 접두 4자만 저장. Slack 웹훅 URL 등 발송 비밀은 미결(아래 Q-DM-09) | org-tenant R5-1 |
+| 비밀값 | 토큰·서명 비밀은 평문 저장 금지. 수집 토큰은 SHA-256 해시 + 접두 4자만 저장. 발송 비밀(Slack 봇 토큰)은 DB에 두지 않고 AWS Secrets Manager에 둔다(Q-DM-09 닫힘, D-66 보충). SES는 IAM이라 키가 없다 | org-tenant R5-1 |
 
 ## 1. 조직 · 사람 · 권한
 
@@ -678,14 +678,15 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 | id | PK | |
 | customerId | text? | |
 | scopeType, scopeId | | CUSTOMER/PROJECT/SERVICE. 가장 구체적인 단계 목록 통째로(notification R4-3) |
-| kind | enum `SLACK_BOT, SLACK_WEBHOOK, EMAIL` | SMS·음성은 Contact 대상이라 여기 없음 |
-| slackChannelId | text? | |
-| webhookSecretRef | text? | 비밀 저장 방식 미결(Q-DM-09) |
+| kind | enum `SLACK_BOT, SLACK_WEBHOOK, EMAIL` | SMS·음성은 Contact 대상이라 여기 없음. **`SLACK_WEBHOOK`은 폐기(D-66)**: 새 행을 만들지 않고, enum 값은 #39 어댑터·콘솔 PR에서 정리 |
+| slackChannelId | text? | `SLACK_BOT`이면 필수. 봇 토큰은 행에 없다(전역 1개, Secrets Manager `alarmops/central/slack-bot-token`) |
+| webhookSecretRef | text? | 쓰지 않는다(Q-DM-09 닫힘, D-66). 제거는 #39 후속 마이그레이션 |
 | conditions | jsonb? | 계정·리소스 타입 조건(AAM, notification §10) |
 | verifiedAt | timestamptz? | 테스트 발송 성공 |
 | enabled | bool | |
 
 - UQ(scopeType, scopeId, kind, slackChannelId) — 조용한 덮어쓰기 금지(4b5b079, 409).
+- MSP 공용 채널(D-46 요약)은 `customerId IS NULL`, `kind=SLACK_BOT` 행이다. 멤버는 전 고객 범위 ADMIN·OPERATOR만(D-66 보충).
 
 ### ChannelVerification
 | 필드 | 타입 | 비고 |
@@ -754,7 +755,8 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 | id, customerId?, incidentId | |
 | alertId? | 다이제스트 행이면 null |
 | channelId, ts | UQ(channelId, ts) |
-| threadTs | 다이제스트 부모 |
+| threadTs | 다이제스트 부모. 인시던트 알림이면 그 인시던트 첫 메시지의 ts(인시던트당 스레드 1개, D-65 접점 2) |
+| idempotencyKey | text? UQ. 이 메시지를 보낸 잡의 `NotificationJob.idempotencyKey`. Slack에 서버 멱등이 없어 어댑터가 보내기 전에 이 키로 찾고, 있으면 다시 보내지 않고 그 ts를 돌려준다(#39) |
 | kind | `INCIDENT, DIGEST, DM, REMEDIATION` |
 | text, blocks(jsonb) | 원문 보존(notification R4-5) |
 | firingEpochAt | 이 메시지가 속한 발화. "이번 발화" = 마지막 FIRING − 5초 이후(R5-2) |
@@ -855,7 +857,32 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 | lastStats | jsonb `{checked, escalated, muted, sent, ...}`(oncall R4-8) |
 | consecutiveFailures | int |
 
-- 3분 넘게 `lastFinishedAt`이 묵으면 경보(oncall 새 구현 1). 경보 발송 주체는 틱 밖이어야 한다 → 미결(Q-DM-17).
+- 3분 넘게 `lastFinishedAt`이 묵으면 경보(oncall 새 구현 1). 경보 발송 주체는 틱 밖의 감시자 Lambda다(Q-DM-17 닫힘, D-66 보충, API-CONTRACT §5.2).
+
+### MonitorAlertState (감시자 알림 상태, MSP 전역, D-44·D-66 보충)
+| 필드 | 비고 |
+|---|---|
+| name | text PK. 감시 대상(`notify`, `escalation`, `group`, `reconcile` 등 하트비트 이름, 공휴일 데이터 만료는 `holiday-data`) |
+| state | enum `OK, PROBLEM` |
+| openedAt | timestamptz?. 이번 문제가 시작된 시각(DB `now()`). 발송 키 `monitor:{name}:{openedAt}:…`에 들어간다 |
+| lastSentAt | timestamptz?. 마지막 발송 시각. 재알림 선점 `UPDATE … WHERE lastSentAt <= now() - 30분 RETURNING` |
+
+- customerId 없음(전역 표, §0 테넌트 예외). RLS 켬(D-40, `db/scripts/check-rls.mjs`). 쓰는 주체는 `alarmops_monitor`뿐(D-56 보충).
+- 선점이 이기고 발송이 실패하면 `WHERE lastSentAt = :prev`로 되돌린다(횟수 상한). 복구 알림과 닫기(`state=OK`)는 한 문장.
+
+### DigestDelivery (10시 요약 발송 기록, MSP 전역, D-46·D-66 보충)
+| 필드 | 비고 |
+|---|---|
+| businessDay | date. KST 업무일 |
+| kind | enum `SLACK, EMAIL` |
+| targetId | text. `NotificationChannel.id`(Slack) 또는 `Contact.id`(이메일 사본) |
+| slackTs | text?. Slack 성공 시 |
+| providerMessageId | text?. SES MessageId |
+| sentAt | timestamptz? |
+| status | enum `CLAIMED, SENT, FAILED` |
+
+- PK(businessDay, kind, targetId). `INSERT … ON CONFLICT DO NOTHING`으로 선점한 호출만 보낸다. 최대 1회: 실패해도 행을 지우지 않는다(사람이 다시 보냄).
+- customerId 없음(전역 표, §0 테넌트 예외). RLS 켬(D-40, `db/scripts/check-rls.mjs`). 쓰는 주체는 `alarmops_monitor`뿐.
 
 ### CustomerOffboarding (D-43, 0004_inactive_customers)
 해지(`TERMINATED`)할 때 하나 만든다. 고객당 하나(UQ customerId).
@@ -945,7 +972,7 @@ erDiagram
     Customer ||--o{ NotificationChannel : routes_to
 ```
 
-전역 테이블(관계 없음): `MspOrg`, `SeverityMapping`, `SuppressionPolicy`, `TickHeartbeat`, `TickClaim`, `AuditLog`, `ContactRevealLog`(FK는 actorUserId만), `IngestRejection`, `IdempotencyKey`, `UndoRecord`, `PagingConfigTombstone`.
+전역 테이블(관계 없음): `MspOrg`, `SeverityMapping`, `SuppressionPolicy`, `TickHeartbeat`, `MonitorAlertState`, `DigestDelivery`, `TickClaim`, `AuditLog`, `ContactRevealLog`(FK는 actorUserId만), `IngestRejection`, `IdempotencyKey`, `UndoRecord`, `PagingConfigTombstone`.
 
 ## 9. 미결 목록
 
@@ -961,7 +988,7 @@ DECISIONS.md "아직 정하지 않은 것"과 명세의 제안 중 이 문서가
 | Q-DM-06 | 억제 정책을 고객사별로 덮어쓸 수 있나 | 전역 한 행 | suppression S-11 |
 | Q-DM-07 | 점검 창 범위 축(계정·리소스 타입·알림 단위 포함 여부) | 제안 열거값 | suppression 새 구현 2 |
 | Q-DM-08 | 매핑표 실제 값(`critical`→SEV-1 or SEV-2)과 매핑 실패 시 기본 등급(SEV-3 vs SEV-5) | 표 구조만 | D-18, severity 새 구현 2 |
-| Q-DM-09 | Slack 웹훅 URL·업체 API 키 같은 발송 비밀의 저장 위치(환경변수 / DB 암호화 컬럼 / AWS Secrets Manager) | `*SecretRef` 문자열만 | security 검토 대상 |
+| ~~Q-DM-09~~ | ~~Slack 웹훅 URL·업체 API 키 같은 발송 비밀의 저장 위치~~ | **닫힘(12/3, 사용자 결정): D-66 보충.** Webhook 안 씀. Slack 봇 토큰 1개를 AWS Secrets Manager `alarmops/central/slack-bot-token`에, SES는 IAM(키 없음). DB에는 비밀을 두지 않는다. 문자 업체 키는 업체가 정해질 때(#10) | D-66, 12/3 |
 | Q-DM-10 | RawEvent·해소 인시던트 보관 기간(AAM 인시던트 90일) | 미정 | grouping I-8 |
 | Q-DM-11 | 디스크 경로별 지표에 MSP·고객사 기본값 층 적용 여부 | 미정 | alarm-rules §5 |
 | Q-DM-12 | 콘솔 리소스별 값을 알람 안에 저장하는 형식(알람 태그 vs 설명 JSON) | DB 사본만 정의 | alarm-sync 새 구현 7 |
@@ -969,7 +996,7 @@ DECISIONS.md "아직 정하지 않은 것"과 명세의 제안 중 이 문서가
 | Q-DM-14 | 주 단위 순환 교대 필요 여부 | 요일·시각 시프트만 | oncall R2 |
 | Q-DM-15 | 뮤트 종료 직후 밀린 에스컬레이션 단계 즉시 발송 여부 | 미정 | oncall R4-6 |
 | Q-DM-16 | 확인 안 된 연락 채널로 문자·음성 발송을 막을지 | 미정(AH는 막지 않음) | notification R9-3 |
-| Q-DM-17 | heartbeat 정체 경보를 누가 보내나(틱이 죽었을 때) | 미정. 후보: AWS CloudWatch 합성 점검 → SNS | D-10 |
+| ~~Q-DM-17~~ | ~~heartbeat 정체 경보를 누가 보내나(틱이 죽었을 때)~~ | **닫힘(12/3, 사용자 결정): D-66 보충.** 중앙 Lambda + EventBridge 규칙 `rate(1 minute)`이 `TickHeartbeat`를 읽어 Slack·이메일로 알린다. 감시자 자체 오류는 CloudWatch 경보 → SNS | D-44, 12/3 |
 | Q-DM-18 | 그룹 키에 서비스를 넣을지 | 넣지 않음(G-1 그대로) | grouping 새 구현 5 |
 | Q-DM-19 | 미관리(고객 자체) CloudWatch 알람을 Alert로 받을지와 그 등급 | 받음(F-2), 등급은 Q-DM-08에 종속 | severity 새 구현 2 |
 | ~~Q-DM-20~~ | ~~`ACTIVE`가 아닌 고객(D-42)의 수집·호출~~ | **닫힘(11/13, 사용자 결정): D-43.** 정지 = 기록만, 호출 없음(MSP 포함), 업무 시간 요약. 해지 = 오프보딩(알람 삭제·연결 해제), 이후 이벤트는 "정리 필요" 알림 | D-43, 11/13 |

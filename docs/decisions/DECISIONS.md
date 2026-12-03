@@ -2,7 +2,7 @@
 
 계획서: AlarmOps PoC 계획서 v3 (https://claude.ai/artifact/3Kvfvq3tHmGBiDp3WhVxf4). 결정이 바뀌면 이 파일과 계획서를 같이 고친다.
 
-이 문서는 PoC에서 확정된 결정 D-01~D-64을 주제별로 모은 것이다. 구현은 여기서 어긋나지 않는다.
+이 문서는 PoC에서 확정된 결정 D-01~D-67을 주제별로 모은 것이다. 구현은 여기서 어긋나지 않는다.
 
 - 맨 위 색인에서 ID를 눌러 그 결정으로 간다. 색인의 요약은 찾기 위한 이름표이고, 기준은 각 절의 **결정** 문구다.
 - 결정마다 **결정** · **이유** · **확정일**(질문·이슈 번호 포함)을 적는다. 개정·대체·잠정 표시와 취소선은 원문 그대로 둔다.
@@ -61,14 +61,14 @@
 | [D-46](#d-46) | 업무 시간 알림 기준 | 11/13 |
 | [D-47](#d-47) | EventForwarder ExternalId 예외 | 11/13 |
 | [D-48](#d-48) | alarm-commands는 표준 SQS | 11/13 |
-| [D-49](#d-49) | Vercel OIDC로 AWS 호출 | 11/13 |
+| [D-49](#d-49) | Vercel OIDC로 AWS 호출 | 11/13, 범위 넓힘 12/3(D-66) |
 | [D-50](#d-50) | VIEWER는 번호 열람 불가 (잠정) | 11/16 (잠정) |
 | [D-51](#d-51) | 포털 사용자의 번호 열람 | 11/16 |
 | [D-52](#d-52) | 이메일 발송은 AWS SES | 11/16 |
 | [D-53](#d-53) | 콘솔 배포는 GitHub Actions | 11/16 |
 | [D-54](#d-54) | 콘솔 주소 도메인 (잠정) | 11/16 (잠정) |
 | [D-55](#d-55) | 로그인 허용 도메인·예외 주소 | 11/18 |
-| [D-56](#d-56) | Lambda용 DB 사용자 2개 (D-40 보충) | 11/18 |
+| [D-56](#d-56) | Lambda용 DB 사용자 2개 (D-40 보충) | 11/18, 보충 12/3 |
 | [D-57](#d-57) | PoC 동안 Vercel 개인 Hobby 사용 (잠정) | 11/19 (잠정) |
 | [D-58](#d-58) | 중앙 계정은 어느 AWS 계정(CT·일반)에든 옮길 수 있게 만든다 | 11/20 |
 | [D-59](#d-59) | 금지 사항만 정하고 나머지는 에이전트 자율, PoC 배포는 main 병합 시 자동 | 11/24 |
@@ -78,6 +78,8 @@
 | [D-63](#d-63) | AlarmWriter의 알람 생성 허용은 이름이 `[`로 시작하는 알람으로만 좁힌다 | 11/27 |
 | [D-64](#d-64) | Responder 템플릿: 고객 연결·해제 API, UNREACHABLE이 되는 변경은 막는다, 읽기는 직원 전체 | 11/27 |
 | [D-65](#d-65) | Agentic AIOps(자동 조사·조치 계획)는 PoC 이후 별도 서비스로, alarmops는 인시던트·승인·감사의 기준 | 12/1 |
+| [D-66](#d-66) | 알림 채널: Slack 앱(봇 토큰)과 Amazon SES. 파일럿에서 전화는 빼고, 문자 업체는 나중에 | 12/3, 보충 12/3 |
+| [D-67](#d-67) | 고객이 신뢰하는 중앙 역할 3개를 bootstrap 스택으로 옮긴다 | 12/3 |
 
 <a id="topic-1"></a>
 
@@ -210,6 +212,7 @@ PoC의 범위, 일정, 이름.
   - 역할 신뢰는 OIDC `sub`/`aud`로 이 Vercel 프로젝트·production 환경에 고정하고, 권한은 `alarm-commands` 큐 ARN의 `sqs:SendMessage` 하나
   - **보정(사용자 결정):** Global·Team 발급자 방식 둘 다 지원한다. 신뢰 정책 조건 키 접두사(`oidc.vercel.com` 또는 `oidc.vercel.com/<팀>`)는 `VercelOidcProviderArn`에서 계산한다. aud·sub 값은 정확 일치(D-58: 계정 이동 시 어느 쪽이든)
   - 막혔을 때: 콘솔 "The check could not be queued", CloudTrail `AssumeRoleWithWebIdentity` AccessDenied, `identityProvider`가 `…/oidc.vercel.com/<팀>` → 이 수정 이후 배포로 해결
+  - **넓어진 권한(12/3)**: D-52의 `ses:SendEmail`(신원·From 고정)에 더해 Slack 봇 토큰 비밀 1개의 `GetSecretValue`를 받는다(D-66 보충, PoC 수용 위험)
 - **이유**: 유출될 장기 비밀이 없고 회전 부담이 없다(security 검토 sqs-command-publisher 권고)
 - **확정일**: 11/13 (사용자 결정)
 
@@ -886,7 +889,13 @@ SEV 등급 매핑과 점검 창 동작.
   - 수집기는 인터넷에 열려 있어 뚫릴 가능성이 더 높다. 계정을 나누면 수집기가 뚫려도 ExternalId·연락처·자동 조치 요청에 닿지 못한다.
   - 서비스별 계정 분리는 고객사 보안 심사의 기본 항목이다.
   - 계정별 RLS 정책을 테이블마다 만드는 것보다 단순하다
-- **확정일**: 11/18 (사용자 결정, hkjs96/alarmops#65)
+- **12/3 보충: 세 번째 사용자 `alarmops_monitor` (#39)**
+  - D-44 감시자와 D-46 요약 발송 Lambda(D-66 보충)는 엔진·수집 사용자를 같이 쓰지 않고 `alarmops_monitor`로 접속한다. 비밀은 따로 둔다(출력 `MonitorDbSecretArn`, Lambda 환경변수는 기존 관례대로 `DATABASE_URL_SECRET_ARN`).
+  - `BYPASSRLS`를 갖는다. 이유: 요약이 전 고객 범위로 계산되고, 감시자가 MSP 전역 표를 읽고 쓴다. 대신 칸 단위로만 권한을 준다.
+    - SELECT: `TickHeartbeat`, `NotificationChannel`(발송에 필요한 칸), `Contact`(email, slackUserId, active, kind 등 필요한 칸만. 전화번호·ExternalId·토큰 해시는 불가), `User`(role·seeAll·status 등 수신자 판정 칸), 온콜 스케줄 표, 요약 원천 표.
+    - INSERT·UPDATE: `MonitorAlertState`, `DigestDelivery`만. 감시자·요약 메시지의 Slack ts는 `DigestDelivery.slackTs`에 남기고(감시자 알림 ts는 저장하지 않는다) `SlackMessage`(인시던트 FK 필수)에는 쓰지 않는다.
+  - 엔진·수집 사용자와 같이 `db/sql/roles.sql`에 두고 `db/scripts/test-roles.mjs`로 고정한다.
+- **확정일**: 11/18 (사용자 결정, hkjs96/alarmops#65). 보충 12/3 (사용자 결정, #39)
 
 <a id="d-57"></a>
 
@@ -1145,7 +1154,14 @@ D-60에서 쓰는 방식:
 - **사람이 할 일(#38에 추가)**: Slack 워크스페이스에 앱을 설치하고 봇 토큰을 서버 비밀로 넣는다. MSP 공용 채널을 정한다(D-46). SES 보내는 도메인 인증과 샌드박스 해제를 신청한다. 문자 업체를 정하고 계약한다.
 - **남는 위험**: 전화가 없고 문자도 업체가 정해질 때까지 없어서, 에스컬레이션은 Slack과 이메일로만 한다. 밤에 잠든 담당자를 깨우는 힘이 약하다. 파일럿 고객에게 이 점을 알린다.
 - **다시 볼 때**: 파일럿 뒤 음성이 필요할 때, 문자 업체를 계약할 때.
-- **확정일**: 12/3 (사용자 결정: "Slack 앱 + SES", "문자만 먼저", 문자 업체는 "나중에 정함")
+- **12/3 보충 (#39 계획, 사용자 결정 + security 계획 검토)**
+  - **봇 토큰을 읽는 주체**: 틱을 도는 Vercel 역할(`AlarmOpsCentral-VercelConsole`)과 감시자 Lambda 전용 역할 둘뿐이다. 둘 다 Secrets Manager `alarmops/central/slack-bot-token`(`SlackBotTokenSecret`) **정확한 ARN 1개**에만 `secretsmanager:GetSecretValue`를 받는다. 비밀은 값 없이(SecretString 없이) 만들고 사람이 `put-secret-value`로 넣는다.
+  - **D-49를 넓힌다(PoC 수용 위험)**: D-49는 Vercel 역할 권한을 `sqs:SendMessage` 하나로 정했다(이후 D-52의 `ses:SendEmail`). 이번에 비밀 읽기가 더해진다. Vercel 배포·환경이 뚫리면 봇 토큰이 나갈 수 있다. 보완 통제: 비밀 1개·정확한 ARN, 봇 스코프는 `chat:write`만, 봇은 초대된 채널에만 쓴다, AWS 관리 키, 토큰은 메모리 캐시만(DB·환경변수·로그·오류에 싣지 않음).
+  - **MSP 공용 채널(D-46)**: `NotificationChannel`의 `customerId IS NULL`, `kind=SLACK_BOT` 행이다. 요약은 전 고객 범위로 계산하므로 **채널 멤버는 전 고객 범위 ADMIN·OPERATOR만** 둔다(GO-LIVE에 멤버 확인 절차). 발송 직전 행을 다시 읽어 확인한다. 요약 본문에 인시던트 제목·AWS 계정 ID는 넣지 않는다.
+  - **이메일 사본**: `kind=INTERNAL`, 이메일 확인됨, 전 고객 범위 직원에게만 보낸다. MSP 공용 메일 주소는 쓰지 않는다.
+  - **빈 요약**: 그날 내용이 없어도 "해당 없음" 1줄을 보낸다(요약이 안 나간 것과 구별되게).
+  - **감시자(D-44, Q-DM-17)**: 중앙 계정 Lambda 1개를 **EventBridge 규칙 `rate(1 minute)`**(+ `AWS::Lambda::Permission`)으로 부른다. EventBridge Scheduler는 쓰지 않는다(새 서비스 권한·PassRole 불필요). 틱·pg_cron과 경로가 달라 틱이 멈춰도 돈다. 감시자 전용 IAM 역할, 예약 동시성 1, 설정이 없으면 오류로 끝나 CloudWatch 경보(fail-closed). 같은 호출이 D-46 10:00 요약도 보낸다(감시를 먼저, 요약은 따로 오류 처리). HTTP 경로는 없다. DB 계정은 D-56 보충의 `alarmops_monitor`.
+- **확정일**: 12/3 (사용자 결정: "Slack 앱 + SES", "문자만 먼저", 문자 업체는 "나중에 정함". 보충도 12/3 사용자 결정: 감시자 위치, 토큰 읽기 수용, 빈 요약 1줄, `alarmops_monitor`)
 
 <a id="d-67"></a>
 
