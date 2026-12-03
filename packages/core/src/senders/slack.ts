@@ -101,9 +101,12 @@ export function createSlackSender(cfg: SlackSenderConfig): NotificationSender {
     if (attempt.kind === 'auth') {
       // One refresh: the secret may have been rotated. A second call only if the token really changed.
       const fresh = await cfg.tokens.get({ forceRefresh: true });
-      // The loader holds forced re-reads back for 30 s: a token that was just replaced may not be visible yet. Not permanent.
-      if (fresh.ok && fresh.throttled) return failure('PROVIDER_ERROR', true, 'slack auth rejected, token refresh throttled');
+      // Order matters: a newer token (even from a throttled read: another job already refreshed) is used at once.
       if (fresh.ok && fresh.token !== tok.token) attempt = await post(fresh.token, payload);
+      // Same token and the loader held the re-read back (30 s window): a just-replaced token may not be visible yet. Not permanent.
+      else if (fresh.ok && fresh.throttled) return failure('PROVIDER_ERROR', true, 'slack auth rejected, token refresh throttled');
+      // The re-read itself failed transiently: retry the job. NOT_CONFIGURED stays permanent.
+      else if (!fresh.ok && fresh.reason === 'PROVIDER_ERROR') return failure('PROVIDER_ERROR', true, 'slack token refresh failed');
       if (attempt.kind === 'auth') return failure('NOT_CONFIGURED', false, 'slack auth rejected');
     }
     if (attempt.kind === 'fail') return attempt.result;
