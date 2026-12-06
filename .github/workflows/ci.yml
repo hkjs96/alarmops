@@ -135,8 +135,9 @@ jobs:
           python3 -I "$RUNNER_TEMP/pr_risk.py" --head "$HEAD_SHA" --raw "$RUNNER_TEMP/raw.txt" < "$RUNNER_TEMP/name-status.txt" || fail
           exit 0
 
-  # Information only (D-60): a commit after the first test-only commit that edits a test file that already exists on the
-  # base branch is listed as a warning and in the job summary. Never fails (no label gate). Pull requests only.
+  # Information only (D-60): a commit after the first test-only commit that edits or deletes a test file (one on the base
+  # branch, or one added by the test-step commits) is listed as a warning and in the job summary. Adding a new test file is
+  # not flagged. Never fails (no label gate). Pull requests only.
   test-edit-warning:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
