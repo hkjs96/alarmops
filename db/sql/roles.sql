@@ -115,25 +115,29 @@ GRANT UPDATE ("status", "closedAt", "sweptReason", "version", "deliveredAt") ON 
 -- anything the sender does not need: NOT Contact.phone / *VerifiedVia, NOT User.email / googleSub, NOT incident titles or
 -- account ids, NOT CloudAccount, NOT any token hash. Nothing on SlackMessage (it needs an incident; the watcher's and the
 -- digest's Slack ts live in DigestDelivery.slackTs). No DELETE anywhere: a failed digest keeps its row (at most once).
-GRANT SELECT ON "TickHeartbeat" TO alarmops_monitor;
--- Destination re-check right before sending (the MSP-wide channel is customerId IS NULL, kind SLACK_BOT). No conditions,
--- verifiedAt or webhookSecretRef.
-GRANT SELECT ("id", "customerId", "scopeType", "scopeId", "kind", "slackChannelId", "enabled") ON "NotificationChannel" TO alarmops_monitor;
--- Recipients: name (admin list), e-mail, Slack user id, verification, active. No phone, no verification via/tokens.
-GRANT SELECT ("id", "kind", "customerId", "userId", "name", "email", "slackUserId", "emailVerifiedAt", "slackVerifiedAt", "active") ON "Contact" TO alarmops_monitor;
--- "All-customer staff" test (role, seeAll, status). No e-mail, no Google sub.
-GRANT SELECT ("id", "customerId", "role", "seeAll", "status") ON "User" TO alarmops_monitor;
+-- Column lists everywhere (D-56 보충): only what services/monitor/src/repo.ts reads. services/monitor/test/grants.test.ts fails
+-- on a granted column that no statement names ("no excess grant"), and on a statement that names an ungranted one.
+GRANT SELECT ("name", "lastStatus", "consecutiveFailures", "lastFinishedAt", "lastStartedAt") ON "TickHeartbeat" TO alarmops_monitor;
+-- Destination re-check right before sending (the MSP-wide channel is customerId IS NULL, kind SLACK_BOT). No scope columns,
+-- conditions, verifiedAt or webhookSecretRef.
+GRANT SELECT ("id", "customerId", "kind", "slackChannelId", "enabled") ON "NotificationChannel" TO alarmops_monitor;
+-- Recipients: e-mail, Slack user id, verification, active. No name, phone, verification via/tokens.
+GRANT SELECT ("id", "kind", "customerId", "userId", "email", "slackUserId", "emailVerifiedAt", "slackVerifiedAt", "active") ON "Contact" TO alarmops_monitor;
+-- "All-customer staff" test (an MSP user always sees every customer: seeAll is not read). No e-mail, no Google sub.
+GRANT SELECT ("id", "customerId", "role", "status") ON "User" TO alarmops_monitor;
 -- Who is on call (resolveDestination).
-GRANT SELECT ON "Rotation", "RotationMember", "RotationPin", "Leave" TO alarmops_monitor;
+GRANT SELECT ("id", "scope", "customerId", "cadence", "anchorAt") ON "Rotation" TO alarmops_monitor;
+GRANT SELECT ("rotationId", "contactId", "order") ON "RotationMember" TO alarmops_monitor;
+GRANT SELECT ("rotationId", "contactId", "startAt", "endAt") ON "RotationPin" TO alarmops_monitor;
+GRANT SELECT ("contactId", "replacementId", "startDate", "endDate", "cancelledAt") ON "Leave" TO alarmops_monitor;
 -- Override: only what the on-call resolution needs. NOT reason, createdBy, respondedBy, requestedAt, respondedAt.
 GRANT SELECT ("id", "rotationId", "contactId", "startAt", "endAt", "kind", "status", "fromContactId", "expiresAt", "pairId") ON "Override" TO alarmops_monitor;
 -- Digest sources (buildDigest, all customers): suspended customers' incidents and terminated customers' residual events.
--- Incident: counts and times only, never the title, account ids or people.
-GRANT SELECT ("id", "name", "status") ON "Customer" TO alarmops_monitor;
--- projectId / serviceId: scopeSql (packages/store-sql) names them in its SQL even on the all-customers path.
-GRANT SELECT ("id", "customerId", "projectId", "serviceId", "status", "triggeredAt", "pagingSuppressed", "purgedAt") ON "Incident" TO alarmops_monitor;
--- OffboardResidual: no sourceKey (it names the customer's source).
-GRANT SELECT ("customerId", "firstAt", "lastAt", "count", "lastNotifiedAt") ON "OffboardResidual" TO alarmops_monitor;
+-- Incident: customer, time and the suspension flag only (counts), never the title, account ids or people.
+GRANT SELECT ("id", "name") ON "Customer" TO alarmops_monitor;
+GRANT SELECT ("customerId", "triggeredAt", "pagingSuppressed") ON "Incident" TO alarmops_monitor;
+-- OffboardResidual: no sourceKey (it names the customer's source), no firstAt / lastNotifiedAt.
+GRANT SELECT ("customerId", "lastAt", "count") ON "OffboardResidual" TO alarmops_monitor;
 -- The two tables it owns. The keys (name; businessDay, kind, targetId) are insert-only.
 GRANT SELECT, INSERT ON "MonitorAlertState", "DigestDelivery" TO alarmops_monitor;
 GRANT UPDATE ("state", "openedAt", "lastSentAt") ON "MonitorAlertState" TO alarmops_monitor;
