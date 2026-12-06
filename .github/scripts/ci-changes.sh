@@ -91,12 +91,16 @@ while IFS= read -r -d '' f; do
     # ci-changes.test.mjs checks that every docs/ path the tests read is listed here.
     docs/specs/alarm-rules.md) set_flags engine ;;                        # services/alarm-engine/tests/test_golden_alarm_rules.py
     docs/SETUP-PROD-DB.md) set_flags infra ;;                             # infra/test/test_templates.py
-    docs/GO-LIVE.md) set_flags infra ;;                                   # infra/test/test_rehearsal_harness.py (and others)
+    docs/GO-LIVE.md) set_flags infra test ;;                              # infra/test/test_rehearsal_harness.py (and others), db/scripts/demo-data.test.mjs (npm test)
+    docs/SETUP-SUPABASE.md) set_flags test ;;                             # db/scripts/demo-data.test.mjs (npm test)
+    docs/decisions/DECISIONS.md) set_flags infra ;;                       # infra/test/test_replica_check.py, test_pr_risk.py
+    docs/API-CONTRACT.md) set_flags engine ;;                             # services/alarm-engine/tests/test_periodic_sync_repo_checks.py
+    CLAUDE.md|.gitignore) set_flags infra ;;                              # infra/test/test_pr_risk.py (CLAUDE.md), test_rehearsal_harness.py (.gitignore)
     packages/api/test/fixtures/offboard-account.command.json) set_flags test e2e e2e_live engine ;;   # alarm-engine test_command_contract.py
     services/alarm-engine/tests/fixtures/offboard-account.command.json) set_flags test engine infra ;; # packages/api sqs-command-publisher test
     tools/vercel-cli/*) set_flags infra ;;                                # infra/test/test_templates.py
     # Docs folder and root-level markdown/dotfiles: no job checks them. (*.md inside an area follows the area rule.)
-    docs/*|.claude/worktrees/*|.env.example|.gitignore) ;;
+    docs/*|.claude/worktrees/*|.env.example) ;;
     apps/*) set_flags test e2e e2e_live ;;
     packages/store-sql/*) set_flags test e2e e2e_live db ;;
     packages/*) set_flags test e2e e2e_live ;;

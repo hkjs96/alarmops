@@ -80,6 +80,17 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("test-change-approved", self.text)  # warning only, never a gate
 
 
+class DeployCentralGate(unittest.TestCase):
+    def test_gate_regex_covers_the_packages_the_lambdas_bundle(self):
+        import re
+        text = (ROOT / ".github" / "workflows" / "deploy-central.yml").read_text(encoding="utf-8")
+        rx = re.compile(re.search(r"deploy_gate\.py deploy-central\.yml apply '([^']+)'", text).group(1))
+        # services/ingest bundles @alarmops/store-sql, which pulls in @alarmops/api and @alarmops/core
+        for f in ("packages/store-sql/src/x.ts", "packages/api/src/x.ts", "packages/core/src/x.ts"):
+            self.assertTrue(rx.search(f), f)
+        self.assertFalse(rx.search("packages/design-system/src/x.ts"))
+
+
 class Dependabot(unittest.TestCase):
     def test_root_npm_workspace_weekly(self):
         text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
