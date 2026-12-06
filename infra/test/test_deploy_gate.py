@@ -11,7 +11,7 @@ spec = importlib.util.spec_from_file_location("deploy_gate", SCRIPT)
 dg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dg)
 
-CENTRAL = r"^(infra/aws/|services/|packages/core/|package[^/]*\.json$)"
+CENTRAL = r"^(infra/aws/|services/|packages/(core|api|store-sql)/|package[^/]*\.json$)"
 A, B = "a" * 40, "b" * 40
 
 

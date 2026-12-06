@@ -54,7 +54,8 @@ WHERE "name" = $1 AND "state" = 'PROBLEM' AND "openedAt" = $2 AND "lastSentAt" =
   // Undo a recovery: back to PROBLEM, only while nothing happened since (still OK, same episode).
   rollbackRecover: `UPDATE "MonitorAlertState" SET "state" = 'PROBLEM'
 WHERE "name" = $1 AND "state" = 'OK' AND "openedAt" = $2 AND "lastSentAt" IS NOT DISTINCT FROM $3::timestamptz`,
-  rotations: `SELECT "id", "cadence", "anchorAt" FROM "Rotation" WHERE "scope" = 'MSP' AND "customerId" IS NULL ORDER BY "id"`,
+  // Demo data (db/scripts/demo-data.mjs) has ids that start with "demo_": never a recipient (the dev DB holds @example.com demo people).
+  rotations: `SELECT "id", "cadence", "anchorAt" FROM "Rotation" WHERE "scope" = 'MSP' AND "customerId" IS NULL AND "id" NOT LIKE 'demo\\_%' ORDER BY "id"`,
   members: `SELECT "rotationId", "contactId", "order" FROM "RotationMember" WHERE "rotationId" = ANY($1::text[]) ORDER BY "rotationId", "order", "contactId"`,
   pins: `SELECT "rotationId", "contactId", "startAt", "endAt" FROM "RotationPin" WHERE "rotationId" = ANY($1::text[]) ORDER BY "rotationId", "startAt"`,
   overrides: `SELECT "id", "rotationId", "contactId", "startAt", "endAt", "kind", "status", "fromContactId", "expiresAt", "pairId"
@@ -63,7 +64,7 @@ FROM "Override" WHERE "rotationId" = ANY($1::text[]) AND "status" = 'ACCEPTED' A
 FROM "Leave" WHERE "cancelledAt" IS NULL AND "endDate" >= ((now() AT TIME ZONE 'Asia/Seoul')::date - 2)`,
   // MSP staff only; no name, phone or verification-via columns.
   contacts: `SELECT "id", "kind", "customerId", "userId", "email", "slackUserId", "emailVerifiedAt", "slackVerifiedAt", "active"
-FROM "Contact" WHERE "kind" = 'INTERNAL' AND "customerId" IS NULL AND "active" = true ORDER BY "id"`,
+FROM "Contact" WHERE "kind" = 'INTERNAL' AND "customerId" IS NULL AND "active" = true AND "id" NOT LIKE 'demo\\_%' ORDER BY "id"`,
   // --- D-46 digest (all customers by design: the role is BYPASSRLS for this; nothing below reads a title, an account id or a person's phone) ---
   digestSuspended: `SELECT "customerId", count(*)::int AS n, min("triggeredAt") AS "firstAt", max("triggeredAt") AS "lastAt"
 FROM "Incident" WHERE "pagingSuppressed" = 'CUSTOMER_SUSPENDED' AND "customerId" IS NOT NULL AND "triggeredAt" >= $1::timestamptz AND "triggeredAt" < $2::timestamptz
@@ -100,6 +101,11 @@ export class PgMonitorStore implements MonitorStore, DigestStore {
 
   private async rows(sql: string, values: unknown[] = []): Promise<Row[]> {
     return (await this.db.query(sql, values)).rows as Row[];
+  }
+
+  /** Ends the pool when there is one (a plain client in tests has no `end`). */
+  async close(): Promise<void> {
+    await (this.db as { end?: () => Promise<void> }).end?.();
   }
 
   async dbNow(): Promise<Date> {

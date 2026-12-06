@@ -15,3 +15,8 @@ updates:
     directory: /tools/docs-site
     schedule:
       interval: weekly
+  # The root npm workspace (apps, packages, services): AWS SDK and other advisories.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly

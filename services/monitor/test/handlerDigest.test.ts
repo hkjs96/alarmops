@@ -13,6 +13,7 @@ const ENV = {
   SLACK_BOT_TOKEN_SECRET_ARN: 'arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:slack-AbCdEf',
   SES_IDENTITY_ARN: 'arn:aws:ses:ap-northeast-2:111122223333:identity/msp.example',
   SES_FROM_ADDRESS: 'alarmops@msp.example',
+  SSO_ALLOWED_DOMAINS: 'msp.example', // digest e-mail copies go only to the login-allowed domains (user decision 12/6)
 };
 type Body = { channel: string; text: string };
 
@@ -28,7 +29,7 @@ const degraded = (store: FakeStore) => { store.rows = healthy().map((r) => (r.na
 beforeEach(() => { _resetSecretCache(); });
 
 describe('handler: the 10:00 digest step (D-46)', () => {
-  it('runs after the watch step: a due digest goes out through the real adapters (mocked network), once across two invocations', async () => {
+  it('a due digest goes out through the real adapters (mocked network), once across two invocations', async () => {
     const store = new FakeDigestStore();
     const { d, fetch, sesSend } = deps(store);
     const h = createHandler(d);
