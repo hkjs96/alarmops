@@ -52,3 +52,40 @@ describe('every statement of services/monitor/src/repo.ts', () => {
     expect(/FROM "User"/.test(all) && /"email"/.test(/FROM "User"[^;]*/.exec(all)?.[0] ?? '')).toBe(false);
   });
 });
+
+// The reverse of the checks above: a grant nobody uses is attack surface (a stolen alarmops_monitor credential could read it).
+describe('no excess grant: every granted column is named by some statement of repo.ts', () => {
+  /** Per table and privilege, the quoted names that the statements touching that table use that way. */
+  const used = (table: string, kind: 'select' | 'insert' | 'update'): Set<string> => {
+    const out = new Set<string>();
+    for (const sql of Object.values(SQL)) {
+      const text = sql.replace(/'(?:[^']|'')*'/g, "''");
+      if (!new RegExp(`(?:FROM|JOIN|UPDATE|INTO)\\s+"${table}"`, 'i').test(text)) continue;
+      const insert = /\bINSERT\s+INTO\s+"[^"]+"\s*\(([^)]*)\)/i.exec(text);
+      const set = /\bSET\b([\s\S]*?)(?=\bWHERE\b|\bFROM\b|\bRETURNING\b|$)/i.exec(text);
+      const names = (s: string, re: RegExp): string[] => [...s.matchAll(re)].map((x) => x[1]!);
+      if (kind === 'insert') names(insert?.[1] ?? '', /"([^"]+)"/g).forEach((c) => out.add(c));
+      else if (kind === 'update') names(set?.[1] ?? '', /"([^"]+)"\s*=/g).forEach((c) => out.add(c));
+      else names(text.replace(/\bAS\s+"[^"]+"/gi, 'AS _'), /"([^"]+)"/g).forEach((c) => out.add(c));
+    }
+    out.delete(table);
+    return out;
+  };
+
+  it('there are grants to check', () => { expect(grants.size).toBeGreaterThanOrEqual(10); });
+  for (const [table, g] of grants) {
+    for (const kind of ['select', 'insert', 'update'] as const) {
+      const granted = g[kind];
+      // Table-level grants are the design for the two tables the role owns (MonitorAlertState, DigestDelivery) and the heartbeat table.
+      if (!granted || granted === 'all') continue;
+      it(`${table}: every ${kind.toUpperCase()} column is used`, () => {
+        const u = used(table, kind);
+        expect([...granted].filter((c) => !u.has(c))).toEqual([]);
+      });
+    }
+  }
+  it('the checker sees an unused column (an unused name is reported, a used one is not)', () => {
+    expect(used('Contact', 'select').has('email')).toBe(true);
+    expect(used('Contact', 'select').has('phone')).toBe(false);
+  });
+});

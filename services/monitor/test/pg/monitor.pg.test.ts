@@ -321,3 +321,20 @@ describe('runWatcher on the real store', () => {
     } finally { await dead.end(); }
   });
 });
+
+describe('demo rows (db/scripts/demo-data.mjs: ids start with "demo_") are never recipients', () => {
+  it('staffWorld and digestStaff skip demo contacts and demo rotations; look-alike ids stay', async () => {
+    await staffFixtures();
+    await q(`INSERT INTO "Contact"("id","kind","customerId","userId","name","email","phone","slackUserId","emailVerifiedAt","active","updatedAt")
+      VALUES ('demo_ct_1','INTERNAL',NULL,NULL,'d','demo1@example.com','+821000000091','U0DEMO',now(),true,now()),
+             ('demoX1','INTERNAL',NULL,NULL,'x','demox1@msp.example','+821000000092','U0DEMOX',now(),true,now()),
+             ('demo-1','INTERNAL',NULL,NULL,'x','demo-1@msp.example','+821000000093','U0DEMOD',now(),true,now())`);
+    await q(`INSERT INTO "Rotation"("id","scope","customerId","name","cadence","handoverDow","handoverMin","anchorAt") VALUES ('demo_rot_1','MSP',NULL,'demo','DAILY',1,600, now() - interval '1 hour'),('demoXrot','MSP',NULL,'x','DAILY',1,600, now() - interval '1 hour')`);
+    await q(`INSERT INTO "RotationMember"("rotationId","contactId","order") VALUES ('demo_rot_1','demo_ct_1',0)`);
+    const w = await store.staffWorld();
+    expect(w.rotations.map((r) => r.id).sort()).toEqual(['demoXrot', 'rot-msp']);
+    expect(w.contacts.map((c) => c.id)).not.toContain('demo_ct_1');
+    expect(w.contacts.map((c) => c.id)).toEqual(expect.arrayContaining(['demoX1', 'demo-1']));
+    expect((await store.digestStaff()).contacts.map((c) => c.id)).not.toContain('demo_ct_1');
+  });
+});
