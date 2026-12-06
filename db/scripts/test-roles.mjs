@@ -446,15 +446,18 @@ test('(b) engine cannot approve its own remediation, nor rewrite the identity of
 // no externalId, no token hashes, no incident titles / account ids, nothing on SlackMessage.
 const MONITOR_TABLES = ['Contact', 'Customer', 'DigestDelivery', 'Incident', 'Leave', 'MonitorAlertState', 'NotificationChannel', 'OffboardResidual', 'Override', 'Rotation', 'RotationMember', 'RotationPin', 'TickHeartbeat', 'User'];
 const MONITOR_SPEC = {
-  TickHeartbeat: { select: ALL },
-  NotificationChannel: { select: ['id', 'customerId', 'scopeType', 'scopeId', 'kind', 'slackChannelId', 'enabled'] },
-  Contact: { select: ['id', 'kind', 'customerId', 'userId', 'name', 'email', 'slackUserId', 'emailVerifiedAt', 'slackVerifiedAt', 'active'] },
-  User: { select: ['id', 'customerId', 'role', 'seeAll', 'status'] },
-  Rotation: { select: ALL }, RotationMember: { select: ALL }, RotationPin: { select: ALL }, Leave: { select: ALL },
+  TickHeartbeat: { select: ['name', 'lastStatus', 'consecutiveFailures', 'lastFinishedAt', 'lastStartedAt'] },
+  NotificationChannel: { select: ['id', 'customerId', 'kind', 'slackChannelId', 'enabled'] },
+  Contact: { select: ['id', 'kind', 'customerId', 'userId', 'email', 'slackUserId', 'emailVerifiedAt', 'slackVerifiedAt', 'active'] },
+  User: { select: ['id', 'customerId', 'role', 'status'] },
+  Rotation: { select: ['id', 'scope', 'customerId', 'cadence', 'anchorAt'] },
+  RotationMember: { select: ['rotationId', 'contactId', 'order'] },
+  RotationPin: { select: ['rotationId', 'contactId', 'startAt', 'endAt'] },
+  Leave: { select: ['contactId', 'replacementId', 'startDate', 'endDate', 'cancelledAt'] },
   Override: { select: ['id', 'rotationId', 'contactId', 'startAt', 'endAt', 'kind', 'status', 'fromContactId', 'expiresAt', 'pairId'] },
-  Customer: { select: ['id', 'name', 'status'] },
-  Incident: { select: ['id', 'customerId', 'projectId', 'serviceId', 'status', 'triggeredAt', 'pagingSuppressed', 'purgedAt'] }, // projectId / serviceId: scopeSql names them even on the all-customers path
-  OffboardResidual: { select: ['customerId', 'firstAt', 'lastAt', 'count', 'lastNotifiedAt'] },
+  Customer: { select: ['id', 'name'] },
+  Incident: { select: ['customerId', 'triggeredAt', 'pagingSuppressed'] },
+  OffboardResidual: { select: ['customerId', 'lastAt', 'count'] },
   MonitorAlertState: { select: ALL, insert: ALL, update: ['state', 'openedAt', 'lastSentAt'] },
   DigestDelivery: { select: ALL, insert: ALL, update: ['status', 'slackTs', 'providerMessageId', 'sentAt'] },
 };
@@ -515,6 +518,8 @@ test('monitor: denied: phone, token hashes, external ids, incident titles, Slack
   await denied(monitor.query('SELECT * FROM "Contact"'), 'Contact SELECT *');
   await denied(monitor.query('SELECT "emailVerifiedVia" FROM "Contact"'), 'Contact.emailVerifiedVia');
   await denied(monitor.query('SELECT email FROM "User"'), 'User.email');
+  await denied(monitor.query('SELECT "seeAll" FROM "User"'), 'User.seeAll (not read: an MSP user always sees every customer)');
+  await denied(monitor.query('SELECT name FROM "Contact"'), 'Contact.name (not read)');
   await denied(monitor.query('SELECT "googleSub" FROM "User"'), 'User.googleSub');
   await denied(monitor.query('SELECT "externalId" FROM "CloudAccount"'), 'CloudAccount.externalId');
   await denied(monitor.query('SELECT "tokenHash" FROM "ChannelVerification"'), 'ChannelVerification.tokenHash');
@@ -563,9 +568,9 @@ test('monitor: what the watcher and the digest run: claim, re-claim, at-most-onc
   await q(`UPDATE "DigestDelivery" SET status = 'SENT', "slackTs" = '1.2', "sentAt" = now() WHERE "businessDay" = '2026-12-04' AND kind = 'SLACK' AND "targetId" = $1`, [t]);
   await q(`UPDATE "DigestDelivery" SET status = 'FAILED', "providerMessageId" = 'm' WHERE "businessDay" = '2026-12-04' AND kind = 'SLACK' AND "targetId" = $1`, [t]);
   // reads of the recipient columns and of the digest sources
-  await q(`SELECT id, kind, "customerId", "userId", name, email, "slackUserId", "emailVerifiedAt", "slackVerifiedAt", active FROM "Contact" WHERE kind = 'INTERNAL'`);
-  await q(`SELECT id, role, "seeAll", status, "customerId" FROM "User"`);
-  await q(`SELECT id, "customerId", "scopeType", "scopeId", kind, "slackChannelId", enabled FROM "NotificationChannel" WHERE "customerId" IS NULL AND kind = 'SLACK_BOT'`);
+  await q(`SELECT id, kind, "customerId", "userId", email, "slackUserId", "emailVerifiedAt", "slackVerifiedAt", active FROM "Contact" WHERE kind = 'INTERNAL'`);
+  await q(`SELECT id, role, status, "customerId" FROM "User"`);
+  await q(`SELECT id, "customerId", kind, "slackChannelId", enabled FROM "NotificationChannel" WHERE "customerId" IS NULL AND kind = 'SLACK_BOT'`);
   await q(`SELECT name, "lastFinishedAt", "consecutiveFailures" FROM "TickHeartbeat"`);
 });
 

@@ -35,7 +35,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 
 ## 세 사용자가 할 수 있는 일
 
-권한은 `db/sql/roles.sql`에 있고, 코드가 실제로 보내는 SQL에서 뽑았다(`services/alarm-engine/src/alarm_engine/pg_repository.py`, `packages/store-sql/src/ingestRepo.ts`, 감시자는 D-44·D-46 계약). `db/scripts/test-roles.mjs`가 CI의 db 작업에서 이 표대로인지, 그 밖의 테이블은 막혔는지 매번 확인한다.
+권한은 `db/sql/roles.sql`에 있고, 코드가 실제로 보내는 SQL에서 뽑았다(`services/alarm-engine/src/alarm_engine/pg_repository.py`, `packages/store-sql/src/ingestRepo.ts`, 감시자는 `services/monitor/src/repo.ts`의 SQL). `db/scripts/test-roles.mjs`가 CI의 db 작업에서 이 표대로인지, 그 밖의 테이블은 막혔는지 매번 확인한다.
 
 **공통:** 시퀀스·함수 권한 없음, 스키마에 테이블 만들기 불가, `TRUNCATE`·`REFERENCES`·`TRIGGER` 없음, 슈퍼유저·`CREATEROLE`·`CREATEDB` 없음, 동시 접속 20개 제한, 비밀번호는 사람이 정한다.
 
@@ -69,20 +69,20 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 
 | 테이블 | 권한 | 이유 |
 |---|---|---|
-| `TickHeartbeat` | 읽기 | 틱이 멈췄는지 본다(D-44) |
-| `NotificationChannel` | `id`, `customerId`, `scopeType`, `scopeId`, `kind`, `slackChannelId`, `enabled` 열만 읽기 | 보내기 직전에 MSP 공용 채널(`customerId` 없음, `SLACK_BOT`)을 다시 확인한다. 조건·검증 시각·`webhookSecretRef`는 못 읽는다 |
-| `Contact` | `id`, `kind`, `customerId`, `userId`, `name`, `email`, `slackUserId`, `emailVerifiedAt`, `slackVerifiedAt`, `active` 열만 읽기 | 받는 사람. **전화번호·검증 경로는 못 읽는다** |
-| `User` | `id`, `customerId`, `role`, `seeAll`, `status` 열만 읽기 | 전 고객 범위 직원인지 판정. 이메일·Google 계정 ID는 못 읽는다 |
-| `Rotation`, `RotationMember`, `RotationPin`, `Leave` | 읽기 | 지금 누가 온콜인지 |
+| `TickHeartbeat` | `name`, `lastStatus`, `consecutiveFailures`, `lastFinishedAt`, `lastStartedAt` 열만 읽기 | 틱이 멈췄는지 본다(D-44) |
+| `NotificationChannel` | `id`, `customerId`, `kind`, `slackChannelId`, `enabled` 열만 읽기 | 보내기 직전에 MSP 공용 채널(`customerId` 없음, `SLACK_BOT`)을 다시 확인한다. 조건·검증 시각·`webhookSecretRef`는 못 읽는다 |
+| `Contact` | `id`, `kind`, `customerId`, `userId`, `email`, `slackUserId`, `emailVerifiedAt`, `slackVerifiedAt`, `active` 열만 읽기 | 받는 사람. **이름·전화번호·검증 경로는 못 읽는다** |
+| `User` | `id`, `customerId`, `role`, `status` 열만 읽기 | MSP 직원(활성)인지 판정(MSP 사용자는 항상 전 고객 범위라 `seeAll`은 읽지 않는다). 이메일·Google 계정 ID는 못 읽는다 |
+| `Rotation`, `RotationMember`, `RotationPin`, `Leave` | 온콜 계산에 쓰는 열만 읽기(`Rotation`: `id`, `scope`, `customerId`, `cadence`, `anchorAt`. `RotationMember`: `rotationId`, `contactId`, `order`. `RotationPin`: `rotationId`, `contactId`, `startAt`, `endAt`. `Leave`: `contactId`, `replacementId`, `startDate`, `endDate`, `cancelledAt`) | 지금 누가 온콜인지 |
 | `Override` | `id`, `rotationId`, `contactId`, `startAt`, `endAt`, `kind`, `status`, `fromContactId`, `expiresAt`, `pairId` 열만 읽기 | 온콜 해석. **사유·만든 사람·응답자·요청/응답 시각은 못 읽는다** |
-| `Customer` | `id`, `name`, `status` 열만 읽기 | 요약에 넣을 고객 이름·상태 |
-| `Incident` | `id`, `customerId`, `projectId`, `serviceId`, `status`, `triggeredAt`, `pagingSuppressed`, `purgedAt` 열만 읽기 | 정지 고객 인시던트 건수. **제목·AWS 계정 ID는 못 읽는다** |
-| `OffboardResidual` | `customerId`, `firstAt`, `lastAt`, `count`, `lastNotifiedAt` 열만 읽기 | 해지 고객 잔여 이벤트. `sourceKey`는 못 읽는다 |
+| `Customer` | `id`, `name` 열만 읽기 | 요약에 넣을 고객 이름 |
+| `Incident` | `customerId`, `triggeredAt`, `pagingSuppressed` 열만 읽기 | 정지 고객 인시던트 건수. **제목·AWS 계정 ID는 못 읽는다** |
+| `OffboardResidual` | `customerId`, `lastAt`, `count` 열만 읽기 | 해지 고객 잔여 이벤트. `sourceKey`는 못 읽는다 |
 | `MonitorAlertState`, `DigestDelivery` | 읽기, 추가, 키가 아닌 열만 수정 | 감시 상태와 요약 발송 기록. 지우지 못한다(실패해도 행이 남아 최대 1회) |
 
 `SlackMessage`에는 권한이 없다(감시자·요약의 Slack ts는 `DigestDelivery.slackTs`에 남긴다).
 
-세 사용자 모두 삭제 권한은 `ManagedAlarm`(엔진)뿐이다. 엔진·수집은 그 밖의 테이블을 읽지 못한다. 감시자는 위 표의 열만 읽는다.
+세 사용자 모두 삭제 권한은 `ManagedAlarm`(엔진)뿐이다. 엔진·수집은 그 밖의 테이블을 읽지 못한다. 감시자는 위 표의 열만 읽는다. 코드가 읽지 않는 열은 권한도 없다(`services/monitor/test/grants.test.ts`의 "no excess grant" 시험이 어긋나면 실패한다).
 
 ## 1. 운영 Supabase 프로젝트 만들기
 
@@ -224,9 +224,9 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    select r, has_schema_privilege(r, 'public', 'USAGE') as usage, has_schema_privilege(r, 'public', 'CREATE') as can_create
    from unnest(array['alarmops_engine', 'alarmops_ingest', 'alarmops_monitor']) as r;
    ```
-   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 7(`TickHeartbeat`, `Rotation`, `RotationMember`, `RotationPin`, `Leave`, `MonitorAlertState`, `DigestDelivery`. 열 단위 권한만 가진 `NotificationChannel`·`Contact`·`User`·`Customer`·`Incident`·`Override`·`OffboardResidual`은 이 표에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
+   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 2(`MonitorAlertState`, `DigestDelivery`. 나머지 테이블은 열 단위 권한만이라 이 질의에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
 6. **어디서:** 마이그레이션이 새 테이블이나 열을 더한 뒤.
-   **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다.
+   **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다. `roles.sql`이 바뀐 PR(권한 추가든 축소든, 감시자 포함)이 머지되면 2번을 다시 하고 5번으로 확인한다. 다시 해도 안전하다: 파일이 먼저 `REVOKE`로 지운 뒤 `GRANT`로 다시 주기 때문에 같은 결과가 된다.
    **확인:** 새 테이블은 이 세 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.
 
 > **주의** `rolbypassrls = t`가 안 되면(CREATE ROLE이 `BYPASSRLS`를 거부하는 경우) 멈추고 허브에 알린다. 이 사용자는 그 속성 없이는 모든 조회가 0행이다. 대안은 허브와 정한다.

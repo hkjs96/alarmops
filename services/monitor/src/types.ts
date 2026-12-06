@@ -67,6 +67,8 @@ export interface MonitorStore {
   /** Undo a claim whose send reached nobody. false = the row had moved on (nothing changed). */
   rollback(claim: Claim): Promise<boolean>;
   staffWorld(): Promise<StaffWorld>;
+  /** Optional: release the connections (the runtime drops a store whose connection or login failed, so a corrected secret is read next time). */
+  close?(): Promise<void>;
 }
 
 export interface Target {
