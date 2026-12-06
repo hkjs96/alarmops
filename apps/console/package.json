@@ -22,7 +22,7 @@
     "next": "15.5.29",
     "pg": "^8.13.1",
     "react": "19.1.0",
-    "react-dom": "19.1.0",
+    "react-dom": "19.3.1",
     "server-only": "0.0.1"
   },
   "devDependencies": {
@@ -32,7 +32,7 @@
     "@testing-library/react": "16.3.0",
     "@types/node": "22.15.30",
     "@types/react": "19.1.8",
-    "@types/react-dom": "19.1.6",
+    "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "4.6.0",
     "eslint": "9.29.0",
     "eslint-config-next": "15.5.29",
