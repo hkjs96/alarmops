@@ -4,6 +4,6 @@
   "private": true,
   "description": "Pinned Vercel CLI for .github/workflows/deploy-console.yml (not part of the app workspaces)",
   "dependencies": {
-    "vercel": "68.0.0"
+    "vercel": "68.5.0"
   }
 }
