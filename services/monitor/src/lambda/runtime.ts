@@ -106,7 +106,7 @@ export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Prom
       }
       if (watchError !== undefined) throw watchError;
       if (digestError !== undefined) {
-        if (digestError instanceof DigestFailedError) throw digestError;
+        if (digestError instanceof DigestFailedError) throw new DigestFailedError(digestError.label); // label only: the cause stays inside this function
         log('error', 'digest.failed', { error: errorLabel((digestError as { name?: unknown })?.name) }); // the driver's text can hold hosts and user names
         throw new DigestFailedError('error');
       }

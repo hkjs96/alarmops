@@ -59,7 +59,7 @@ export class DigestFailedError extends Error {
   constructor(public readonly label: DigestFailure, cause?: unknown) {
     super(`digest failed: ${label}`);
     this.name = 'DigestFailedError';
-    if (cause !== undefined) this.cause = cause;
+    if (cause !== undefined) Object.defineProperty(this, 'cause', { value: cause, enumerable: false, writable: false, configurable: true }); // not enumerable: a serialiser must never see it
   }
 }
 
