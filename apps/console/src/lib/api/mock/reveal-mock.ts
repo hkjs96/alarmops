@@ -2,7 +2,7 @@ import { ApiError, type ConsoleApi } from "../client";
 import type { ContactRevealEntry, ContactRevealQuery, Paginated, RevealChannel, RevealResult, Role } from "../types";
 import type { Directory } from "../../call-order/model";
 import { isSlug } from "../../validate";
-import { decodeLinkCursor, encodeLinkCursor } from "./link-log-mock";
+import { decodeLinkCursor, encodeLinkCursor, isIsoInstant } from "./link-log-mock";
 import type { FxContact, FxPaging } from "./paging-fixtures";
 import type { FxCustomer } from "./scope-fixtures";
 
@@ -150,10 +150,12 @@ export function createRevealApi(ctx: RevealCtx): RevealApi {
         only = c.id;
       }
       if (q.mode !== undefined && q.mode !== "NORMAL" && q.mode !== "EMERGENCY") throw ctx.err(400, "VALIDATION_FAILED", "Invalid mode.", { fields: [{ field: "mode", message: "Must be NORMAL or EMERGENCY." }] });
+      // as strict as the backend (isIsoInstant): `…T00:00:00+09:00` or a value without milliseconds is a 400 there, so it is here too
+      // an empty value is no filter, as the backend's q() reads it
+      if (q.from && !isIsoInstant(q.from)) throw ctx.err(400, "VALIDATION_FAILED", "Invalid date.", { fields: [{ field: "from", message: "from must be an ISO instant (…Z)." }] });
+      if (q.to && !isIsoInstant(q.to)) throw ctx.err(400, "VALIDATION_FAILED", "Invalid date.", { fields: [{ field: "to", message: "to must be an ISO instant (…Z)." }] });
       const from = q.from ? Date.parse(q.from) : null;
       const to = q.to ? Date.parse(q.to) : null;
-      if (from !== null && Number.isNaN(from)) throw ctx.err(400, "VALIDATION_FAILED", "Invalid date.", { fields: [{ field: "from", message: "Not a date." }] });
-      if (to !== null && Number.isNaN(to)) throw ctx.err(400, "VALIDATION_FAILED", "Invalid date.", { fields: [{ field: "to", message: "Not a date." }] });
       const visible = new Set(ctx.customers.filter(mine).map((c) => c.id));
       const items = store.log.filter((e) => {
         const cid = e.org.customer?.id;
