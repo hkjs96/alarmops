@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Card, ConfirmDialog, EmptyState } from "@alarmops/design-system";
+import { ScrollRegion } from "@/components/ScrollRegion";
 import type { CustomerStatusValue, Role, UserItem, UserKind, UserStatus } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
 import { callAction } from "@/lib/session-ended";
@@ -29,37 +30,6 @@ export interface UsersScreenProps {
   filters: UsersFilters;
   /** the list could not be read: the filters and the add form still work */
   error?: string | null;
-}
-
-/** The table's own scroll area (tablet widths). Edge fades say which side has more; the page itself never scrolls sideways. */
-function ScrollRegion({ children }: { children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [edge, setEdge] = useState({ start: false, end: false });
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const start = el.scrollLeft > 1;
-      const end = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
-      setEdge((e) => (e.start === start && e.end === end ? e : { start, end }));
-    };
-    measure();
-    el.addEventListener("scroll", measure, { passive: true });
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    ro?.observe(el);
-    if (el.firstElementChild) ro?.observe(el.firstElementChild);
-    return () => { el.removeEventListener("scroll", measure); ro?.disconnect(); };
-  }, []);
-  return (
-    <div className="us-scrollwrap">
-      <div ref={ref} className="us-scroll" role="region" aria-label="Users table" tabIndex={0}
-        onFocus={(e) => { if (e.target !== e.currentTarget) e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); }}>
-        {children}
-      </div>
-      <span className="us-fade us-fade-start" data-testid="us-fade-start" data-on={edge.start ? "1" : "0"} aria-hidden="true" />
-      <span className="us-fade us-fade-end" data-testid="us-fade-end" data-on={edge.end ? "1" : "0"} aria-hidden="true" />
-    </div>
-  );
 }
 
 type Ask = { type: "role" | "disable" | "enable" | "move" | "google" | "link" | "unlink"; user: UserItem };
@@ -180,7 +150,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
         ) : users.length === 0 ? (
           <EmptyState title={filtered ? "No users match" : "No users yet"} detail={filtered ? "Change or clear the filters to see more." : "Add the first user above."} />
         ) : (
-          <ScrollRegion>
+          <ScrollRegion label="Users table" testIdPrefix="us">
           <table className="us-table" data-testid="us-table">
             <thead><tr>
               <th scope="col">Name</th><th scope="col">E-mail</th><th scope="col">Type</th><th scope="col">Role</th><th scope="col">Status</th>

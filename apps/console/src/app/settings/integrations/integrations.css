@@ -12,13 +12,15 @@
 .mc-result:empty { display: none; }
 .mc-result:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.mc-scroll { overflow-x: auto; max-width: 100%; }
-.mc-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mc-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
 .mc-table th { text-align: left; font-size: 13px; font-weight: 600; color: var(--ink2); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--rule); }
 .mc-table td { padding: 10px 10px 10px 0; border-top: 1px solid var(--rule); vertical-align: top; overflow-wrap: normal; }
 .mc-table td.mc-c-id, .mc-table td[data-label="State"] { white-space: nowrap; }
 .mc-table td.mc-c-id { min-width: 16ch; }
+/* wider than the card: the channel ID stays (opaque, so nothing shows through) while the rest scrolls; on a phone the rows are cards */
+@media (min-width: 761px) {
+  .mc-table th:first-child, .mc-table td.mc-c-id { position: sticky; left: 0; z-index: 1; background: var(--surface); padding-right: 12px; }
+}
 .mc-id { font-family: var(--mono); font-size: 14px; font-weight: 600; }
 .mc-st, .mc-ver { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .mc-st.on { color: var(--green); }

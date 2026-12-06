@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Card, ConfirmDialog, EmptyState } from "@alarmops/design-system";
+import { ScrollRegion } from "@/components/ScrollRegion";
 import type { MspChannel } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
 import { callAction } from "@/lib/session-ended";
@@ -113,7 +114,7 @@ export function MspChannels({ channels, error }: MspChannelsProps) {
         ) : channels.length === 0 ? (
           <div data-testid="mc-empty"><EmptyState title="No MSP channel yet" detail="Add the shared Slack channel the MSP team reads. Nothing is sent to it until you send a test message and enable it." /></div>
         ) : (
-          <div className="mc-scroll" role="region" aria-label="MSP Slack channels list" tabIndex={0}>
+          <ScrollRegion label="MSP Slack channels list" testIdPrefix="mc">
           <table className="mc-table" data-testid="mc-table">
             <thead><tr><th scope="col">Slack channel ID</th><th scope="col">State</th><th scope="col">Verification</th><th scope="col">Actions</th></tr></thead>
             <tbody>
@@ -145,7 +146,7 @@ export function MspChannels({ channels, error }: MspChannelsProps) {
               })}
             </tbody>
           </table>
-          </div>
+          </ScrollRegion>
         )}
       </Card>
 

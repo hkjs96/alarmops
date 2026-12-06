@@ -10,12 +10,14 @@ const signIn = async (page: Page) => {
 };
 const noPageScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-for (const [w, h] of [[390, 844], [768, 1024], [1440, 900]] as const) {
+for (const [w, h] of [[390, 844], [761, 1024], [1440, 900]] as const) {
   test.describe(`Settings › Integrations MSP scroll area at ${w}`, () => {
     test.use({ viewport: { width: w, height: h } });
 
     test("region semantics, fades only when it overflows, the ID stays, focus shows the button whole", async ({ page }) => {
       await signIn(page);
+      // the two seeded channels fit at every desktop width: the narrow case forces the overflow (a longer table, as with more columns or longer text)
+      if (w === 761) await page.addStyleTag({ content: ".mc-table { min-width: 1000px; }" });
       const region = page.locator(".mc-scroll");
       await expect(region).toHaveAttribute("role", "region");
       await expect(region).toHaveAttribute("aria-label", "MSP Slack channels list");
@@ -33,7 +35,7 @@ for (const [w, h] of [[390, 844], [768, 1024], [1440, 900]] as const) {
         return;
       }
       const overflows = m.sw > m.cw;
-      if (w === 768) expect(overflows).toBe(true);
+      if (w === 761) expect(overflows).toBe(true);
       if (w === 1440) expect(overflows).toBe(false);
       await expect(fadeEnd).toHaveAttribute("data-on", overflows ? "1" : "0");
       await expect(fadeStart).toHaveAttribute("data-on", "0");
