@@ -277,7 +277,8 @@ jobs:
             "VercelTeamSlug=${VERCEL_TEAM_SLUG}"
             "VercelProjectName=${VERCEL_PROJECT_NAME}"
           )
-          # Optional variables: only passed when set, so the template defaults apply otherwise.
+          # Optional variables: only passed when set. On a first run the template defaults apply; on an update the tool may keep the
+          # stack's previous value of a parameter that is not passed, so clearing a variable does not necessarily clear the parameter.
           [ -n "$SES_IDENTITY_ARN" ] && params+=("SesIdentityArn=${SES_IDENTITY_ARN}")
           [ -n "$SES_FROM_ADDRESS" ] && params+=("SesFromAddress=${SES_FROM_ADDRESS}")
           [ -n "$SSO_ALLOWED_DOMAINS" ] && params+=("SsoAllowedDomains=${SSO_ALLOWED_DOMAINS}")

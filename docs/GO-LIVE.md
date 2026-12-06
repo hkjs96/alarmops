@@ -658,7 +658,7 @@ http://localhost:3107/auth/dev-login?as=admin
    | `ALARM_TOPIC_ARN` | 선택(5단계부터 사실상 필수) | DLQ가 비어 있지 않을 때, 감시자 오류·DB 연결 실패 때 알릴 SNS 주제 ARN(`--var`) |
    | `CENTRAL_BUS_NAME` | 선택 | 기본 `alarmops-central`. 버스 이름을 바꾸지 않았으면 넣지 않는다 |
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
-   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). `--var central:SSO_ALLOWED_DOMAINS=<도메인,도메인>`으로 넣는다 |
+   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 한 번 넣은 뒤 변수를 지워도 스택 값이 남을 수 있다(배포 도구가 넘기지 않은 파라미터에 이전 값을 쓸 수 있고, 이 환경에서는 확인하지 못했다). 끄려면 변수를 지우지 말고 어느 직원 주소와도 겹치지 않는 값(예: `none.invalid`)으로 바꾸고 `deploy-central`을 다시 실행한다 `--var central:SSO_ALLOWED_DOMAINS=<도메인,도메인>`으로 넣는다 |
 
 5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.
 
@@ -964,6 +964,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 4-2에 넣은 값과 같게(둘을 같이) |
    | `SSO_ALLOWED_DOMAINS` | 이미 SETUP-VERCEL 표대로 넣은 값. 4-2의 `central` 환경 `SSO_ALLOWED_DOMAINS`와 **같아야** 한다. 도메인을 바꾸면 두 곳을 같이 바꾸고 `deploy-central`을 다시 실행한다 |
 
+   - 4-2·4-3을 이미 끝냈다면: `central` 환경에 `SSO_ALLOWED_DOMAINS`가 없을 때 4-2 표대로 넣고 `deploy-central`을 다시 실행한다(5-2의 `ALARM_TOPIC_ARN`과 같은 방식).
    - 이메일(SES)은 키가 없다. IAM으로 보낸다(D-52).
    - 문자·전화 업체 키는 #10 PR이 정한 이름으로 나중에 넣는다.
 
