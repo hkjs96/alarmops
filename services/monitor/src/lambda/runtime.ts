@@ -3,6 +3,7 @@ import { SecretTokenSource, createSesSender, createSlackSender, errorLabel, type
 import pg from 'pg';
 import { NotConfiguredError, loadConfig } from '../config.js';
 import { DigestFailedError, isDigestStore, judgeDigest, runDigest } from '../digest.js';
+import { parseAllowedDomains, withAllowedDomains } from '../domains.js';
 import { createInvocationLookup } from '../lookup.js';
 import { PgMonitorStore } from '../repo.js';
 import type { MonitorStore } from '../types.js';
@@ -39,11 +40,27 @@ function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
 }
 
 /**
+ * A failure of the connection or the login (not of one statement): the pool is dropped so that the next invocation reads
+ * the secret again. Postgres classes 08 (connection) and 28 (invalid authorization), 57P (operator shutdown), the socket
+ * error codes, and the pg driver's own texts for a dropped or never-made connection.
+ */
+export function isConnectionFailure(e: unknown): boolean {
+  const x = e as { code?: unknown; message?: unknown } | null;
+  const code = typeof x?.code === 'string' ? x.code : '';
+  if (/^(08|28|57P)/.test(code) || ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return true;
+  return /Connection terminated|timeout exceeded when trying to connect|password authentication failed|no pg_hba|Client has encountered a connection error|self.signed certificate|SSL/i.test(typeof x?.message === 'string' ? x.message : '');
+}
+
+/**
  * The Lambda handler (EventBridge `rate(1 minute)`; the event is ignored). Order: configuration (a missing setting ends
  * the invocation with NotConfiguredError, before any DB or provider call, so the CloudWatch alarm on Lambda errors
- * reports it), then the watcher. Any failure of the run is thrown (as a MonitorFailedError that names only the error
- * class) for the same reason. The 10:00 digest (D-46) runs after it in its own try/catch (digest.ts); its failure is thrown at the end, never before the watch step.
- * The DB store is built once per container; a failed start is not cached (the next minute tries again).
+ * reports it), then the 10:00 digest (D-46) in its own try/catch (digest.ts), then the watcher. The digest goes FIRST so
+ * that the watcher's digest-stale judgment sees what this very invocation did (the first run after 10:30, e.g. right after a
+ * configuration fix, would otherwise raise a false "digest not sent"). A digest failure never stops the watch step: it
+ * is thrown at the end (the watch error first). Any failure of the run is thrown (as a MonitorFailedError that names only the
+ * error class) so the CloudWatch alarm on Lambda errors reports it.
+ * The DB store is built once per container; a failed start is not cached (the next minute tries again), and a store whose
+ * connection or login failed is closed and dropped (the next minute reads the secret again, no cold start needed).
  */
 export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Promise<WatchSummary> {
   const log = deps.log ?? jsonLog;
@@ -58,20 +75,31 @@ export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Prom
         return (deps.makeStore ?? defaultMakeStore)(url, dbConnOptions(url, env));
       })().catch((e) => { store = undefined; throw e; });
       const st = await store;
+      // A failure that may come from the connection or the login marks the store for dropping (after both steps ran).
+      let connectionFailed = false;
+      const noteFailure = (e: unknown): void => { if (isConnectionFailure(e)) connectionFailed = true; };
       // In-memory per invocation: the DB claim, not this, is what stops a duplicate across invocations (lookup.ts).
       const lookup = createInvocationLookup();
       const senders = {
         SLACK: createSlackSender({ tokens: new SecretTokenSource({ arn: cfg.slackBotTokenSecretArn, client: secrets }), fetch: deps.fetch ?? fetch, lookup }),
         EMAIL: createSesSender({ client: deps.sesClient, fromAddress: cfg.sesFromAddress, identityArn: cfg.sesIdentityArn, lookup }),
       };
-      // Watch first. Whatever it does, the digest step still runs (a digest is due even when watching failed), and a
-      // digest failure never changes what the watch step did. Both errors surface: the watch error first.
+      // Digest first (own try/catch), then the watch step (it judges digest-stale). Whatever either does, the other still
+      // runs, and a digest failure never changes what the watch step did. Both errors surface: the watch error first.
+      let digestError: unknown;
+      const digestStore = isDigestStore(st) ? withAllowedDomains(st, parseAllowedDomains(env), log) : undefined;
+      if (digestStore) {
+        try { await runDigest({ store: digestStore, senders, log }); } catch (e) { digestError = e; noteFailure(e); }
+      }
       let summary: WatchSummary | undefined;
       let watchError: unknown;
-      try { summary = await runWatcher({ store: st, senders, log, extraProblems: isDigestStore(st) ? async (now) => { const p = await judgeDigest(st, now); return p ? [p] : []; } : undefined }); } catch (e) { watchError = e; }
-      let digestError: unknown;
-      if (isDigestStore(st)) {
-        try { await runDigest({ store: st, senders, log }); } catch (e) { digestError = e; }
+      try {
+        summary = await runWatcher({ store: st, senders, log, extraProblems: digestStore ? async (now) => { const p = await judgeDigest(digestStore, now); return p ? [p] : []; } : undefined });
+      } catch (e) { watchError = e; noteFailure(e); }
+      if (connectionFailed) {
+        store = undefined; // the next invocation reads the secret and connects again
+        try { await st.close?.(); } catch { /* the original failure is what matters */ }
+        log('warn', 'monitor.store_dropped', {});
       }
       if (watchError !== undefined) throw watchError;
       if (digestError !== undefined) {
