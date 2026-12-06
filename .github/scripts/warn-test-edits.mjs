@@ -62,6 +62,6 @@ try {
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
   }
 } catch (e) {
-  console.log(`::warning::test-edit check could not run: ${e.message}`);
+  console.log(`::warning::test-edit check could not run: ${escData(String(e?.message ?? e))}`);
 }
 process.exit(0);

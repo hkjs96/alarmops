@@ -26,7 +26,7 @@ name: ci
 # Push to main uses the same table on the range since the last SUCCESSFUL ci run on main (ci_base.py), so a cancelled run's changes are
 # judged again by the next one; no successful run found -> everything.
 # ALWAYS everything: a push whose range is not linear (force push, new branch), workflow_dispatch, .github/workflows/**,
-# package.json, package-lock.json, tsconfig*, .npmrc/.nvmrc, .github/scripts/ci-changes.*, an empty diff, a path not listed above, and any
+# package.json, package-lock.json, tsconfig*, .npmrc/.nvmrc, .github/scripts/ci-changes.*, ci_base.py, deploy_gate.py, an empty diff, a path not listed above, and any
 # failure of the changes job (fail-safe: a job is skipped only when its output is exactly 'false').
 # Renames count as delete + add, so the old path is judged too. There is no docs-site build check in CI.
 

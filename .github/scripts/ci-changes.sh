@@ -85,7 +85,7 @@ while IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
   case "$f" in
     # Shared config, the workflows and this decision code itself: everything runs.
-    .github/workflows/*|.github/scripts/ci-changes.*|package.json|package-lock.json|tsconfig*|*/tsconfig*|.npmrc|.nvmrc|.node-version|.python-version)
+    .github/workflows/*|.github/scripts/ci-changes.*|.github/scripts/ci_base.py|.github/scripts/deploy_gate.py|package.json|package-lock.json|tsconfig*|*/tsconfig*|.npmrc|.nvmrc|.node-version|.python-version)
       fail_safe "shared file changed: $f" ;;
     # Not code, but a test reads it (found by grepping the tests for paths outside their own area).
     # ci-changes.test.mjs checks that every docs/ path the tests read is listed here.
