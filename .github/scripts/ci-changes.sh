@@ -26,8 +26,14 @@ if [ -z "${CI_CHANGES_INNER:-}" ]; then
   rc=$?
   ok=true
   [ "$rc" -eq 0 ] || ok=false
+  # No pipe here: with pipefail, `printf | grep -q` fails when grep exits before printf finishes writing (SIGPIPE), which
+  # made a good answer look incomplete under load (#252). Match in-process instead.
+  nl=$'\n'
   for k in "${JOBS[@]}" all docs_only; do
-    printf '%s\n' "$out" | grep -Eq "^$k=(true|false)$" || ok=false
+    case "$nl$out$nl" in
+      *"$nl$k=true$nl"*|*"$nl$k=false$nl"*) ;;
+      *) ok=false ;;
+    esac
   done
   if [ "$ok" = true ]; then printf '%s\n' "$out"; else echo "ci-changes: failed or incomplete (rc=$rc) -> running everything" >&2; all_true; fi
   exit 0
