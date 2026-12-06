@@ -5,7 +5,7 @@ import type { OutboundMessage } from "@alarmops/core";
 import { _resetSecretCache, type SentMessageLookup } from "@alarmops/core/senders";
 
 vi.mock("server-only", () => ({}));
-import { sendersFromEnv, tickSenders, type SenderDeps } from "./senders";
+import { sendersFromEnv, testSlackSender, tickSenders, type SenderDeps } from "./senders";
 
 const ENV = {
   AWS_ROLE_ARN: "arn:aws:iam::111111111111:role/alarmops-vercel",
@@ -140,5 +140,32 @@ describe("tickSenders cache", () => {
     expect(await s2.EMAIL!.send(msg({ kind: "EMAIL", channel: "EMAIL", to: "oncall@example.test" }))).toEqual({ ok: true, providerMessageId: "m-9" });
     expect(seen.filter((t) => /FROM "SlackMessage"/.test(t))).not.toHaveLength(0);
     expect(seen.filter((t) => /FROM "NotificationJob"/.test(t))).not.toHaveLength(0);
+  });
+});
+
+describe("testSlackSender (MSP channel Send test, #268): sends to Slack, records nothing", () => {
+  it("posts the message, never touches a lookup, and logs no slack.record_failed", async () => {
+    const { d, fetchCalls } = deps();
+    const throwing: SentMessageLookup = {
+      findByKey: vi.fn(async () => { throw new Error("no sql"); }), findThreadTs: vi.fn(async () => { throw new Error("no sql"); }),
+      recordSent: vi.fn(async () => { throw new Error("no Incident row"); }),
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const sender = testSlackSender(ENV, { ...d, slackLookup: throwing, emailLookup: throwing });
+    const res = await sender!.send(msg({ idempotencyKey: "chtest:c1:1", incidentId: "chtest:c1", customerId: null }));
+    expect(res).toEqual({ ok: true, providerMessageId: "1700000000.000100" });
+    expect(fetchCalls).toHaveLength(1);
+    expect(throwing.recordSent).not.toHaveBeenCalled();
+    expect(throwing.findByKey).not.toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("record_failed");
+    warn.mockRestore();
+  });
+  it("without Slack configuration there is none (the API answers 503 NOT_CONFIGURED)", () => {
+    expect(testSlackSender({})).toBeUndefined();
+  });
+  it("the incident sender still records (the tick's lookup is untouched)", async () => {
+    const { d } = deps();
+    await sendersFromEnv(ENV, d).SLACK!.send(msg({}));
+    expect(d.slackLookup.recordSent).toHaveBeenCalledTimes(1);
   });
 });
