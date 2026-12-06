@@ -2,6 +2,7 @@
 // Runs after scope.spec.ts (file order). The tests that acknowledge put the shared mock store back with Undo.
 import { test, expect, type Page } from "@playwright/test";
 import { reportOnFailure, watchPage } from "./helpers/diag";
+import { appReady } from "./helpers/ready";
 
 // a failure prints what the page saw (taps, clicks, layout shifts, fonts) to the run's log
 test.beforeEach(({ page }) => watchPage(page));
@@ -868,6 +869,8 @@ test("R-4 the CSP does not break the app: no violation on the list, the panel or
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await page.goto(PAY);
+  // Ctrl+K is the shell's own key handler: press only after the shell has mounted (page.goto returns at the load event, before hydration; #247)
+  await appReady(page);
   await page.keyboard.press("Control+k");
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
