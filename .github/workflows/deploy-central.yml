@@ -265,6 +265,7 @@ jobs:
           VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
           SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
           SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
+          SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
           ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
           CENTRAL_BUS_NAME: ${{ vars.CENTRAL_BUS_NAME }}
           DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}
@@ -279,6 +280,7 @@ jobs:
           # Optional variables: only passed when set, so the template defaults apply otherwise.
           [ -n "$SES_IDENTITY_ARN" ] && params+=("SesIdentityArn=${SES_IDENTITY_ARN}")
           [ -n "$SES_FROM_ADDRESS" ] && params+=("SesFromAddress=${SES_FROM_ADDRESS}")
+          [ -n "$SSO_ALLOWED_DOMAINS" ] && params+=("SsoAllowedDomains=${SSO_ALLOWED_DOMAINS}")
           [ -n "$ALARM_TOPIC_ARN" ] && params+=("AlarmTopicArn=${ALARM_TOPIC_ARN}")
           [ -n "$CENTRAL_BUS_NAME" ] && params+=("CentralBusName=${CENTRAL_BUS_NAME}")
           [ -n "$DLQ_OPS_ROLE_ARN" ] && params+=("DlqOpsRoleArn=${DLQ_OPS_ROLE_ARN}")
