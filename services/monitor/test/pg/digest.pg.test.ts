@@ -91,7 +91,7 @@ describe('digest statements run as alarmops_monitor', () => {
   it('digestChannels: only the MSP-wide (customerId NULL) enabled SLACK_BOT row with a channel id', async () => {
     await customers();
     const ch = (id: string, customerId: string | null, kind: string, slack: string | null, enabled: boolean, scope: boolean) =>
-      q(`INSERT INTO "NotificationChannel"("id","customerId","scopeType","scopeId","kind","slackChannelId","enabled") VALUES ($1,$2,${scope ? `'CUSTOMER'::"ScopeType"` : 'NULL'},${scope ? `'cust-a'` : 'NULL'},$3::"ChannelKind",$4,$5)`, [id, customerId, kind, slack, enabled]);
+      q(`INSERT INTO "NotificationChannel"("id","customerId","scopeType","scopeId","kind","slackChannelId","enabled","verifiedAt") VALUES ($1,$2,${scope ? `'CUSTOMER'::"ScopeType"` : 'NULL'},${scope ? `'cust-a'` : 'NULL'},$3::"ChannelKind",$4,$5,now())`, [id, customerId, kind, slack, enabled]);
     await ch('ch-cust', 'cust-a', 'SLACK_BOT', 'C0CUSTOMER', true, true);
     await ch('ch-off', null, 'SLACK_BOT', 'C0DISABLED', false, false);
     await ch('ch-msp', null, 'SLACK_BOT', 'C0MSP', true, false);
@@ -156,7 +156,7 @@ describe('runDigest on the real database', () => {
   it('end to end: due at 10:00 KST -> one Slack + e-mail copies, rows SENT; a second run sends nothing', async () => {
     await customers();
     await incident('i1', 'cust-a', new Date(Date.now() - 3_600_000).toISOString());
-    await q(`INSERT INTO "NotificationChannel"("id","kind","slackChannelId","enabled") VALUES ('ch-msp','SLACK_BOT','C0MSP',true)`);
+    await q(`INSERT INTO "NotificationChannel"("id","kind","slackChannelId","enabled","verifiedAt") VALUES ('ch-msp','SLACK_BOT','C0MSP',true,now())`);
     await q(`INSERT INTO "User"("id","email","name","customerId","role","status","updatedAt") VALUES ('u1','u1@msp.example','u1',NULL,'ADMIN','ACTIVE',now())`);
     await q(`INSERT INTO "Contact"("id","kind","customerId","userId","name","email","emailVerifiedAt","active","updatedAt") VALUES ('c1','INTERNAL',NULL,'u1','c1','c1@msp.example','2026-01-01T00:00:00Z',true,now())`);
     const slack = new FakeSender('slack');
