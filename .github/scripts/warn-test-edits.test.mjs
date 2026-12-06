@@ -57,6 +57,30 @@ test('no test-only commit: nothing to compare, no warning', () => {
   assert.doesNotMatch(r.stdout, /::warning/);
 });
 
+test('a file name with a newline or :: cannot inject a workflow command', () => {
+  const evil = 'infra/test/test_x\n::error::pwned,a:b%.py';
+  const base = mkdtempSync(join(tmpdir(), 'wte-inj-'));
+  const git = (...a) => {
+    const r = spawnSync('git', ['-C', base, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(base, evil), 'a\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'base');
+  const b = git('rev-parse', 'HEAD');
+  writeFileSync(join(base, 'infra/test/test_new.py'), 'n\n'.replace('n', 'n'), { flag: 'w' });
+  git('add', '-A'); git('commit', '-q', '-m', 'tests');
+  writeFileSync(join(base, evil), 'b\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'edit');
+  const summary = mkdtempSync(join(tmpdir(), 'wte-sum-')) + '/s.md';
+  const r = spawnSync('node', [script], { cwd: base, encoding: 'utf8', env: { PATH: process.env.PATH, BASE_SHA: b, HEAD_SHA: git('rev-parse', 'HEAD'), GITHUB_STEP_SUMMARY: summary } });
+  assert.equal(r.status, 0);
+  for (const line of r.stdout.split('\n').filter(Boolean)) assert.match(line, /^::warning /, `injected line: ${line}`);
+  assert.match(r.stdout, /%0A/);
+  assert.doesNotMatch(readFileSync(summary, 'utf8'), /^::error::/m);
+});
+
 test('missing environment does not fail the build', () => {
   const r = spawnSync('node', [script], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   assert.equal(r.status, 0);
