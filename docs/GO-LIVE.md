@@ -7,7 +7,7 @@
 **읽는 법**
 
 - 이 문서는 "누가 무엇을 하는가"를 단계별로 적는다.
-- **[사람]** 은 자격증명·결제·배포 승인이 필요해 사람이 직접 한다.
+- **[사람]** 은 자격증명·결제·PR 병합 승인이 필요해 사람이 직접 한다.
 - **[에이전트]** 는 허브가 이슈로 배정한다.
 
 > **주의** 비밀값은 어디에도 붙여 넣지 않는다. 두는 곳은 비밀번호 관리자, GitHub/Vercel 시크릿, 회사 PC `.env`뿐이다.
@@ -25,7 +25,7 @@
 - [완전 자동으로 도는 것과 사람이 남는 것](#완전-자동으로-도는-것과-사람이-남는-것)
 - [진행 순서 요약](#진행-순서-요약)
 
-## 지금 상태 (11/18)
+## 지금 상태 (11/18, 알림 발송·콘솔 배포 행은 12/6)
 
 | 영역 | 상태 |
 |---|---|
@@ -37,8 +37,8 @@
 | 수집(ingest: 웹훅·EventBridge) | 코드·배포 묶음 완료(#52, #53), **실제 계정 미배포** |
 | 알람 엔진(알람 생성·동기화·해지 삭제) | 수집기 29종·태그 이벤트 완료(#51), 배포 묶음 완료, **실제 계정 미배포** |
 | 고객 연결 스택·중앙 버스·명령 큐 | CloudFormation 템플릿 완료, **실제 계정 미배포** |
-| 실제 알림 발송(Slack·이메일·문자·전화) | **어댑터 없음** — Slack·SES 정보 대기(#39), 문자·전화 보류(#10) |
-| 콘솔 배포(Vercel) | 배포 워크플로 완료(#54), **Vercel 프로젝트 미생성** |
+| 실제 알림 발송(Slack·이메일·문자·전화) | Slack·이메일 발송·감시자·MSP 채널 화면 완료(#253, #255, #259). **키·연결 넣기는 5-2**, 문자·전화 보류(#10) |
+| 콘솔 배포(Vercel) | 배포 워크플로 완료(#54), main 병합 뒤 개발 환경에 자동 배포 |
 
 굵게 표시한 것이 채워져야 "완전 자동"이 된다.
 
@@ -721,7 +721,7 @@ http://localhost:3107/auth/dev-login?as=admin
    모두 일반 변수로 넣는다. 비밀이 아니다. Vercel 추가 창의 Type에서 **Config**를 고른다(**Secret** 아님). 다섯 개는 한 창에서 Key·Value 칸을 늘려 한 번에 넣을 수 있다.
 
    > **주의** `AWS_ROLE_ARN`은 배포된 Vercel 런타임에만 넣는다. 회사 PC `.env`, CI, 에이전트 세션에는 넣지 않는다(`apps/console/README.md`).
-2. 콘솔을 다시 배포한다. Actions → `deploy-console` 실행 → 승인(3-4). 새 변수는 새 배포부터 쓰인다.
+2. 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 새 변수는 새 배포부터 쓰인다. **Review deployments**가 뜨면 승인한다.
 3. 아래 값을 비밀번호 관리자나 메모에 적어 둔다. 비밀이 아니다. 7단계에서 고객에게 준다.
 
    고객 스택 파라미터:
@@ -925,19 +925,66 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 3. 문자·전화는 1-1이 정해질 때까지 보류다(#10). Slack·이메일만 먼저 진행한다.
 4. 기다린다. 허브가 #39 PR을 올리면 승인 요청이 온다. 그 PR에 "어떤 변수를 어디에 넣는지"가 적혀 있다.
 
-### 5-2. [사람] 키·연결 넣기 (#39 infra PR 병합 → `deploy-central` 성공 → 4-3 출력표에 `SlackBotTokenSecretArn`이 보인 뒤, 40분. 8번은 먼저 시작)
+### 5-2. [사람] 키·연결 넣기 (#39 infra PR 병합 → `deploy-central` 성공 → 4-3 출력표에 `SlackBotTokenSecretArn`이 보인 뒤, 1시간. 8번은 먼저 시작)
 
-어디서: Slack 앱 관리 화면, AWS 콘솔(중앙 계정, 서울) 또는 본인 터미널, Vercel 프로젝트의 환경변수 설정(Production).
+어디서: Slack 앱 관리 화면(api.slack.com), AWS 콘솔(중앙 계정, 서울) 또는 본인 터미널, Supabase(개발 프로젝트), 운영 콘솔, Vercel 프로젝트의 환경변수 설정(Production).
 
-> **주의** 키·토큰은 Slack·AWS·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
+이 단계는 **개발 환경(PoC)** 기준이다. 콘솔과 감시자가 쓰는 DB는 2-3의 개발 DB다.
 
-> **알아 둘 것** 감시자 Lambda는 `deploy-central` 성공 직후부터 매분 돈다. 아래 3번(Slack 토큰)·7번(감시자 DB 비밀)·8번(SES 두 변수)이 끝날 때까지는 매분 오류로 끝나므로 경보 `alarmops-monitor-watcher-errors`가 ALARM인 것이 **정상**이다(1번 구독을 먼저 해 두면 그 사이 메일이 온다).
-> 확인: 세 가지를 모두 넣은 뒤 약 5분 안에 CloudWatch(서울) → 경보 `alarmops-monitor-watcher-errors`가 **OK**로 돌아온다. 5분이 지나도 ALARM이면 아래 "막혔을 때 (5단계)" 표를 본다.
+순서: 8번(SES 도메인)을 먼저 시작한다 → 아래 "받는 사람 준비"(가·나) → 1~5번 → 9번의 Slack 변수와 콘솔 재배포 → 6~7번 → 9번의 SES 변수(8번 인증 뒤).
+
+> **주의** 키·토큰·DB 비밀번호는 Slack·AWS·Supabase·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
+
+> **알아 둘 것** 감시자 Lambda는 `deploy-central` 성공 직후부터 매분 돈다. 7번(감시자 DB 비밀)과 SES 두 변수(4-2, 8번)가 들어가기 전에는 매분 오류로 끝나므로 경보 `alarmops-monitor-watcher-errors`가 ALARM인 것이 **정상**이다(1번 구독을 먼저 해 두면 그 사이 메일이 온다). 그 뒤에도 감시할 문제가 열려 있으면(예: 3-5의 틱이 아직 없거나 3분 넘게 멈춤) 받을 직원이 없을 때(가·나)나 보낸 것이 모두 실패할 때(3번 토큰, 8번 sandbox) 매분 오류다.
+> 확인: 모두 넣은 뒤 약 5분 안에 CloudWatch(서울) → 경보 `alarmops-monitor-watcher-errors`가 **OK**로 돌아온다. 5분이 지나도 ALARM이면 아래 "막혔을 때 (5단계)" 표를 본다.
+
+**받는 사람 준비 (먼저, 20분).** 감시자 알림(틱이 멈췄을 때 등)과 10시 요약의 이메일 사본은 Slack 채널이 아니라 **MSP 직원 연락처**(People의 직원, 고객 없음)로 간다. 감시자는 MSP 공용 교대표의 지금 당번에게 Slack DM·이메일을 보내고, 당번이 없거나 당번에게 연락할 곳이 없으면 Role이 Admin인 활성 사용자에 연결된 직원 모두에게 보낸다. 요약 이메일은 활성 MSP 사용자에 연결되고 이메일이 확인된 직원에게만 간다.
+
+가. **개발 DB의 데모 직원 정리.** 개발 DB에는 가짜 직원이 두 곳에서 들어가 있고, 둘 다 MSP 직원이라 감시자·요약이 받는 사람으로 고른다. 7번 전에 정리한다.
+   - `dev-demo-data` 워크플로가 넣은 데모 사람(id `demo_`, 이름에 `(demo)`, `@example.com`)과 교대표 `데모 교대 (demo)`: Actions → **dev-demo-data** → `action`: `remove`, `confirm`: `remove`로 실행하고 `dev`를 승인한다(`docs/SETUP-SUPABASE.md` 10단계 "지우기").
+     - 확인: 로그에 `OK: 데모 데이터를 지웠습니다`. `BLOCKED`면 그 문서의 "막혔을 때" 표를 따른다. 넣은 적이 없으면 지운 개수가 모두 0이다.
+   - 2-3의 seed(`db/prisma/seed.ts`)가 넣은 직원(`Demo Admin`·`Demo Operator`·`Demo Viewer`·`Demo Engineer`, `@msp.example`)과 교대표 `MSP day desk`: 지우는 스크립트는 없다. 콘솔에서 뺀다.
+     1. **Call order › Rotations**에서 `MSP day desk`를 열고 **Delete**로 지운다. 쓰는 곳이 있어 지울 수 없다고 나오면 **Edit members & order**로 seed 직원을 빼고 나에서 만든 직원을 넣는다.
+     2. **Settings › Users**에서 `@msp.example` 사용자 넷(`Demo Admin`·`Demo Operator`·`Demo Viewer`·`Demo Field Engineer`)을 하나씩 **Disable…**한다. 비활성 사용자에 연결된 직원은 요약 이메일과 Admin 대체 수신에서 빠진다.
+   - 확인: Supabase SQL Editor(개발 프로젝트)에서 아래 두 조회를 실행한다(읽기만 한다).
+     ```sql
+     -- 감시자·요약이 고를 수 있는 MSP 직원
+     select c."id", c."name", c."email", c."slackUserId" is not null as slack, c."emailVerifiedAt" is not null as email_verified, u."role", u."status"
+     from "Contact" c left join "User" u on u."id" = c."userId"
+     where c."kind" = 'INTERNAL' and c."customerId" is null and c."active"
+     order by c."name";
+     -- MSP 공용 교대표의 멤버
+     select r."name" as rotation, c."name", c."email"
+     from "Rotation" r join "RotationMember" m on m."rotationId" = r."id" join "Contact" c on c."id" = m."contactId"
+     where r."scope" = 'MSP' and r."customerId" is null
+     order by r."name", m."order";
+     ```
+     첫 조회에서 `@msp.example` 행은 `status`가 `DISABLED`이거나 비어 있고, `@example.com` 행은 없다. 둘째 조회에 `@msp.example`·`@example.com` 주소가 없다.
+
+나. **감시자·요약을 받을 직원 등록.** 본인(과 함께 받을 직원)마다 한다.
+   1. **Settings › Users**에서 그 사람의 로그인 사용자가 Type `Staff`, Status `Active`인지 본다. 감시자의 대체 수신을 받으려면 Role이 `Admin`이어야 한다. 사용자가 없으면 **Add user**로 MSP staff를 만든다.
+   2. **People** → **Add staff member**에 Name, E-mail, Slack user id를 넣는다. 전화는 넣지 않아도 된다(감시자·요약은 Slack DM과 이메일만 쓴다).
+      - E-mail은 **회사 도메인 주소만** 넣는다. 요약 사본은 회사 도메인 주소로만 받는다(12/6 사용자 결정). 화면은 도메인을 막지 않으니 직접 지킨다. 개인 메일(Gmail 등)은 넣지 않는다.
+      - Slack user id는 Slack에서 그 사람 프로필 → **⋮**(더 보기) → **Copy member ID**로 얻는다. `U`로 시작한다. 표시 이름(`@홍길동`)이 아니다.
+   3. **Settings › Users** → 그 사용자 행의 **Acts as** 열 → **Link…** → 2번에서 만든 사람을 고르고 **Link to <이름>**. 연결이 없으면 요약 이메일을 받지 못하고 Admin 대체 수신에도 들지 않는다.
+   4. **이메일 확인 표시.** 요약 이메일은 확인된 주소로만 간다(감시자는 미확인 주소에도 보낸다). 직원 연락처의 확인 링크는 아직 없다(People 화면에 확인 버튼이 없고, 확인 링크 발송기도 아직 연결되지 않았다). 개발 DB에서는 본인이 SQL Editor(개발 프로젝트)에서 표시한다. `<id>`는 가의 첫 조회에 나온 그 사람의 `id`다.
+      ```sql
+      update "Contact" set "emailVerifiedAt" = now(), "emailVerifiedVia" = 'admin:<본인 이름>', "updatedAt" = now()
+      where "id" = '<id>' and "kind" = 'INTERNAL' and "customerId" is null;
+      ```
+      - 이 SQL은 감사 기록(AuditLog)을 남기지 않는다. 누가 언제 했는지 따로 적어 둔다. 운영 DB에서는 하지 않는다.
+   5. (선택) 당번을 정한다. **Call order › Rotations** → **New shared rotation**으로 MSP 공용 교대표를 만들고 2번의 직원을 넣으면 감시자는 지금 당번에게만 보낸다. 교대표가 없으면 Admin 직원 모두에게 간다. 파일럿 전에는 이것으로 충분하다.
+   - 확인: 가의 첫 조회에서 그 사람 행이 `slack = t`, `email_verified = t`, `status = ACTIVE`이고, 대체 수신을 받을 사람은 `role = ADMIN`이다. 8번의 sandbox가 풀리기 전이면 그 주소를 SES에도 인증해야 메일이 간다(8번).
 
 1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다.
    - 확인: SNS 구독 상태가 Confirmed. 주제 ARN이 `central` 환경의 `ALARM_TOPIC_ARN`에 있다(4-2 표). 없으면 넣고 `deploy-central`을 다시 실행한다.
-2. **Slack 앱 설치.** Slack 앱 설정의 OAuth & Permissions에서 Bot Token Scopes에 `chat:write` **하나만** 넣고 워크스페이스에 설치한다.
-   - 확인: Bot Token Scopes 목록에 `chat:write`만 있다. 설치 뒤 Bot User OAuth Token(`xoxb-`로 시작)이 보인다.
+2. **Slack 앱 만들기·설치.** 1-3에서 정한, 그 워크스페이스에 앱을 설치할 수 있는 사람이 한다.
+   1. 브라우저에서 `https://api.slack.com/apps` → **Create New App** → **From scratch**.
+   2. App Name에 `AlarmOps`(바꿔도 된다)를 넣고, 워크스페이스는 1-3에서 정한 곳을 골라 **Create App**.
+   3. 왼쪽 **OAuth & Permissions** → **Scopes**의 **Bot Token Scopes** → **Add an OAuth Scope** → `chat:write` **하나만** 넣는다.
+   4. 같은 화면 위쪽 **Install to <워크스페이스>** → **Allow**. 워크스페이스가 관리자 승인을 요구하면 승인 요청이 나간다. 승인된 뒤 다시 설치한다.
+   - 확인: Bot Token Scopes 목록에 `chat:write`만 있다. 설치 뒤 같은 화면에 Bot User OAuth Token(`xoxb-`로 시작)이 보인다. 이 값은 3번에서만 쓴다.
+   - 스코프를 나중에 바꾸면 다시 설치해야 하고 토큰이 바뀔 수 있다. 바뀌면 3번을 다시 한다.
 3. **봇 토큰 넣기.** Secrets Manager(서울) → 비밀 `alarmops/central/slack-bot-token` → **비밀 값 검색**(또는 **비밀 값 설정**) → **편집** → **일반 텍스트**에 토큰만 붙이고 저장한다(4-4와 같은 화면). 터미널을 쓰면 토큰이 명령 기록에 남지 않게 한다.
    ```bash
    aws sso login --profile dev
@@ -947,46 +994,95 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    ```
    - 확인: 출력에 `VersionId`가 있다. 토큰 값은 출력되지 않는다.
    - Vercel 환경변수에는 토큰을 넣지 않는다. 콘솔과 감시자가 이 비밀을 직접 읽는다(D-66 보충).
-4. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널로도 보낼 거면 그 채널에도 초대한다.
+4. **봇을 채널에 초대.** MSP 공용 채널(1-3)에서 `/invite @<앱 이름>`. 고객 채널 등록은 아직 없다(콘솔·API 모두 MSP 채널만 받는다). 지금은 MSP 공용 채널에만 초대한다. 직원에게 가는 Slack DM에는 초대가 필요 없다.
 5. **MSP 공용 채널 멤버 확인.** 채널 멤버가 콘솔 Settings → Users에서 Type이 "Staff"이고 Role이 Admin 또는 Operator인 사람과 봇뿐인지 본다(D-66 보충). Type이 "Portal · <고객사>"인 포털 사용자는 넣지 않는다(직원은 늘 전 고객 범위다, API-CONTRACT 구현 메모 #69). 포털 사용자나 고객사 사람이 있으면 빼거나 다른 채널을 쓴다. 10시 요약은 모든 고객을 담기 때문이다(D-66 보충). 멤버를 바꿀 때마다 다시 본다.
-6. **채널 등록·시험·켜기(한 번에).** 먼저 9번 표의 `SLACK_BOT_TOKEN_SECRET_ARN`을 Vercel에 넣고 콘솔을 다시 배포한다(SES 두 변수는 8번 인증 뒤에 넣어도 된다). 그 전에는 시험 발송이 "Slack is not set up on the server yet"으로 끝난다. 콘솔 Settings → Integrations의 "MSP Slack channels"에서 한 번에 끝낸다. 채널 정보 맨 아래의 Channel ID(`C`·`G`로 시작, 비밀이 아니다)를 **Add channel**에 넣는다(새 채널은 꺼진 채·미확인으로 생긴다). 그 행의 **Send test message**를 누르고 채널에 테스트 메시지가 온 것을 확인한 뒤(행에 "Verified at …"이 보인다) **Enable…**로 켠다. 시험 전에는 Enable을 누를 수 없고, 켜기 전에는 틱에 MSP 목적지가 없어 MSP 알림과 요약이 가지 않으므로 세 단계를 이어서 한다. 관리자(ADMIN, 전 고객 범위)만 볼 수 있다. 시험은 채널당 1분에 1번이라 두 번째는 기다리라는 안내가 나온다. 시험이 실패하면 화면 문구대로 채널 ID와 봇 초대(4번)를 확인한다. 채널 ID를 바꾸면 꺼지고 미확인으로 돌아가므로 다시 시험하고 켠다.
-7. **감시자 DB 비밀.** `alarmops_monitor` 사용자를 만들고(`db/sql/roles.sql`, D-56 보충; 절차는 [SETUP-PROD-DB.md](SETUP-PROD-DB.md) 6·7단계) 그 연결 문자열을 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. 만드는 법은 4-4의 수집 사용자와 같다(transaction 풀러 `:6543`). 사용자 이름만 `alarmops_monitor.`로 바꾼다. 소유자 주소는 넣지 않는다.
+6. **채널 등록·시험·켜기(한 번에).** 먼저 9번 표의 `SLACK_BOT_TOKEN_SECRET_ARN`을 Vercel에 넣고 콘솔을 다시 배포한다(SES 두 변수는 8번 인증 뒤에 넣어도 된다). 그 전에는 시험 발송이 "Slack is not set up on the server yet"으로 끝난다. 콘솔 Settings → Integrations의 "MSP Slack channels"에서 한 번에 끝낸다. 채널 정보 맨 아래의 Channel ID(`C`·`G`로 시작, 비밀이 아니다)를 **Add channel**에 넣는다(새 채널은 꺼진 채·미확인으로 생긴다). 그 행의 **Send test message**를 누르고 채널에 테스트 메시지가 온 것을 확인한 뒤(행에 "Verified at …"이 보인다) **Enable…**로 켠다. 시험 전에는 Enable을 누를 수 없고, 켜기 전에는 틱에 MSP 목적지가 없어 MSP 알림과 요약이 가지 않으므로 세 단계를 이어서 한다. 관리자(ADMIN, 전 고객 범위)만 볼 수 있다. 시험은 채널당 1분에 1번이라 두 번째는 기다리라는 안내가 나온다. 시험이 실패하면 화면 문구대로 채널 ID와 봇 초대(4번)를 확인한다. 봇을 초대하지 않았을 때도 "the channel ID is not valid"로 나온다(Slack이 두 경우를 같은 오류로 답한다). 채널 ID를 바꾸면 꺼지고 미확인으로 돌아가므로 다시 시험하고 켠다.
+7. **감시자 DB 비밀.** 감시자는 전용 DB 사용자 `alarmops_monitor`로 접속한다(`db/sql/roles.sql`, D-56 보충). 개발 DB(Supabase 개발 프로젝트)에서 이 사용자만 만들고 그 주소를 비밀에 넣는다.
+   > **주의** `docs/SETUP-PROD-DB.md` 6·7단계를 그대로 따르지 않는다. 그 절차는 엔진·수집 사용자 비밀번호도 새로 정하고 세 비밀을 모두 다시 넣는다. 여기서 `alarmops_engine`·`alarmops_ingest` 비밀번호를 바꾸면 4-4에 넣은 엔진·수집 비밀이 맞지 않아 그 Lambda들이 접속에 실패한다. 아래는 감시자 몫만이다.
+   1. 개발 DB에 최신 마이그레이션이 적용됐는지 본다(2-3의 0번). 감시자 테이블(`MonitorAlertState`, `DigestDelivery`)이 없으면 다음 SQL이 실패한다.
+   2. Supabase **SQL Editor**(개발 프로젝트) → 새 쿼리에 `main`의 `db/sql/roles.sql` 내용 전체를 붙여 넣고 **Run**. 접속 사용자는 기본값(`postgres`)이다.
+      - 확인: `Success. No rows returned`. 다시 실행해도 안전하다. 이 파일에는 비밀번호가 없어서 엔진·수집 사용자의 비밀번호는 바뀌지 않는다.
+   3. 회사 PC의 Git Bash에서 감시자용 비밀번호를 하나 만든다: `openssl rand -hex 24`. 비밀번호 관리자에 `alarmops_monitor`(개발)로 저장한다.
+   4. `psql`로 개발 DB에 소유자로 접속해 **감시자 비밀번호만** 정한다. `\password`는 입력을 두 번 받고 화면에 보이지 않는다.
+      ```
+      psql "postgresql://postgres.<프로젝트ID>@<Connect 화면의 호스트 그대로>:5432/postgres?sslmode=require"
+      \password alarmops_monitor
+      \q
+      ```
+      - `\password alarmops_engine`·`\password alarmops_ingest`는 실행하지 않는다.
+      - `psql`이 없을 때만: SQL Editor에서 `alter role alarmops_monitor password '<감시자 비밀번호>';`를 실행하고 쿼리 내용을 지운다. 평문 비밀번호가 쿼리 기록에 남을 수 있으니 나중에 `psql`로 다시 바꾼다.
+   5. 연결 문자열 한 줄을 만든다(4-4 참고와 같은 방법). Supabase **Connect** → **Session pooler** 주소를 메모장에 복사하고, `postgres.` → `alarmops_monitor.`, `[YOUR-PASSWORD]` → 3번 비밀번호(대괄호까지 지움), 포트 `:5432` → `:6543`, 끝에 `?sslmode=require`. 사용자 이름의 `.<프로젝트ID>`와 호스트는 Connect 화면 값 그대로 둔다.
+      ```
+      postgresql://alarmops_monitor.<프로젝트ID>:<감시자 비밀번호>@<Connect 화면의 호스트 그대로>:6543/postgres?sslmode=require
+      ```
+      - `sslmode=require`가 없으면 감시자가 시작을 거부한다(`monitor.not_configured`). 소유자(`postgres.`) 주소는 넣지 않는다.
+   6. 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. AWS 콘솔이면 Secrets Manager(서울) → 그 비밀 → **비밀 값 검색**(또는 **비밀 값 설정**) → **편집** → **일반 텍스트**에 한 줄만 붙이고 저장한다. 메모장은 저장하지 않고 닫는다. 터미널이면:
+      ```bash
+      aws sso login --profile dev
+      read -rs MONITOR_DB_URL   # 화면에 보이지 않게 붙여 넣고 Enter
+      aws secretsmanager put-secret-value --profile dev --region ap-northeast-2 --secret-id alarmops/central/monitor-database-url --secret-string "$MONITOR_DB_URL"
+      unset MONITOR_DB_URL
+      ```
+      - 확인: 출력에 `VersionId`가 있다. 1~2분 뒤 감시자 로그 그룹 `/aws/lambda/alarmops-monitor-watcher`에 `monitor.failed`·`monitor.not_configured`가 더 나오지 않는다.
 8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.
    - SES 계정 대시보드에서 프로덕션 액세스(sandbox 해제)를 요청한다. 용도는 "사내 직원에게 장애 알림, 받는 사람은 회사 직원만"으로 적는다. 답이 오기까지 하루 이상 걸릴 수 있다.
    - 인증되면 `central` 환경의 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). Vercel의 같은 이름 변수도 바꾼다(9번).
-9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. Actions → `deploy-console` 실행 → 승인(3-4). Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
+   - **sandbox가 풀리기 전**에는 받는 주소도 SES(서울)에 인증된 신원이어야 한다. 나에서 넣은 직원 이메일마다 SES → 신원 생성 → 이메일 주소로 등록하고, 그 사람이 받은 메일의 링크를 누른다. 회사 도메인 신원이 인증됐으면 그 도메인 주소는 따로 하지 않아도 된다. 요약 사본은 회사 도메인 주소로만 받으므로(나의 2번) 도메인 인증이 끝나면 이 일은 없어진다.
+     - 하지 않으면 그 주소로 가는 감시자 알림과 요약 사본이 거절된다(`MessageRejected`). 업무일마다 10:00에 `monitor.digest_failed`(경보 `alarmops-monitor-watcher-errors`)가 나고, 10:30부터 감시자가 직원에게 "10시 요약 발송" 이상 알림을 보낸다. sandbox를 풀거나 주소를 인증할 때까지 이 경보는 예상된 것이다.
+9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 환경변수만 바꾼 것은 자동 배포가 돌지 않으므로 손으로 실행한다. 실행 뒤 **Review deployments**가 뜨면 승인한다(4-2 스크립트가 배포 환경에 필수 승인자를 둔다). Vercel 화면의 Redeploy로는 바뀐 변수가 반영되지 않는다. Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
 
    | Vercel 변수 | 값 |
    |---|---|
    | `SLACK_BOT_TOKEN_SECRET_ARN` | 4-3 출력 `SlackBotTokenSecretArn` |
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 4-2에 넣은 값과 같게(둘을 같이) |
 
+   - 확인: 실행이 초록 체크로 끝난다(스모크 검사 포함).
    - 이메일(SES)은 키가 없다. IAM으로 보낸다(D-52).
    - 문자·전화 업체 키는 #10 PR이 정한 이름으로 나중에 넣는다.
 
 ### 5-3. [사람] 시험 한 번 (10분)
 
-1. 채널 시험 발송을 1건 보낸다.
-   - Slack은 5-2의 6번에서 이미 시험했다(Settings › Integrations › **Send test message**). 이메일 시험 방법은 아직 없으니 허브에 물어본다.
-2. 확인: 정한 Slack 채널에 메시지가 온다. 그 채널 행에 확인 시각(`verifiedAt`)이 찍힌다. 본인 메일함에 이메일이 온다. 문자·전화는 #10이 끝난 뒤에 온다.
-3. 다음 업무일 10:00 KST에 MSP 공용 채널에 요약이 1건 온다. 내용이 없으면 "해당 없음" 1줄이다(D-66 보충). 아무것도 안 오면 허브에 알린다.
-4. 결과를 허브에 알린다: "Slack 왔다 / 이메일 왔다 / 요약 왔다 / 안 왔다".
+1. Slack 채널 시험 발송은 5-2의 6번에서 이미 했다(Settings › Integrations › **Send test message**). 다시 보내려면 같은 버튼을 누른다(채널당 1분에 1번).
+2. 이메일은 콘솔에 시험 버튼이 없다. 아래 둘 중 하나로 본다.
+   - **기다리기(기본).** 다음 업무일 10:00 KST에 5-2의 나에서 등록한 직원(확인된 회사 주소, 활성 사용자에 연결)에게 요약 사본 이메일이 1통씩 온다. 제목은 `[SEV_3] <날짜> 업무일 요약`이다.
+   - **감시자 시험(개발 환경에서만, 바로 보고 싶을 때).** Supabase SQL Editor(개발 프로젝트)에서 틱을 잠깐 멈춘다.
+     ```sql
+     select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := false);
+     ```
+     4~5분 뒤 감시자가 당번(없으면 Admin 직원)에게 이메일(제목 `[SEV_1] [AlarmOps] 이상: 틱 작업 …`)과 Slack DM(`틱 작업 …에 문제가 있습니다`)을 보낸다(멈춘 작업마다 1통씩 여러 통). 받았으면 바로 다시 켠다.
+     ```sql
+     select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := true);
+     ```
+     - 확인: 1~2분 뒤 복구 알림(이메일 제목 `[SEV_3] [AlarmOps] 복구: 틱 작업 …`)이 온다. 3-5의 4번 조회로 `lastFinishedAt`이 다시 바뀌는 것을 본다. 틱이 멈춘 동안에는 인시던트 호출도 멈추므로 실고객이 연결된 뒤에는 하지 않는다.
+3. 확인: 정한 Slack 채널에 테스트 메시지가 오고, 그 채널 행에 확인 시각("Verified at …")이 찍힌다. 2번의 이메일이 온다. 문자·전화는 #10이 끝난 뒤에 온다.
+4. 다음 업무일 10:00 KST에 MSP 공용 채널에 요약이 1건 온다. 내용이 없으면 "해당 없음" 1줄이다(D-66 보충). 아무것도 안 오면 아래 "막혔을 때 (5단계)" 표의 `digest` 줄을 보고 허브에 알린다.
+5. 결과를 허브에 알린다: "Slack 왔다 / 이메일 왔다 / 요약 왔다 / 안 왔다".
 
 > **참고** seed의 가짜 번호로는 발송되지 않는다(#26). 본인의 실제 번호를 등록하고 확인 링크로 검증한 뒤 시험한다.
 
 ### 막혔을 때 (5단계)
 
-감시자 로그는 CloudWatch(서울) 로그 그룹 `/aws/lambda/alarmops-monitor-watcher`에 JSON 한 줄로 남는다(비밀 값·주소는 없다).
+감시자 로그는 CloudWatch(서울) 로그 그룹 `/aws/lambda/alarmops-monitor-watcher`에 JSON 한 줄(`{"level":…,"msg":…}`)로 남는다(비밀 값·주소는 없다). `msg`로 찾는다. 오류 줄 바로 앞의 `warn` 줄(`monitor.send_failed`, `digest.send_failed`)에 실패한 경로(`channel`·`kind`)와 코드(`code`)가 있다.
 
 | 증상 | 원인과 할 일 |
 |---|---|
-| 로그에 `monitor.not_configured`, `setting` 값이 `DATABASE_URL_SECRET_ARN`·`SLACK_BOT_TOKEN_SECRET_ARN`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 중 하나 | 그 설정이 비었다. 앞의 둘은 비밀 값이 아직 없거나(5-2의 3번·7번) 읽기 실패다. 뒤의 둘은 `central` 환경 변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
-| 로그에 `monitor.failed`와 `error` 라벨 | DB 연결·질의 실패 등 감시자 내부 오류. 연결 문자열이 `alarmops_monitor` 사용자·풀러 `:6543`인지, 비밀 값이 맞는지 본다(5-2의 7번, SETUP-PROD-DB 6·7단계). 라벨만 있고 원인은 안 나온다. 허브에 로그 시각을 알린다 |
-| 로그에 `monitor.delivery_failed`와 `label` | 감시자가 알림을 보내지 못했다(Slack 토큰 무효·봇이 채널에 없음·SES 미인증 등 `label`이 가리킴). 5-2의 2~4번·8번을 다시 확인한다. 선점은 되돌려져 다음 분에 다시 보낸다 |
+| 로그에 `monitor.not_configured`, `setting`이 `DATABASE_URL_SECRET_ARN` | 감시자 DB 비밀 값이 비어 있거나, 연결 문자열 모양이 아니거나, `sslmode=require`(또는 `verify-ca`·`verify-full`)가 없다. Lambda는 `sslmode`가 없는 주소를 거부한다. 5-2의 7번 5·6을 다시 한다 |
+| 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
+| 로그에 `monitor.failed`, `error`가 `resource_not_found` | 감시자 DB 비밀에 값이 아직 한 번도 들어가지 않았다. 5-2의 7번 6 |
+| 로그에 `monitor.failed`, `error`가 그 밖의 라벨(`error` 등) | DB 접속·질의 실패 등 감시자 내부 오류. 연결 문자열이 `alarmops_monitor.<프로젝트ID>` 사용자·풀러 `:6543`인지, 비밀번호가 5-2의 7번 4에서 정한 것인지, `roles.sql`을 최신 마이그레이션 뒤에 실행했는지(5-2의 7번 1·2) 본다. 라벨만 있고 원인은 안 나온다. 허브에 로그 시각을 알린다 |
+| 로그에 `monitor.delivery_failed`, `label`이 `no_recipient`(앞 줄 `monitor.no_recipients`) | 감시할 문제가 열렸는데 받을 MSP 직원이 없다. 5-2의 나: 직원 연락처에 Slack user id나 이메일이 있고, MSP 공용 교대표의 당번이거나 Role Admin·Active 사용자에 연결돼 있어야 한다. 선점이 되돌려지므로 고칠 때까지 매분 난다 |
+| 로그에 `monitor.delivery_failed`, `label`이 `all_failed`(앞 줄 `monitor.send_failed`) | 받는 사람에게 보낸 것이 모두 실패했다. `monitor.send_failed`의 값으로 가른다. `channel` `SLACK_DM`·`code` `NOT_CONFIGURED`: 봇 토큰 비밀이 비었거나 토큰이 무효·폐기·스코프 부족이다(5-2의 2·3번). `SLACK_DM`·`INVALID_DESTINATION` 또는 `PROVIDER_REJECTED`: 연락처의 Slack user id가 틀렸다(`U`로 시작하는 member ID, 5-2의 나 2번). `EMAIL`·`PROVIDER_REJECTED`: SES sandbox에서 받는 주소가 인증되지 않았거나(5-2의 8번) 데모 주소다(5-2의 가). `EMAIL`·`NOT_CONFIGURED`: 보내는 신원·주소가 SES에서 인증되지 않았거나 `SES_IDENTITY_ARN`과 `SES_FROM_ADDRESS`가 서로 맞지 않는다(1-2, 5-2의 8번). 확실히 안 간 실패면 선점이 되돌려져 다음 분에 다시 보낸다 |
+| 로그에 `monitor.delivery_failed`, `label`이 `rollback_failed` | 선점을 되돌리는 DB 쓰기가 실패했다. 허브에 로그 시각을 알린다 |
+| 로그에 `monitor.digest_failed`, `label`이 `send_failed`(앞 줄 `digest.send_failed`) | 10시 요약 일부가 안 나갔다. `kind` `EMAIL`·`code` `PROVIDER_REJECTED`면 sandbox에서 받는 주소가 인증되지 않았다(5-2의 8번). `kind` `SLACK`·`INVALID_DESTINATION`이면 봇이 MSP 채널에 없거나 채널 ID가 틀렸다(5-2의 4·6번). 요약은 하루 한 번만 보내고 그날은 다시 보내지 않는다. 10:30부터 감시자가 "10시 요약 발송" 이상 알림을 보내고, 고친 뒤 다음 업무일에 풀린다 |
+| 로그에 `monitor.digest_failed`, `label`이 `record_failed`·`error` | 요약 데이터 조회나 발송 기록이 DB에서 실패했다. 허브에 로그 시각을 알린다 |
+| 10:00이 지났는데 요약이 없고 로그에 `digest.no_targets`(오류 아님) | 요약 보낼 곳이 없다: MSP 채널이 켜져 있지 않고(5-2의 6번) 이메일 받을 직원도 없다(5-2의 나). `digest.no_slack_channel`만 있으면 채널만 없다 |
 | 경보 `alarmops-monitor-watcher-errors`가 ALARM인데 메일이 안 옴 | `AlarmTopicArn`이 비었거나 구독 미확인이다. 5-2의 1번. 주제는 Slack·SES가 아닌 이메일 구독이어야 한다 |
-| 5-2를 다 했는데도 경보가 5분 넘게 ALARM | 위 세 로그 중 하나를 찾아 해당 행을 따른다. 로그 그룹에 아무것도 없으면 `deploy-central`이 성공했는지(4-3), 함수 `alarmops-monitor-watcher`가 있는지 본다 |
-| 시험 결과가 "Slack is not set up on the server yet" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지(5-2의 9번), 봇 토큰 비밀 값을 넣었는지(5-2의 3번) 확인한다 |
+| 5-2를 다 했는데도 경보가 5분 넘게 ALARM | 위 `monitor.` 로그 중 하나를 찾아 해당 행을 따른다. 로그 그룹에 아무것도 없으면 `deploy-central`이 성공했는지(4-3), 함수 `alarmops-monitor-watcher`가 있는지 본다 |
+| 시험 버튼을 누르자 "Slack is not set up on the server yet (no bot token), so nothing was sent. …" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`(ARN 모양)·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지 본다(5-2의 9번, 4-5) |
+| 시험 결과가 "The test message was not sent: Slack is not set up on the server yet (no bot token)." | 콘솔에 발송기는 있지만 토큰을 쓰지 못했다. 봇 토큰 비밀 값이 비었거나(5-2의 3번), Slack이 토큰을 거부했다(무효·폐기·`chat:write` 없음: 5-2의 2번에서 다시 설치하고 새 토큰을 3번으로 넣는다) |
+| 시험 결과가 "…the channel ID is not valid…" | 채널 ID가 틀렸거나 **봇이 그 채널에 초대되지 않았다**(Slack이 같은 오류로 답한다). 5-2의 4번 `/invite` 뒤 1분 기다려 다시 시험한다 |
+| 시험 결과가 "…Slack refused it…" | 그 밖의 거부. 채널 ID와 봇 초대(5-2의 4번)를 확인하고, 계속되면 허브에 시각을 알린다 |
 
 ## 6단계 — 알람 자동 생성 [에이전트]
 
@@ -1184,8 +1280,9 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 - 비상 번호 열람
 - 업체·키 관리
 - MSP 공용 채널 멤버 확인(전 고객 범위 ADMIN·OPERATOR만, 5-2의 5번)
+- 감시자·요약을 받는 직원 관리: 직원이 들고 날 때 연락처·사용자 연결·교대표를 고친다(5-2의 나)
 - 한국 공휴일 데이터 연 1회 갱신: 매년 12월에 다음 해 공휴일(`packages/core/src/koreanHolidays.ts`) 갱신 PR을 허브에 요청한다. 임시공휴일이 발표되면 그때도. 데이터가 끝나 가면 감시자가 알린다
-- 배포 승인
+- PR 병합 승인
 
 ## 진행 순서 요약
 
