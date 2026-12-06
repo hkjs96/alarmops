@@ -7,7 +7,7 @@
 **읽는 법**
 
 - 이 문서는 "누가 무엇을 하는가"를 단계별로 적는다.
-- **[사람]** 은 자격증명·결제·배포 승인이 필요해 사람이 직접 한다.
+- **[사람]** 은 자격증명·결제·PR 병합 승인이 필요해 사람이 직접 한다.
 - **[에이전트]** 는 허브가 이슈로 배정한다.
 
 > **주의** 비밀값은 어디에도 붙여 넣지 않는다. 두는 곳은 비밀번호 관리자, GitHub/Vercel 시크릿, 회사 PC `.env`뿐이다.
@@ -25,7 +25,7 @@
 - [완전 자동으로 도는 것과 사람이 남는 것](#완전-자동으로-도는-것과-사람이-남는-것)
 - [진행 순서 요약](#진행-순서-요약)
 
-## 지금 상태 (11/18)
+## 지금 상태 (11/18, 알림 발송·콘솔 배포 행은 12/6)
 
 | 영역 | 상태 |
 |---|---|
@@ -37,8 +37,8 @@
 | 수집(ingest: 웹훅·EventBridge) | 코드·배포 묶음 완료(#52, #53), **실제 계정 미배포** |
 | 알람 엔진(알람 생성·동기화·해지 삭제) | 수집기 29종·태그 이벤트 완료(#51), 배포 묶음 완료, **실제 계정 미배포** |
 | 고객 연결 스택·중앙 버스·명령 큐 | CloudFormation 템플릿 완료, **실제 계정 미배포** |
-| 실제 알림 발송(Slack·이메일·문자·전화) | **어댑터 없음** — Slack·SES 정보 대기(#39), 문자·전화 보류(#10) |
-| 콘솔 배포(Vercel) | 배포 워크플로 완료(#54), **Vercel 프로젝트 미생성** |
+| 실제 알림 발송(Slack·이메일·문자·전화) | Slack·이메일 발송·감시자·MSP 채널 화면 완료(#253, #255, #259). **키·연결 넣기는 5-2**, 문자·전화 보류(#10) |
+| 콘솔 배포(Vercel) | 배포 워크플로 완료(#54), main 병합 뒤 개발 환경에 자동 배포 |
 
 굵게 표시한 것이 채워져야 "완전 자동"이 된다.
 
@@ -721,7 +721,7 @@ http://localhost:3107/auth/dev-login?as=admin
    모두 일반 변수로 넣는다. 비밀이 아니다. Vercel 추가 창의 Type에서 **Config**를 고른다(**Secret** 아님). 다섯 개는 한 창에서 Key·Value 칸을 늘려 한 번에 넣을 수 있다.
 
    > **주의** `AWS_ROLE_ARN`은 배포된 Vercel 런타임에만 넣는다. 회사 PC `.env`, CI, 에이전트 세션에는 넣지 않는다(`apps/console/README.md`).
-2. 콘솔을 다시 배포한다. Actions → `deploy-console` 실행 → 승인(3-4). 새 변수는 새 배포부터 쓰인다.
+2. 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 새 변수는 새 배포부터 쓰인다. **Review deployments**가 뜨면 승인한다.
 3. 아래 값을 비밀번호 관리자나 메모에 적어 둔다. 비밀이 아니다. 7단계에서 고객에게 준다.
 
    고객 스택 파라미터:
@@ -931,7 +931,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 이 단계는 **개발 환경(PoC)** 기준이다. 콘솔과 감시자가 쓰는 DB는 2-3의 개발 DB다.
 
-순서: 8번(SES 도메인)을 먼저 시작한다 → 아래 "받는 사람 준비"(가·나) → 1~7번 → 9번.
+순서: 8번(SES 도메인)을 먼저 시작한다 → 아래 "받는 사람 준비"(가·나) → 1~5번 → 9번의 Slack 변수와 콘솔 재배포 → 6~7번 → 9번의 SES 변수(8번 인증 뒤).
 
 > **주의** 키·토큰·DB 비밀번호는 Slack·AWS·Supabase·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
 
@@ -1030,7 +1030,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    - 인증되면 `central` 환경의 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). Vercel의 같은 이름 변수도 바꾼다(9번).
    - **sandbox가 풀리기 전**에는 받는 주소도 SES(서울)에 인증된 신원이어야 한다. 나에서 넣은 직원 이메일마다 SES → 신원 생성 → 이메일 주소로 등록하고, 그 사람이 받은 메일의 링크를 누른다. 회사 도메인 신원이 인증됐으면 그 도메인 주소는 따로 하지 않아도 된다. 요약 사본은 회사 도메인 주소로만 받으므로(나의 2번) 도메인 인증이 끝나면 이 일은 없어진다.
      - 하지 않으면 그 주소로 가는 감시자 알림과 요약 사본이 거절된다(`MessageRejected`). 업무일마다 10:00에 `monitor.digest_failed`(경보 `alarmops-monitor-watcher-errors`)가 나고, 10:30부터 감시자가 직원에게 "10시 요약 발송" 이상 알림을 보낸다. sandbox를 풀거나 주소를 인증할 때까지 이 경보는 예상된 것이다.
-9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 환경변수만 바꾼 것은 자동 배포가 돌지 않으므로 손으로 실행한다. 승인 단계는 없다(D-59: 사람의 관문은 PR 병합 승인이다). `production` 환경에 Required reviewers가 아직 남아 있으면 **Review deployments**가 뜬다. 그때는 승인하고, 그 설정을 지울지는 허브와 정한다. Vercel 화면의 Redeploy로는 바뀐 변수가 반영되지 않는다. Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
+9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 환경변수만 바꾼 것은 자동 배포가 돌지 않으므로 손으로 실행한다. 실행 뒤 **Review deployments**가 뜨면 승인한다(4-2 스크립트가 배포 환경에 필수 승인자를 둔다). Vercel 화면의 Redeploy로는 바뀐 변수가 반영되지 않는다. Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
 
    | Vercel 변수 | 값 |
    |---|---|
@@ -1079,7 +1079,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 10:00이 지났는데 요약이 없고 로그에 `digest.no_targets`(오류 아님) | 요약 보낼 곳이 없다: MSP 채널이 켜져 있지 않고(5-2의 6번) 이메일 받을 직원도 없다(5-2의 나). `digest.no_slack_channel`만 있으면 채널만 없다 |
 | 경보 `alarmops-monitor-watcher-errors`가 ALARM인데 메일이 안 옴 | `AlarmTopicArn`이 비었거나 구독 미확인이다. 5-2의 1번. 주제는 Slack·SES가 아닌 이메일 구독이어야 한다 |
 | 5-2를 다 했는데도 경보가 5분 넘게 ALARM | 위 `monitor.` 로그 중 하나를 찾아 해당 행을 따른다. 로그 그룹에 아무것도 없으면 `deploy-central`이 성공했는지(4-3), 함수 `alarmops-monitor-watcher`가 있는지 본다 |
-| 시험 버튼을 누르자 "Slack is not set up on the server yet (no bot token), so nothing was sent." | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`(ARN 모양)·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지 본다(5-2의 9번, 4-5) |
+| 시험 버튼을 누르자 "Slack is not set up on the server yet (no bot token), so nothing was sent. …" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`(ARN 모양)·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지 본다(5-2의 9번, 4-5) |
 | 시험 결과가 "The test message was not sent: Slack is not set up on the server yet (no bot token)." | 콘솔에 발송기는 있지만 토큰을 쓰지 못했다. 봇 토큰 비밀 값이 비었거나(5-2의 3번), Slack이 토큰을 거부했다(무효·폐기·`chat:write` 없음: 5-2의 2번에서 다시 설치하고 새 토큰을 3번으로 넣는다) |
 | 시험 결과가 "…the channel ID is not valid…" | 채널 ID가 틀렸거나 **봇이 그 채널에 초대되지 않았다**(Slack이 같은 오류로 답한다). 5-2의 4번 `/invite` 뒤 1분 기다려 다시 시험한다 |
 | 시험 결과가 "…Slack refused it…" | 그 밖의 거부. 채널 ID와 봇 초대(5-2의 4번)를 확인하고, 계속되면 허브에 시각을 알린다 |
@@ -1282,7 +1282,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 - MSP 공용 채널 멤버 확인(전 고객 범위 ADMIN·OPERATOR만, 5-2의 5번)
 - 감시자·요약을 받는 직원 관리: 직원이 들고 날 때 연락처·사용자 연결·교대표를 고친다(5-2의 나)
 - 한국 공휴일 데이터 연 1회 갱신: 매년 12월에 다음 해 공휴일(`packages/core/src/koreanHolidays.ts`) 갱신 PR을 허브에 요청한다. 임시공휴일이 발표되면 그때도. 데이터가 끝나 가면 감시자가 알린다
-- 배포 승인
+- PR 병합 승인
 
 ## 진행 순서 요약
 
