@@ -69,7 +69,7 @@ test('db migrations: db, engine, test, e2e_live but not mock e2e', () => {
 });
 
 test('workflow, lockfile, tsconfig changes run everything', () => {
-  for (const f of ['.github/workflows/ci.yml', 'package-lock.json', 'package.json', 'tsconfig.base.json', 'apps/console/tsconfig.json', '.github/scripts/ci-changes.sh', '.github/scripts/ci-changes.test.mjs']) {
+  for (const f of ['.github/workflows/ci.yml', 'package-lock.json', 'package.json', 'tsconfig.base.json', 'apps/console/tsconfig.json', '.github/scripts/ci-changes.sh', '.github/scripts/ci-changes.test.mjs', '.github/scripts/ci_base.py', '.github/scripts/deploy_gate.py']) {
     const o = run(['docs/a.md', f]);
     assert.deepEqual(on(o), ALL, f);
     assert.equal(o.all, 'true');
