@@ -78,7 +78,7 @@ if (later.length === 0) {
         t.add(def.replace(/ NOT NULL/, ''));
       }
     } else if (/^(CREATE (UNIQUE )?INDEX|ALTER TABLE "[^"]+" ADD CONSTRAINT|CREATE EXTENSION)/.test(st)) m.other.add(st);
-    else if (strict && !/^(DO |CREATE FUNCTION |CREATE TRIGGER |ALTER TABLE "?[^" ]+"? ENABLE ROW LEVEL SECURITY|REVOKE |GRANT |COMMENT )/.test(st)) { console.error(`${where}: check.mjs cannot fold this statement; extend db/scripts/check.mjs:\n  ${st.slice(0, 160)}`); process.exit(1); }
+    else if (strict && !/^(DO |UPDATE |CREATE FUNCTION |CREATE TRIGGER |ALTER TABLE "?[^" ]+"? ENABLE ROW LEVEL SECURITY|REVOKE |GRANT |COMMENT )/.test(st)) { console.error(`${where}: check.mjs cannot fold this statement; extend db/scripts/check.mjs:\n  ${st.slice(0, 160)}`); process.exit(1); }
   };
   const want = model();
   for (const st of statements(generated)) add(want, st, false, 'schema');
