@@ -13,6 +13,6 @@ beforeAll(async () => { db = await openTestDb(); }, 120_000);
 afterAll(async () => { await db?.close(); });
 
 describe(`store contract: sql (${process.env.TEST_DATABASE_URL ? 'postgres' : 'pglite'})`, () => {
-  tickContract((seed) => sqlFixture(db, seed));
-  inactiveContract((seed) => sqlFixture(db, seed));
+  tickContract((seed) => sqlFixture(db, seed, { mspRows: true }));
+  inactiveContract((seed) => sqlFixture(db, seed, { mspRows: true }));
 });

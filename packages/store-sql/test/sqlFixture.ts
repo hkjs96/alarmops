@@ -19,7 +19,8 @@ export interface SqlFixture extends StoreFixture<SqlApiStore> {
 
 const arr = (v: unknown[]): string => JSON.stringify(v);
 
-export async function sqlFixture(db: TestDb, seed: MemoryTickStore): Promise<SqlFixture> {
+/** `mspRows`: also write the seed's MSP Slack channels as verified, enabled MSP NotificationChannel rows (the tick/lane contracts; the API contract manages those rows itself). */
+export async function sqlFixture(db: TestDb, seed: MemoryTickStore, opts: { mspRows?: boolean } = {}): Promise<SqlFixture> {
   await db.reset();
   let clock: () => Date = () => new Date();
   const counted = tracked(db.client);
@@ -75,6 +76,10 @@ export async function sqlFixture(db: TestDb, seed: MemoryTickStore): Promise<Sql
   const api = seed as Partial<MemoryApiStore> & MemoryTickStore;
   const msp = seed.slackChannels.get('msp') ?? [];
   await q(`INSERT INTO "MspOrg"("id", "name", "defaultSlackChannelId", "updatedAt") VALUES ('msp', 'Test MSP', $1, now())`, [msp[0] ?? null]);
+  // The MSP destination is the enabled, verified MSP NotificationChannel rows (0011: no MspOrg fallback; an enabled MSP row needs verifiedAt).
+  for (const [i, ch] of opts.mspRows ? msp.entries() : []) {
+    await q(`INSERT INTO "NotificationChannel"("id", "customerId", "kind", "slackChannelId", "enabled", "verifiedAt") VALUES ($1, NULL, 'SLACK_BOT', $2, true, now())`, [`nc_msp_seed${i}`, ch]);
+  }
   const p = seed.policy;
   await q(
     `INSERT INTO "SuppressionPolicy"("id", "repeatIntervalSec", "flappingPerDay", "flappingWindowDays", "flappingQuarantineSec", "groupWaitSec", "autoPauseSec", "renotifyAfterSec", "incidentMergeMaxSec", "updatedAt")

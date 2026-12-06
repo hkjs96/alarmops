@@ -21,9 +21,9 @@ beforeEach(async () => {
   const s = new MemoryTickStore();
   s.customers.set('cus_a', { id: 'cus_a', name: 'A', slug: 'a' });
   s.customers.set('cus_b', { id: 'cus_b', name: 'B', slug: 'b' });
-  s.slackChannels.set('msp', ['C0FALLBACK1']);
   s.slackChannels.set('customer:cus_a', ['C0CUSTOMERA']);
   await sqlFixture(db, s);
+  await db.client.query(`UPDATE "MspOrg" SET "defaultSlackChannelId" = 'C0FALLBACK1'`); // set, and never used
   await db.client.query(`INSERT INTO "Incident"("id", "axis", "customerId", "title", "severity", "triggeredAt") VALUES ('inc_a', 'ax_a', 'cus_a', 't', 'SEV_1', now()), ('inc_b', 'ax_b', 'cus_b', 't', 'SEV_1', now())`);
 });
 

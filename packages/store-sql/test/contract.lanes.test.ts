@@ -12,5 +12,5 @@ beforeAll(async () => { db = await openTestDb(); }, 120_000);
 afterAll(async () => { await db?.close(); });
 
 describe(`lane contract: sql (${process.env.TEST_DATABASE_URL ? 'postgres' : 'pglite'})`, () => {
-  lanesContract((seed) => sqlFixture(db, seed));
+  lanesContract((seed) => sqlFixture(db, seed, { mspRows: true }));
 });
