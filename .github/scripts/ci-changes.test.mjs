@@ -243,3 +243,19 @@ test('a complete answer is never discarded because a helper exits early (#252)',
     assert.deepEqual(on(o), ['e2e', 'e2e_live', 'test'], `run ${i}`);
   }
 });
+
+// Docs and root files that tests read (found by grepping the tests; see the guard test above).
+test('docs and root files read by tests turn on the jobs that run those tests', () => {
+  assert.deepEqual(on(run(['docs/SETUP-SUPABASE.md'])), ['test']);          // db/scripts/demo-data.test.mjs (npm test)
+  assert.deepEqual(on(run(['docs/GO-LIVE.md'])), ['infra', 'test']);        // infra tests + demo-data.test.mjs
+  assert.deepEqual(on(run(['docs/decisions/DECISIONS.md'])), ['infra']);    // test_replica_check.py, test_pr_risk.py
+  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['engine']);          // test_periodic_sync_repo_checks.py
+  assert.deepEqual(on(run(['CLAUDE.md'])), ['infra']);                      // test_pr_risk.py
+  assert.deepEqual(on(run(['.gitignore'])), ['infra']);                     // test_rehearsal_harness.py
+});
+
+test('docs that no test reads still run nothing', () => {
+  const o = run(['docs/DATA-MODEL.md', 'docs/ui/x.md', 'README.md']);
+  assert.deepEqual(on(o), []);
+  assert.equal(o.docs_only, 'true');
+});
