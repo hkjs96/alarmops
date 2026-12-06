@@ -8,7 +8,7 @@ const grants = parseGrants('alarmops_monitor');
 
 describe('db/sql/roles.sql parser', () => {
   it('finds the monitor grants (table level and column level)', () => {
-    expect(grants.get('TickHeartbeat')?.select).toBe('all');
+    expect([...(grants.get('TickHeartbeat')?.select as Set<string>)].sort()).toEqual(['consecutiveFailures', 'lastFinishedAt', 'lastStartedAt', 'lastStatus', 'name']);
     expect(grants.get('MonitorAlertState')?.insert).toBe('all');
     expect([...(grants.get('MonitorAlertState')?.update as Set<string>)].sort()).toEqual(['lastSentAt', 'openedAt', 'state']);
     expect((grants.get('Contact')?.select as Set<string>).has('slackUserId')).toBe(true);
