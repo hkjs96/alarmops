@@ -585,7 +585,7 @@ test('schema (#39): new global tables have RLS on; SlackMessage.idempotencyKey i
 
 test('schema (#39): MSP channel row has no scope; a customer row must have one; one MSP row per Slack channel', async () => {
   let n = 0;
-  const ins = (cust, st, sid, ch) => owner.query(`INSERT INTO "NotificationChannel" (id, "customerId", "scopeType", "scopeId", kind, "slackChannelId") VALUES ($1, $2, $3, $4, 'SLACK_BOT', $5)`, [`${ID}ch${n++}`, cust, st, sid, ch]);
+  const ins = (cust, st, sid, ch) => owner.query(`INSERT INTO "NotificationChannel" (id, "customerId", "scopeType", "scopeId", kind, "slackChannelId", "verifiedAt") VALUES ($1, $2, $3, $4, 'SLACK_BOT', $5, now())`, [`${ID}ch${n++}`, cust, st, sid, ch]);
   await ins(null, null, null, ID + 'C1');
   await assert.rejects(ins(null, null, null, ID + 'C1'), (e) => e.code === '23505', 'the same MSP channel twice');
   await assert.rejects(ins(null, 'CUSTOMER', ID, ID + 'C2'), (e) => e.code === '23514', 'MSP row with a scope');

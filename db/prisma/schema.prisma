@@ -1424,6 +1424,7 @@ model NotificationChannel {
 
   @@unique([scopeType, scopeId, kind, slackChannelId])
   // partial UQ for the MSP-wide rows (customerId IS NULL): NotificationChannel_msp_channel_key (raw SQL)
+  // CHECK NotificationChannel_msp_enabled_verified_chk (raw SQL, 0011): an MSP row (customerId IS NULL) is enabled only with verifiedAt set
 }
 
 model ChannelVerification {

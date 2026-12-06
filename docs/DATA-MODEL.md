@@ -28,7 +28,7 @@
 |---|---|---|
 | id | text PK | 고정값 `msp` |
 | name | text | |
-| defaultSlackChannelId | text? | 미매핑·스코프 채널 없음 시 전사 기본(notification R4-3, org-tenant R2-1) |
+| defaultSlackChannelId | text? | **폐기 예정, 아무도 읽지 않는다**(0011부터 틱의 MSP 대체 목적지가 아니다). MSP 목적지는 `NotificationChannel`의 `customerId` NULL 행뿐. 다음 마이그레이션에서 삭제 |
 | createdAt, updatedAt | timestamptz | |
 
 멀티 MSP는 범위 밖(미결 Q-DM-01).
@@ -687,6 +687,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 
 - UQ(scopeType, scopeId, kind, slackChannelId) — 조용한 덮어쓰기 금지(4b5b079, 409).
 - NULL이 있으면 위 UQ가 겹침을 못 막으므로 MSP 공용 행은 부분 UQ(`kind`, `slackChannelId`) WHERE `customerId IS NULL`(`NotificationChannel_msp_channel_key`)로 막는다.
+- MSP 공용 행(`customerId IS NULL`)은 `verifiedAt` 없이 `enabled`일 수 없다: CHECK `NotificationChannel_msp_enabled_verified_chk`(0011). 0011은 걸기 전에 켜진 미확인 MSP 행을 `enabled=false`로 바꾼다.
 - MSP 공용 채널(D-46 요약)은 `customerId IS NULL`, `kind=SLACK_BOT` 행이다. 멤버는 전 고객 범위 ADMIN·OPERATOR만(D-66 보충).
 
 ### ChannelVerification
