@@ -44,11 +44,14 @@ function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
  * the secret again. Postgres classes 08 (connection) and 28 (invalid authorization), 57P (operator shutdown), the socket
  * error codes, and the pg driver's own texts for a dropped or never-made connection.
  */
-export function isConnectionFailure(e: unknown): boolean {
+export function isConnectionFailure(e: unknown, depth = 0): boolean {
+  // A wrapped failure (DigestFailedError keeps the original as `cause`) is judged by its cause.
+  const cause = (e as { cause?: unknown } | null)?.cause;
+  if (cause !== undefined && depth < 3 && isConnectionFailure(cause, depth + 1)) return true;
   const x = e as { code?: unknown; message?: unknown } | null;
   const code = typeof x?.code === 'string' ? x.code : '';
   if (/^(08|28|57P)/.test(code) || ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return true;
-  return /Connection terminated|timeout exceeded when trying to connect|password authentication failed|no pg_hba|Client has encountered a connection error|self.signed certificate|SSL/i.test(typeof x?.message === 'string' ? x.message : '');
+  return /Connection terminated|timeout exceeded when trying to connect|password authentication failed|no pg_hba|Client has encountered a connection error|server does not support SSL|SSL connection is required|self[- ]signed certificate|unable to verify the first certificate|certificate has expired/i.test(typeof x?.message === 'string' ? x.message : '');
 }
 
 /**

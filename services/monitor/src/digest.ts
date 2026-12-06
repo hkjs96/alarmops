@@ -55,9 +55,11 @@ export const DIGEST_LINES_LIMIT = 20;
 /** A digest that could not be delivered or recorded. Fixed label only (no address, channel, customer). */
 export type DigestFailure = 'send_failed' | 'record_failed' | 'error';
 export class DigestFailedError extends Error {
-  constructor(public readonly label: DigestFailure) {
+  /** `cause` is the underlying error (kept so the runtime can tell a connection failure; never logged or put in the message). */
+  constructor(public readonly label: DigestFailure, cause?: unknown) {
     super(`digest failed: ${label}`);
     this.name = 'DigestFailedError';
+    if (cause !== undefined) this.cause = cause;
   }
 }
 
@@ -151,27 +153,28 @@ export async function runDigest(deps: DigestDeps): Promise<DigestSummary> {
   log('info', 'digest.claimed', { businessDay: day, slack: claimed.filter((t) => t.kind === 'SLACK').length, email: claimed.filter((t) => t.kind === 'EMAIL').length });
 
   const sendFailures = new Set<DigestFailure>();
+  let firstCause: unknown;
   let sent = 0;
   let failed = 0;
   const record = async (t: Target, r: { status: 'SENT' | 'FAILED'; slackTs: string | null; providerMessageId: string | null }): Promise<void> => {
-    try { await store.finishDigest(day, t.kind, t.targetId, r); } catch { sendFailures.add('record_failed'); log('error', 'digest.record_failed', { kind: t.kind, status: r.status }); }
+    try { await store.finishDigest(day, t.kind, t.targetId, r); } catch (e) { firstCause ??= e; sendFailures.add('record_failed'); log('error', 'digest.record_failed', { kind: t.kind, status: r.status }); }
   };
   const failAll = async (list: Target[]): Promise<void> => { failed += list.length; await Promise.all(list.map((t) => record(t, { status: 'FAILED', slackTs: null, providerMessageId: null }))); };
 
   let text: string;
   try {
     text = digestText(day, await store.digestData(window.from, window.to));
-  } catch {
+  } catch (e) {
     // The claims are not given back (at most once): they become FAILED and the run throws.
     await failAll(claimed);
     log('error', 'digest.data_failed', { businessDay: day });
-    throw new DigestFailedError('error');
+    throw new DigestFailedError('error', e);
   }
 
   // Right before sending, the Slack channel is read again: a channel that was disabled or moved since is not posted to.
   let live: Map<string, DigestChannel> | null = null;
   if (claimed.some((t) => t.kind === 'SLACK')) {
-    try { live = new Map((await store.digestChannels()).map((c) => [c.id, c])); } catch { live = new Map(); sendFailures.add('error'); }
+    try { live = new Map((await store.digestChannels()).map((c) => [c.id, c])); } catch (e) { firstCause ??= e; live = new Map(); sendFailures.add('error'); }
   }
 
   await Promise.all(claimed.map(async (t) => {
@@ -195,7 +198,7 @@ export async function runDigest(deps: DigestDeps): Promise<DigestSummary> {
 
   log('info', 'digest.done', { businessDay: day, sent, failed });
   const worst = (['send_failed', 'record_failed', 'error'] as const).find((f) => sendFailures.has(f));
-  if (worst) throw new DigestFailedError(worst);
+  if (worst) throw new DigestFailedError(worst, firstCause);
   return { businessDay: day, sent, failed };
 }
 
