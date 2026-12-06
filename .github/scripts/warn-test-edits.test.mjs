@@ -46,8 +46,14 @@ test('edits in the first test-only commit itself are not flagged', () => {
   assert.doesNotMatch(r.stdout, /::warning/);
 });
 
-test('a test file added in the PR is not on the base branch: not flagged', () => {
+test('a test file added by the first test-only commit and changed by a later commit: warning (2nd-stage test)', () => {
   const { r } = repo([{ 'infra/test/test_new.py': 'n\n' }, { 'infra/test/test_new.py': 'n2\n', 'src/a.ts': 'b\n' }]);
+  assert.match(r.stdout, /^::warning[^\n]*infra\/test\/test_new\.py/m);
+  assert.match(r.stdout, /D-60/);
+});
+
+test('a later commit that only ADDS a new test file: no warning', () => {
+  const { r } = repo([{ 'infra/test/test_new.py': 'n\n' }, { 'infra/test/test_more.py': 'm\n', 'src/a.ts': 'b\n' }]);
   assert.doesNotMatch(r.stdout, /::warning/);
 });
 
@@ -66,10 +72,11 @@ test('a file name with a newline or :: cannot inject a workflow command', () => 
     return r.stdout.trim();
   };
   git('init', '-q', '-b', 'main');
+  mkdirSync(join(base, 'infra/test'), { recursive: true });
   writeFileSync(join(base, evil), 'a\n');
   git('add', '-A'); git('commit', '-q', '-m', 'base');
   const b = git('rev-parse', 'HEAD');
-  writeFileSync(join(base, 'infra/test/test_new.py'), 'n\n'.replace('n', 'n'), { flag: 'w' });
+  writeFileSync(join(base, 'infra/test/test_new.py'), 'n\n');
   git('add', '-A'); git('commit', '-q', '-m', 'tests');
   writeFileSync(join(base, evil), 'b\n');
   git('add', '-A'); git('commit', '-q', '-m', 'edit');
