@@ -224,3 +224,22 @@ test('push range: linear runs the table, force push runs everything', () => {
   const other = git('rev-parse', 'HEAD');
   assert.deepEqual(on(runPush(one, other)), ALL);
 });
+
+// #252: the outer check once piped the answer into `grep -q` under pipefail; when grep exited before printf had written
+// everything, a correct answer was thrown away and every job ran. A grep that exits at once makes that race likely
+// (about 1 in 4 with the old code), so 60 runs make the old code fail with near certainty. The script must not need grep here.
+test('a complete answer is never discarded because a helper exits early (#252)', () => {
+  const shim = mkdtempSync(join(tmpdir(), 'ci-shim-'));
+  writeFileSync(join(shim, 'grep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  for (let i = 0; i < 60; i++) {
+    const r = spawnSync('bash', [script, '--stdin'], {
+      input: 'apps/console/src/app/page.tsx\0',
+      encoding: 'utf8',
+      env: { PATH: `${shim}:${process.env.PATH}`, EVENT_NAME: 'pull_request' },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '', `run ${i}: ${r.stderr}`);
+    const o = Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split('=')));
+    assert.deepEqual(on(o), ['e2e', 'e2e_live', 'test'], `run ${i}`);
+  }
+});
