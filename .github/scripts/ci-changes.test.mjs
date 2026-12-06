@@ -39,7 +39,7 @@ test('infra outside aws/customer-stack stays infra only', () => {
 });
 
 test('docs only: nothing runs', () => {
-  const o = run(['docs/decisions/DECISIONS.md', 'README.md', 'docs/ui/x.png', '.claude/worktrees/agent-x/file.ts']);
+  const o = run(['docs/DATA-MODEL.md', 'README.md', 'docs/ui/x.png', '.claude/worktrees/agent-x/file.ts']);
   assert.deepEqual(on(o), []);
   assert.equal(o.docs_only, 'true');
 });
@@ -170,23 +170,29 @@ test('docs/ paths read by tests turn on the right job', () => {
     ['services/ingest/test', 'test'],
     ['packages', 'test'],
     ['apps/console/src', 'test'],
-    ['db/scripts', 'db'],
+    ['db/scripts', 'test'], // db/package.json `test` (demo-data tests) runs in the npm test job
   ];
   const walk = (d) => readdirSync(d).flatMap((n) => {
     if (n === 'node_modules' || n === '.next' || n === '__pycache__') return [];
     const f = join(d, n);
     return statSync(f).isDirectory() ? walk(f) : [f];
   });
-  const readsFile = /read_text|read_bytes|open\(|readFileSync|Path\(|parents\[|new URL\(/;
+  const readsFile = /read_text|read_bytes|open\(|readFileSync|Path\(|parents\[|new URL\(|\bread\(|\bREPO\b|\bROOT\b/;
   const found = [];
   for (const [dir, job] of areas) {
     for (const f of walk(join(root, dir))) {
       if (!/\.(py|ts|tsx|mjs)$/.test(f)) continue;
       for (const line of readFileSync(f, 'utf8').split('\n')) {
         if (!readsFile.test(line)) continue;
-        const m = line.match(/docs\/[\w./-]+\.\w+/) || line.match(/"docs"((?:\s*\/\s*"[\w.-]+")+)/);
-        if (!m) continue;
-        const path = m[0].startsWith('docs/') ? m[0] : 'docs' + [...m[1].matchAll(/"([\w.-]+)"/g)].map((x) => '/' + x[1]).join('');
+        // also the root files tests read (CLAUDE.md, .gitignore), e.g. REPO / "CLAUDE.md"
+        const docsM = line.match(/docs\/[\w./-]+\.\w+/);
+        const partsM = line.match(/"docs"((?:\s*\/\s*"[\w.-]+")+)/);
+        const rootM = line.match(/\/\s*"(CLAUDE\.md|\.gitignore)"/); // REPO / "CLAUDE.md"
+        let path;
+        if (docsM) path = docsM[0];
+        else if (partsM) path = 'docs' + [...partsM[1].matchAll(/"([\w.-]+)"/g)].map((x) => '/' + x[1]).join('');
+        else if (rootM) path = rootM[1];
+        else continue;
         found.push([relative(root, f), path, job]);
       }
     }
