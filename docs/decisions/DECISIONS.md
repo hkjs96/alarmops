@@ -1158,7 +1158,7 @@ D-60에서 쓰는 방식:
   - **봇 토큰을 읽는 주체**: 틱을 도는 Vercel 역할(`AlarmOpsCentral-VercelConsole`)과 감시자 Lambda 전용 역할 둘뿐이다. 둘 다 Secrets Manager `alarmops/central/slack-bot-token`(`SlackBotTokenSecret`) **정확한 ARN 1개**에만 `secretsmanager:GetSecretValue`를 받는다. 비밀은 값 없이(SecretString 없이) 만들고 사람이 `put-secret-value`로 넣는다.
   - **D-49를 넓힌다(PoC 수용 위험)**: D-49는 Vercel 역할 권한을 `sqs:SendMessage` 하나로 정했다(이후 D-52의 `ses:SendEmail`). 이번에 비밀 읽기가 더해진다. Vercel 배포·환경이 뚫리면 봇 토큰이 나갈 수 있다. 보완 통제: 비밀 1개·정확한 ARN, 봇 스코프는 `chat:write`만, 봇은 초대된 채널에만 쓴다, AWS 관리 키, 토큰은 메모리 캐시만(DB·환경변수·로그·오류에 싣지 않음).
   - **MSP 공용 채널(D-46)**: `NotificationChannel`의 `customerId IS NULL`, `kind=SLACK_BOT` 행이다. 요약은 전 고객 범위로 계산하므로 **채널 멤버는 전 고객 범위 ADMIN·OPERATOR만** 둔다(GO-LIVE에 멤버 확인 절차). 발송 직전 행을 다시 읽어 확인한다. 요약 본문에 인시던트 제목·AWS 계정 ID는 넣지 않는다.
-  - **이메일 사본**: `kind=INTERNAL`, 이메일 확인됨, 전 고객 범위 직원에게만 보낸다. MSP 공용 메일 주소는 쓰지 않는다.
+  - **이메일 사본**: `kind=INTERNAL`, 이메일 확인됨, 전 고객 범위 직원에게만 보낸다. MSP 공용 메일 주소는 쓰지 않는다. **12/6 사용자 결정: 회사 로그인 허용 도메인(D-55 `SSO_ALLOWED_DOMAINS`)의 주소에만 보낸다(밖은 제외, 건수만 로그). 한 호출의 순서는 요약 먼저, 감시 뒤(digest-stale 거짓 경보 방지).**
   - **빈 요약**: 그날 내용이 없어도 "해당 없음" 1줄을 보낸다(요약이 안 나간 것과 구별되게).
   - **감시자(D-44, Q-DM-17)**: 중앙 계정 Lambda 1개를 **EventBridge 규칙 `rate(1 minute)`**(+ `AWS::Lambda::Permission`)으로 부른다. EventBridge Scheduler는 쓰지 않는다(새 서비스 권한·PassRole 불필요). 틱·pg_cron과 경로가 달라 틱이 멈춰도 돈다. 감시자 전용 IAM 역할, 예약 동시성 1, 설정이 없으면 오류로 끝나 CloudWatch 경보(fail-closed). 같은 호출이 D-46 10:00 요약도 보낸다(감시를 먼저, 요약은 따로 오류 처리). HTTP 경로는 없다. DB 계정은 D-56 보충의 `alarmops_monitor`.
 - **확정일**: 12/3 (사용자 결정: "Slack 앱 + SES", "문자만 먼저", 문자 업체는 "나중에 정함". 보충도 12/3 사용자 결정: 감시자 위치, 토큰 읽기 수용, 빈 요약 1줄, `alarmops_monitor`)

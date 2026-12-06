@@ -2,7 +2,7 @@
 
 The D-44 DEGRADED watcher (API-CONTRACT 5.2): one Lambda that an EventBridge rule `rate(1 minute)` calls. It is outside the tick on
 purpose: when the tick (or the DB, Vercel, pg_cron) is dead, this is what still tells the MSP staff. The D-46 10:00 digest is a
-later PR and will run after the watcher in the same handler, with its own try/catch.
+later PR and runs before the watcher in the same handler (the watcher judges digest-stale after it), with its own try/catch.
 
 | Entry (`dist/watcher/index.mjs`, export `handler`) | Source |
 |---|---|
@@ -37,6 +37,7 @@ invocation (`src/lookup.ts`): the DB claim, not the lookup, is what stops a dupl
 Environment (template `!Ref` values, not secrets): `DATABASE_URL_SECRET_ARN` (secret `MonitorDbSecret`, user `alarmops_monitor`),
 `SLACK_BOT_TOKEN_SECRET_ARN`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`. A missing one throws `NotConfiguredError` before any DB or
 provider call (fail closed: the CloudWatch alarm on Lambda errors reports it). Any failed run throws `MonitorFailedError`
+Optional `SSO_ALLOWED_DOMAINS` (the console's login domains, D-55): digest e-mail copies go only to addresses in these domains; empty = no copies. A connection or login failure closes and drops the cached pool, so a corrected secret is read on the next minute.
 carrying only an error label. In Lambda the connection string must carry `sslmode=require|verify-ca|verify-full`.
 
 Logs are JSON lines with fixed event names, job names, counts and adapter reason codes. No token, address, Slack id, customer

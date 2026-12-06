@@ -1,6 +1,6 @@
 /**
  * The D-46 digest (API-CONTRACT 5.2): every business day at 10:00 KST, one summary to the MSP channel and one e-mail copy
- * per all-customer MSP staff member. It runs in the watcher Lambda AFTER the watch step.
+ * per all-customer MSP staff member. It runs in the watcher Lambda BEFORE the watch step (so digest-stale sees this invocation's result); e-mail copies only go to login-allowed domains (domains.ts).
  *
  * - Due when the KST date is a business day and the database clock is at or past 10:00 KST. Later the same day still
  *   sends (a missed minute is not a missed digest); the next day never sends yesterday's.
