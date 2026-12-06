@@ -1,7 +1,7 @@
 /**
  * #39: the tick's MSP default Slack destination and the API's MSP channel row are ONE source (API-CONTRACT "구현 메모 #39 MSP 공용 채널").
- * - a NotificationChannel row (customerId NULL, SLACK_BOT, enabled) wins over MspOrg.defaultSlackChannelId;
- * - MspOrg is only the fallback while NO MSP row exists (a disabled row means "off", not "fall back");
+ * - the MSP destination is the enabled NotificationChannel rows (customerId NULL, SLACK_BOT) only; MspOrg.defaultSlackChannelId is NOT a fallback
+ *   (removed before the pilot; no rows or only disabled rows = no MSP destination);
  * - customer rows are never an MSP destination, and an MSP write never touches them.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -29,13 +29,13 @@ beforeEach(async () => {
 
 const job = (customerId: string | null, incidentId: string, targetRef = 'x'): NotificationJob => ({ customerId, incidentId, targetRef, channel: 'SLACK_BOT' } as unknown as NotificationJob);
 const mspRow = (id: string, channel: string, enabled = true, kind = 'SLACK_BOT') =>
-  db.client.query(`INSERT INTO "NotificationChannel"("id", "customerId", "scopeType", "scopeId", "kind", "slackChannelId", "enabled") VALUES ($1, NULL, NULL, NULL, $2::"ChannelKind", $3, $4)`, [id, kind, channel, enabled]);
+  db.client.query(`INSERT INTO "NotificationChannel"("id", "customerId", "scopeType", "scopeId", "kind", "slackChannelId", "enabled", "verifiedAt") VALUES ($1, NULL, NULL, NULL, $2::"ChannelKind", $3, $4, now())`, [id, kind, channel, enabled]);
 const dest = (j: NotificationJob) => new SqlTickStore(db.client).slackDestinations(j);
 
 describe('tick MSP destination source', () => {
-  it('no MSP row: the MspOrg value is the fallback', async () => {
-    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: ['C0FALLBACK1'], owner: 'MSP' });
-    expect(await dest(job('cus_b', 'inc_b'))).toEqual({ channels: ['C0FALLBACK1'], owner: 'MSP' });
+  it('no MSP row: no destination, the MspOrg value is NOT used', async () => {
+    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: [], owner: 'MSP' });
+    expect(await dest(job('cus_b', 'inc_b'))).toEqual({ channels: [], owner: 'MSP' });
   });
 
   it('an enabled MSP row wins over MspOrg, for msp-default jobs and for customers without their own channel', async () => {
@@ -56,10 +56,10 @@ describe('tick MSP destination source', () => {
     expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: [], owner: 'MSP' });
   });
 
-  it('MSP rows of kind SLACK_WEBHOOK or EMAIL are ignored (only SLACK_BOT is a destination): fallback stays', async () => {
+  it('MSP rows of kind SLACK_WEBHOOK or EMAIL are ignored (only SLACK_BOT is a destination): no destination, no fallback', async () => {
     await mspRow('nc_w', 'C0WEBHOOK01', true, 'SLACK_WEBHOOK');
     await mspRow('nc_e', 'C0EMAILROW1', true, 'EMAIL');
-    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: ['C0FALLBACK1'], owner: 'MSP' });
+    expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: [], owner: 'MSP' });
     await mspRow('nc_b', 'C0BOTROW001');
     expect(await dest(job(null, 'inc_a', 'msp-default'))).toEqual({ channels: ['C0BOTROW001'], owner: 'MSP' });
   });
