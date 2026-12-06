@@ -14,16 +14,19 @@ name: ci
 #   infra/aws/**, infra/customer-stack/**         engine, infra (engine tests read central*.yaml and the customer template)
 #   infra/** (rest)                                infra
 #   .github/scripts/**                             infra, db (both run the script tests)
-#   docs/**, root *.md, .env.example, .gitignore,  nothing (docs_only). Exceptions that tests read:
-#     .claude/worktrees/**                         docs/specs/alarm-rules.md -> engine, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra,
+#   docs/**, root *.md, .env.example,              nothing (docs_only). Exceptions that tests read:
+#     .claude/worktrees/**                         docs/specs/alarm-rules.md -> engine, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra + test,
+#                                                  docs/SETUP-SUPABASE.md -> test, docs/decisions/DECISIONS.md -> infra, docs/API-CONTRACT.md -> engine,
+#                                                  CLAUDE.md -> infra, .gitignore -> infra,
 #                                                  tools/vercel-cli/** -> infra, the offboard-account.command.json
 #                                                  fixtures (packages/api, alarm-engine) -> test + engine.
 #   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> engine, infra)
 #   .claude/** (not worktrees)                     everything (unmapped)
 #
-# Push to main uses the same table on the pushed range (before..after), so a squash merge runs what its PR ran.
+# Push to main uses the same table on the range since the last SUCCESSFUL ci run on main (ci_base.py), so a cancelled run's changes are
+# judged again by the next one; no successful run found -> everything.
 # ALWAYS everything: a push whose range is not linear (force push, new branch), workflow_dispatch, .github/workflows/**,
-# package.json, package-lock.json, tsconfig*, .npmrc/.nvmrc, .github/scripts/ci-changes.*, an empty diff, a path not listed above, and any
+# package.json, package-lock.json, tsconfig*, .npmrc/.nvmrc, .github/scripts/ci-changes.*, ci_base.py, deploy_gate.py, an empty diff, a path not listed above, and any
 # failure of the changes job (fail-safe: a job is skipped only when its output is exactly 'false').
 # Renames count as delete + add, so the old path is judged too. There is no docs-site build check in CI.
 
@@ -38,6 +41,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Cancelling a main run is safe: the next run diffs against the last SUCCESSFUL ci run (ci_base.py), not against `before`.
   cancel-in-progress: true
 
 env:
@@ -56,6 +60,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
     outputs:
       test: ${{ steps.diff.outputs.test }}
       e2e: ${{ steps.diff.outputs.e2e }}
@@ -69,10 +74,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Push to main: the base is the head_sha of the last successful ci run on main (none found -> everything runs).
+      # Pull request: its base commit.
+      - id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: python3 -I .github/scripts/ci_base.py
       - id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.after }}
         run: |
           set -euo pipefail
@@ -119,6 +134,25 @@ jobs:
           git diff --raw --no-renames "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/raw.txt" || fail
           python3 -I "$RUNNER_TEMP/pr_risk.py" --head "$HEAD_SHA" --raw "$RUNNER_TEMP/raw.txt" < "$RUNNER_TEMP/name-status.txt" || fail
           exit 0
+
+  # Information only (D-60): a commit after the first test-only commit that edits or deletes a test file (one on the base
+  # branch, or one added by the test-step commits) is listed as a warning and in the job summary. Adding a new test file is
+  # not flagged. Never fails (no label gate). Pull requests only.
+  test-edit-warning:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/warn-test-edits.mjs
 
   test:
     needs: changes
@@ -212,7 +246,7 @@ jobs:
       - name: Template structure tests (roles, trust, Deny rules)
         run: python -m unittest discover -s infra/test -v
       - name: Workflow script tests (console deploy environment check, bus allow list)
-        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/ci-changes.test.mjs
+        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs
 
   e2e:
     needs: changes

@@ -752,7 +752,7 @@ class DeployWorkflow(unittest.TestCase):
     def test_gate_paths_and_head_sha_checkout(self):
         assert_head_sha_checkouts(self, self.wf)
         r = " ".join(st.get("run", "") for st in self.jobs["gate"]["steps"])
-        for path in ("infra/aws/", "services/", "packages/core/", "deploy-central", "bundle_manifest"):
+        for path in ("infra/aws/", "services/", "packages/(core|api|store-sql)/", "deploy-central", "bundle_manifest"):
             self.assertIn(path, r)
         assert_gate_since_last_deploy(self, self.wf, "deploy-central.yml", "apply")
         self.assertNotIn("environment", self.jobs["gate"])

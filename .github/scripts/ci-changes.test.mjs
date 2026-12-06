@@ -39,7 +39,7 @@ test('infra outside aws/customer-stack stays infra only', () => {
 });
 
 test('docs only: nothing runs', () => {
-  const o = run(['docs/decisions/DECISIONS.md', 'README.md', 'docs/ui/x.png', '.claude/worktrees/agent-x/file.ts']);
+  const o = run(['docs/DATA-MODEL.md', 'README.md', 'docs/ui/x.png', '.claude/worktrees/agent-x/file.ts']);
   assert.deepEqual(on(o), []);
   assert.equal(o.docs_only, 'true');
 });
@@ -69,7 +69,7 @@ test('db migrations: db, engine, test, e2e_live but not mock e2e', () => {
 });
 
 test('workflow, lockfile, tsconfig changes run everything', () => {
-  for (const f of ['.github/workflows/ci.yml', 'package-lock.json', 'package.json', 'tsconfig.base.json', 'apps/console/tsconfig.json', '.github/scripts/ci-changes.sh', '.github/scripts/ci-changes.test.mjs']) {
+  for (const f of ['.github/workflows/ci.yml', 'package-lock.json', 'package.json', 'tsconfig.base.json', 'apps/console/tsconfig.json', '.github/scripts/ci-changes.sh', '.github/scripts/ci-changes.test.mjs', '.github/scripts/ci_base.py', '.github/scripts/deploy_gate.py']) {
     const o = run(['docs/a.md', f]);
     assert.deepEqual(on(o), ALL, f);
     assert.equal(o.all, 'true');
@@ -170,23 +170,29 @@ test('docs/ paths read by tests turn on the right job', () => {
     ['services/ingest/test', 'test'],
     ['packages', 'test'],
     ['apps/console/src', 'test'],
-    ['db/scripts', 'db'],
+    ['db/scripts', 'test'], // db/package.json `test` (demo-data tests) runs in the npm test job
   ];
   const walk = (d) => readdirSync(d).flatMap((n) => {
     if (n === 'node_modules' || n === '.next' || n === '__pycache__') return [];
     const f = join(d, n);
     return statSync(f).isDirectory() ? walk(f) : [f];
   });
-  const readsFile = /read_text|read_bytes|open\(|readFileSync|Path\(|parents\[|new URL\(/;
+  const readsFile = /read_text|read_bytes|open\(|readFileSync|Path\(|parents\[|new URL\(|\bread\(|\bREPO\b|\bROOT\b/;
   const found = [];
   for (const [dir, job] of areas) {
     for (const f of walk(join(root, dir))) {
       if (!/\.(py|ts|tsx|mjs)$/.test(f)) continue;
       for (const line of readFileSync(f, 'utf8').split('\n')) {
         if (!readsFile.test(line)) continue;
-        const m = line.match(/docs\/[\w./-]+\.\w+/) || line.match(/"docs"((?:\s*\/\s*"[\w.-]+")+)/);
-        if (!m) continue;
-        const path = m[0].startsWith('docs/') ? m[0] : 'docs' + [...m[1].matchAll(/"([\w.-]+)"/g)].map((x) => '/' + x[1]).join('');
+        // also the root files tests read (CLAUDE.md, .gitignore), e.g. REPO / "CLAUDE.md"
+        const docsM = line.match(/docs\/[\w./-]+\.\w+/);
+        const partsM = line.match(/"docs"((?:\s*\/\s*"[\w.-]+")+)/);
+        const rootM = line.match(/\/\s*"(CLAUDE\.md|\.gitignore)"/); // REPO / "CLAUDE.md"
+        let path;
+        if (docsM) path = docsM[0];
+        else if (partsM) path = 'docs' + [...partsM[1].matchAll(/"([\w.-]+)"/g)].map((x) => '/' + x[1]).join('');
+        else if (rootM) path = rootM[1];
+        else continue;
         found.push([relative(root, f), path, job]);
       }
     }
@@ -242,4 +248,20 @@ test('a complete answer is never discarded because a helper exits early (#252)',
     const o = Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split('=')));
     assert.deepEqual(on(o), ['e2e', 'e2e_live', 'test'], `run ${i}`);
   }
+});
+
+// Docs and root files that tests read (found by grepping the tests; see the guard test above).
+test('docs and root files read by tests turn on the jobs that run those tests', () => {
+  assert.deepEqual(on(run(['docs/SETUP-SUPABASE.md'])), ['test']);          // db/scripts/demo-data.test.mjs (npm test)
+  assert.deepEqual(on(run(['docs/GO-LIVE.md'])), ['infra', 'test']);        // infra tests + demo-data.test.mjs
+  assert.deepEqual(on(run(['docs/decisions/DECISIONS.md'])), ['infra']);    // test_replica_check.py, test_pr_risk.py
+  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['engine']);          // test_periodic_sync_repo_checks.py
+  assert.deepEqual(on(run(['CLAUDE.md'])), ['infra']);                      // test_pr_risk.py
+  assert.deepEqual(on(run(['.gitignore'])), ['infra']);                     // test_rehearsal_harness.py
+});
+
+test('docs that no test reads still run nothing', () => {
+  const o = run(['docs/DATA-MODEL.md', 'docs/ui/x.md', 'README.md']);
+  assert.deepEqual(on(o), []);
+  assert.equal(o.docs_only, 'true');
 });
