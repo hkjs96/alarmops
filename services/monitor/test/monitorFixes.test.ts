@@ -1,6 +1,6 @@
 import { _resetSecretCache } from '@alarmops/core/senders';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHandler } from '../src/lambda/runtime.js';
+import { createHandler, isConnectionFailure } from '../src/lambda/runtime.js';
 import { DIGEST_STATE_NAME } from '../src/digest.js';
 import { DAY, FakeDigestStore, KST, staffFixture } from './digestHelpers.js';
 import { FakeStore, captureConsole } from './helpers.js';
@@ -73,6 +73,30 @@ describe('a connection or authentication failure drops the cached store (a corre
       expect(secrets.send.mock.calls.filter(([c]) => c.input.SecretId === ENV.DATABASE_URL_SECRET_ARN)).toHaveLength(2);
     });
   }
+
+  it('the digest step: a data-read connection failure (wrapped in DigestFailedError) also drops the store', async () => {
+    const store = Object.assign(new FakeDigestStore(), { close: vi.fn(async () => undefined) });
+    store.now = KST(DAY, '10:05');
+    store.failData = Object.assign(new Error('password authentication failed'), { code: '28P01' });
+    const { d } = deps(store);
+    const { error } = await captureConsole(() => createHandler(d)());
+    expect(error).toBeDefined();
+    expect(store.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('a digest data failure that is not a connection failure keeps the store', async () => {
+    const store = Object.assign(new FakeDigestStore(), { close: vi.fn(async () => undefined) });
+    store.now = KST(DAY, '10:05');
+    store.failData = Object.assign(new Error('permission denied for table Incident'), { code: '42501' });
+    const { d } = deps(store);
+    await captureConsole(() => createHandler(d)());
+    expect(store.close).not.toHaveBeenCalled();
+  });
+
+  it('"ssl" in an ordinary message is not a connection failure; the driver real connection errors are', () => {
+    for (const m of ['invalid ssl option in report template', 'class SslConfig is undefined', 'something about SSL in a log line']) expect(isConnectionFailure(new Error(m)), m).toBe(false);
+    for (const m of ['The server does not support SSL connections', 'self-signed certificate in certificate chain', 'unable to verify the first certificate', 'Connection terminated due to connection timeout']) expect(isConnectionFailure(new Error(m)), m).toBe(true);
+  });
 
   it('another error (permission denied) keeps the store: no reconnect storm', async () => {
     const store = closing(new FakeStore());

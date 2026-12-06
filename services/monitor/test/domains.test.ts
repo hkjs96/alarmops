@@ -32,6 +32,24 @@ describe('withAllowedDomains (digest e-mail copies stay inside the login-allowed
     expect(pickEmailRecipients(t, tricky.now)).toEqual([]);
   });
 
+  it('only a single plain address passes: glued lists, separators, brackets, quotes, spaces and non-ASCII are all excluded', async () => {
+    const bad = ['a@evil.example, b@msp.example', 'a@evil.example;b@msp.example', 'a@evil.example b@msp.example', 'a@b@msp.example', '<a@msp.example>', '"a"@msp.example', 'a(x)@msp.example', 'Name <a@msp.example>', 'a@msp.example\n', 'a@msp.example,', '@msp.example', 'a@', 'a@\u212Asp.example'];
+    for (const email of bad) {
+      const s = store();
+      s.staff = { ...s.staff, contacts: s.staff.contacts.map((c) => (c.id === 's-admin' ? { ...c, email } : c)) };
+      const w = await withAllowedDomains(s, ['msp.example', 'ksp.example'], () => undefined).digestStaff();
+      expect(w.contacts.find((c) => c.id === 's-admin')!.email, email).toBeNull();
+    }
+  });
+
+  it('non-ASCII folding is refused before lower-casing: the Kelvin sign (U+212A) does not become "k"', async () => {
+    const s = store();
+    s.staff = { ...s.staff, contacts: s.staff.contacts.map((c) => (c.id === 's-admin' ? { ...c, email: 'a@\u212Asp.example' } : c)) };
+    const w = await withAllowedDomains(s, ['ksp.example'], () => undefined).digestStaff();
+    expect(w.contacts.find((c) => c.id === 's-admin')!.email).toBeNull();
+    expect(parseAllowedDomains({ SSO_ALLOWED_DOMAINS: '\u212Asp.example,ok.example' })).toEqual(['ok.example']);
+  });
+
   it('no allowed domain: nobody (fail closed)', async () => {
     const s = store();
     expect(pickEmailRecipients(await withAllowedDomains(s, [], () => undefined).digestStaff(), s.now)).toEqual([]);
