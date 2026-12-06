@@ -35,7 +35,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 
 ## 세 사용자가 할 수 있는 일
 
-권한은 `db/sql/roles.sql`에 있고, 코드가 실제로 보내는 SQL에서 뽑았다(`services/alarm-engine/src/alarm_engine/pg_repository.py`, `packages/store-sql/src/ingestRepo.ts`, 감시자는 D-44·D-46 계약). `db/scripts/test-roles.mjs`가 CI의 db 작업에서 이 표대로인지, 그 밖의 테이블은 막혔는지 매번 확인한다.
+권한은 `db/sql/roles.sql`에 있고, 코드가 실제로 보내는 SQL에서 뽑았다(`services/alarm-engine/src/alarm_engine/pg_repository.py`, `packages/store-sql/src/ingestRepo.ts`, 감시자는 `services/monitor/src/repo.ts`의 SQL). `db/scripts/test-roles.mjs`가 CI의 db 작업에서 이 표대로인지, 그 밖의 테이블은 막혔는지 매번 확인한다.
 
 **공통:** 시퀀스·함수 권한 없음, 스키마에 테이블 만들기 불가, `TRUNCATE`·`REFERENCES`·`TRIGGER` 없음, 슈퍼유저·`CREATEROLE`·`CREATEDB` 없음, 동시 접속 20개 제한, 비밀번호는 사람이 정한다.
 
@@ -224,9 +224,9 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    select r, has_schema_privilege(r, 'public', 'USAGE') as usage, has_schema_privilege(r, 'public', 'CREATE') as can_create
    from unnest(array['alarmops_engine', 'alarmops_ingest', 'alarmops_monitor']) as r;
    ```
-   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 7(`TickHeartbeat`, `Rotation`, `RotationMember`, `RotationPin`, `Leave`, `MonitorAlertState`, `DigestDelivery`. 열 단위 권한만 가진 `NotificationChannel`·`Contact`·`User`·`Customer`·`Incident`·`Override`·`OffboardResidual`은 이 표에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
+   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 2(`MonitorAlertState`, `DigestDelivery`. 나머지 테이블은 열 단위 권한만이라 이 질의에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
 6. **어디서:** 마이그레이션이 새 테이블이나 열을 더한 뒤.
-   **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다.
+   **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다. `roles.sql`이 바뀐 PR(권한 추가든 축소든, 감시자 포함)이 머지되면 2번을 다시 하고 5번으로 확인한다. 다시 해도 안전하다: 파일이 먼저 `REVOKE`로 지운 뒤 `GRANT`로 다시 주기 때문에 같은 결과가 된다.
    **확인:** 새 테이블은 이 세 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.
 
 > **주의** `rolbypassrls = t`가 안 되면(CREATE ROLE이 `BYPASSRLS`를 거부하는 경우) 멈추고 허브에 알린다. 이 사용자는 그 속성 없이는 모든 조회가 0행이다. 대안은 허브와 정한다.

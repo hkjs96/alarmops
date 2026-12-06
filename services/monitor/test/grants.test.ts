@@ -76,7 +76,7 @@ describe('no excess grant: every granted column is named by some statement of re
   for (const [table, g] of grants) {
     for (const kind of ['select', 'insert', 'update'] as const) {
       const granted = g[kind];
-      // Table-level grants are the design for the two tables the role owns (MonitorAlertState, DigestDelivery) and the heartbeat table.
+      // Table-level grants are the design for the two tables the role owns (MonitorAlertState, DigestDelivery).
       if (!granted || granted === 'all') continue;
       it(`${table}: every ${kind.toUpperCase()} column is used`, () => {
         const u = used(table, kind);

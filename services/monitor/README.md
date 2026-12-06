@@ -1,8 +1,8 @@
 # services/monitor
 
 The D-44 DEGRADED watcher (API-CONTRACT 5.2): one Lambda that an EventBridge rule `rate(1 minute)` calls. It is outside the tick on
-purpose: when the tick (or the DB, Vercel, pg_cron) is dead, this is what still tells the MSP staff. The D-46 10:00 digest is a
-later PR and runs before the watcher in the same handler (the watcher judges digest-stale after it), with its own try/catch.
+purpose: when the tick (or the DB, Vercel, pg_cron) is dead, this is what still tells the MSP staff. The D-46 10:00 digest runs
+before the watcher in the same handler (the watcher judges digest-stale after it), with its own try/catch.
 
 | Entry (`dist/watcher/index.mjs`, export `handler`) | Source |
 |---|---|
@@ -39,7 +39,7 @@ Environment (template `!Ref` values, not secrets): `DATABASE_URL_SECRET_ARN` (se
 provider call (fail closed: the CloudWatch alarm on Lambda errors reports it). Any failed run throws `MonitorFailedError`
 carrying only an error label. In Lambda the connection string must carry `sslmode=require|verify-ca|verify-full`.
 
-Optional `SSO_ALLOWED_DOMAINS` (the console's login domains, D-55): digest e-mail copies go only to single plain addresses in these domains; empty = no copies. A connection or login failure (also one inside the digest step) closes and drops the cached pool, so a corrected secret is read on the next minute.
+Optional `SSO_ALLOWED_DOMAINS` (the console's login domains, D-55): digest e-mail copies go only to single plain addresses in these domains; empty = no copies. Wiring it into the template is a follow-up infra PR; until then the Lambda has no value and no digest e-mail copy is sent. A connection or login failure (also one inside the digest step) closes and drops the cached pool, so a corrected secret is read on the next minute.
 
 Logs are JSON lines with fixed event names, job names, counts and adapter reason codes. No token, address, Slack id, customer
 name, provider text or ARN.
@@ -47,7 +47,8 @@ name, provider text or ARN.
 ## Database access
 
 `src/repo.ts` names only what `db/sql/roles.sql` grants to `alarmops_monitor` (no `Contact.phone`, `*VerifiedVia`, `name`, no
-`User.email`, no `CloudAccount`). `test/grants.test.ts` parses both files and fails on any column that is not granted.
+`User.email`, no `CloudAccount`). `test/grants.test.ts` parses both files and fails on any column that is not granted, and
+("no excess grant") on any granted column that no statement names.
 `npm run test:sql` runs the statements as the real role on a throw-away Postgres.
 
 ## Tests
