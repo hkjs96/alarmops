@@ -17,10 +17,12 @@
 점검 결과(허브 세션·서브에이전트 기록 기준): guard의 main 푸시 차단 26건이 모두 오탐이었다. 명령 어딘가에 `origin/main`이나 브랜치 이름의 `-main`만 있어도 걸렸고, 에이전트가 글자를 쪼개 피한 사례도 있다(12/7 이 PR의 커밋도 메시지 속 글자 때문에 막혔다). pr-auditor의 readonly-bash hook은 한 번도 걸리지 않았다(npm·npx 136회, `git worktree` 51회, 차단 0 — 원인 추정: 서브에이전트 frontmatter hook 미적용). 그리고 v4에서 pr-auditor는 테스트 실행·변형 검사를 맡는다.
 1. **guard.mjs 30행 main 푸시 규칙**: 명령 전체가 아니라 `git push`의 대상만 본다. 명령을 `;`·`&&`·`||`·`|`로 나누고, `git push` 조각에서 옵션을 뺀 마지막 인자가 `main`·`master`·`HEAD:main`·`<무엇>:main`·`refs/heads/main`일 때만 막는다. 회귀 시험: `git push -u origin fix/x && git log origin/main`(통과), `git push -u origin fix/remove-main-link`(통과), 커밋 메시지에 "main 푸시"가 든 `git commit`(통과), `git push origin main`(차단), `git push origin HEAD:main`(차단).
 2. **pr-auditor.md**
+   - 입력 목록(18행 "계획 검수·테스트 검수·코드 검수·보안·검증")을 v4에 맞게: "계획(이슈 본문), 보안·docs·qa-ux 검토 결과, CI 결과, 커밋 고정 체크아웃".
    - 대조 1번의 "verifier가 PASS를 냈는가 … 이어지지 않으면 [차단]"을 "CI 테스트가 기준을 덮는가, 실환경 확인은 리허설(#292) 몫으로 PR '남은 위험'에 적혔는가"로 바꾼다(D-60 v4 원칙 4 보정).
-   - 할 일에 "테스트 커밋에서 구현 전 red 확인, [기존 기대 변경] 약화 여부, 변형 검사(격리 worktree에서 핵심 조건 3~5곳을 일부러 망가뜨려 테스트가 잡는지, 되돌리고 기록)"를 넣는다. "파일을 수정하지 않는다"는 "제품 브랜치·메인 작업 트리를 수정하지 않는다(변형 검사는 scratchpad 아래 격리 worktree에서만)"로 바꾼다.
-   - hook 인자를 `audit` → `verify`로 바꾸고, readonly-bash.mjs VERIFY에 `git worktree (add|remove|prune)`를 더한다.
-3. **security.md**: tools에 `Bash`를 더하고 readonly-bash `audit` hook을 단다(`git show`·`git diff`만 필요). 본문에 "계획 검토(코드 전): 이슈 계획을 받아 권한·격리·D-xx 충돌과 빠진 실패 경우를 [차단]/[권고]로"를 더한다.
+   - 대조 2번(22행 "그 변경이 test-reviewer의 재검수를 받았는지. 아니면 [차단]")을 "바꿨다면 바뀐 기대가 약화(단언 삭제·skip·범위 축소·기대값을 구현 출력으로 바꿈)가 아닌지 직접 본다. 약화면 [차단]"으로 바꾼다(test-reviewer 몫은 pr-auditor, v4).
+   - 할 일에 "테스트 커밋에서 구현 전 red 확인, 변형 검사(격리 worktree에서 핵심 조건 3~5곳을 일부러 망가뜨려 테스트가 잡는지, 되돌리고 기록)"를 넣는다. "파일을 수정하지 않는다"는 "제품 브랜치·메인 작업 트리를 수정하지 않는다(변형 검사는 scratchpad 아래 격리 worktree에서만)"로 바꾼다.
+   - **변형 검사를 hook 아래에서 할 수 있게**: hook 인자를 `audit` → `verify`로 바꾸고, readonly-bash.mjs에 **scratchpad 경로(`/tmp/claude-*/**/scratchpad/`) 안의 worktree에서만** 허용하는 규칙을 더한다: `git worktree (add|remove|prune)`, `git -C <scratchpad 경로> (apply|checkout -- .|diff|status)`, 그 경로 안 파일에 한한 `sed -i`·`perl -i -pe`(변형 주입), `git -C <같은 경로> checkout -- .`(되돌리기). 메인 작업 트리(`/home/user/alarmops`)와 다른 경로에 대한 쓰기·`git apply`는 지금처럼 DENY. 회귀 시험: scratchpad worktree에서 `sed -i` 성공, 메인 작업 트리에서 `sed -i` 차단, `git -C /home/user/alarmops checkout -- .` 차단.
+3. **security.md**: tools에 `Bash`를 더하고 readonly-bash `audit` hook을 단다(`git show`·`git diff`만 필요). 본문에 "계획 검토(코드 전): 이슈 계획을 받아 권한·격리·D-xx 충돌과 빠진 실패 경우를 [차단]/[권고]로"를 더한다. 옮긴 뒤 `pitfalls.md` 42행 "security 에이전트는 git을 실행하지 못한다"를 고친다.
 4. **docs-auditor**: `docs/process/docs-auditor.agent.md`를 `.claude/agents/docs-auditor.md`로 옮긴다.
 5. **적용 확인**: 옮긴 뒤 pr-auditor에게 메인 작업 트리 파일 쓰기 한 번을 시켜 막히는지 본다. 막히지 않으면 hook이 적용되지 않는 것이므로 `.claude/settings.json`의 전역 PreToolUse로 옮길지 허브와 정한다.
 6. **CI 경고 문구**: `.github/scripts/warn-test-edits.mjs` 57·61행의 "test-reviewer 재검수"를 "pr-auditor 재확인"으로(별도 human PR).
