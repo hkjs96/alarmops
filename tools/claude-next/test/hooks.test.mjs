@@ -29,6 +29,7 @@ test('guard: allowed commands that merely mention main', () => {
   ok(guardBash('git log origin/main'));
   ok(guardBash('git push -u origin fix/x 2>&1'));
   ok(guardBash('git push origin fix/main.js'));
+  ok(guardBash('git push origin main.js'));
   ok(guardBash('git push origin main-fix 2>&1'));
   ok(guardBash('git commit -m "main 푸시 메모" && git log origin/main..HEAD'));
   ok(guardBash('git status\r\ngit push -u origin fix/x\r\n'));

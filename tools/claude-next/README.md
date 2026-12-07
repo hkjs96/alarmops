@@ -15,7 +15,7 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 | `hooks/guard.mjs` | main 푸시 규칙만 교체(아래). 다른 규칙은 그대로 |
 
 ### guard main 푸시 규칙
-`git push` 위치는 원본처럼 넓게 잡고(앞의 `env`·`time`·`sudo`·경로·괄호·따옴표, 사이의 `-C x`·`-c k=v`·`--git-dir=`), 대상 판정만 좁혔다. push 뒤 토큰(`#`로 시작하는 토큰에서 멈추고, 리다이렉션 토큰과 `> file`의 대상 파일 토큰만 건너뛰며, 나머지는 전부 검사. 따옴표·괄호는 벗김. 줄 구분은 CRLF 포함) 중 `main`·`master`·`+main`·`:main`·`HEAD:main`·`<x>:main`·`refs/heads/main`이 하나라도 있거나 `--all`·`--mirror`면 차단. `origin/main`, `fix/remove-main-link`, 커밋 메시지 속 글자는 통과. `bash -c`·`sh -c`·`eval`·`$(`·백틱·`xargs`가 `git push`와 한 명령에 있으면 대상이 안 보이므로 차단(fail-closed). 시험: `node --test tools/claude-next/test/hooks.test.mjs`(Linux 기준).
+`git push` 위치는 원본처럼 넓게 잡고(앞의 `env`·`time`·`sudo`·경로·괄호·따옴표, 사이의 `-C x`·`-c k=v`·`--git-dir=`), 대상 판정만 좁혔다. 명령을 `;`·`&&`·`||`·`|`·줄바꿈(CRLF 포함)으로 나눈 조각마다, push 뒤 **조각 전체 문자열**에 정규식을 건다(토큰 파싱 없음, 단순할수록 우회가 적다). 앞뒤가 글자·숫자·`_`·`.`·`/`·`-`가 아닌 `main`·`master`(`main`, `+main`, `:main`, `HEAD:main`, `'main'`, `main>/dev/null`, `main;` 등), `refs/heads/main|master`, `--all`, `--mirror`가 있으면 차단. `origin/main`, `fix/remove-main-link`, `main-fix`, `main.js`는 앞뒤 조건으로 통과하고, 커밋 메시지는 조각 분할로 떨어진다(같은 조각에 푸시와 메시지가 함께 있으면 막혀도 된다). `bash -c`·`sh -c`·`eval`·`$(`·백틱·`xargs`가 `git push`와 한 명령에 있으면 대상이 안 보이므로 차단(fail-closed). 시험: `node --test tools/claude-next/test/hooks.test.mjs`(Linux 기준).
 
 ## 실행 순서 (사람)
 1. `git switch main` 다음 `git pull`

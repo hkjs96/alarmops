@@ -8,10 +8,13 @@ const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 
 
 // main/master 푸시 (#289, #293): `git push`가 있는 위치는 원본처럼 넓게 잡고(앞의 env·time·sudo·경로·괄호·따옴표,
 // 사이의 전역 옵션 -C x / -c k=v / --git-dir= 허용), 대상 판정만 좁힌다. 명령을 ; && || | 줄바꿈으로 나눈 조각마다
-// push 뒤의 토큰(# 토큰에서 멈추고, 리다이렉션 토큰과 그 대상 파일만 건너뛰고, 따옴표·괄호는 벗김) 중 하나라도 main·master·+main·:main·HEAD:main·*:main·
-// refs/heads/main 이거나 --all·--mirror 이면 차단한다. `origin/main`, `fix/remove-main-link`, 커밋 메시지는 대상이 아니다.
+// push 뒤 조각 전체 문자열에 정규식을 건다(토큰 파싱 없음). 앞뒤가 글자·숫자·_·.·/·- 가 아닌 `main`/`master`
+// (main, +main, :main, HEAD:main, 'main', main>x, main;), `refs/heads/main|master`, --all, --mirror 면 차단한다.
+// `origin/main`, `fix/remove-main-link`, `main-fix`, `main.js` 는 앞뒤 조건으로 통과. 커밋 메시지는 분할로 떨어진다.
 // 대상이 보이지 않는 형태(bash -c, sh -c, eval, $(, 백틱, xargs)는 git push와 같이 있으면 차단(fail-closed).
-const PUSH_MAIN_REFSPEC = /^\+?(?:[^:]*:)?(?:refs\/heads\/)?(?:main|master)$/i;
+const PUSH_MAIN_AFTER = /(?<![\w./-])(?:main|master)(?![\w/-]|\.\w)/i;
+const PUSH_HEADS_AFTER = /refs\/heads\/(?:main|master)(?![\w/-]|\.\w)/i;
+const PUSH_ALL = /(?:^|\s)--(?:all|mirror)\b/;
 const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b([\s\S]*)$/;
 const OPAQUE = /\b(?:bash|sh|zsh|dash)\s+-\w*c\b|\beval\b|\$\(|`|\bxargs\b/;
 function pushesToMain(cmd) {
@@ -19,19 +22,7 @@ function pushesToMain(cmd) {
   for (const seg of cmd.split(/&&|\|\||;|\||\r?\n|\r/)) {
     const m = GIT_PUSH.exec(seg);
     if (!m) continue;
-    // 토큰 단위로 본다: `#` 토큰에서 멈추고, 리다이렉션 토큰(과 `> file` 형태의 대상 파일)만 건너뛴다.
-    const toks = m[2].trim().split(/\s+/);
-    for (let i = 0; i < toks.length; i++) {
-      if (toks[i].startsWith("#")) break;
-      const rd = /^(?:\d*|&)(?:>>?|<)(.*)$/.exec(toks[i]);
-      if (rd) { if (rd[1] === "") i++; continue; }
-      if (toks[i] === "&") continue;
-      const a = toks[i].replace(/^["'(`{$]+|["')`};&]+$/g, "");
-      if (!a) continue;
-      if (a === "--all" || a === "--mirror") return true;
-      if (a.startsWith("-")) continue;
-      if (PUSH_MAIN_REFSPEC.test(a)) return true;
-    }
+    if (PUSH_MAIN_AFTER.test(m[2]) || PUSH_HEADS_AFTER.test(m[2]) || PUSH_ALL.test(m[2])) return true;
   }
   return false;
 }
