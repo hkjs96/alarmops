@@ -39,7 +39,7 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 ## 적용 뒤 정리와 2단계
 - 허브가 `docs/process/README.md`의 두 초안 절을 "옮김(날짜)"으로 바꾼다. `docs/process/docs-auditor.agent.md` 초안은 `.claude/agents/docs-auditor.md`가 생긴 뒤 삭제하고, `tools/claude-next/`는 적용을 확인한 뒤 지울지 정한다(2단계 파일을 더 넣을 거면 남긴다).
-- 이 단계에서 `pitfalls.md` 42행 "security 에이전트는 git을 실행하지 못한다"는 그대로 맞다(Bash를 더하지 않았다).
+- 이 단계에서 `pitfalls.md` 42행 "security 에이전트는 git을 실행하지 못한다"는 그대로 맞다(Bash를 더하지 않았다). 적용 뒤 허브가 그 줄에 docs-auditor를 더한다(docs-auditor도 Bash가 없어 허브가 diff 파일을 넘긴다).
 - 2단계(별도 PR, #294): 위 확인 1번으로 hook이 서브에이전트에 실제로 걸린다고 확인된 뒤에만, security Bash와 pr-auditor 쓰기 범위(scratchpad worktree 한정 변형 검사)를 따로 설계한다. readonly-bash 변경은 그때 다시 한다. `.github/scripts/warn-test-edits.mjs`의 "test-reviewer 재검수" 문구는 별도 human PR(초안 6번).
 
 ## 알아 둘 것
