@@ -27,6 +27,9 @@ test('guard: allowed commands that merely mention main', () => {
   ok(guardBash('git commit -F msg.txt && git push -u origin feat/x'));
   ok(guardBash('git fetch origin main && git log origin/main..HEAD'));
   ok(guardBash('git log origin/main'));
+  ok(guardBash('git push -u origin fix/x 2>&1'));
+  ok(guardBash('git push 2>&1 origin fix/x # main 메모'));
+  ok(guardBash('git status\r\ngit push -u origin fix/x\r\n'));
   ok(guardBash('git push origin fix/main-menu'));
   ok(guardBash('git push origin main-fix'));
   ok(guardBash('git commit -F /tmp/main-푸시-msg.txt'));
@@ -80,6 +83,14 @@ test('guard: pushes to main/master are blocked', () => {
     'git push origin main >/dev/null',
     'git push origin main # 메모',
     'git push origin main:main fix/x',
+    'git push 2>&1 origin main',
+    'git push >/dev/null origin main',
+    'git push 2>/dev/null origin main',
+    'git push </dev/null origin main',
+    'git push &>/dev/null origin main',
+    'git push > /dev/null origin main',
+    'git status\r\ngit push origin main\r\n',
+    'git push origin main\r\n',
     'git push origin $(echo main)',
     'GIT_SSH_COMMAND="ssh -i k" git push origin main',
     'sh -c "git push origin $B"',
