@@ -7,7 +7,7 @@ import { ScrollRegion } from "@/components/ScrollRegion";
 import type { CustomerStatusValue, Role, UserItem, UserKind, UserStatus } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
 import { callAction } from "@/lib/session-ended";
-import { NAME_MAX, SLACK_ID_BAD, SLACK_ID_HELP, SLACK_ID_RE, createContactErrorText, ROLE_HELP, ROLE_LABEL, STATUS_LABEL, STATUS_MARK, linkConfirmText, linkErrorText, newUserProblems, normalizeEmail, outsideFence, rowRules, unlinkConfirmText, userErrorText } from "@/lib/users";
+import { NAME_MAX, addStaffContactErrorText, notLinkedWarning, SLACK_ID_BAD, SLACK_ID_HELP, SLACK_ID_RE, createContactErrorText, ROLE_HELP, ROLE_LABEL, STATUS_LABEL, STATUS_MARK, linkConfirmText, linkErrorText, newUserProblems, normalizeEmail, outsideFence, rowRules, unlinkConfirmText, userErrorText } from "@/lib/users";
 import { addUserAccount, changeUserAccount, createStaffContactForUser, linkUserContact } from "./actions";
 import { buildLinkOptions, type LinkContact } from "./link-options";
 import "./users.css";
@@ -193,7 +193,8 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
                     <td data-label="Type">{u.kind === "INTERNAL" ? "Staff" : `Portal · ${cname(u.customerId)}`}</td>
                     <td data-label="Role" data-testid="us-role">{ROLE_LABEL[u.role]}{u.kind === "CUSTOMER" ? " (read-only)" : ""}</td>
                     <td data-label="Status"><span className={`us-st ${u.status}`} data-testid="us-status"><span aria-hidden="true">{STATUS_MARK[u.status]}</span>{STATUS_LABEL[u.status]}</span></td>
-                    <td data-label="Acts as" data-testid="us-person">{u.kind === "CUSTOMER" ? "—" : u.contactName ?? (u.contactId ? "A person" : "Nobody yet")}</td>
+                    <td data-label="Acts as" data-testid="us-person">{u.kind === "CUSTOMER" ? "—" : u.contactName ?? (u.contactId ? "A person" : "Nobody yet")}
+                      {notLinkedWarning(u) ? <span className="us-notlinked" data-testid="us-notlinked"><span aria-hidden="true">▲</span> {notLinkedWarning(u)}</span> : null}</td>
                     <td data-label="Last sign-in">{u.lastLoginAt ? (() => { const [d, ...rest] = kstDateTime(u.lastLoginAt).split(" "); return <><span className="us-nw">{d}</span>{rest.length ? <span className="us-nw">{rest.join(" ")}</span> : null}</>; })() : "Never"}</td>
                     <td data-label="Google linked" data-testid="us-google" id={`us-g-${u.id}`}><span aria-hidden="true">{u.googleBound ? "✓" : "–"}</span> {u.googleBound ? "Yes" : "No — links at first sign-in"}</td>
                     <td className="us-c-acts" data-label="Actions">
@@ -374,6 +375,9 @@ function AddUser({ customers, fenceDomains, onDone, onCancel }: {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [errLink, setErrLink] = useState(false);
+  const [withContact, setWithContact] = useState(true);
+  const [slackIn, setSlackIn] = useState("");
   const errBox = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => { first.current?.focus(); }, []);
@@ -391,16 +395,26 @@ function AddUser({ customers, fenceDomains, onDone, onCancel }: {
     e.preventDefault();
     if (blocked) { setTouched({ email: true, name: true, role: true, customerId: true }); return; }
     if (busy) return;
-    setBusy(true); setErr(null);
-    const r = await callAction(() => addUserAccount(kind === "INTERNAL" ? { email, name, kind, role: role as Role } : { email, name, kind, customerId }));
+    const slack = slackIn.trim();
+    const makeContact = kind === "INTERNAL" && withContact;
+    if (makeContact && slack && !SLACK_ID_RE.test(slack)) { setErrLink(false); setErr(SLACK_ID_BAD); return; }
+    setBusy(true); setErr(null); setErrLink(false);
+    const r = await callAction(() => addUserAccount(kind === "INTERNAL"
+      ? { email, name, kind, role: role as Role, ...(makeContact ? { staffContact: slack ? { slackUserId: slack } : {} } : {}) }
+      : { email, name, kind, customerId }));
     setBusy(false);
-    if (!r.ok) { setErr(userErrorText(r, { what: "Adding a user" })); return; }
+    if (!r.ok) {
+      const sc = makeContact ? addStaffContactErrorText(r) : null;
+      setErrLink(sc?.peopleLink === true);
+      setErr(sc ? sc.text : userErrorText(r, { what: "Adding a user" }));
+      return;
+    }
     const who = r.data.name;
     const passOn = `Tell them to open ${window.location.origin} and choose "Sign in with Google".`;
     onDone(kind === "INTERNAL"
       ? (outside
         ? `${who} was added as ${ROLE_LABEL[r.data.role]}, but they cannot sign in yet. Their address is outside the allowed domains. They can sign in only after it is added to the sign-in exception list (a deployment setting: ask whoever manages the console's deployment).`
-        : `${who} was added as ${ROLE_LABEL[r.data.role]}. They can sign in with this Google account. ${passOn}`)
+        : `${who} was added as ${ROLE_LABEL[r.data.role]}. They can sign in with this Google account. ${passOn}${makeContact ? " Also added to People as a staff member; their e-mail there is not verified yet (an admin can use Mark e-mail verified… on People)." : ""}`)
       : `${who} was added as a read-only portal user of ${cust?.name ?? "the customer"}. They can sign in with this Google account. ${passOn}`);
   }
 
@@ -454,6 +468,20 @@ function AddUser({ customers, fenceDomains, onDone, onCancel }: {
           </div>
         )}
 
+        {kind === "INTERNAL" ? (
+          <fieldset className="us-f us-staffbox"><legend>People</legend>
+            <label className="us-check"><input type="checkbox" checked={withContact} onChange={(e) => { setWithContact(e.target.checked); setErr(null); }} data-testid="us-staffcontact" />
+              <span>Also add them as a staff member on People (recommended)</span></label>
+            <p className="us-hint" data-testid="us-staffcontact-why">Without it they get no summary e-mail and are not an alert fallback for admins, and they can&apos;t be put on a shift. You can also do it later with Link… in this list.</p>
+            {withContact ? (
+              <div className="us-dlg-sel"><label htmlFor={`${id}-slack`} className="us-l b sm">Slack user id (optional)</label>
+                <input id={`${id}-slack`} className="inp" value={slackIn} onChange={(e) => { setSlackIn(e.target.value); setErr(null); }} placeholder="U01ABCDEF" autoComplete="off" spellCheck={false} aria-describedby={`${id}-slack-h`} data-testid="us-staffcontact-slack" />
+                <span id={`${id}-slack-h`} className="us-hint">Without it, Slack pages can&apos;t reach them. Leave it empty to add it later on People. {SLACK_ID_HELP}</span>
+              </div>
+            ) : null}
+          </fieldset>
+        ) : null}
+
         <p className="us-next" data-testid="us-next">
           {kind === "INTERNAL"
             ? <>What happens next: they can sign in with this Google account right away. Their address must be in the allowed domains{fenceDomains.length ? <> (<span className="mono">{fenceDomains.join(", ")}</span>)</> : null} or on the exception list, or the sign-in is refused.</>
@@ -466,7 +494,7 @@ function AddUser({ customers, fenceDomains, onDone, onCancel }: {
           ) : null}
         </div>
 
-        {err ? <div className="co-err" role="alert" tabIndex={-1} ref={errBox} data-testid="us-add-error">{err}</div> : null}
+        {err ? <div className="co-err" role="alert" tabIndex={-1} ref={errBox} data-testid="us-add-error">{err}{errLink ? <> <Link href="/people">Open People</Link></> : null}</div> : null}
         <div className="us-form-acts">
           <button type="submit" className="btn pri" disabled={busy || blocked} data-testid="us-submit">{busy ? "Adding…" : "Add user"}</button>
           <button type="button" className="btn" onClick={onCancel} disabled={busy}>Cancel</button>
