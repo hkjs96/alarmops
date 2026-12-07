@@ -807,13 +807,20 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
         await insertAudit(tx, { at, customerId, actorType: 'SYSTEM', actorId: null, action: 'user.google_bind', targetType: 'User', targetId: userId, before: null, after: { reason: 'FIRST_SIGN_IN' } });
         // #281: the first sign-in proves the login address: confirm the linked staff Contact when it carries that very address. The Contact is read by Contact.userId
         // (never by e-mail), locked, and the address compared on the locked row (an admin edit in parallel waits, then decides).
-        const [c] = await tx.query(`SELECT "id" FROM "Contact" WHERE "userId" = $1 AND "kind" = 'INTERNAL' AND "active" AND "emailVerifiedAt" IS NULL AND lower("email") = lower($2) FOR UPDATE`, [userId, String(cur.email)]);
-        if (c) {
-          const [still] = await tx.query(`SELECT 1 FROM "Contact" WHERE "id" = $1 AND "active" AND "emailVerifiedAt" IS NULL AND lower("email") = lower($2)`, [c.id, String(cur.email)]);
-          if (still) {
-            await tx.query(`UPDATE "Contact" SET "emailVerifiedAt" = $2::timestamptz, "emailVerifiedVia" = 'sso', "updatedAt" = ${this.sql.now()} WHERE "id" = $1`, [c.id, iso(at)]);
-            await insertAudit(tx, { at, customerId: null, actorType: 'SYSTEM', actorId: null, action: 'contact.verify.sso', targetType: 'Contact', targetId: c.id as string, before: null, after: { channel: 'EMAIL', via: 'sso' } });
+        // A side effect: it runs inside a SAVEPOINT, so any failure here rolls back this block only; the Google binding and its audit row stay and the sign-in works.
+        await tx.query('SAVEPOINT sso_confirm');
+        try {
+          const [c] = await tx.query(`SELECT "id" FROM "Contact" WHERE "userId" = $1 AND "kind" = 'INTERNAL' AND "active" AND "emailVerifiedAt" IS NULL AND lower("email") = lower($2) FOR UPDATE`, [userId, String(cur.email)]);
+          if (c) {
+            const [still] = await tx.query(`SELECT 1 FROM "Contact" WHERE "id" = $1 AND "active" AND "emailVerifiedAt" IS NULL AND lower("email") = lower($2)`, [c.id, String(cur.email)]);
+            if (still) {
+              await tx.query(`UPDATE "Contact" SET "emailVerifiedAt" = $2::timestamptz, "emailVerifiedVia" = 'sso', "updatedAt" = ${this.sql.now()} WHERE "id" = $1`, [c.id, iso(at)]);
+              await insertAudit(tx, { at, customerId: null, actorType: 'SYSTEM', actorId: null, action: 'contact.verify.sso', targetType: 'Contact', targetId: c.id as string, before: null, after: { channel: 'EMAIL', via: 'sso' } });
+            }
           }
+          await tx.query('RELEASE SAVEPOINT sso_confirm');
+        } catch {
+          await tx.query('ROLLBACK TO SAVEPOINT sso_confirm'); // if even this fails the transaction is gone and the error is the caller's
         }
         return 'bound' as const;
       });
