@@ -125,3 +125,59 @@ describe("#281 create a staff member from this login", () => {
     expect((await screen.findByTestId("us-create-error")).textContent).toMatch(/disabled|inactive/i);
   });
 });
+
+describe("QA review of #286: wording", () => {
+  it("one always-visible line under the title says what linking is for", () => {
+    mount(); openRobin();
+    expect(screen.getByTestId("us-link-purpose").textContent).toBe("Linking connects this sign-in to a staff member on the People page, so shifts, pages and summary e-mail reach them under their own name.");
+  });
+  it("one term in the dialog: 'staff member' (no 'person' in the title, label, placeholder or hint)", () => {
+    mount(); openRobin();
+    const d = screen.getByTestId("confirm-dialog");
+    expect(d.querySelector("h3")!.textContent).toBe("Link Robin Operator to a staff member");
+    expect(d.querySelector('label[for="us-link-select"]')!.textContent).toBe("Staff member");
+    expect(screen.getByTestId("us-link-select").textContent).toContain("Choose a staff member…");
+    expect(d.textContent).not.toMatch(/\bperson\b/i);
+  });
+  it("the Slack field says why: without it Slack can't reach them; empty = add it later on People", () => {
+    mount(); openRobin();
+    expect(screen.getByTestId("us-create-why").textContent).toBe("Without it, Slack pages can't reach them. Leave it empty to add it later on People.");
+  });
+  it("a taken staff member reads 'already linked to login <name>', not like a self-reference", () => {
+    mount({ holders: [{ id: "usr_x", name: "Xavi Login", contactId: "ct_a" }] }); openRobin();
+    const opt = Array.from(screen.getByTestId("us-link-select").querySelectorAll("option")).find((o) => o.textContent?.includes("Ann Staff"))!;
+    expect(opt.textContent).toBe("Ann Staff — already linked to login Xavi Login");
+    expect(opt.hasAttribute("disabled")).toBe(true);
+  });
+  it("the empty sentence says 'deactivated', not 'inactive'", () => {
+    mount({ staff: [] }); openRobin();
+    const t = screen.getByTestId("us-link-empty").textContent!;
+    expect(t).toContain("deactivated");
+    expect(t).not.toContain("inactive");
+  });
+  it("same e-mail exists: tells what to do when they are greyed out", async () => {
+    h.create.mockResolvedValue({ ok: false, code: "ALREADY_EXISTS", message: "x", requestId: "r" });
+    mount(); openRobin();
+    fireEvent.click(screen.getByTestId("us-create-btn"));
+    const t = (await screen.findByTestId("us-create-error")).textContent!;
+    expect(t).toContain("If they are greyed out in the list, they already have another login: unlink that login first.");
+  });
+  it("success without Google: the next step is on People › Mark e-mail verified…, with a link; the names are not repeated as 'acts as'", async () => {
+    h.create.mockResolvedValue({ ok: true, data: { contactId: "ct_new", emailVerified: false } });
+    mount(); openRobin();
+    fireEvent.click(screen.getByTestId("us-create-btn"));
+    await waitFor(() => expect(screen.getByTestId("us-result").textContent).toContain("E-mail not verified yet"));
+    const r = screen.getByTestId("us-result");
+    expect(r.textContent).toContain("Robin Operator is now on People as a staff member and this login acts as them.");
+    expect(r.textContent).toContain("Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies.");
+    expect(r.querySelector('a[href="/people"]')).not.toBeNull();
+    expect(r.textContent).not.toContain("now acts as Robin Operator");
+  });
+  it("success with Google: no 'Next' step", async () => {
+    h.create.mockResolvedValue({ ok: true, data: { contactId: "ct_new", emailVerified: true } });
+    mount(); openRobin();
+    fireEvent.click(screen.getByTestId("us-create-btn"));
+    await waitFor(() => expect(screen.getByTestId("us-result").textContent).toContain("E-mail verified by Google sign-in"));
+    expect(screen.getByTestId("us-result").textContent).not.toContain("Next:");
+  });
+});
