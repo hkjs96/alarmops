@@ -1,4 +1,4 @@
-// node --test tools/claude-next/test  (apply 전에 사람이 실행, #289)
+// node --test tools/claude-next/test/hooks.test.mjs  (Linux에서 실행, #289)
 // 대상은 tools/claude-next/hooks 의 파일이다(.claude 원본 아님).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,6 +46,25 @@ test('guard: pushes to main/master are blocked', () => {
     'git push -u origin fix/x; git push origin main',
     'git push origin main || true',
     'echo hi | git push origin main',
+    'git push origin main feat/x',
+    'git push origin feat/x main',
+    'git -C /home/user/alarmops push origin main',
+    'git -c core.x=y push origin main',
+    'git --git-dir=/x/.git push origin main',
+    'git --git-dir /x/.git push origin main',
+    '(git push origin main)',
+    '{ git push origin main; }',
+    'GIT_TRACE=1 git push origin main',
+    'git push origin :main',
+    'git push origin x:refs/heads/main',
+    'git push origin HEAD:master',
+    'git push --all origin',
+    'git push --mirror origin',
+    'git push --delete origin main',
+    'git push -u origin main',
+    'git push origin main --force',
+    'bash -c "git push origin main"',
+    'git push origin "main"',
   ]) denied(guardBash(c), c);
 });
 
@@ -106,13 +125,14 @@ test('readonly verify: scratchpad worktree commands allowed', () => {
   ok(ro('verify', `git -C ${wt} apply ${scratch}/mut.patch`));
   ok(ro('verify', `git -C ${wt} checkout -- .`));
   ok(ro('verify', `sed -i 's/hello/bye/' ${wt}/a.txt`));
-  ok(ro('verify', `sed -i 's/a/b/;s/c/d/' ${wt}/a.txt && git -C ${wt} diff`));
-  ok(ro('verify', `perl -i -pe 's/hello/bye/' ${wt}/a.txt`));
+  ok(ro('verify', `sed -i 's/a/b/g' ${wt}/a.txt && git -C ${wt} diff`));
+  ok(ro('verify', `sed -i 's|a/b|c|gI' ${wt}/a.txt`));
 });
 
 test('readonly verify: main tree and other paths stay denied', () => {
   denied(ro('verify', `sed -i 's/a/b/' ${MAIN_TREE}/README.md`));
   denied(ro('verify', `perl -i -pe 's/a/b/' ${MAIN_TREE}/README.md`));
+  denied(ro('verify', `perl -i -pe 's/hello/bye/' ${wt}/a.txt`), 'perl is never allowed');
   denied(ro('verify', `git -C ${MAIN_TREE} checkout -- .`));
   denied(ro('verify', `git -C ${MAIN_TREE} apply x.patch`));
   denied(ro('verify', `git -C ${MAIN_TREE} diff`));
@@ -160,11 +180,39 @@ test('readonly verify: existing behavior kept', () => {
   denied(ro('verify', 'make deploy'));
 });
 
-test('readonly verify: scratchpad scripts cannot run commands or write elsewhere', () => {
-  denied(ro('verify', `perl -i -pe 'system("rm -rf /")' ${wt}/a.txt`));
-  denied(ro('verify', `perl -i -pe 's/a/system("x")/e' ${wt}/a.txt`));
-  denied(ro('verify', `sed -i 's/a/b/w ${MAIN_TREE}/x' ${wt}/a.txt`));
-  denied(ro('verify', `sed -i '1e id' ${wt}/a.txt`));
+test('readonly verify: sed only accepts one s///[gI0-9] expression', () => {
+  const f = `${wt}/a.txt`;
+  const bad = [
+    `sed -i '/a/w ${MAIN_TREE}/PWNED' ${f}`,
+    `sed -i '0,/a/w ${MAIN_TREE}/PWNED' ${f}`,
+    `sed -i '/a/e id' ${f}`,
+    `sed -i '1e id' ${f}`,
+    `sed -i 's/a/b/w ${MAIN_TREE}/x' ${f}`,
+    `sed -i 's/a/b/e' ${f}`,
+    `sed -i '1s/a/b/' ${f}`,
+    `sed -i '/x/s/a/b/' ${f}`,
+    `sed -i 's/a/b/;s/c/d/' ${f}`,
+    `sed -i -e 's/a/b/' -e 's/c/d/' ${f}`,
+    `sed -i -e 's/a/b/' ${f}`,
+    `sed -i -f ${wt}/script.sed ${f}`,
+    `sed -i 'r ${MAIN_TREE}/CLAUDE.md' ${f}`,
+    `sed -i 'W ${MAIN_TREE}/x' ${f}`,
+    `sed -i 's/a/b/' -n ${f}`,
+    `sed -i.bak 's/a/b/' ${f}`,
+    `perl -i -pe 'BEGIN{@ARGV=(q(${MAIN_TREE}/CLAUDE.md))} s/a/b/' ${f}`,
+    `perl -i -pe 'truncate q(${MAIN_TREE}/x), 0' ${f}`,
+    `perl -i -pe 'symlink q(a), q(b)' ${f}`,
+    `perl -i -pe 'system("rm -rf /")' ${f}`,
+    `perl -i -pe 's/a/system("x")/e' ${f}`,
+  ];
+  for (const c of bad) denied(ro('verify', c), c);
+  ok(ro('verify', `sed -i 's/a/b/0' ${f}`));
+});
+
+test('readonly verify: scratch-approved segments still go through DENY', () => {
+  denied(ro('verify', `git worktree add --detach ${scratch}/wt-9 HEAD > ${MAIN_TREE}/x`));
+  denied(ro('verify', `git -C ${wt} status; cat .env`));
+  denied(ro('verify', `git -C ${wt} diff | tee ${MAIN_TREE}/x`));
   denied(ro('verify', `git worktree add -b newbranch ${scratch}/wt-3 HEAD`));
   denied(ro('verify', `git -C ${wt} diff --output=${MAIN_TREE}/x`));
   denied(ro('verify', `git -C ${wt} commit -am x`));
