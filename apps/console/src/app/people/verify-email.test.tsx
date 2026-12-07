@@ -30,6 +30,35 @@ describe("canVerifyEmail: who gets the button", () => {
   });
 });
 
+describe("QA round 2: the notice after a success follows whether a sign-in is linked", () => {
+  beforeEach(() => { h.mark.mockReset(); h.toast.mockReset(); });
+  const run = async (linked: boolean | undefined) => {
+    h.mark.mockResolvedValue({ ok: true, data: { verified: true } });
+    const { VerifyStaffEmail } = await import("./VerifyEmail");
+    render(
+      <ShellContext.Provider value={{ user: { id: "usr_me", name: "Me", role: "ADMIN" }, toast: h.toast, clearToast: vi.fn() } as unknown as ShellApi}>
+        <VerifyStaffEmail id="ct_jiwoo" name="Jiwoo Han" emailMasked="j•••@msp.example" signInLinked={linked} />
+      </ShellContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId("pp-verify-btn"));
+    await new Promise((r) => setTimeout(r, 700));
+    fireEvent.click(document.querySelector('button[data-role="confirm"]')!);
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+    return h.toast.mock.calls[0]! as [string, { href?: string } | undefined];
+  };
+  it("linked: 'Summary copies now apply, if their sign-in is active and the address is on the company domain.' and no 'also need a sign-in' nor a Settings link", async () => {
+    const [text, action] = await run(true);
+    expect(text).toContain("Summary copies now apply, if their sign-in is active and the address is on the company domain.");
+    expect(text).not.toContain("also need a sign-in linked");
+    expect(action).toBeUndefined();
+  });
+  it("not linked (and unknown): the old sentence with the link to Settings › Users", async () => {
+    const [text, action] = await run(false);
+    expect(text).toContain("For summary copies they also need a sign-in linked to them (Settings › Users).");
+    expect(action).toMatchObject({ href: "/settings/users" });
+  });
+});
+
 describe("QA P2: noSignInLinked (needs GET /users; unknown = no statement)", () => {
   it("true only when the linked ids are known and this person is not among them", () => {
     expect(noSignInLinked(row(), new Set(["ct_haeun"]))).toBe(true);
@@ -63,7 +92,7 @@ describe("the dialog", () => {
     fireEvent.click(screen.getByTestId("pp-verify-btn"));
     const t = screen.getByTestId("confirm-dialog").textContent!;
     expect(t).toContain("This sends nothing.");
-    expect(t).toContain("Summary e-mail copies go to staff whose sign-in is linked to this person (Settings › Users › Link…), whose e-mail is verified and on the company domain.");
+    expect(t).toContain("Summary e-mail copies go to staff whose sign-in is linked to this person (Settings › Users › Link…) and active, whose e-mail is verified and on the company domain.");
     expect(t).not.toContain("Verified staff e-mail addresses receive copies");
     expect(t).toContain("audit log");
   });
