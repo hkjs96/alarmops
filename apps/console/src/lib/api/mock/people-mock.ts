@@ -62,6 +62,17 @@ export function createPeopleApi(x: {
       return Object.values(paging.contacts).filter((k) => k.kind === "CUSTOMER" && k.customerId === customerId).map(customerView);
     },
 
+    /** POST /contacts/{id}/verify, manual, for a STAFF contact: false = not a staff id (the caller goes on to the customer people). 422 when the channel has no value. */
+    verifyStaffManual(id: string, channel: ContactChannelKey): boolean {
+      const k = paging.contacts[id];
+      if (!k || k.kind !== "STAFF") return false;
+      adminAll();
+      const cur = k.channels[channel];
+      if (cur === undefined || cur === "NOT_SET") throw err(422, "VALIDATION_FAILED", "That channel has no value to verify.", { fields: [{ field: "channel", message: "No value." }] });
+      k.channels[channel] = "VERIFIED";
+      return true;
+    },
+
     async listStaffContacts(): Promise<{ items: ContactRecord[]; nextCursor: string | null }> {
       adminAll();
       const items = Object.values(paging.contacts).filter((k) => k.kind === "STAFF").sort((a, b) => a.name.localeCompare(b.name)).map(view);

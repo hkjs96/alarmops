@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Card, EmptyState } from "@alarmops/design-system";
 import { getApi, nowMs } from "@/lib/api";
@@ -7,7 +8,8 @@ import type { RotationSummary } from "@/lib/api/types";
 import { SubNav } from "@/components/SubNav";
 import { ScopeEcho } from "@/components/ShellContext";
 import type { SP } from "@/lib/query";
-import { chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
+import { VerifyStaffEmail } from "./VerifyEmail";
+import { canVerifyEmail, noSignInLinked, chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
 import { roleAtLeast } from "@/lib/roles";
 import { loadPeople } from "./load-people";
 import { AddStaff } from "./AddStaff";
@@ -41,6 +43,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   } catch (e) {
     if (isHidden(e)) notFound();
     failed = true;
+  }
+  // which staff people have a sign-in linked (GET /users: an admin with all customers); a failed or refused read means no statement is made
+  let linkedIds: Set<string> | undefined;
+  if (admin && !failed) {
+    try {
+      linkedIds = new Set((await api.listUsers({ kind: "INTERNAL" })).items.filter((u) => u.status !== "DISABLED" && u.contactId).map((u) => u.contactId!));
+    } catch { linkedIds = undefined; }
   }
   const unfiltered = !hasUnappliedFilter(sp);
   const shifts = onShiftNow(rotations, nowMs());
@@ -83,7 +92,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                     <td className="pp-c-name"><span className="pp-name">{p.name}</span></td>
                     <td data-label="Kind">Staff</td>
                     {admin ? <td data-label="Customers" data-testid="people-customers" title={`Responder for ${plural(p.customerCount ?? 0, "customer")}`}>{p.customerCount ?? 0}</td> : null}
-                    {admin ? <td data-label="Contact" className="pp-mono">{[p.emailMasked, p.phoneMasked].filter(Boolean).join(" · ") || "—"}</td> : null}
+                    {admin ? (
+                      <td data-label="Contact">
+                        <span className="pp-mono">{[p.emailMasked, p.phoneMasked].filter(Boolean).join(" · ") || "—"}</span>
+                        {p.emailMasked && p.channels.EMAIL === "VERIFIED" ? <span className="pp-ok" data-testid="pp-email-verified"><span aria-hidden="true">✓</span> E-mail verified</span> : null}
+                        {noSignInLinked(p, linkedIds) ? <span className="pp-nolink" data-testid="pp-no-login"><span aria-hidden="true">▲</span> No sign-in linked, so no summary e-mail copies. <Link href="/settings/users">Settings › Users</Link></span> : null}
+                        {canVerifyEmail(p, admin) ? <VerifyStaffEmail id={p.id} name={p.name} emailMasked={p.emailMasked!} signInLinked={linkedIds === undefined ? undefined : linkedIds.has(p.id)} /> : null}
+                      </td>
+                    ) : null}
                     <td data-label="Channels needing action">
                       {chips.length === 0 ? <span>None</span> : (
                         <ul className="pp-chips">
