@@ -45,7 +45,7 @@ export const VERIFY_CAP_PER_DESTINATION_HOUR = 3;
 export const PORTAL_CONTACTS_PER_DAY = 20;
 const NAME_MAX = 80;
 const NOTE_MAX = 500;
-const SLACK_ID_RE = /^[UW][A-Z0-9]{2,20}$/;
+export const SLACK_ID_RE = /^[UW][A-Z0-9]{2,20}$/;
 const TOKEN_RE = /^vf_[A-Za-z0-9_-]{43}$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 

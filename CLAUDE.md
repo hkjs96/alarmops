@@ -50,5 +50,6 @@
 - 결정(D-xx)과 어긋나는 구현. 바꿔야 하면 사용자에게 묻는다.
 
 ## 환경
-- 회사 Windows PC. Bash 도구는 Git Bash로 실행된다. 경로는 `/`를 쓴다.
+- 사람: 회사 Windows PC(Git Bash). 사람에게 주는 명령은 Git Bash 기준이고 경로는 `/`를 쓴다(`docs/process/pitfalls.md` Windows 절).
+- 허브·에이전트: 클라우드 Linux 컨테이너(12/7 확인). 에이전트 명령은 Linux 기준이다.
 - 리전은 서울(ap-northeast-2). 개발 AWS 프로필 이름은 `dev`.

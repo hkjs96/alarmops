@@ -66,7 +66,7 @@
 |---|---|---|
 | `GOOGLE_CLIENT_ID` | 1단계의 Client ID | **Config** |
 | `GOOGLE_CLIENT_SECRET` | 1단계의 Client secret | **Secret** |
-| `SSO_ALLOWED_DOMAINS` | `mz.co.kr,megazone.com` (쉼표로 구분, 공백 있어도 됨) | **Config** |
+| `SSO_ALLOWED_DOMAINS` | `mz.co.kr,megazone.com` (쉼표로만 구분, 공백 없이. `central` 환경에도 같은 값을 쓴다) | **Config** |
 | `SSO_ALLOWED_EMAILS` | 예외 주소, 쉼표로 구분. 없으면 이 변수를 만들지 않는다 | **Secret** 권장 |
 
 > **참고** Vercel 화면의 **Type**은 이제 **Config**(예전 Plain)/**Secret**(예전 Sensitive)이다. 배포 점검(`check-console-deploy-env.mjs`)은 Vercel이 내려 주는 값을 읽는다. Sensitive 값은 내려오지 않으므로, 점검해야 하는 `GOOGLE_CLIENT_ID`와 `SSO_ALLOWED_DOMAINS`는 Plain으로 둔다. 비밀 값(`GOOGLE_CLIENT_SECRET`)과 개인 주소는 Sensitive로 둔다. 비밀은 어느 경우에도 빌드에 전달되지 않는다.
@@ -114,11 +114,11 @@ VALUES ('usr_' || substr(md5(random()::text), 1, 12), 'you@mz.co.kr', 'Your Name
 
 ## 5. 나중에 도메인이나 예외 주소 바꾸기
 
-코드는 바꾸지 않는다. Vercel 변수만 바꾼다.
+코드는 바꾸지 않는다. Vercel 변수와, `SSO_ALLOWED_DOMAINS`는 GitHub `central` 환경 변수도 바꾼다.
 
-1. 도메인 추가·삭제: `SSO_ALLOWED_DOMAINS` 값을 고친다. 예: `mz.co.kr,megazone.com,newco.com`
+1. 도메인 추가·삭제: `SSO_ALLOWED_DOMAINS` 값을 고친다. 예: `mz.co.kr,megazone.com,newco.com`. 같은 값을 GitHub `central` 환경 변수 `SSO_ALLOWED_DOMAINS`에도 넣는다(쉼표 뒤 공백 없이, GO-LIVE 4-2).
 2. 예외 주소 추가·삭제: `SSO_ALLOWED_EMAILS` 값을 고친다. 정확한 주소 전체를 쓴다(도메인 전체를 열지 않는다).
-3. 다시 배포한다. 확인: 새 주소로 로그인된다. 뺀 주소는 다음 로그인부터 거절되며, 이미 로그인한 세션은 최대 8시간 남는다. 바로 끊어야 하면 **Settings › Users에서 비활성화**한다(요청마다 확인한다). 화면을 쓸 수 없을 때만 DB에서 그 사용자 행의 `status`를 `DISABLED`로 바꾼다(SQL은 예비 수단).
+3. 다시 배포한다(도메인을 바꿨으면 `deploy-central`도 다시 실행한다. 안 하면 감시자 요약 이메일 사본이 옛 도메인으로 나가거나 새 도메인 직원이 받지 못한다). 확인: 새 주소로 로그인된다. 뺀 주소는 다음 로그인부터 거절되며, 이미 로그인한 세션은 최대 8시간 남는다. 바로 끊어야 하면 **Settings › Users에서 비활성화**한다(요청마다 확인한다). 화면을 쓸 수 없을 때만 DB에서 그 사용자 행의 `status`를 `DISABLED`로 바꾼다(SQL은 예비 수단).
 4. 도메인이나 주소를 허용해도 **사용자 행이 없으면 로그인되지 않는다.** 직원은 ADMIN이 Settings › Users › Add user에서 등록한다(역할 ADMIN/OPERATOR/VIEWER). 화면은 직원 주소가 허용 도메인 밖이면 등록 전에 경고한다.
 
 ## 6. 알려진 빈틈

@@ -80,3 +80,25 @@ export function tickSenders(sql: SqlExecutor, env: Env = process.env): Senders {
   g.__aoSenders = { sql, key, senders };
   return senders;
 }
+
+/** A lookup that finds nothing and records nothing: a channel test is not an incident message, so there is no SlackMessage row to write (#268). */
+const NO_RECORD: SentMessageLookup = {
+  findByKey: async () => null,
+  findThreadTs: async () => null,
+  recordSent: async () => undefined,
+};
+
+const gt = globalThis as unknown as { __aoTestSlack?: { key: string; sender: Senders["SLACK"] } };
+
+/**
+ * The Slack sender for the MSP channel "Send test": the same Slack adapter, token source and timeout as the tick's, but with no sent-message
+ * record (`chtest:<id>` has no Incident row, so recording would only log a false `slack.record_failed`). Not configured → undefined.
+ * `deps` is for tests; with it nothing is cached.
+ */
+export function testSlackSender(env: Env = process.env, deps?: Partial<SenderDeps>): Senders["SLACK"] {
+  const key = ["AWS_ROLE_ARN", "SLACK_BOT_TOKEN_SECRET_ARN"].map((k) => set(env[k]) ?? "").join("|");
+  if (!deps && gt.__aoTestSlack?.key === key) return gt.__aoTestSlack.sender;
+  const sender = sendersFromEnv({ AWS_ROLE_ARN: env.AWS_ROLE_ARN, SLACK_BOT_TOKEN_SECRET_ARN: env.SLACK_BOT_TOKEN_SECRET_ARN }, { ...deps, slackLookup: NO_RECORD, emailLookup: NO_RECORD }).SLACK;
+  if (!deps) gt.__aoTestSlack = { key, sender };
+  return sender;
+}

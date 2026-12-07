@@ -4,9 +4,9 @@ import { getApi } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { requireRole } from "@/lib/auth/role";
 import { ApiError } from "@/lib/api/client";
-import { InvalidInputError } from "@/lib/validate";
+import { assertId, InvalidInputError } from "@/lib/validate";
 import type { ContactRecord, NewStaffContactInput } from "@/lib/api/types";
-import type { ActionResult } from "@/lib/action-result";
+import { fail, type ActionResult } from "@/lib/action-result";
 import { failFields } from "@/lib/field-failure";
 
 /**
@@ -48,5 +48,30 @@ export async function addStaffContact(input: { name: string; email?: string; pho
     return { ok: true, data };
   } catch (e) {
     return failFields(e, KEYS);
+  }
+}
+
+const HIDDEN_CHARS = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿]/;
+
+/**
+ * People › "Mark e-mail verified…" (API-CONTRACT 8.4 POST /contacts/{id}/verify { channel: "EMAIL", method: "manual", note? }, #282): ADMIN only.
+ * Session first, then the role, then the input (id, an optional note of at most 300 characters), then the API, which repeats the rule (MSP ADMIN only)
+ * and writes the history and the audit row. The answer is `{ verified: true }`: no address, masked or not, comes back.
+ */
+export async function markStaffEmailVerified(contactId: string, note?: string): Promise<ActionResult<{ verified: true }>> {
+  try {
+    await requireSession();
+    await requireRole("ADMIN");
+    const id = assertId(contactId, "person");
+    if (note !== undefined && typeof note !== "string") throw new InvalidInputError("Invalid input.");
+    const n = (note ?? "").trim();
+    if (n.length > 300) throw new InvalidInputError("The note is at most 300 characters.");
+    if (CONTROL.test(n) || HIDDEN_CHARS.test(n)) throw new InvalidInputError("The note has characters that cannot be seen.");
+    await (await getApi()).verifyContact(id, { channel: "EMAIL", method: "manual", ...(n ? { note: n } : {}) });
+    revalidatePath("/people");
+    revalidatePath("/settings/users");
+    return { ok: true, data: { verified: true } };
+  } catch (e) {
+    return fail(e);
   }
 }

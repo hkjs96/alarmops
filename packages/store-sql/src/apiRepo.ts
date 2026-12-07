@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { handoverOf, incidentMute, type DigestData, type PurgeLogEntry, type Contact, type Leave, type Override, type Rotation, type AuditInput, type DeliveryLog, type IncidentEventInput, type IncidentRow, type MaintenanceWindow, type PagingConfig } from '@alarmops/core';
-import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type UserContactLinkFilter, type UserContactLinkRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, type UserContactOutcome, type MspChannelRecord, type MspChannelWriteOutcome, type MspChannelTestClaim, MSP_CHANNEL_MAX, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
+import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type UserContactLinkFilter, type UserContactLinkRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, type UserContactOutcome, type StaffContactOutcome, type MspChannelRecord, type MspChannelWriteOutcome, type MspChannelTestClaim, MSP_CHANNEL_MAX, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
 import { OVERRIDE_RACE_FKS, PG, ROTATION_NAME_KEY, ROTATION_RACE_FKS, isBusyError, isUniqueOn, pgCode, type SqlExecutor } from './client.js';
 import { purgeLogOf } from './retentionSql.js';
 import { CONTACT_COLS, OVERRIDE_COLS, toContact, toOverride, Params, d, dReq, incidentCols, iso, js, newId, num, toEvent, toIncident, toLog } from './rows.js';
@@ -545,9 +545,9 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
 
   // ───────────────────────────── users (#69, D-55) ─────────────────────────────
 
-  private static readonly USER_SELECT = `SELECT u."id", u."email"::text AS "email", u."name", u."customerId", u."role", u."status", (u."googleSub" IS NOT NULL) AS "googleBound", u."lastLoginAt", u."createdAt", c."id" AS "contactId", c."name" AS "contactName" FROM "User" u LEFT JOIN "Contact" c ON c."userId" = u."id"`;
+  private static readonly USER_SELECT = `SELECT u."id", u."email"::text AS "email", u."name", u."customerId", u."role", u."status", (u."googleSub" IS NOT NULL) AS "googleBound", u."lastLoginAt", u."createdAt", c."id" AS "contactId", c."name" AS "contactName", (c."active" IS TRUE) AS "contactActive" FROM "User" u LEFT JOIN "Contact" c ON c."userId" = u."id"`;
   private static toUser(r: Record<string, any>): UserRecord { // eslint-disable-line @typescript-eslint/no-explicit-any
-    return { id: r.id, email: String(r.email).toLowerCase(), name: r.name, kind: r.customerId ? 'CUSTOMER' : 'INTERNAL', customerId: r.customerId ?? null, role: r.role, status: r.status, googleBound: !!r.googleBound, lastLoginAt: d(r.lastLoginAt), createdAt: dReq(r.createdAt), contactId: r.contactId ?? null, contactName: r.contactName ?? null };
+    return { id: r.id, email: String(r.email).toLowerCase(), name: r.name, kind: r.customerId ? 'CUSTOMER' : 'INTERNAL', customerId: r.customerId ?? null, role: r.role, status: r.status, googleBound: !!r.googleBound, lastLoginAt: d(r.lastLoginAt), createdAt: dReq(r.createdAt), contactId: r.contactId ?? null, contactName: r.contactName ?? null, contactActive: !r.customerId && r.contactActive === true };
   }
   // ── MSP-wide Slack channel (#39): every statement names customerId IS NULL, so a customer row is never touched ──
   private static toMspChannel(r: Record<string, any>): MspChannelRecord {
@@ -640,23 +640,44 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
     const [r] = await this.sql.query(`${SqlApiStore.USER_SELECT} WHERE u."id" = $1`, [userId]);
     return r ? SqlApiStore.toUser(r) : null;
   }
-  async createUser(n: NewUser, audit: AuditTemplate): Promise<UserRecord | 'EMAIL_EXISTS' | 'NO_SUCH_CUSTOMER'> {
+  async createUser(n: NewUser, audit: AuditTemplate): Promise<UserRecord | 'EMAIL_EXISTS' | 'NO_SUCH_CUSTOMER' | 'STAFF_EMAIL_EXISTS' | 'SLACK_EXISTS' | 'BUSY'> {
     try {
       return await this.sql.transaction(async (tx) => {
         if (n.customerId !== null && !(await tx.query(`SELECT 1 FROM "Customer" WHERE "id" = $1 AND "status" <> 'TERMINATED' FOR SHARE`, [n.customerId])).length) return 'NO_SUCH_CUSTOMER' as const;
+        const sc = n.staffContact;
+        if (sc) {
+          // every refusal comes BEFORE the first write: a returned value commits, so nothing may be half done here
+          if ((await tx.query(`SELECT 1 FROM "User" WHERE "email" = $1`, [n.email])).length) return 'EMAIL_EXISTS' as const;
+          await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`alarmops:staffContactEmail:${n.email}`]);
+          if ((await tx.query(`SELECT 1 FROM "Contact" WHERE "kind" = 'INTERNAL' AND lower("email") = $1 LIMIT 1`, [n.email])).length) return 'STAFF_EMAIL_EXISTS' as const;
+          if (sc.slackUserId && (await tx.query(`SELECT 1 FROM "Contact" WHERE "slackUserId" = $1 LIMIT 1`, [sc.slackUserId])).length) return 'SLACK_EXISTS' as const;
+        }
         const id = newId('usr');
         const [r] = await tx.query(
           `INSERT INTO "User"("id", "email", "name", "customerId", "role", "status", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $5::"ConsoleRole", $6::"UserStatus", ${this.sql.now()}, ${this.sql.now()})
            ON CONFLICT ("email") DO NOTHING RETURNING "id"`, [id, n.email, n.name, n.customerId, n.role, n.status]);
         if (!r) return 'EMAIL_EXISTS' as const;
         await insertAudit(tx, { ...audit, customerId: n.customerId, targetId: id });
+        if (sc) await this.insertStaffContact(tx, id, n.name, n.email, sc.slackUserId, false, sc.now, sc.audit, 'add_user');
         const [u] = await tx.query(`${SqlApiStore.USER_SELECT} WHERE u."id" = $1`, [id]);
         return SqlApiStore.toUser(u!);
       });
     } catch (err) {
-      if (pgCode(err) === PG.UNIQUE) return 'EMAIL_EXISTS';
+      if (isUniqueOn(err, 'Contact_slackUserId_key')) return 'SLACK_EXISTS';
+      if (isUniqueOn(err, 'User_email_key')) return 'EMAIL_EXISTS';
+      if (isBusyError(err, [])) return 'BUSY';
       throw err;
     }
+  }
+  /** The Contact of a login (#281), inside the caller's transaction: name and e-mail of the User, linked (Contact.userId), plus the audit row (`via` = which path). */
+  private async insertStaffContact(tx: SqlExecutor, userId: string, name: string, email: string, slackUserId: string | null, emailVerified: boolean, now: Date, audit: AuditTemplate, via: 'manual' | 'add_user'): Promise<string> {
+    const id = newId('ct');
+    await tx.query(
+      `INSERT INTO "Contact"("id", "kind", "customerId", "userId", "name", "email", "slackUserId", "emailVerifiedAt", "emailVerifiedVia", "active", "createdAt", "updatedAt")
+       VALUES ($1, 'INTERNAL'::"ContactKind", NULL, $2, $3, $4, $5, $6::timestamptz, $7, true, $8::timestamptz, $8::timestamptz)`,
+      [id, userId, name, email, slackUserId, emailVerified ? iso(now) : null, emailVerified ? 'sso' : null, iso(now)]);
+    await insertAudit(tx, { ...audit, customerId: null, targetId: userId, before: { contactId: null }, after: { contactId: id, emailVerified, emailVerifiedVia: emailVerified ? 'sso' : null, slackProvided: slackUserId !== null, via } });
+    return id;
   }
   async updateUser(userId: string, patch: UserPatch, audit: AuditTemplate): Promise<UserWriteOutcome> {
     return this.sql.transaction(async (tx) => {
@@ -677,6 +698,8 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       await tx.query(
         `UPDATE "User" SET "role" = $2::"ConsoleRole", "status" = $3::"UserStatus", "customerId" = $4, "googleSub" = CASE WHEN $5::boolean THEN NULL ELSE "googleSub" END, "updatedAt" = ${this.sql.now()} WHERE "id" = $1`,
         [userId, role, status, customerId, patch.clearGoogleSub === true]);
+      // the sso confirmation rested on this Google account: take it back (manual / link confirmations stay)
+      if (patch.clearGoogleSub) await tx.query(`UPDATE "Contact" SET "emailVerifiedAt" = NULL, "emailVerifiedVia" = NULL, "updatedAt" = ${this.sql.now()} WHERE "userId" = $1 AND "emailVerifiedVia" = 'sso'`, [userId]);
       await insertAudit(tx, { ...audit, customerId, targetId: userId });
       const [u] = await tx.query(`${SqlApiStore.USER_SELECT} WHERE u."id" = $1`, [userId]);
       return SqlApiStore.toUser(u!);
@@ -707,6 +730,31 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
     } catch (err) {
       if (isUniqueOn(err, 'Contact_userId_key')) return 'CONTACT_TAKEN'; // double defence; the locks above decide the race
       if (isBusyError(err, [])) return 'BUSY'; // no race FK applies to a User link (a 23503 is a real fault, 500); deadlock, serialization, lock or statement timeout: rolled back, nothing written, retry-safe
+      throw err;
+    }
+  }
+  async createStaffContact(userId: string, slackUserId: string | null, now: Date, audit: AuditTemplate, via: 'manual' | 'add_user' = 'manual'): Promise<StaffContactOutcome> {
+    try {
+      return await this.sql.transaction(async (tx) => {
+        // Lock order: the User row first (two requests for one User queue here), then an advisory lock on the e-mail.
+        const [u] = await tx.query(`SELECT "id", "customerId", "name", "email", "status", "googleSub" FROM "User" WHERE "id" = $1 FOR UPDATE`, [userId]);
+        if (!u) return 'NOT_FOUND' as const;
+        if (u.customerId) return 'NOT_INTERNAL' as const;
+        if (u.status === 'DISABLED') return 'USER_INACTIVE' as const;
+        if ((await tx.query(`SELECT 1 FROM "Contact" WHERE "userId" = $1`, [userId])).length) return 'ALREADY_LINKED' as const;
+        const email = String(u.email).trim().toLowerCase();
+        // No unique index on the e-mail of an INTERNAL Contact: this lock serialises the check and the insert of two creators of one address.
+        await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`alarmops:staffContactEmail:${email}`]);
+        if ((await tx.query(`SELECT 1 FROM "Contact" WHERE "kind" = 'INTERNAL' AND lower("email") = $1 LIMIT 1`, [email])).length) return 'EMAIL_EXISTS' as const;
+        if (slackUserId && (await tx.query(`SELECT 1 FROM "Contact" WHERE "slackUserId" = $1 LIMIT 1`, [slackUserId])).length) return 'SLACK_EXISTS' as const;
+        const emailVerified = !!u.googleSub && u.status === 'ACTIVE';
+        const id = await this.insertStaffContact(tx, userId, u.name, email, slackUserId, emailVerified, now, audit, via);
+        return { contactId: id, emailVerified };
+      });
+    } catch (err) {
+      if (isUniqueOn(err, 'Contact_userId_key')) return 'ALREADY_LINKED'; // double defence; the User row lock decides the race
+      if (isUniqueOn(err, 'Contact_slackUserId_key')) return 'SLACK_EXISTS';
+      if (isBusyError(err, [])) return 'BUSY';
       throw err;
     }
   }
@@ -749,7 +797,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
     try {
       return await this.sql.transaction(async (tx) => {
         // The row lock makes "was null, now set" one winner: a parallel bind waits, then sees the value.
-        const [cur] = await tx.query(`SELECT "customerId", "googleSub" FROM "User" WHERE "id" = $1 FOR UPDATE`, [userId]);
+        const [cur] = await tx.query(`SELECT "customerId", "googleSub", "email"::text AS "email" FROM "User" WHERE "id" = $1 FOR UPDATE`, [userId]);
         if (!cur) return 'NOT_FOUND' as const;
         const customerId = (cur.customerId ?? null) as string | null;
         if (cur.googleSub === sub) return 'ok' as const;
@@ -757,6 +805,24 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
         if ((await tx.query(`SELECT 1 FROM "User" WHERE "googleSub" = $1 AND "id" <> $2`, [sub, userId])).length) return mismatch(tx, customerId, 'GOOGLE_SUB_IN_USE');
         await tx.query(`UPDATE "User" SET "googleSub" = $2, "updatedAt" = ${this.sql.now()} WHERE "id" = $1`, [userId, sub]);
         await insertAudit(tx, { at, customerId, actorType: 'SYSTEM', actorId: null, action: 'user.google_bind', targetType: 'User', targetId: userId, before: null, after: { reason: 'FIRST_SIGN_IN' } });
+        // #281: the first sign-in proves the login address: confirm the linked staff Contact when it carries that very address. The Contact is read by Contact.userId
+        // (never by e-mail), locked, and the address compared on the locked row (an admin edit in parallel waits, then decides).
+        // A side effect: it runs inside a SAVEPOINT, so any failure here rolls back this block only; the Google binding and its audit row stay and the sign-in works.
+        await tx.query('SAVEPOINT sso_confirm');
+        try {
+          const [c] = await tx.query(`SELECT "id" FROM "Contact" WHERE "userId" = $1 AND "kind" = 'INTERNAL' AND "active" AND "emailVerifiedAt" IS NULL AND lower("email") = lower($2) FOR UPDATE`, [userId, String(cur.email)]);
+          if (c) {
+            const [still] = await tx.query(`SELECT 1 FROM "Contact" WHERE "id" = $1 AND "active" AND "emailVerifiedAt" IS NULL AND lower("email") = lower($2)`, [c.id, String(cur.email)]);
+            if (still) {
+              await tx.query(`UPDATE "Contact" SET "emailVerifiedAt" = $2::timestamptz, "emailVerifiedVia" = 'sso', "updatedAt" = ${this.sql.now()} WHERE "id" = $1`, [c.id, iso(at)]);
+              await insertAudit(tx, { at, customerId: null, actorType: 'SYSTEM', actorId: null, action: 'contact.verify.sso', targetType: 'Contact', targetId: c.id as string, before: null, after: { channel: 'EMAIL', via: 'sso' } });
+            }
+          }
+          await tx.query('RELEASE SAVEPOINT sso_confirm');
+        } catch (err) {
+          console.warn('user.google_bind.sso_confirm_failed', { code: pgCode(err) ?? 'unknown' }); // tag + SQLSTATE only: no e-mail, sub, user id or message
+          await tx.query('ROLLBACK TO SAVEPOINT sso_confirm'); // if even this fails the transaction is gone and the error is the caller's
+        }
         return 'bound' as const;
       });
     } catch (err) {
@@ -1519,7 +1585,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
   async userContactLinkLog(f: UserContactLinkFilter): Promise<{ rows: UserContactLinkRow[]; hasMore: boolean }> {
     const p = new Params();
     // The same three conditions as the memory store: no customer, targetType User, a link / unlink action.
-    const where: string[] = [`l."customerId" IS NULL`, `l."targetType" = 'User'`, `l."action" = ANY(${p.add(f.action ? [f.action === 'LINK' ? 'user.contact.link' : 'user.contact.unlink'] : ['user.contact.link', 'user.contact.unlink'])}::text[])`];
+    const where: string[] = [`l."customerId" IS NULL`, `l."targetType" = 'User'`, `l."action" = ANY(${p.add(f.action === 'UNLINK' ? ['user.contact.unlink'] : f.action === 'LINK' ? ['user.contact.link', 'user.contact.create_link'] : ['user.contact.link', 'user.contact.create_link', 'user.contact.unlink'])}::text[])`];
     if (f.userId) where.push(`l."targetId" = ${p.add(f.userId)}`);
     if (f.contactId) { const c = p.add(f.contactId); where.push(`(l."before"->>'contactId' = ${c} OR l."after"->>'contactId' = ${c})`); }
     if (f.actorUserId) where.push(`(l."actorType" = 'USER' AND l."actorId" = ${p.add(f.actorUserId)})`);
@@ -1529,7 +1595,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
     const rows = await this.sql.query(
       `SELECT l."id", l."at", l."action", l."actorType", l."actorId", au."name" AS "actorName", l."targetId" AS "userId", tu."name" AS "userName",
               cb."name" AS "beforeName", ca."name" AS "afterName",
-              l."before"->>'contactId' AS "beforeRef", l."after"->>'contactId' AS "afterRef"
+              l."before"->>'contactId' AS "beforeRef", l."after"->>'contactId' AS "afterRef", l."after"->>'via' AS "via"
          FROM "AuditLog" l LEFT JOIN "User" au ON au."id" = l."actorId" AND l."actorType" = 'USER' LEFT JOIN "User" tu ON tu."id" = l."targetId"
          LEFT JOIN "Contact" cb ON cb."id" = l."before"->>'contactId' LEFT JOIN "Contact" ca ON ca."id" = l."after"->>'contactId'
         WHERE ${where.join(' AND ')} ORDER BY l."at" DESC, l."id" DESC LIMIT ${p.add(f.limit + 1)}`, p.values);
@@ -1537,10 +1603,11 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
     return {
       hasMore: rows.length > f.limit,
       rows: rows.slice(0, f.limit).map((r): UserContactLinkRow => ({
-        id: r.id, at: dReq(r.at), action: r.action === 'user.contact.link' ? 'LINK' : 'UNLINK', actorType: r.actorType, actorId: r.actorId ?? null, actorName: r.actorName ?? null,
+        id: r.id, at: dReq(r.at), action: r.action === 'user.contact.unlink' ? 'UNLINK' : 'LINK', actorType: r.actorType, actorId: r.actorId ?? null, actorName: r.actorName ?? null,
         userId: r.userId, userName: r.userName ?? null,
         beforeContact: typeof r.beforeRef === 'string' ? { id: r.beforeRef, name: r.beforeName ?? null } : null,
         afterContact: typeof r.afterRef === 'string' ? { id: r.afterRef, name: r.afterName ?? null } : null,
+        via: typeof r.via === 'string' ? r.via : null,
       })),
     };
   }

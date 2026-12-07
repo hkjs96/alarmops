@@ -20,7 +20,7 @@ import { listContacts, createContact, patchContact, deleteContact, verifyContact
 import { createProject, createService, getCustomer, listCustomers, listProjects, listServices, patchCustomer, patchProject, patchService } from './orgApi.js';
 import { getResource, listManagedAlarms, listResources, postMonitoring } from './monitoringApi.js';
 import { createChannel, listChannels, patchChannel, testChannel } from './channelsApi.js';
-import { createUser, getUser, listUsers, listUserContactLinks, patchUser } from './usersApi.js';
+import { createStaffContact, createUser, getUser, listUsers, listUserContactLinks, patchUser } from './usersApi.js';
 import { createTemplate, listTemplates, patchTemplate, previewCustomerTemplate, previewTemplate, putCustomerTemplate } from './templatesApi.js';
 import { acceptOverride, createOverride, declineOverride } from './overridesApi.js';
 import { createRotation, deleteRotation, getRotationShifts, getRotationUsage, patchRotation, previewRotation } from './rotationsApi.js';
@@ -169,6 +169,7 @@ export const ROUTES: Route[] = [
   route('POST', '/users', (r, d) => createUser(r, d)),
   route('GET', '/users/:id', (r, d, p) => getUser(r, d, p[0]!)),
   route('PATCH', '/users/:id', (r, d, p) => patchUser(r, d, p[0]!)),
+  route('POST', '/users/:id/staff-contact', (r, d, p) => createStaffContact(r, d, p[0]!)), // the answer is an id and a flag: replayable
   route('GET', '/verify/:token', (r, d, p) => peekVerifyLink(r, d, p[0]!), undefined, true),
   route('POST', '/verify/:token', (r, d, p) => useVerifyLink(r, d, p[0]!), () => false, true),
 ];
