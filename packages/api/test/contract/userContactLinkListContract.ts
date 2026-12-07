@@ -130,7 +130,7 @@ export function userContactLinkListContract(make: MakeApiFixture): void {
   });
 
   describe('what is shown', () => {
-    it('200 { items, nextCursor }; every item has exactly id, at, action, actor, user, before, after; every seeded tuple is in the answer', async () => {
+    it('200 { items, nextCursor }; every item has exactly id, at, action, actor, user, before, after, via; every seeded tuple is in the answer', async () => {
       await open();
       const seeded = await seedHistory(w);
       const first = await get(ROOT);
@@ -138,7 +138,7 @@ export function userContactLinkListContract(make: MakeApiFixture): void {
       expect(Object.keys(body(first)).sort()).toEqual(['items', 'nextCursor']);
       const items = await all();
       for (const i of items) {
-        expect(Object.keys(i).sort()).toEqual(['action', 'actor', 'after', 'at', 'before', 'id', 'user']);
+        expect(Object.keys(i).sort()).toEqual(['action', 'actor', 'after', 'at', 'before', 'id', 'user', 'via']);
         expect(typeof i.id).toBe('string');
         expect(i.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/);
         expect(['LINK', 'UNLINK']).toContain(i.action);

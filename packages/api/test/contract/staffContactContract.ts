@@ -56,6 +56,7 @@ export async function sworld(make: MakeApiFixture): Promise<CWorld> {
     s.contacts.set('ct_bo_cust', { id: 'ct_bo_cust', kind: 'CUSTOMER', customerId: 'cus_mirae', name: 'Bo At Mirae', active: true, email: 'bo@msp.example', phone: null, slackUserId: null });
     // linked to a Contact that is switched off: still "already linked"
     s.contacts.set('ct_lena_off', icontact('ct_lena_off', 'Lena Old Contact', { active: false }));
+    s.contacts.set('ct_cust2', { id: 'ct_cust2', kind: 'CUSTOMER', customerId: 'cus_mirae', name: 'New Cust', active: true, email: 'newcust@msp.example', phone: null, slackUserId: null });
     s.contacts.set('ct_stray', icontact('ct_stray', 'Stella Stray', { email: 'Stray@MSP.example' }));
     s.contacts.set('ct_holder', icontact('ct_holder', 'Hugo Holder', { slackUserId: HOLDER_SLACK }));
   });
@@ -414,7 +415,7 @@ export function staffContactContract(make: MakeApiFixture): void {
       await open();
       const r = await add(SROOT, { email: SU.gina.email, staffContact: {} });
       expect([r.status, err(r).code, err(r).message]).toEqual([409, 'ALREADY_EXISTS', 'A user with this e-mail already exists.']);
-      expect((await add(SROOT, { email: 'bo@msp.example', staffContact: {} })).status).toBe(201);
+      expect((await add(SROOT, { email: 'newcust@msp.example', staffContact: {} })).status).toBe(201);
     });
 
     it('a Slack id used by another Contact: 409 ALREADY_EXISTS field slackUserId, no User created', async () => {
@@ -476,7 +477,7 @@ export function staffContactContract(make: MakeApiFixture): void {
     const ssoAudits = async () => (await w.fx.audits()).filter((a) => a.action === 'contact.verify.sso');
     /** nogoogle (no Google, ACTIVE) gets a Contact through the button. */
     const withContact = async (): Promise<string> => { const r = await staffContact(w, SROOT, SU.nogoogle.id, {}); expect(r.status).toBe(201); return body(r).contactId; };
-    const bind = (sub = 'g-new-1') => w.fx.repo.bindGoogleSub(SU.nogoogle.id, sub, new Date('2026-12-01T00:00:00Z'));
+    const bind = (sub = 'g-new-1') => w.fx.repo.bindGoogleSub(SU.nogoogle.id, sub, w.sim.now);
 
     it('bound: the linked INTERNAL active Contact with the same e-mail becomes VERIFIED via sso; one audit row contact.verify.sso (SYSTEM, no e-mail, no sub)', async () => {
       await open();
@@ -547,7 +548,7 @@ export function staffContactContract(make: MakeApiFixture): void {
 
     it('a portal user binding Google never touches a Contact', async () => {
       await open();
-      expect(await w.fx.repo.bindGoogleSub('usr_yuna', 'g-yuna', new Date())).toBe('bound');
+      expect(await w.fx.repo.bindGoogleSub('usr_yuna', 'g-yuna', w.sim.now)).toBe('bound');
       expect(await ssoAudits()).toHaveLength(0);
     });
 
@@ -555,7 +556,7 @@ export function staffContactContract(make: MakeApiFixture): void {
       await open();
       const a = await w.call(SROOT, 'POST', '/users', { body: { email: 'first.login@msp.example', name: 'Fay First', kind: 'INTERNAL', role: 'OPERATOR', staffContact: {} } });
       expect((await emailOf(body(a).contactId)).status).toBe('UNVERIFIED');
-      expect(await w.fx.repo.bindGoogleSub(body(a).id, 'g-fay', new Date())).toBe('bound');
+      expect(await w.fx.repo.bindGoogleSub(body(a).id, 'g-fay', w.sim.now)).toBe('bound');
       expect(await emailOf(body(a).contactId)).toMatchObject({ status: 'VERIFIED', via: 'sso' });
     });
 
@@ -566,7 +567,7 @@ export function staffContactContract(make: MakeApiFixture): void {
       expect((await emailOf(cid)).via).toBe('sso');
       expect((await w.call(SROOT, 'PATCH', `/users/${SU.gina.id}`, { body: { clearGoogleSub: true } })).status).toBe(200);
       expect((await emailOf(cid)).status).toBe('UNVERIFIED');
-      expect(await w.fx.repo.bindGoogleSub(SU.gina.id, 'g-gina-2', new Date())).toBe('bound');
+      expect(await w.fx.repo.bindGoogleSub(SU.gina.id, 'g-gina-2', w.sim.now)).toBe('bound');
       expect(await emailOf(cid)).toMatchObject({ status: 'VERIFIED', via: 'sso' });
       // manual: verify by hand after the reset, reset again, it stays
       await w.call(SROOT, 'PATCH', `/users/${SU.gina.id}`, { body: { clearGoogleSub: true } });

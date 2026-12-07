@@ -83,7 +83,7 @@ describe('first sign-in confirmation races an admin e-mail edit', () => {
         const cid = body(await w.call(SROOT, 'POST', `/users/${SU.nogoogle.id}/staff-contact`, { body: {} })).contactId as string;
         const other = createApi({ repo: w.fx.secondRunner(), now: () => w.sim.now });
         const [bound, edit] = await Promise.all([
-          w.fx.secondRunner().bindGoogleSub(SU.nogoogle.id, `g-race-${i}`, new Date()),
+          w.fx.secondRunner().bindGoogleSub(SU.nogoogle.id, `g-race-${i}`, w.sim.now),
           other.handle({ method: 'PATCH', path: `/contacts/${cid}`, auth: SROOT, body: { email: 'edited@msp.example' }, requestId: `req_e_${i}` }),
         ]);
         expect(bound).toBe('bound');
