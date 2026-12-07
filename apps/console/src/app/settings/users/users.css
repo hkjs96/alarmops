@@ -59,6 +59,14 @@
 .us-dlg-sel { margin: 12px 0 0; display: grid; gap: 4px; }
 .us-dlg-sel select { min-height: 44px; width: 100%; }
 .us-err { margin: 12px 0 0; }
+.us-create { margin: 16px 0 0; padding: 12px; border: 1px solid var(--rule); border-left: 3px solid var(--accent); background: var(--soft); display: grid; gap: 8px; }
+.us-create h3 { margin: 0; font-size: 15px; }
+.us-create p { margin: 0; }
+.us-create .inp { min-height: 44px; width: 100%; }
+.us-create .btn { min-height: 44px; justify-self: start; }
+.us-create-err { display: flex; gap: 8px; align-items: baseline; font-size: 14px; padding: 8px 12px; border-left: 3px solid var(--red); background: var(--red-t); }
+.us-empty { margin: 12px 0 0; padding: 8px 12px; font-size: 14px; border-left: 3px solid var(--amber); background: var(--amber-t); display: grid; gap: 4px; }
+.us-empty a { min-height: 44px; display: inline-flex; align-items: center; }
 
 @media (max-width: 760px) {
   .us-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

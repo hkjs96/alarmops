@@ -107,7 +107,7 @@ describe("every server action goes through callAction", () => {
     expect(names.sort()).toEqual([
       "acceptOverride", "accountStatusAction", "ackIncident", "addMspChannel", "addResponder", "addStaffContact", "addUserAccount", "changeCustomerStatus", "changeUserAccount", "checkAccountAction",
       "confirmVerificationAction", "createAccountAction", "createContactAction", "createCustomerAction", "createProjectAction",
-      "createRotation", "createServiceAction", "createTemplate", "declineOverride", "deleteRotation", "escalateIncident", "executeBulk", "linkUserContact", "listAccountsAction", "listContactsAction",
+      "createRotation", "createServiceAction", "createStaffContactForUser", "createTemplate", "declineOverride", "deleteRotation", "escalateIncident", "executeBulk", "linkUserContact", "listAccountsAction", "listContactsAction",
       "listTemplatesForCustomer", "markOffboardingStep", "previewBulk", "previewCustomerTemplate", "previewRotation", "previewTemplate",
       "removeOwnSteps", "removeResponder", "requestOverride", "resolveIncident", "revealContact", "saveCallOrder", "saveRotation", "saveTemplate", "sendMspChannelTest", "setCapabilityAction",
       "setCustomerTemplate", "setLegalHold", "setMonitoring", "setResponderRole", "undoBulk", "updateMspChannel", "verifyBulkAction", "verifyContactAction",

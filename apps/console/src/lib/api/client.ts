@@ -5,7 +5,7 @@ import type {
   RespondersResponse, RotationSummary, RotationChange, RotationInput, RotationPreview, RotationSaveResult, RotationShifts, RotationUsage, OverrideRequestInput, OverrideResult, StaffSummary, ResponderWriteOptions, RespondersWriteResult, UndoResult,
   CustomerStatusChange, CustomerStatusInput, CustomerStatusResponse, Offboarding, OffboardStepKey,
   Digest, LegalHold, PurgeLog, RevealChannel, RevealResult, ContactRevealEntry, ContactRevealQuery, UserContactLinkEntry, UserContactLinkQuery,
-  MspChannel, MspChannelPatch, MspChannelTest, NewUserInput, UserItem, UserListQuery, UserPatchInput,
+  MspChannel, MspChannelPatch, MspChannelTest, NewUserInput, UserItem, UserListQuery, UserPatchInput, UserStaffContactInput, UserStaffContactResult,
   CustomerRecord, ProjectRecord, ServiceRecord, AccountRecord, AccountStatus, NewAccountInput, AccountCapabilities, ContactRecord, NewContactInput, NewStaffContactInput, ContactListQuery,
   VerifyContactInput, VerifyContactResult, VerifyBulkResult, VerifyPeek, VerifyDone,
   ResponderTemplate, TemplateProposal, TemplatePreview, TemplateSaveResult, CustomerTemplatePreview, CustomerTemplateResult,
@@ -167,6 +167,8 @@ export interface ConsoleApi {
   createUser(body: NewUserInput): Promise<UserItem>;
   /** PATCH /users/{id}. 409 LAST_ADMIN / CONTACT_LINKED, 403 FORBIDDEN (yourself), 404. */
   patchUser(id: string, body: UserPatchInput): Promise<UserItem>;
+  /** POST /users/{id}/staff-contact → 201: a staff Contact from the login's name and e-mail, linked at once. 400 slackUserId, 403 (own login), 404, 409 USER_INACTIVE / ALREADY_LINKED / ALREADY_EXISTS, 503 BUSY. */
+  createUserStaffContact(id: string, body: UserStaffContactInput): Promise<UserStaffContactResult>;
   /* ---- MSP shared Slack channels (API-CONTRACT "구현 메모 #39 MSP 공용 채널"): ADMIN with all customers only ---- */
   /** GET /notification-channels?scope=MSP */
   listMspChannels(): Promise<{ items: MspChannel[] }>;
@@ -319,6 +321,7 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     listUsers: (q = {}) => call("GET", "/users" + toQuery({ ...q })),
     createUser: (body) => call("POST", "/users", body),
     patchUser: (id, body) => call("PATCH", `/users/${enc(id)}`, body),
+    createUserStaffContact: (id, body) => call("POST", `/users/${enc(id)}/staff-contact`, body),
     listMspChannels: () => call("GET", "/notification-channels?scope=MSP"),
     createMspChannel: (slackChannelId) => call("POST", "/notification-channels", { scope: "MSP", kind: "SLACK_BOT", slackChannelId }),
     patchMspChannel: (id, body) => call("PATCH", `/notification-channels/${enc(id)}`, body),

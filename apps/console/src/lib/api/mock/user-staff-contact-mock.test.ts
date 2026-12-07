@@ -35,7 +35,7 @@ describe("createUserStaffContact (mock)", () => {
     const bad = await refusal(make(api, "usr_nolink_op", { slackUserId: "bob" }));
     expect(bad.status).toBe(400);
     expect(bad.fields.map((f) => f.field)).toEqual(["slackUserId"]);
-    await (api as unknown as { createContact(b: unknown): Promise<unknown> }).createContact({ kind: "INTERNAL", name: "Taken", slackUserId: "U0TAKEN1" });
-    expect((await refusal(make(api, "usr_nolink_op", { slackUserId: "U0TAKEN1" }))).code).toBe("ALREADY_EXISTS");
+    await (api as unknown as { createContact(b: unknown): Promise<unknown> }).createContact({ kind: "INTERNAL", name: "Taken", slackUserId: "U0TAKEN123" });
+    expect((await refusal(make(api, "usr_nolink_op", { slackUserId: "U0TAKEN123" }))).code).toBe("ALREADY_EXISTS");
   });
 });
