@@ -35,7 +35,7 @@
 5. **적용 확인**: 옮긴 뒤 pr-auditor에게 메인 작업 트리 파일 쓰기 한 번을 시켜 막히는지 본다. 막히지 않으면 hook이 적용되지 않는 것이므로 `.claude/settings.json`의 전역 PreToolUse로 옮길지 허브와 정한다.
 6. **CI 경고 문구**: `.github/scripts/warn-test-edits.mjs` 57·61행의 "test-reviewer 재검수"를 "pr-auditor 재확인"으로(별도 human PR).
 
-완성본: tools/claude-next/ (#289). **1단계 범위(#293)**: 1번 guard, 2번 중 입력 목록·대조 1·2번·할 일·maxTurns, 3번 중 "계획 검토" 문장과 checkout 금지 문장, 4번만 옮긴다. readonly-bash 변경(2번의 hook 인자 `verify`·scratchpad 규칙)과 security Bash는 2단계(#294, hook이 서브에이전트에 실제로 걸리는 것이 5번으로 확인된 뒤 별도 PR). maxTurns 60 근거: pr-auditor가 12/7 두 번(#283, #288) 30턴 한도에서 보고 없이 멈췄고, v4에서 테스트 실행·변형 검사까지 맡는다. 입력 목록에는 PR 본문 '남은 위험' 절(허브가 넘김, 자가 점검 칸 제외)을 더했다.
+완성본: tools/claude-next/ (#289). **1단계 범위(#293)**: 1번 guard, 2번 중 입력 목록·대조 1·2번·할 일·maxTurns, 3번 중 "계획 검토" 문장과 checkout 금지 문장, 4번(Bash 없이 Read·Grep·Glob만, docs-auditor Bash는 2단계 #294)만 옮긴다. readonly-bash 변경(2번의 hook 인자 `verify`·scratchpad 규칙)과 security Bash는 2단계(#294, hook이 서브에이전트에 실제로 걸리는 것이 5번으로 확인된 뒤 별도 PR). maxTurns 60 근거: pr-auditor가 12/7 두 번(#283, #288) 30턴 한도에서 보고 없이 멈췄고, v4에서 테스트 실행·변형 검사까지 맡는다. 입력 목록에는 PR 본문 '남은 위험' 절(허브가 넘김, 자가 점검 칸 제외)을 더했다.
 
 ## 형식 근거 (Claude Code 공식 문서 sub-agents, 11/24 확인)
 - 파일 = YAML frontmatter + 본문(시스템 프롬프트). 필수는 `name`, `description`뿐이다.
