@@ -22,6 +22,14 @@ test("operator and viewer: no button anywhere", async ({ page }) => {
   }
 });
 
+test("admin: a staff person whose sign-in is not linked says so; operator does not see it", async ({ page }) => {
+  await signIn(page, "admin");
+  await expect(row(page, "Dohyun Kang").getByTestId("pp-no-login")).toContainText("No sign-in linked");
+  await expect(row(page, "Haeun Kim").getByTestId("pp-no-login")).toHaveCount(0);
+  await signIn(page, "operator");
+  await expect(page.getByTestId("pp-no-login")).toHaveCount(0);
+});
+
 test("admin at 390px: only on unverified e-mail; dialog; success shows Verified; no sideways scroll", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, "admin");
@@ -37,6 +45,8 @@ test("admin at 390px: only on unverified e-mail; dialog; success shows Verified;
   await expect(d).toContainText("Dohyun Kang");
   await expect(d).toContainText("d•••@msp.example");
   await expect(d).toContainText("Only do this if you know this address belongs to this person.");
+  await expect(d).toContainText("This sends nothing.");
+  await expect(d).toContainText("Settings › Users › Link…");
   await noHScroll(page);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/verify-dialog-390.png` });
   await page.getByTestId("pp-verify-note").fill("Confirmed in person");

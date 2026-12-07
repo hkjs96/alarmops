@@ -6,7 +6,7 @@
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { canVerifyEmail, type PersonRow } from "@/lib/people-view";
+import { canVerifyEmail, noSignInLinked, type PersonRow } from "@/lib/people-view";
 
 const h = vi.hoisted(() => ({ mark: vi.fn(), refresh: vi.fn(), toast: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: h.refresh, push: vi.fn(), replace: vi.fn() }), usePathname: () => "/people" }));
@@ -30,6 +30,14 @@ describe("canVerifyEmail: who gets the button", () => {
   });
 });
 
+describe("QA P2: noSignInLinked (needs GET /users; unknown = no statement)", () => {
+  it("true only when the linked ids are known and this person is not among them", () => {
+    expect(noSignInLinked(row(), new Set(["ct_haeun"]))).toBe(true);
+    expect(noSignInLinked(row(), new Set(["ct_jiwoo"]))).toBe(false);
+    expect(noSignInLinked(row(), undefined)).toBe(false);
+  });
+});
+
 describe("the dialog", () => {
   beforeEach(() => { h.mark.mockReset(); h.refresh.mockReset(); h.toast.mockReset(); });
   const mount = async () => {
@@ -49,6 +57,26 @@ describe("the dialog", () => {
     expect(d.textContent).toContain("j•••@msp.example");
     expect(d.textContent).toContain("Only do this if you know this address belongs to this person.");
     expect(screen.getByTestId("pp-verify-note")).toBeTruthy();
+  });
+  it("QA P1: the words are the real rule: sends nothing; copies need a linked sign-in, a verified e-mail and the company domain; the note is saved in the audit log", async () => {
+    await mount();
+    fireEvent.click(screen.getByTestId("pp-verify-btn"));
+    const t = screen.getByTestId("confirm-dialog").textContent!;
+    expect(t).toContain("This sends nothing.");
+    expect(t).toContain("Summary e-mail copies go to staff whose sign-in is linked to this person (Settings › Users › Link…), whose e-mail is verified and on the company domain.");
+    expect(t).not.toContain("Verified staff e-mail addresses receive copies");
+    expect(t).toContain("audit log");
+  });
+  it("QA P1: the notice after a success tells that a linked sign-in is also needed, with a link to Settings › Users", async () => {
+    h.mark.mockResolvedValue({ ok: true, data: { verified: true } });
+    await mount();
+    fireEvent.click(screen.getByTestId("pp-verify-btn"));
+    await new Promise((r) => setTimeout(r, 700));
+    fireEvent.click(document.querySelector('button[data-role="confirm"]')!);
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+    const [text, action] = h.toast.mock.calls[0]!;
+    expect(text).toContain("For summary copies they also need a sign-in linked to them (Settings › Users).");
+    expect(action).toMatchObject({ href: "/settings/users" });
   });
   it("confirm sends the id and the note; the dialog closes, the page is read again, the notice says so", async () => {
     h.mark.mockResolvedValue({ ok: true, data: { verified: true } });
