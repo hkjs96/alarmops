@@ -819,7 +819,8 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
             }
           }
           await tx.query('RELEASE SAVEPOINT sso_confirm');
-        } catch {
+        } catch (err) {
+          console.warn('user.google_bind.sso_confirm_failed', { code: pgCode(err) ?? 'unknown' }); // tag + SQLSTATE only: no e-mail, sub, user id or message
           await tx.query('ROLLBACK TO SAVEPOINT sso_confirm'); // if even this fails the transaction is gone and the error is the caller's
         }
         return 'bound' as const;
