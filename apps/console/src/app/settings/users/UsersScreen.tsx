@@ -119,7 +119,9 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
       setBusy(false);
       if (!lr.ok) { setErr(linkErrorText(lr)); return; }
       setAsk(null);
-      say(type === "link" ? `${user.name} now acts as ${person?.name ?? "this person"}. It applies from their next page load.` : `${user.name} is no longer linked to ${user.contactName ?? "a person"}.`);
+      const chosen = type === "link" ? staff.find((c) => c.id === linkSel) : undefined;
+      const next = chosen?.emailUnverified === true;
+      say(type === "link" ? `${user.name} now acts as ${person?.name ?? "this person"}. ${next ? "Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies. " : ""}It applies from their next page load.` : `${user.name} is no longer linked to ${user.contactName ?? "a person"}.`, next);
       router.refresh();
       return;
     }
@@ -276,7 +278,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
             ) : null}
             {ask.type === "link" ? (
               <>
-                <p className="us-hint" data-testid="us-link-purpose">Linking connects this sign-in to a staff member on the People page, so shifts, pages and summary e-mail reach them under their own name.</p>
+                <p className="us-hint" data-testid="us-link-purpose">Linking connects this sign-in to a staff member on the People page, so they are recognised when they sign in (their own shifts and contact numbers) and get the summary e-mail copies (they also need a verified company e-mail).</p>
                 {/* a label around the select would make Playwright read an option's state from the select: the label sits beside it */}
                 <div className="us-dlg-sel"><label htmlFor="us-link-select" className="us-l b sm">Staff member</label>
                   <select id="us-link-select" className="inp" value={linkSel} onChange={(e) => setLinkSel(e.target.value)} data-testid="us-link-select">

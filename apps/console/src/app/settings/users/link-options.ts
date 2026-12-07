@@ -4,7 +4,7 @@
  * user list anyway, so it tells them nothing new). No server-only imports: the page, the dialog and the tests use this file.
  */
 export interface LinkOption { id: string; name: string; label: string; disabled: boolean; current: boolean }
-export interface LinkContact { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean }
+export interface LinkContact { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean; /** has an e-mail that is not verified yet (the Link result then says to confirm it on People); absent = unknown */ emailUnverified?: boolean }
 export interface LinkUser { id: string; name: string; contactId?: string | null }
 
 /** `holders`: every staff login's link, read without the list filter (falls back to `users`) */
