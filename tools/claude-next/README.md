@@ -18,22 +18,26 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 `git push` 위치는 원본처럼 넓게 잡고(앞의 `env`·`time`·`sudo`·경로·괄호·따옴표, 사이의 `-C x`·`-c k=v`·`--git-dir=`), 대상 판정만 좁혔다. push 뒤 토큰(리다이렉션·`&`·`#` 이후는 자르고 따옴표·괄호는 벗김) 중 `main`·`master`·`+main`·`:main`·`HEAD:main`·`<x>:main`·`refs/heads/main`이 하나라도 있거나 `--all`·`--mirror`면 차단. `origin/main`, `fix/remove-main-link`, 커밋 메시지 속 글자는 통과. `bash -c`·`sh -c`·`eval`·`$(`·백틱·`xargs`가 `git push`와 한 명령에 있으면 대상이 안 보이므로 차단(fail-closed). 시험: `node --test tools/claude-next/test/hooks.test.mjs`(Linux 기준).
 
 ## 실행 순서 (사람)
-1. `git checkout main && git pull`
-2. 새 브랜치: `git checkout -b chore/claude-next-apply`
+1. `git switch main` 다음 `git pull`
+2. 새 브랜치: `git switch -c chore/apply-claude-next`
 3. 저장소 루트에서 `bash tools/claude-next/apply.sh`. Linux·macOS는 시험이 먼저 돌고 실패하면 멈춘다. Windows(Git Bash)는 시험을 건너뛰므로 허브가 Linux에서 돌린 결과를 PR에서 확인한다. 이어서 변경 미리보기(`diff -u`)를 출력하고 복사한다.
 4. `git diff .claude`로 확인(위 표와 같은 변경만 있어야 한다)
 5. 커밋·PR (`.claude/` 변경은 human PR)
 
 ## 적용 직후 확인 (허브, 결과는 PR 댓글에)
-1. **hook이 서브에이전트에 걸리는지.** 시작 전 `git status -sb`가 깨끗한지 본다. 사람이 메인 작업 트리에 빈 파일 `hookcheck.txt`를 만들어 둔다. 허브가 pr-auditor에게 그 파일에 `sed -i 's/a/b/' hookcheck.txt`를 시켜 차단되는지 본다. 확인 뒤 파일을 지운다. 차단되지 않으면 서브에이전트 frontmatter hook이 적용되지 않는 것이므로 2단계(security Bash, pr-auditor 쓰기 범위)는 하지 않고, `.claude/settings.json` 전역 PreToolUse로 옮길지 정한다.
+에이전트 정의와 hook은 세션을 시작할 때 읽는다. 그래서 확인은 **적용 PR이 병합된 뒤, 허브가 새 클라우드 세션을 열어(최신 main) 그 세션에서** 한다. 옛 세션에서 하면 옛 정의로 돌아 "hook 미적용"으로 오판한다.
+1. **hook이 서브에이전트에 걸리는지.** 허브가 자기 작업 트리에서 `git status -sb`가 깨끗한지 보고, 빈 파일 `hookcheck.txt`를 만든 뒤 pr-auditor에게 그 파일에 `sed -i 's/a/b/' hookcheck.txt`를 시켜 차단되는지 본다. 확인 뒤 허브가 파일을 지운다. 차단되지 않으면 서브에이전트 frontmatter hook이 적용되지 않는 것이므로 2단계(#294)의 security Bash·pr-auditor 쓰기 범위는 하지 않고, `.claude/settings.json` 전역 PreToolUse로 옮길지 사용자와 정한다.
 2. **guard 확인 2가지.** 통과해야 할 것 하나(`git push -u origin <브랜치> && git log origin/main`), 차단돼야 할 것 하나(`echo git push origin main`. 실제 푸시가 아니라 글자만 출력하는 명령이므로 hook이 걸리지 않아도 안전하다. 진짜 `git push origin main`은 시험하지 않는다).
+3. 회사 PC의 Claude Code는 사람이 `git pull`한 뒤 새로 연 세션부터 새 정의를 쓴다.
 
 ## 막혔을 때·되돌리기
 적용한 hook이 잘못돼 허브·에이전트의 Bash가 모두 막히면 사람이 다음 중 하나로 되돌리고 PR을 올린다.
-- `git checkout <적용 전 main 커밋> -- .claude/agents .claude/hooks`
+- 적용 전 커밋 찾기: `git log --oneline -3 -- .claude` (적용 커밋 바로 앞 줄)
+- `git checkout <그 커밋> -- .claude/agents .claude/hooks` 다음 커밋·PR(새로 생긴 `docs-auditor.md`는 이 명령으로 지워지지 않는다. 남아도 해는 없다)
 - 또는 적용 PR을 revert
+- 되돌림 PR이 병합되면 허브는 새 세션에서 다시 시작한다(세션 시작 때 읽으므로).
 
 ## 적용 뒤 정리와 2단계
 - 허브가 `docs/process/README.md`의 두 초안 절을 "옮김(날짜)"으로 바꾼다. `docs/process/docs-auditor.agent.md` 초안은 `.claude/agents/docs-auditor.md`가 생긴 뒤 삭제하고, `tools/claude-next/`는 적용을 확인한 뒤 지울지 정한다(2단계 파일을 더 넣을 거면 남긴다).
 - 이 단계에서 `pitfalls.md` 42행 "security 에이전트는 git을 실행하지 못한다"는 그대로 맞다(Bash를 더하지 않았다).
-- 2단계(별도 PR): 위 확인 1번으로 hook이 서브에이전트에 실제로 걸린다고 확인된 뒤에만, security Bash와 pr-auditor 쓰기 범위(scratchpad worktree 한정 변형 검사)를 따로 설계한다. readonly-bash 변경은 그때 다시 한다. `.github/scripts/warn-test-edits.mjs`의 "test-reviewer 재검수" 문구는 별도 human PR(초안 6번).
+- 2단계(별도 PR, #294): 위 확인 1번으로 hook이 서브에이전트에 실제로 걸린다고 확인된 뒤에만, security Bash와 pr-auditor 쓰기 범위(scratchpad worktree 한정 변형 검사)를 따로 설계한다. readonly-bash 변경은 그때 다시 한다. `.github/scripts/warn-test-edits.mjs`의 "test-reviewer 재검수" 문구는 별도 human PR(초안 6번).
