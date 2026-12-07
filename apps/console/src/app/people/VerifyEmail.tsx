@@ -14,7 +14,7 @@ const NOTE_MAX = 300;
  * (name and masked e-mail), a warning that this is a statement by the admin, and an optional note. The full address is never on the page.
  * The API writes the history and the audit row; here a success reads the list again and says so.
  */
-export function VerifyStaffEmail({ id, name, emailMasked }: { id: string; name: string; emailMasked: string }) {
+export function VerifyStaffEmail({ id, name, emailMasked, signInLinked }: { id: string; name: string; emailMasked: string; /** true = some sign-in is linked to this person; false or unknown = the page does not know of one */ signInLinked?: boolean }) {
   const router = useRouter();
   const { toast } = useShell();
   const [open, setOpen] = useState(false);
@@ -32,7 +32,8 @@ export function VerifyStaffEmail({ id, name, emailMasked }: { id: string; name: 
       return;
     }
     setOpen(false); setNote("");
-    toast(`E-mail of ${name} is marked verified. For summary copies they also need a sign-in linked to them (Settings › Users). Recorded in the audit log.`, { label: "Open Settings › Users", href: "/settings/users" });
+    if (signInLinked === true) toast(`E-mail of ${name} is marked verified. Summary copies now apply, if their sign-in is active and the address is on the company domain. Recorded in the audit log.`);
+    else toast(`E-mail of ${name} is marked verified. For summary copies they also need a sign-in linked to them (Settings › Users). Recorded in the audit log.`, { label: "Open Settings › Users", href: "/settings/users" });
     router.refresh();
   }
 
@@ -50,7 +51,7 @@ export function VerifyStaffEmail({ id, name, emailMasked }: { id: string; name: 
         <div className="pp-vdlg">
           <p style={{ marginTop: 0 }}><b>{name}</b> · <span className="pp-mono">{emailMasked}</span></p>
           <p><b>Only do this if you know this address belongs to this person.</b> This sends nothing.</p>
-          <p>Summary e-mail copies go to staff whose sign-in is linked to this person (Settings › Users › Link…), whose e-mail is verified and on the company domain.</p>
+          <p>Summary e-mail copies go to staff whose sign-in is linked to this person (Settings › Users › Link…) and active, whose e-mail is verified and on the company domain.</p>
           <div className="pp-f">
             <label htmlFor="pp-verify-note">Note (optional, saved in the audit log)</label>
             <input id="pp-verify-note" className="inp" value={note} maxLength={NOTE_MAX} onChange={(e) => setNote(e.target.value)} placeholder="For example: confirmed in person" autoComplete="off" data-testid="pp-verify-note" />
