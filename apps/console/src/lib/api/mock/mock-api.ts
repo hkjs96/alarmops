@@ -263,6 +263,11 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
       const extra = peopleApi.fixtureCustomerContacts(q.customerId).filter((c) => !seen.has(c.id) && (!q.needsAction || c.needsAction));
       return { ...r, items: [...r.items, ...extra].sort((a, b) => a.name.localeCompare(b.name)) };
     },
+    // a manual check of an MSP staff contact is the people store's; every other contact and method is the onboarding store's
+    async verifyContact(id, b) {
+      if (b.method === "manual" && (b.channel === "EMAIL" || b.channel === "SMS" || b.channel === "SLACK") && peopleApi.verifyStaffManual(id, b.channel)) return { verified: true, channel: b.channel, method: "manual" };
+      return onboardingApi.verifyContact(id, b);
+    },
     async createContact(b) { return "kind" in b ? peopleApi.createStaffContact(b) : onboardingApi.createContact(b); },
     async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}), contactId: ME.kind === "CUSTOMER" ? null : ME.contactId || null }; },
     async listIncidents(q = {}) {

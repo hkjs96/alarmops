@@ -13,7 +13,7 @@ import { attachBlocking, planTemplateAttach, planTemplateChange, templateBlockin
 import type { ResponderTemplateView, TemplateAttachInput, TemplateAttachOutcome, TemplateAttachWrite, TemplateCreate, TemplateImpactInput, TemplatePaging, TemplateRef, TemplateUpdate, TemplateUpdateOutcome } from './repo.js';
 import type { UserInfo } from './audience.js';
 import type { AlarmStateValue, ManagedAlarmFilter, ManagedAlarmRecord, MonitoringCursor, MonitoringOutside, MonitoringPage, MonitoringStateValue, ResourceFilter, ResourceRecord, ValueSourceValue } from './repo.js';
-import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome, UserContactOutcome, MspChannelRecord, MspChannelWriteOutcome, MspChannelTestClaim } from './repo.js';
+import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome, UserContactOutcome, StaffContactOutcome, MspChannelRecord, MspChannelWriteOutcome, MspChannelTestClaim } from './repo.js';
 import type { AccountPatch, AccountWriteOutcome, AuditTemplate, CloudAccountRecord, ContactPatch, ContactScopeInfo, ContactWriteOutcome, ContactsWorld, NewAccount, NewContact, VerificationIssue, VerificationLimits, IssueOutcome, VerificationLink, VerificationTaken, VerifyChannelValue, ExportIncidentRow, RetentionView, RevealLogFilter, RevealLogRow, UserContactLinkFilter, UserContactLinkRow, RevealWrite, RevealWriteOutcome } from './repo.js';
 import { MSP_CHANNEL_MAX, OFFBOARD_STEP_KEYS, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type MarkStepOutcome, type OffboardStepKey, type OffboardingState, type Principal, ResponderOp, ResponderWriteOutcome, RespondersState, RotationsWorld, AlertMemberRow, ApiRepository, IdempotentEntry, IncidentFilter, IncidentPage, NodeFilter, NotifiedPerson, OpenCounts, StatusCounts, UndoRecord } from './repo.js';
 
@@ -772,6 +772,7 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
       id: u.id, email: (u.email ?? `${u.id}@example.test`).toLowerCase(), name: u.name, kind: customerId ? 'CUSTOMER' : 'INTERNAL', customerId,
       role: u.role ?? (customerId ? 'VIEWER' : 'OPERATOR'), status: u.status ?? 'ACTIVE', googleBound: !!u.googleSub, lastLoginAt: u.lastLoginAt ?? null, createdAt: u.createdAt ?? new Date(0),
       contactId: u.contactId ?? null, contactName: u.contactId ? (this.contacts.get(u.contactId)?.name ?? null) : null,
+      contactActive: !!u.contactId && this.contacts.get(u.contactId)?.active === true && !customerId,
     };
   }
   private emailTaken(email: string, exceptId?: string): boolean {
@@ -834,13 +835,17 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     const u = this.users.get(userId);
     return u ? this.userRecord(u) : null;
   }
-  async createUser(n: NewUser, audit: AuditTemplate): Promise<UserRecord | 'EMAIL_EXISTS' | 'NO_SUCH_CUSTOMER'> {
+  async createUser(n: NewUser, audit: AuditTemplate): Promise<UserRecord | 'EMAIL_EXISTS' | 'NO_SUCH_CUSTOMER' | 'STAFF_EMAIL_EXISTS' | 'SLACK_EXISTS' | 'BUSY'> {
     if (n.customerId !== null && (!this.customers.has(n.customerId) || this.customers.get(n.customerId)!.status === 'TERMINATED')) return 'NO_SUCH_CUSTOMER';
     if (this.emailTaken(n.email)) return 'EMAIL_EXISTS';
+    const sc = n.staffContact;
+    if (sc && [...this.contacts.values()].some((c) => c.kind === 'INTERNAL' && (c.email ?? '').toLowerCase() === n.email)) return 'STAFF_EMAIL_EXISTS';
+    if (sc?.slackUserId && [...this.contacts.values()].some((c) => c.slackUserId === sc.slackUserId)) return 'SLACK_EXISTS';
     const id = `usr_${++this.userSeq}_${this.nextId('u')}`;
     const u = { id, name: n.name, contactId: null, email: n.email, role: n.role, customerId: n.customerId, status: n.status, googleSub: null, lastLoginAt: null, createdAt: audit.at };
     this.users.set(id, u);
     this.audits.push({ ...audit, customerId: n.customerId, targetId: id });
+    if (sc) this.makeStaffContact(u, n.name, n.email, sc.slackUserId, false, sc.now, sc.audit, 'add_user');
     return this.userRecord(u);
   }
   async updateUser(userId: string, patch: UserPatch, audit: AuditTemplate): Promise<UserWriteOutcome> {
@@ -859,7 +864,12 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
       u.customerId = patch.customerId;
     }
     u.role = role; u.status = status;
-    if (patch.clearGoogleSub) u.googleSub = null;
+    if (patch.clearGoogleSub) {
+      u.googleSub = null;
+      // the sso confirmation rested on this Google account: take it back (manual / link confirmations stay)
+      const c = u.contactId ? this.contacts.get(u.contactId) : undefined;
+      if (c && c.emailVerifiedVia === 'sso') { c.emailVerifiedAt = null; c.emailVerifiedVia = null; }
+    }
     this.audits.push({ ...audit, customerId: u.customerId ?? null, targetId: userId });
     return this.userRecord(u);
   }
@@ -877,6 +887,27 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     u.contactId = contactId;
     this.audits.push({ ...audit, customerId: null, targetId: userId, action: contactId === null ? 'user.contact.unlink' : 'user.contact.link', before: { contactId: before }, after: { contactId } });
     return this.userRecord(u);
+  }
+  /** The Contact of a login (#281): name and e-mail of the User, linked, with the audit row (`via` = which path made it). */
+  private makeStaffContact(u: { id: string; contactId: string | null }, name: string, email: string, slackUserId: string | null, emailVerified: boolean, now: Date, audit: AuditTemplate, via: 'manual' | 'add_user'): string {
+    const id = this.nextId('ct');
+    this.contacts.set(id, { id, kind: 'INTERNAL', customerId: null, name, active: true, email, phone: null, slackUserId, ...(emailVerified ? { emailVerifiedAt: now, emailVerifiedVia: 'sso' } : {}) });
+    u.contactId = id;
+    this.audits.push({ ...audit, customerId: null, targetId: u.id, before: { contactId: null }, after: { contactId: id, emailVerified, emailVerifiedVia: emailVerified ? 'sso' : null, slackProvided: slackUserId !== null, via } });
+    return id;
+  }
+  async createStaffContact(userId: string, slackUserId: string | null, now: Date, audit: AuditTemplate, via: 'manual' | 'add_user' = 'manual'): Promise<StaffContactOutcome> {
+    const u = this.users.get(userId);
+    if (!u) return 'NOT_FOUND';
+    if (u.customerId) return 'NOT_INTERNAL';
+    const rec = this.userRecord(u);
+    if (rec.status === 'DISABLED') return 'USER_INACTIVE';
+    if (u.contactId) return 'ALREADY_LINKED';
+    if ([...this.contacts.values()].some((c) => c.kind === 'INTERNAL' && (c.email ?? '').toLowerCase() === rec.email)) return 'EMAIL_EXISTS';
+    if (slackUserId && [...this.contacts.values()].some((c) => c.slackUserId === slackUserId)) return 'SLACK_EXISTS';
+    const emailVerified = !!u.googleSub && rec.status === 'ACTIVE';
+    const id = this.makeStaffContact(u, rec.name, rec.email, slackUserId, emailVerified, now, audit, via);
+    return { contactId: id, emailVerified };
   }
   async touchLastLogin(userId: string, at: Date): Promise<void> {
     const u = this.users.get(userId);
@@ -915,6 +946,12 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     if ([...this.users.values()].some((x) => x.id !== userId && x.googleSub === sub)) { audit('user.google_mismatch', 'GOOGLE_SUB_IN_USE'); return 'mismatch'; }
     u.googleSub = sub;
     audit('user.google_bind', 'FIRST_SIGN_IN');
+    // #281: the first sign-in proves the login address: confirm the linked staff Contact when it carries that very address
+    const c = u.contactId ? this.contacts.get(u.contactId) : undefined;
+    if (c && c.kind === 'INTERNAL' && c.active && !c.emailVerifiedAt && (c.email ?? '').toLowerCase() === this.userRecord(u).email) {
+      c.emailVerifiedAt = at; c.emailVerifiedVia = 'sso';
+      this.audits.push({ at, customerId: null, actorType: 'SYSTEM', actorId: null, action: 'contact.verify.sso', targetType: 'Contact', targetId: c.id, before: null, after: { channel: 'EMAIL', via: 'sso' } });
+    }
     return 'bound';
   }
 
@@ -1364,9 +1401,9 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
   async userContactLinkLog(f: UserContactLinkFilter): Promise<{ rows: UserContactLinkRow[]; hasMore: boolean }> {
     const side = (v: unknown): string | null => (typeof v === 'object' && v !== null && typeof (v as { contactId?: unknown }).contactId === 'string' ? (v as { contactId: string }).contactId : null);
     const rows = this.audits
-      .filter((a) => a.customerId === null && a.targetType === 'User' && (a.action === 'user.contact.link' || a.action === 'user.contact.unlink'))
+      .filter((a) => a.customerId === null && a.targetType === 'User' && (a.action === 'user.contact.link' || a.action === 'user.contact.create_link' || a.action === 'user.contact.unlink'))
       .map((a) => ({ a, id: this.auditIdOf(a), before: side(a.before), after: side(a.after) })) // ids are given in array order, so a row written later has a higher id
-      .filter((r) => (!f.action || r.a.action === (f.action === 'LINK' ? 'user.contact.link' : 'user.contact.unlink'))
+      .filter((r) => (!f.action || (r.a.action === 'user.contact.unlink') === (f.action === 'UNLINK'))
         && (!f.userId || r.a.targetId === f.userId) && (!f.contactId || r.before === f.contactId || r.after === f.contactId)
         && (!f.actorUserId || (r.a.actorType === 'USER' && r.a.actorId === f.actorUserId))
         && (!f.from || r.a.at >= f.from) && (!f.to || r.a.at <= f.to))
@@ -1376,9 +1413,10 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     return {
       hasMore: rows.length > f.limit,
       rows: rows.slice(0, f.limit).map((r): UserContactLinkRow => ({
-        id: r.id, at: r.a.at, action: r.a.action === 'user.contact.link' ? 'LINK' : 'UNLINK', actorType: r.a.actorType, actorId: r.a.actorId,
+        id: r.id, at: r.a.at, action: r.a.action === 'user.contact.unlink' ? 'UNLINK' : 'LINK', actorType: r.a.actorType, actorId: r.a.actorId,
         actorName: r.a.actorId ? this.users.get(r.a.actorId)?.name ?? null : null, userId: r.a.targetId, userName: this.users.get(r.a.targetId)?.name ?? null,
         beforeContact: contact(r.before), afterContact: contact(r.after),
+        via: typeof (r.a.after as { via?: unknown } | null | undefined)?.via === 'string' ? (r.a.after as { via: string }).via : null,
       })),
     };
   }

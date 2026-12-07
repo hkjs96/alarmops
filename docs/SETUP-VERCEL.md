@@ -272,7 +272,7 @@
 - `CONSOLE_ORIGIN`: 우선 `https://<프로젝트>.vercel.app`(D-54). 파일럿 전에 `https://console.<도메인>`으로 바꾼다(GO-LIVE 1-4). `https://호스트`까지만 쓴다. 끝의 `/`, 경로, `?`, `#`, 사용자 정보가 있으면 검사가 실패한다. `http://`도 안 된다.
 - `TRUSTED_PROXY`: 정확히 `1`. `true`나 ` 1`(공백)은 안 된다.
 - `DATABASE_URL`: 끝에 `?pgbouncer=true&connection_limit=1`. 만드는 법은 `docs/SETUP-PROD-DB.md` 3단계.
-- `SSO_ALLOWED_DOMAINS`: 쉼표 구분 도메인. `*`, 공백 섞인 항목, `@`가 든 항목은 안 된다.
+- `SSO_ALLOWED_DOMAINS`: 쉼표 구분 도메인. `*`, 공백 섞인 항목, `@`가 든 항목은 안 된다. 같은 값을 GitHub `central` 환경 변수 `SSO_ALLOWED_DOMAINS`에도 넣는다(GO-LIVE 4-2). 감시자 요약 이메일 사본의 수신 도메인 제한에 쓰이며, 거기서는 쉼표 뒤에 공백을 두지 않는다.
 - `SSO_ALLOWED_EMAILS`: Config로 넣으면 검사가 항목마다 정확한 주소인지 본다. Secret으로 두면 검사하지 않는다.
 - Secret 변수(`DATABASE_URL`, `SESSION_SECRET`, `TICK_SECRET`, `VERIFY_HASH_SECRET`, `GOOGLE_CLIENT_SECRET`)는 검사가 볼 수 없다. 빠지면 배포는 통과하고 실행 중에 실패한다(로그인 unavailable, 틱 503). 그래서 넣은 뒤 목록에서 이름을 눈으로 확인한다.
 - "4단계 후" 변수는 지금 넣지 않는다. GO-LIVE 4-5에서 넣는다.

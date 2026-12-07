@@ -319,6 +319,8 @@ export interface UserContactLinkFilter {
 export interface UserContactLinkRow {
   id: string; at: Date; action: 'LINK' | 'UNLINK'; actorType: string; actorId: string | null; actorName: string | null; userId: string; userName: string | null;
   beforeContact: { id: string; name: string | null } | null; afterContact: { id: string; name: string | null } | null;
+  /** Which path made a create_link row: 'manual' (the button) or 'add_user'; null for link / unlink rows. */
+  via: string | null;
 }
 /** One ContactRevealLog row with the names the review list shows. Never a contact value. */
 export interface RevealLogRow {
@@ -388,6 +390,8 @@ export interface UserRecord {
   googleBound: boolean; lastLoginAt: Date | null; createdAt: Date;
   /** The Contact linked to this User (Contact.userId), null when none (portal users never have one here). */
   contactId: string | null; contactName: string | null;
+  /** The linked Contact exists and is active (false: no link, an inactive Contact, a portal user). */
+  contactActive: boolean;
 }
 export interface UserFilter { kind?: 'INTERNAL' | 'CUSTOMER'; customerId?: string; status?: UserStatusValue; role?: Role; q?: string }
 /** `email` is already trimmed and lower-case. A CUSTOMER user is always VIEWER. */
@@ -399,7 +403,11 @@ export const MSP_CHANNEL_MAX = 10;
 /** 'LIMITED': the channel had a test attempt less than a minute ago (`retryAfterSec` >= 1); nothing was written. */
 export type MspChannelTestClaim = { kind: 'CLAIMED'; channel: MspChannelRecord } | { kind: 'LIMITED'; retryAfterSec: number } | { kind: 'NOT_FOUND' };
 
-export interface NewUser { email: string; name: string; customerId: string | null; role: Role; status: UserStatusValue }
+export interface NewUser {
+  email: string; name: string; customerId: string | null; role: Role; status: UserStatusValue;
+  /** #281: also create and link the staff Contact in the same transaction (INTERNAL users only). `audit` is the `user.contact.create_link` template (via add_user). */
+  staffContact?: { slackUserId: string | null; audit: AuditTemplate; now: Date };
+}
 /** `undefined` = unchanged. `customerId` (CUSTOMER users only) moves a portal user to another customer. `clearGoogleSub`: the next sign-in binds again. */
 export interface UserPatch { role?: Role; status?: UserStatusValue; customerId?: string; clearGoogleSub?: boolean }
 /**
@@ -413,6 +421,14 @@ export type UserWriteOutcome = UserRecord | 'NOT_FOUND' | 'LAST_ADMIN' | 'NO_SUC
  * 'BUSY': a retry-safe database failure (deadlock, serialization, lock or statement timeout); rolled back, nothing written.
  */
 export type UserContactOutcome = UserRecord | 'NOT_FOUND' | 'NOT_INTERNAL' | 'INVALID_CONTACT' | 'CONTACT_TAKEN' | 'BUSY';
+/**
+ * createStaffContact (#281): the new Contact's name and e-mail come from the User row inside the transaction, never from the caller.
+ * 'NOT_FOUND' no such User; 'NOT_INTERNAL' a portal user; 'USER_INACTIVE' DISABLED; 'ALREADY_LINKED' the User has a Contact already;
+ * 'EMAIL_EXISTS' an INTERNAL Contact with the same e-mail (case-insensitive) exists; 'SLACK_EXISTS' the Slack id is used by another Contact;
+ * 'BUSY' a retry-safe database failure (rolled back, nothing written). Every check runs again inside the write, after the User row is locked.
+ */
+export interface StaffContactResult { contactId: string; emailVerified: boolean }
+export type StaffContactOutcome = StaffContactResult | 'NOT_FOUND' | 'NOT_INTERNAL' | 'USER_INACTIVE' | 'ALREADY_LINKED' | 'EMAIL_EXISTS' | 'SLACK_EXISTS' | 'BUSY';
 export type EnrolOutcome =
   | { user: UserRecord; created: boolean }
   /** Nothing created: DOMAIN_UNKNOWN (no customer has the domain), AMBIGUOUS (more than one), CUSTOMER_INACTIVE, FREE_MAIL, STAFF_EMAIL (an INTERNAL user has the address), OTHER_CUSTOMER (a portal user of another customer has it), USER_INACTIVE (a DISABLED or PENDING user of that customer has it: nothing is created or changed), INVALID_EMAIL. */
@@ -611,7 +627,7 @@ export interface ApiRepository {
   recordReveal(w: RevealWrite): Promise<RevealWriteOutcome>;
   /** Newest first (at, id), one more than `limit` is NOT fetched: `hasMore` says whether there is another page. */
   revealLog(f: RevealLogFilter): Promise<{ rows: RevealLogRow[]; hasMore: boolean }>;
-  /** GET /user-contact-links: AuditLog rows with customerId NULL, targetType 'User', action user.contact.link / unlink. Newest first (at, id); `hasMore` says whether there is another page. */
+  /** GET /user-contact-links: AuditLog rows with customerId NULL, targetType 'User', action user.contact.link / create_link (both LINK) / unlink. Newest first (at, id); `hasMore` says whether there is another page. */
   userContactLinkLog(f: UserContactLinkFilter): Promise<{ rows: UserContactLinkRow[]; hasMore: boolean }>;
 
 
@@ -707,11 +723,16 @@ export interface ApiRepository {
   listUsers(f: UserFilter): Promise<UserRecord[]>;
   findUser(userId: string): Promise<UserRecord | null>;
   /** ONE transaction: row + audit (`audit` without customerId/targetId: the store fills them). 'EMAIL_EXISTS' (unique, case-insensitive), 'NO_SUCH_CUSTOMER'. */
-  createUser(n: NewUser, audit: AuditTemplate): Promise<UserRecord | 'EMAIL_EXISTS' | 'NO_SUCH_CUSTOMER'>;
+  createUser(n: NewUser, audit: AuditTemplate): Promise<UserRecord | 'EMAIL_EXISTS' | 'NO_SUCH_CUSTOMER' | 'STAFF_EMAIL_EXISTS' | 'SLACK_EXISTS' | 'BUSY'>;
   /** ONE transaction: the ACTIVE all-range ADMIN rows are locked, the last-admin rule is re-checked on the locked rows, the change and `audit` are written. */
   updateUser(userId: string, patch: UserPatch, audit: AuditTemplate): Promise<UserWriteOutcome>;
   /** Link (contactId) or unlink (null) the User's Contact in one transaction with its audit row; a previous link to another Contact is released. */
   setUserContact(userId: string, contactId: string | null, audit: AuditTemplate): Promise<UserContactOutcome>;
+  /**
+   * ONE transaction (#281): lock the User row, re-check, create the INTERNAL Contact from the User's name and e-mail (e-mail verified via 'sso' when the User has
+   * a Google account and is ACTIVE), link it (Contact.userId) and write `audit` (the store fills before/after: contact id, emailVerified, emailVerifiedVia, slackProvided).
+   */
+  createStaffContact(userId: string, slackUserId: string | null, now: Date, audit: AuditTemplate, via?: 'manual' | 'add_user'): Promise<StaffContactOutcome>;
   /** Sets `lastLoginAt` (no audit row; the console calls it after a successful sign-in). No-op for an unknown id. */
   touchLastLogin(userId: string, at: Date): Promise<void>;
   /** Login-domain enrolment (D-55 b). See EnrolOutcome. Idempotent and safe under parallel calls: one row per e-mail. */
