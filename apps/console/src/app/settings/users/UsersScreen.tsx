@@ -62,7 +62,8 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
   const [result, setResult] = useState("");
   const resultRef = useRef<HTMLDivElement>(null);
   const [said, setSaid] = useState(0);
-  const say = (text: string) => { setResult(text); setSaid((n) => n + 1); };
+  const [resultLink, setResultLink] = useState(false);
+  const say = (text: string, peopleLink = false) => { setResult(text); setResultLink(peopleLink); setSaid((n) => n + 1); };
   // after the commit: the line is display:none while empty, and an element that is not shown cannot take the focus
   useEffect(() => { if (said > 0) resultRef.current?.focus(); }, [said]);
 
@@ -102,7 +103,9 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
     setBusy(false);
     if (!r.ok) { const e = createContactErrorText(r); setCreateErr({ ...e, field: r.details?.fields !== undefined }); return; }
     setAsk(null);
-    say(`${user.name} now acts as ${user.name}, a new staff member. ${r.data.emailVerified ? "E-mail verified by Google sign-in." : "E-mail not verified yet."} It applies from their next page load.`);
+    say(`${user.name} is now on People as a staff member and this login acts as them. ${r.data.emailVerified
+      ? "E-mail verified by Google sign-in. It applies from their next page load."
+      : "E-mail not verified yet. Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies."}`, !r.data.emailVerified);
     router.refresh();
   }
 
@@ -156,7 +159,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
       </div>
 
       <div className="us-result" role="status" tabIndex={-1} ref={resultRef} data-testid="us-result">
-        {result ? <><span aria-hidden="true">✓</span><span>{result}</span></> : null}
+        {result ? <><span aria-hidden="true">✓</span><span>{result}{resultLink ? <> <Link href="/people">Open People</Link></> : null}</span></> : null}
       </div>
 
       {adding ? (
@@ -229,7 +232,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
       <ConfirmDialog
         open={ask !== null}
         title={!target ? "" : ask!.type === "role" ? `Change the role of ${target.name}` : ask!.type === "disable" ? `Disable ${target.name}?` : ask!.type === "enable" ? `${target.status === "PENDING" ? "Activate" : "Enable"} ${target.name}?`
-          : ask!.type === "move" ? `Move ${target.name} to another customer` : ask!.type === "link" ? `${target.contactId ? "Change" : "Link"} the person ${target.name} acts as` : ask!.type === "unlink" ? `Unlink ${target.name}?` : `Clear the Google link of ${target.name}?`}
+          : ask!.type === "move" ? `Move ${target.name} to another customer` : ask!.type === "link" ? (target.contactId ? `Change the staff member ${target.name} is linked to` : `Link ${target.name} to a staff member`) : ask!.type === "unlink" ? `Unlink ${target.name}?` : `Clear the Google link of ${target.name}?`}
         confirmLabel={busy ? "Working…" : !target ? "" : ask!.type === "role" ? `Change role to ${ROLE_LABEL[roleSel]}` : ask!.type === "disable" ? `Disable ${target.name}` : ask!.type === "enable" ? `${target.status === "PENDING" ? "Activate" : "Enable"} ${target.name}`
           : ask!.type === "move" ? `Move to ${cname(custSel)}` : ask!.type === "link" ? (picked ? `Link to ${picked.name}` : "Link") : ask!.type === "unlink" ? `Unlink ${target.name}` : "Clear Google link"}
         cancelLabel="Cancel" danger={ask?.type === "disable" || ask?.type === "google" || ask?.type === "unlink"} busy={busy}
@@ -272,20 +275,21 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
             ) : null}
             {ask.type === "link" ? (
               <>
+                <p className="us-hint" data-testid="us-link-purpose">Linking connects this sign-in to a staff member on the People page, so shifts, pages and summary e-mail reach them under their own name.</p>
                 {/* a label around the select would make Playwright read an option's state from the select: the label sits beside it */}
-                <div className="us-dlg-sel"><label htmlFor="us-link-select" className="us-l b sm">Person (MSP staff)</label>
+                <div className="us-dlg-sel"><label htmlFor="us-link-select" className="us-l b sm">Staff member</label>
                   <select id="us-link-select" className="inp" value={linkSel} onChange={(e) => setLinkSel(e.target.value)} data-testid="us-link-select">
-                    <option value="">Choose a person…</option>
+                    <option value="">Choose a staff member…</option>
                     {linkOptions.map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>)}
                   </select>
                 </div>
                 {picked ? <p data-testid="us-link-words">{linkConfirmText(target.role, target.name, picked.name)}</p> : <p className="us-hint">Choose the staff member this login acts as. Only active MSP staff who have no login yet can be chosen.{target.role === "VIEWER" ? " As a Viewer, they still cannot open contact numbers." : ""}</p>}
-                {staffTruncated ? <p className="us-hint" role="status" data-testid="us-link-truncated">Only the first 1000 staff records could be listed; a person after them cannot be chosen here yet.</p> : null}
+                {staffTruncated ? <p className="us-hint" role="status" data-testid="us-link-truncated">Only the first 1000 staff records could be listed; someone after them cannot be chosen here yet.</p> : null}
                 {staffError ? <p className="us-warn" role="status" data-testid="us-link-read-error"><span aria-hidden="true">▲</span><span>The people could not be read. Reload the page to try again.</span></p> : null}
                 {!staffError && !canChoose ? (
                   <div className="us-empty" role="status" data-testid="us-link-empty">
                     <b>No MSP staff member can be chosen yet.</b>
-                    <span>{target.contactId ? "Everyone is already linked to a login, or inactive." : "Everyone is already linked to a login, or inactive. Use “Create a staff member from this login” below, or add the person first."}</span>
+                    <span>{target.contactId ? "Everyone is already linked to a login, or deactivated." : "Everyone is already linked to a login, or deactivated. Use “Create a staff member from this login” below, or add them on People first."}</span>
                     <Link href="/people">Open People</Link>
                   </div>
                 ) : null}
@@ -296,7 +300,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
                     <div className="us-dlg-sel"><label htmlFor="us-create-slack" className="us-l b sm">Slack user id (optional)</label>
                       <input id="us-create-slack" className={`inp${createErr?.field ? " bad" : ""}`} value={slackIn} onChange={(e) => { setSlackIn(e.target.value); setCreateErr(null); }} placeholder="U01ABCDEF" autoComplete="off" spellCheck={false}
                         aria-describedby="us-create-help" aria-invalid={createErr?.field ? true : undefined} data-testid="us-create-slack" />
-                      <span id="us-create-help" className="us-hint">{SLACK_ID_HELP}</span>
+                      <span id="us-create-help" className="us-hint"><span data-testid="us-create-why">Without it, Slack pages can&apos;t reach them. Leave it empty to add it later on People.</span> {SLACK_ID_HELP}</span>
                     </div>
                     {createErr ? (
                       <div className="us-create-err" role="alert" data-testid="us-create-error"><span aria-hidden="true">✕</span><span>{createErr.text}{createErr.peopleLink ? <> <Link href="/people">Open People</Link></> : null}</span></div>

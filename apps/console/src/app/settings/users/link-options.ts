@@ -16,7 +16,7 @@ export function buildLinkOptions(o: { contacts: LinkContact[]; users: LinkUser[]
       const holder = (o.holders ?? o.users).find((u) => u.contactId === c.id);
       const current = holder !== undefined && holder.id === o.userId;
       const taken = holder !== undefined && !current;
-      return { id: c.id, name: c.name, current, disabled: taken, label: taken ? `${c.name} (linked to ${holder.name})` : current ? `${c.name} (current)` : c.name };
+      return { id: c.id, name: c.name, current, disabled: taken, label: taken ? `${c.name} — already linked to login ${holder.name}` : current ? `${c.name} (current)` : c.name };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
