@@ -19,6 +19,8 @@
 - `qa-ux.md`, 제목 `## 계획 단계 점검`: "허브가 계획·사람 작업 문서를 주면(화면이 아직 없을 때), '처음 하는 사람'으로 읽고 막히는 단계와 '왜 하는지'가 빠진 곳을 짚는다. 이 경우에 한해 화면 대신 문서를 본다."
 - 검토자(`security.md`·`pr-auditor.md`, docs-auditor)는 바꾸지 않는다. 자가 점검 칸은 허브가 확인하고 검토자에게 넘기지 않는다(D-60 원칙 2 유지, 12/7 사용자 결정).
 
+완성본: tools/claude-next/ (#289)
+
 ## `.claude/hooks`·에이전트 수정 초안 (12/7 운영 점검, 사람이 옮긴다, #289)
 점검 결과(허브 세션·서브에이전트 기록 기준): guard의 main 푸시 차단 26건이 모두 오탐이었다. 명령 어딘가에 `origin/main`이나 브랜치 이름의 `-main`만 있어도 걸렸고, 에이전트가 글자를 쪼개 피한 사례도 있다(12/7 이 PR의 커밋도 메시지 속 글자 때문에 막혔다). pr-auditor의 readonly-bash hook은 한 번도 걸리지 않았다(npm·npx 136회, `git worktree` 51회, 차단 0 — 원인 추정: 서브에이전트 frontmatter hook 미적용). 그리고 v4에서 pr-auditor는 테스트 실행·변형 검사를 맡는다.
 1. **guard.mjs 30행 main 푸시 규칙**: 명령 전체가 아니라 `git push`의 대상만 본다. 명령을 `;`·`&&`·`||`·`|`로 나누고, `git push` 조각에서 옵션을 뺀 마지막 인자가 `main`·`master`·`HEAD:main`·`<무엇>:main`·`refs/heads/main`일 때만 막는다. 회귀 시험: `git push -u origin fix/x && git log origin/main`(통과), `git push -u origin fix/remove-main-link`(통과), 커밋 메시지에 "main 푸시"가 든 `git commit`(통과), `git push origin main`(차단), `git push origin HEAD:main`(차단).
@@ -32,6 +34,8 @@
 4. **docs-auditor**: `docs/process/docs-auditor.agent.md`를 `.claude/agents/docs-auditor.md`로 옮긴다.
 5. **적용 확인**: 옮긴 뒤 pr-auditor에게 메인 작업 트리 파일 쓰기 한 번을 시켜 막히는지 본다. 막히지 않으면 hook이 적용되지 않는 것이므로 `.claude/settings.json`의 전역 PreToolUse로 옮길지 허브와 정한다.
 6. **CI 경고 문구**: `.github/scripts/warn-test-edits.mjs` 57·61행의 "test-reviewer 재검수"를 "pr-auditor 재확인"으로(별도 human PR).
+
+완성본: tools/claude-next/ (#289). **1단계 범위(#293)**: 1번 guard, 2번 중 입력 목록·대조 1·2번·할 일·maxTurns, 3번 중 "계획 검토" 문장과 checkout 금지 문장, 4번(Bash 없이 Read·Grep·Glob만, docs-auditor Bash는 2단계 #294)만 옮긴다. readonly-bash 변경(2번의 hook 인자 `verify`·scratchpad 규칙)과 security Bash는 2단계(#294, hook이 서브에이전트에 실제로 걸리는 것이 5번으로 확인된 뒤 별도 PR). maxTurns 60 근거: pr-auditor가 12/7 두 번(#283, #288) 30턴 한도에서 보고 없이 멈췄고, v4에서 테스트 실행·변형 검사까지 맡는다. 입력 목록에는 PR 본문 '남은 위험' 절(허브가 넘김, 자가 점검 칸 제외)을 더했다.
 
 ## 형식 근거 (Claude Code 공식 문서 sub-agents, 11/24 확인)
 - 파일 = YAML frontmatter + 본문(시스템 프롬프트). 필수는 `name`, `description`뿐이다.

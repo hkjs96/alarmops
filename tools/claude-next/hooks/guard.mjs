@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// PreToolUse 가드. Windows(Git Bash)와 macOS/Linux 모두에서 동작하도록 Node로 작성.
+// 종료 코드 2 = 차단(stderr가 Claude에게 전달됨), 0 = 허용.
+// 입력을 해석하지 못하면 통과시키지 않고 차단한다(fail-closed).
+
+const PROD = /(prod|production|운영)/i; // 운영 AWS 프로필·계정 별칭에 맞게 수정
+const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 맞게 수정
+
+// main/master 푸시 (#289, #293): `git push`가 나온 위치(앞의 env·time·sudo·경로·괄호·따옴표, 사이의 전역 옵션
+// -C x / -c k=v / --git-dir= 허용)부터 **그 줄 끝까지** 문자열에 정규식을 건다. 토큰 파싱도, ; && || | 분할도 없다
+// (따옴표 안 구분자로 조각이 갈리는 우회를 막으려고 줄바꿈 \r?\n|\r 으로만 나눈다).
+// 앞뒤가 글자·숫자·_·.·/·- 가 아닌 `main`/`master`(main, +main, :main, HEAD:main, 'main', main>x, main;),
+// `[refs/]heads/main|master`(HEAD:heads/main), --all, --mirror 면 차단한다. `origin/main`, `fix/remove-main-link`,
+// `main-fix`, `main.js` 는 앞뒤 조건으로 통과한다. push 앞의 커밋 메시지는 대상이 아니다.
+// 대상이 보이지 않는 형태(bash -c, sh -c, eval, $(, 백틱, xargs)는 같은 줄에 git push와 같이 있으면 차단(fail-closed).
+const PUSH_MAIN_AFTER = /(?<![\w./-])(?:main|master)(?![\w/-]|\.\w)/i;
+const PUSH_HEADS_AFTER = /(?:^|[\s:+'"=])(?:refs\/)?heads\/(?:main|master)(?![\w\/-]|\.\w)/i;
+const PUSH_ALL = /(?:^|\s)--(?:all|mirror)\b/;
+const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b([^\r\n]*)$/;
+const OPAQUE = /\b(?:bash|sh|zsh|dash)\s+-\w*c\b|\beval\b|\$\(|`|\bxargs\b/;
+function pushesToMain(cmd) {
+  for (const line of cmd.split(/\r?\n|\r/)) {
+    const m = GIT_PUSH.exec(line);
+    if (!m) continue;
+    if (OPAQUE.test(line)) return true;
+    if (PUSH_MAIN_AFTER.test(m[2]) || PUSH_HEADS_AFTER.test(m[2]) || PUSH_ALL.test(m[2])) return true;
+  }
+  return false;
+}
+
+function block(msg) {
+  process.stderr.write(`[guard] 차단: ${msg}\n`);
+  process.exit(2);
+}
+
+let raw = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (c) => (raw += c));
+process.stdin.on("end", () => {
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    block("가드가 입력을 해석하지 못했습니다(안전을 위해 차단).");
+  }
+  const tool = data.tool_name || "";
+  const input = data.tool_input || {};
+
+  if (tool === "Bash" || tool === "PowerShell") {
+    const cmd = String(input.command || "");
+    const rules = [
+      [/git\s+push\b[^\n]*(\s--force\b|\s-f\b)(?!-with-lease)/i, "강제 푸시 금지."],
+      [/git\s+(reset\s+--hard|clean\s+-[a-z]*f)/i, "작업 내용을 지우는 git 명령 금지."],
+      [/\brm\s+-[a-z]*r[a-z]*\s+(\/|~|\$HOME|[a-z]:[\\\/]?)(\s|$)/i, "루트·홈·드라이브 삭제 금지."],
+      [/Remove-Item[^\n]*-Recurse[^\n]*(\s[a-z]:\\?(\s|$)|\$HOME|~)/i, "드라이브·홈 재귀 삭제 금지."],
+      [new RegExp(`(--profile[\\s=]+\\S*${PROD.source}|AWS_PROFILE=\\S*${PROD.source})`, "i"), "운영 AWS 프로필 사용 금지. 개발 계정만 사용하세요."],
+      [new RegExp(`(--profile[\\s=]+\\S*${CUSTOMER.source}|AWS_PROFILE=\\S*${CUSTOMER.source})`, "i"), "실고객 프로필은 에이전트가 쓰지 않습니다. 사람이 별도 터미널에서 작업하세요."],
+      [/\b(sam|cdk|terraform)\s+(deploy|apply|destroy)\b/i, "에이전트는 배포하지 않습니다. GitHub Actions로 배포하세요."],
+      [/prisma\s+db\s+push\b/i, "db push 금지. prisma migrate dev / migrate deploy를 쓰세요."],
+      [/(^|[\s"'\/\\=<>|;])\.env(?!\.example)(\.[\w-]+)?(?=$|[\s"'<>|;])/i, "환경변수 파일 접근 금지(.env.example만 허용)."],
+      [/\.aws[\\\/](credentials|sso[\\\/]cache)/i, "AWS 자격증명·SSO 캐시 접근 금지."],
+      [/\b(aws\s+sso\s+login|aws\s+configure\s+export-credentials)\b/i, "SSO 로그인과 자격증명 내보내기는 사람이 직접 합니다."],
+    ];
+    if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
+    for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
+  }
+
+  if (["Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Grep", "Glob"].includes(tool)) {
+    const p = String(input.file_path || input.path || input.pattern || input.glob || "").replace(/\\/g, "/");
+    if (/(^|\/)\.env(\.[^/]*)?$/.test(p) && !p.endsWith(".env.example")) block("환경변수 파일 접근 금지(.env.example만 허용).");
+    if (/\.aws\/(credentials|sso\/cache)|id_rsa|\.pem$|\.pfx$/.test(p)) block("자격증명·키 파일 접근 금지.");
+    if (/(^|\/)\.claude\/(settings[^/]*\.json|hooks\/)/.test(p) && ["Edit", "Write", "MultiEdit"].includes(tool)) block("가드 설정은 사람이 직접 고칩니다.");
+  }
+
+  process.exit(0);
+});
