@@ -1,8 +1,8 @@
 /**
  * Who may receive a digest e-mail copy (user decision 12/6, D-55): only addresses in the domains that may sign in to the
  * console. The source is the console's own setting `SSO_ALLOWED_DOMAINS` (comma separated, plain, not a secret), parsed the
- * same way as apps/console/src/lib/users.ts `staffFenceDomains`. The Lambda gets it as an environment variable; wiring it into the template is a follow-up infra PR (until then the value is
- * missing and no e-mail copy is sent).
+ * same way as apps/console/src/lib/users.ts `staffFenceDomains`. The Lambda gets it as an environment variable from the central stack parameter `SsoAllowedDomains`
+ * (GitHub `central` variable `SSO_ALLOWED_DOMAINS`, #270).
  * Missing or empty = no domain = no e-mail copy (fail closed); the Slack digest and the watcher are not affected.
  */
 import type { DigestStaff, DigestStore } from './digest.js';
