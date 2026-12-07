@@ -2,7 +2,7 @@
  * Add user with a staff Contact (POST /users { staffContact }) and the first-sign-in confirmation on the SQL store (#281):
  * rollback of User + Contact + both audit rows on retry-safe failures, the stored row, and the sign-in / e-mail edit race.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApi, type ApiResponse } from '../../api/src/index.js';
 import { SROOT, SU, sworld } from '../../api/test/contract/staffContactContract.js';
 import { body } from '../../api/test/helpers.js';
@@ -128,6 +128,89 @@ describe('the e-mail confirmation of the first sign-in never costs the sign-in (
       expect(audits.map((a) => a.action)).toContain('user.google_bind');
       expect(audits.map((a) => a.action)).not.toContain('contact.verify.sso');
     } finally { await w.fx.close(); }
+  });
+});
+
+/**
+ * A client whose transaction REALLY aborts first: at the first statement for which `when` is true it sends `SELECT 1/0` (a real division_by_zero, so Postgres puts
+ * the transaction in the aborted state: every later statement fails with "current transaction is aborted" until a ROLLBACK TO SAVEPOINT), then throws `code`.
+ * `failing()` above throws in JS before anything is sent, which would pass without a SAVEPOINT too.
+ */
+function reallyAborting(client: SqlClient, code: string, when: (text: string, seen: string[]) => boolean): SqlClient {
+  return {
+    ...client,
+    query: (t, p) => client.query(t, p),
+    now: () => client.now(),
+    transaction: (fn) => client.transaction((tx: SqlExecutor) => {
+      const seen: string[] = [];
+      return fn({
+        query: async (t, p) => {
+          const text = String(t);
+          if (when(text, seen)) {
+            seen.push(text);
+            await tx.query('SELECT 1/0').catch(() => undefined);
+            throw Object.assign(new Error(`simulated ${code} after a real abort`), { code });
+          }
+          seen.push(text);
+          return tx.query(t as never, p as never) as never;
+        },
+      });
+    }),
+  } as SqlClient;
+}
+
+describe('the e-mail confirmation with a really aborted transaction (PR #288 re-review)', () => {
+  const CONFIRM = (t: string) => /UPDATE "Contact" SET "emailVerifiedAt" = \$2/.test(t);
+  const LOOKUP = (t: string) => /FROM "Contact" WHERE "userId" = \$1 AND "kind" = 'INTERNAL'/.test(t);
+  /** the audit insert that comes AFTER the confirming UPDATE (the first AuditLog insert of the sign-in is user.google_bind) */
+  const SSO_AUDIT = (t: string, seen: string[]) => /INSERT INTO "AuditLog"/.test(t) && seen.some(CONFIRM);
+  const run = async (code: string, when: (t: string, seen: string[]) => boolean) => {
+    const w = await sworld(make);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const cid = body(await w.call(SROOT, 'POST', `/users/${SU.nogoogle.id}/staff-contact`, { body: {} })).contactId as string;
+      const store = new SqlApiStore(reallyAborting(db.client, code, when));
+      expect(await store.bindGoogleSub(SU.nogoogle.id, 'g-secret-sub', w.sim.now)).toBe('bound');
+      const [u] = await db.client.query(`SELECT "googleSub" FROM "User" WHERE "id" = $1`, [SU.nogoogle.id]);
+      const [c] = await db.client.query(`SELECT "emailVerifiedAt", "emailVerifiedVia" FROM "Contact" WHERE "id" = $1`, [cid]);
+      const actions = (await w.fx.audits()).filter((a) => a.targetId === SU.nogoogle.id || a.targetId === cid).map((a) => a.action);
+      return { googleSub: u!.googleSub as string | null, verified: [c!.emailVerifiedAt, c!.emailVerifiedVia], actions, warns: warn.mock.calls.map((x) => x as unknown[]) };
+    } finally { warn.mockRestore(); await w.fx.close(); }
+  };
+
+  it.each([['40P01', CONFIRM], ['40001', LOOKUP], ['57014', CONFIRM]] as const)('%s with the transaction aborted: bound, the Google account and its audit row stay, nothing is confirmed', async (code, when) => {
+    const r = await run(code, when);
+    expect(r.googleSub).toBe('g-secret-sub');
+    expect(r.verified).toEqual([null, null]);
+    expect(r.actions).toContain('user.google_bind');
+    expect(r.actions).not.toContain('contact.verify.sso');
+  });
+
+  it('atomic: the UPDATE succeeded but the contact.verify.sso audit insert fails: the UPDATE is rolled back with it, the Contact stays unverified, the sign-in works', async () => {
+    const r = await run('40001', SSO_AUDIT);
+    expect(r.googleSub).toBe('g-secret-sub');
+    expect(r.verified).toEqual([null, null]); // no "verified without an audit row"
+    expect(r.actions).toContain('user.google_bind');
+    expect(r.actions).not.toContain('contact.verify.sso');
+  });
+
+  it('a failure leaves one warning `user.google_bind.sso_confirm_failed` with the SQLSTATE only: no e-mail, name, sub, user or contact id, no message', async () => {
+    const r = await run('40P01', CONFIRM);
+    const mine = r.warns.filter((c) => c[0] === 'user.google_bind.sso_confirm_failed');
+    expect(mine).toEqual([['user.google_bind.sso_confirm_failed', { code: '40P01' }]]);
+    const text = JSON.stringify(r.warns);
+    for (const leak of ['noah@msp.example', 'Noah', 'g-secret-sub', SU.nogoogle.id, 'simulated', 'division']) expect(text).not.toContain(leak);
+  });
+
+  it('an error without a SQLSTATE is logged with code unknown', async () => {
+    const w = await sworld(make);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await w.call(SROOT, 'POST', `/users/${SU.nogoogle.id}/staff-contact`, { body: {} });
+      const client = { ...db.client, query: (t: string, p: never) => db.client.query(t, p), now: () => db.client.now(), transaction: (fn: never) => db.client.transaction((tx: SqlExecutor) => (fn as (x: SqlExecutor) => Promise<unknown>)({ query: (t: string, p: never) => { if (CONFIRM(t)) throw new Error('boom with noah@msp.example'); return tx.query(t as never, p) as never; } })) } as unknown as SqlClient;
+      expect(await new SqlApiStore(client).bindGoogleSub(SU.nogoogle.id, 'g-x', w.sim.now)).toBe('bound');
+      expect(warn.mock.calls).toEqual([['user.google_bind.sso_confirm_failed', { code: 'unknown' }]]);
+    } finally { warn.mockRestore(); await w.fx.close(); }
   });
 });
 
