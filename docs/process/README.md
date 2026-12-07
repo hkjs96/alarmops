@@ -11,7 +11,7 @@
 
 워크플로는 전체 단계가 필요한 PR(권한·IAM·DB·워크플로·새 기능)에만 쓴다.
 
-구현 지시를 쓸 때는 `docs/process/self-check.md`(PR 전 자가 점검표 9개와 허브 점검표, 12/7)와 `docs/process/pitfalls.md`의 해당 영역 항목을 지시문에 붙인다(11/27·12/7, 검토 왕복을 줄이려고 둔다). PR 본문은 `.github/pull_request_template.md`의 "자가 점검"·"D-60 기록" 칸을 채운다.
+구현 지시를 쓸 때는 `docs/process/self-check.md`(PR 전 자가 점검표 9개와 허브 점검표, 12/7)와 `docs/process/pitfalls.md`의 "검토 진행"·"문서와 스크립트" 절(모든 지시문), 해당 영역 절을 지시문에 붙인다(11/27·12/7, 검토 왕복을 줄이려고 둔다). PR 본문은 `.github/pull_request_template.md`의 "자가 점검"·"D-60 기록" 칸을 채운다.
 
 ## `.claude/agents` 수정 초안 (12/7, 사람이 옮긴다)
 에이전트는 `.claude/`에 쓸 수 없다. 아래를 각 파일 본문 끝에 **별도 제목과 함께** 붙인다(infra.md 끝의 "TagWriter 검증 과제" 목록에 섞이지 않게).
