@@ -159,3 +159,13 @@ test('readonly verify: existing behavior kept', () => {
   denied(ro('verify', 'cat .env'));
   denied(ro('verify', 'make deploy'));
 });
+
+test('readonly verify: scratchpad scripts cannot run commands or write elsewhere', () => {
+  denied(ro('verify', `perl -i -pe 'system("rm -rf /")' ${wt}/a.txt`));
+  denied(ro('verify', `perl -i -pe 's/a/system("x")/e' ${wt}/a.txt`));
+  denied(ro('verify', `sed -i 's/a/b/w ${MAIN_TREE}/x' ${wt}/a.txt`));
+  denied(ro('verify', `sed -i '1e id' ${wt}/a.txt`));
+  denied(ro('verify', `git worktree add -b newbranch ${scratch}/wt-3 HEAD`));
+  denied(ro('verify', `git -C ${wt} diff --output=${MAIN_TREE}/x`));
+  denied(ro('verify', `git -C ${wt} commit -am x`));
+});

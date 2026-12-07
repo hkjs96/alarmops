@@ -6,6 +6,21 @@
 const PROD = /(prod|production|운영)/i; // 운영 AWS 프로필·계정 별칭에 맞게 수정
 const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 맞게 수정
 
+// main/master 푸시: 명령을 ; && || | 줄바꿈으로 나눈 뒤 `git push` 조각만 본다.
+// 옵션을 뺀 마지막 인자(대상 refspec)가 main·master·<x>:main·refs/heads/main 일 때만 true.
+// 명령 안의 다른 글자(origin/main, 브랜치 이름의 -main, 커밋 메시지)는 보지 않는다. (#289)
+const PUSH_MAIN_REFSPEC = /^\+?(?:[^:]*:)?(?:refs\/heads\/)?(?:main|master)$/i;
+function pushesToMain(cmd) {
+  for (const seg of cmd.split(/&&|\|\||;|\||\n/)) {
+    const t = seg.trim().replace(/^(\w+=\S*\s+)+/, "").split(/\s+/);
+    if (t[0] !== "git" || t[1] !== "push") continue;
+    const args = t.slice(2).filter((a) => a && !a.startsWith("-")).map((a) => a.replace(/^["']|["']$/g, ""));
+    const target = args[args.length - 1];
+    if (target && PUSH_MAIN_REFSPEC.test(target)) return true;
+  }
+  return false;
+}
+
 function block(msg) {
   process.stderr.write(`[guard] 차단: ${msg}\n`);
   process.exit(2);
@@ -27,7 +42,6 @@ process.stdin.on("end", () => {
   if (tool === "Bash" || tool === "PowerShell") {
     const cmd = String(input.command || "");
     const rules = [
-      [/git\s+push\b[^\n]*\b(main|master)\b/i, "main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요."],
       [/git\s+push\b[^\n]*(\s--force\b|\s-f\b)(?!-with-lease)/i, "강제 푸시 금지."],
       [/git\s+(reset\s+--hard|clean\s+-[a-z]*f)/i, "작업 내용을 지우는 git 명령 금지."],
       [/\brm\s+-[a-z]*r[a-z]*\s+(\/|~|\$HOME|[a-z]:[\\\/]?)(\s|$)/i, "루트·홈·드라이브 삭제 금지."],
@@ -40,6 +54,7 @@ process.stdin.on("end", () => {
       [/\.aws[\\\/](credentials|sso[\\\/]cache)/i, "AWS 자격증명·SSO 캐시 접근 금지."],
       [/\b(aws\s+sso\s+login|aws\s+configure\s+export-credentials)\b/i, "SSO 로그인과 자격증명 내보내기는 사람이 직접 합니다."],
     ];
+    if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
   }
 
