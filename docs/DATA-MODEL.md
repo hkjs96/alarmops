@@ -67,6 +67,7 @@
 | createdAt, updatedAt | | |
 
 - UQ(slackUserId) where not null, IX(customerId), IX(kind).
+- INTERNAL Contact의 이메일(lower) 유일 제약은 **없다**. `POST /users/{id}/staff-contact`(#281)에서 같은 로그인의 동시 요청은 User 행 잠금이 막고, 같은 이메일 INTERNAL Contact 검사는 **최선 노력**이다(`POST /contacts`·Contact 이메일 수정은 이 검사와 잠금을 거치지 않아 그 경로와의 경합으로 중복이 생길 수 있다. 근본 해결은 유일 인덱스, #284). 확인 표시는 `emailVerifiedVia = 'sso'`(로그인 계정이 증명한 주소)를 쓴다.
 - `CUSTOMER` Contact는 **자기 고객**의 Responder·고객 로테이션·단계에만 들어갈 수 있다(다른 고객·MSP 로테이션 금지, 앱 검증 + 트리거). 단계·로테이션 대상이 되려면 Responder.role = PAGEABLE. Phone 칩은 SMS·Voice 두 채널로 표시.
 
 ### ContactScope (고객 사람이 알림받는 범위, D-29)

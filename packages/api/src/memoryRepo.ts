@@ -13,7 +13,7 @@ import { attachBlocking, planTemplateAttach, planTemplateChange, templateBlockin
 import type { ResponderTemplateView, TemplateAttachInput, TemplateAttachOutcome, TemplateAttachWrite, TemplateCreate, TemplateImpactInput, TemplatePaging, TemplateRef, TemplateUpdate, TemplateUpdateOutcome } from './repo.js';
 import type { UserInfo } from './audience.js';
 import type { AlarmStateValue, ManagedAlarmFilter, ManagedAlarmRecord, MonitoringCursor, MonitoringOutside, MonitoringPage, MonitoringStateValue, ResourceFilter, ResourceRecord, ValueSourceValue } from './repo.js';
-import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome, UserContactOutcome, MspChannelRecord, MspChannelWriteOutcome, MspChannelTestClaim } from './repo.js';
+import type { CustomerProfile, CustomerProfilePatch, CustomerUpdateOutcome, OrgWriteOutcome, ProjectRecord, ServiceRecord, BindGoogleOutcome, EnrolOutcome, NewUser, UserFilter, UserPatch, UserRecord, UserWriteOutcome, UserContactOutcome, StaffContactOutcome, MspChannelRecord, MspChannelWriteOutcome, MspChannelTestClaim } from './repo.js';
 import type { AccountPatch, AccountWriteOutcome, AuditTemplate, CloudAccountRecord, ContactPatch, ContactScopeInfo, ContactWriteOutcome, ContactsWorld, NewAccount, NewContact, VerificationIssue, VerificationLimits, IssueOutcome, VerificationLink, VerificationTaken, VerifyChannelValue, ExportIncidentRow, RetentionView, RevealLogFilter, RevealLogRow, UserContactLinkFilter, UserContactLinkRow, RevealWrite, RevealWriteOutcome } from './repo.js';
 import { MSP_CHANNEL_MAX, OFFBOARD_STEP_KEYS, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type MarkStepOutcome, type OffboardStepKey, type OffboardingState, type Principal, ResponderOp, ResponderWriteOutcome, RespondersState, RotationsWorld, AlertMemberRow, ApiRepository, IdempotentEntry, IncidentFilter, IncidentPage, NodeFilter, NotifiedPerson, OpenCounts, StatusCounts, UndoRecord } from './repo.js';
 
@@ -878,6 +878,22 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     this.audits.push({ ...audit, customerId: null, targetId: userId, action: contactId === null ? 'user.contact.unlink' : 'user.contact.link', before: { contactId: before }, after: { contactId } });
     return this.userRecord(u);
   }
+  async createStaffContact(userId: string, slackUserId: string | null, now: Date, audit: AuditTemplate): Promise<StaffContactOutcome> {
+    const u = this.users.get(userId);
+    if (!u) return 'NOT_FOUND';
+    if (u.customerId) return 'NOT_INTERNAL';
+    const rec = this.userRecord(u);
+    if (rec.status === 'DISABLED') return 'USER_INACTIVE';
+    if (u.contactId) return 'ALREADY_LINKED';
+    if ([...this.contacts.values()].some((c) => c.kind === 'INTERNAL' && (c.email ?? '').toLowerCase() === rec.email)) return 'EMAIL_EXISTS';
+    if (slackUserId && [...this.contacts.values()].some((c) => c.slackUserId === slackUserId)) return 'SLACK_EXISTS';
+    const emailVerified = !!u.googleSub && rec.status === 'ACTIVE';
+    const id = this.nextId('ct');
+    this.contacts.set(id, { id, kind: 'INTERNAL', customerId: null, name: rec.name, active: true, email: rec.email, phone: null, slackUserId, ...(emailVerified ? { emailVerifiedAt: now, emailVerifiedVia: 'sso' } : {}) });
+    u.contactId = id;
+    this.audits.push({ ...audit, customerId: null, targetId: userId, before: { contactId: null }, after: { contactId: id, emailVerified, emailVerifiedVia: emailVerified ? 'sso' : null, slackProvided: slackUserId !== null } });
+    return { contactId: id, emailVerified };
+  }
   async touchLastLogin(userId: string, at: Date): Promise<void> {
     const u = this.users.get(userId);
     if (u) u.lastLoginAt = at;
@@ -1364,9 +1380,9 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
   async userContactLinkLog(f: UserContactLinkFilter): Promise<{ rows: UserContactLinkRow[]; hasMore: boolean }> {
     const side = (v: unknown): string | null => (typeof v === 'object' && v !== null && typeof (v as { contactId?: unknown }).contactId === 'string' ? (v as { contactId: string }).contactId : null);
     const rows = this.audits
-      .filter((a) => a.customerId === null && a.targetType === 'User' && (a.action === 'user.contact.link' || a.action === 'user.contact.unlink'))
+      .filter((a) => a.customerId === null && a.targetType === 'User' && (a.action === 'user.contact.link' || a.action === 'user.contact.create_link' || a.action === 'user.contact.unlink'))
       .map((a) => ({ a, id: this.auditIdOf(a), before: side(a.before), after: side(a.after) })) // ids are given in array order, so a row written later has a higher id
-      .filter((r) => (!f.action || r.a.action === (f.action === 'LINK' ? 'user.contact.link' : 'user.contact.unlink'))
+      .filter((r) => (!f.action || (r.a.action === 'user.contact.unlink') === (f.action === 'UNLINK'))
         && (!f.userId || r.a.targetId === f.userId) && (!f.contactId || r.before === f.contactId || r.after === f.contactId)
         && (!f.actorUserId || (r.a.actorType === 'USER' && r.a.actorId === f.actorUserId))
         && (!f.from || r.a.at >= f.from) && (!f.to || r.a.at <= f.to))
@@ -1376,7 +1392,7 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     return {
       hasMore: rows.length > f.limit,
       rows: rows.slice(0, f.limit).map((r): UserContactLinkRow => ({
-        id: r.id, at: r.a.at, action: r.a.action === 'user.contact.link' ? 'LINK' : 'UNLINK', actorType: r.a.actorType, actorId: r.a.actorId,
+        id: r.id, at: r.a.at, action: r.a.action === 'user.contact.unlink' ? 'UNLINK' : 'LINK', actorType: r.a.actorType, actorId: r.a.actorId,
         actorName: r.a.actorId ? this.users.get(r.a.actorId)?.name ?? null : null, userId: r.a.targetId, userName: this.users.get(r.a.targetId)?.name ?? null,
         beforeContact: contact(r.before), afterContact: contact(r.after),
       })),

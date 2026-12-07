@@ -11,6 +11,7 @@
  */
 import { requireAuth, requireRole, type AuthContext, type Role } from './auth.js';
 import { ApiError, decodeCursor, encodeCursor, invalid, isCleanId, isIsoInstant, isRecord, limitOf, notFound, ok, q, validation, withoutUndefined, type ApiRequest, type ApiResponse } from './http.js';
+import { SLACK_ID_RE } from './contactsApi.js';
 import { maskEmail } from './peopleApi.js';
 import { busy } from './templatesApi.js';
 import type { ApiRepository, UserContactLinkFilter, UserFilter, UserPatch, UserRecord, UserStatusValue } from './repo.js';
@@ -162,6 +163,40 @@ async function patchUserContact(req: ApiRequest, deps: Deps, auth: AuthContext, 
   if (r === 'CONTACT_TAKEN') throw new ApiError(409, 'ALREADY_EXISTS', 'This contact is linked to another user.');
   if (r === 'BUSY') throw busy();
   return ok(userView(r));
+}
+
+// ───────────────────────────── POST /users/{id}/staff-contact (#281) ─────────────────────────────
+
+/**
+ * Creates the staff Contact of a login from the User row (name, e-mail) and links it, in one transaction. The caller sends at most a Slack id; no
+ * name or e-mail is accepted, so the new Contact can only describe the login it is linked to. Nobody creates their own (the link is a permission input).
+ * Order: unknown User 404, body 400, portal user 400, self 403, then the store's checks under the User row lock (DISABLED, already linked, same staff e-mail, Slack id).
+ */
+export async function createStaffContact(req: ApiRequest, deps: Deps, id: string): Promise<ApiResponse> {
+  const auth = adminAll(req);
+  const cur = await deps.repo.findUser(id);
+  if (!cur) throw notFound();
+  if (req.body !== undefined && req.body !== null && !isRecord(req.body)) throw invalid('body', 'Body must be a JSON object.');
+  const b = withoutUndefined((req.body ?? {}) as Record<string, unknown>);
+  const unknown = Object.keys(b).filter((k) => k !== 'slackUserId');
+  if (unknown.length) throw validation(unknown.map((field) => ({ field, message: 'Not accepted here.' })));
+  let slackUserId: string | null = null;
+  if ('slackUserId' in b && b.slackUserId !== null) {
+    const v = typeof b.slackUserId === 'string' ? b.slackUserId.trim() : undefined;
+    if (v === undefined || (v !== '' && !SLACK_ID_RE.test(v))) throw invalid('slackUserId', 'slackUserId must look like U01ABCDEF.');
+    slackUserId = v || null;
+  }
+  if (cur.kind !== 'INTERNAL') throw invalid('contactId', 'Only MSP staff can be linked to a contact.');
+  if (cur.id === auth.userId) throw new ApiError(403, 'FORBIDDEN', 'You cannot create your own staff contact (another ADMIN does).');
+  const r = await deps.repo.createStaffContact(cur.id, slackUserId, deps.now(), { at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'user.contact.create_link', targetType: 'User', before: { contactId: null }, after: null, requestId: req.requestId });
+  if (r === 'NOT_FOUND') throw notFound();
+  if (r === 'NOT_INTERNAL') throw invalid('contactId', 'Only MSP staff can be linked to a contact.');
+  if (r === 'USER_INACTIVE') throw new ApiError(409, 'USER_INACTIVE', 'This user is disabled.');
+  if (r === 'ALREADY_LINKED') throw new ApiError(409, 'ALREADY_LINKED', 'This user is already linked to a contact.');
+  if (r === 'EMAIL_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', 'A staff member with this e-mail already exists. Link that one instead.');
+  if (r === 'SLACK_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', 'That Slack user is already linked to another contact.', { field: 'slackUserId' });
+  if (r === 'BUSY') throw busy();
+  return ok({ contactId: r.contactId, emailVerified: r.emailVerified }, {}, 201);
 }
 
 // ───────────────────────────── GET /user-contact-links (D-35 ⑤) ─────────────────────────────
