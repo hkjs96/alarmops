@@ -16,7 +16,7 @@ const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 
 const PUSH_MAIN_AFTER = /(?<![\w./-])(?:main|master)(?![\w/-]|\.\w)/i;
 const PUSH_HEADS_AFTER = /(?:^|[\s:+'"=])(?:refs\/)?heads\/(?:main|master)(?![\w\/-]|\.\w)/i;
 const PUSH_ALL = /(?:^|\s)--(?:all|mirror)\b/;
-const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b(.*)$/;
+const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b([^\r\n]*)$/;
 const OPAQUE = /\b(?:bash|sh|zsh|dash)\s+-\w*c\b|\beval\b|\$\(|`|\bxargs\b/;
 function pushesToMain(cmd) {
   for (const line of cmd.split(/\r?\n|\r/)) {
