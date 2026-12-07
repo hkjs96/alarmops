@@ -21,6 +21,15 @@ export const fromContact = (c: ContactRecord): PersonRow => ({
 });
 export const fromStaff = (s: StaffSummary): PersonRow => ({ id: s.contactId, name: s.name, channels: { ...(s.channels ?? {}) } });
 
+/**
+ * The "Mark e-mail verified…" button (#282): an ADMIN only, a staff e-mail that is there and not verified yet (UNVERIFIED, LINK_SENT or EXPIRED).
+ * Other roles read /staff, which has no e-mail value at all; the API refuses them (403) in any case.
+ */
+export function canVerifyEmail(p: PersonRow, admin: boolean): boolean {
+  const s = p.channels.EMAIL;
+  return admin && Boolean(p.emailMasked) && s !== undefined && s !== "VERIFIED" && s !== "NOT_SET";
+}
+
 /** a channel that is set but not verified: the person still has something to do (a shape, a name and words; never colour alone) */
 export interface Chip { key: ContactChannelKey; text: string; state: ChannelState }
 export function chipsOf(p: PersonRow): Chip[] {

@@ -30,6 +30,12 @@
 .pp-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .pp-chip { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 8px; font-size: 13px; border: 1px solid var(--amber); background: var(--amber-t); color: var(--ink); }
 .pp-chip.sent { border-color: var(--accent); background: var(--accent-t); }
+.pp-ok { display: block; font-size: 13px; color: var(--ink); }
+.pp-ok span[aria-hidden] { color: var(--green); font-weight: 700; }
+.pp-verify { min-height: 44px; margin-top: 4px; display: block; }
+.pp-vdlg { display: grid; gap: 8px; }
+.pp-vdlg p { margin: 0; }
+.pp-vdlg .inp { min-height: 44px; width: 100%; }
 .pp-shift { margin: 0; padding: 0; list-style: none; }
 
 @media (max-width: 500px) {

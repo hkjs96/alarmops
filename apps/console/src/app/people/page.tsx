@@ -7,7 +7,8 @@ import type { RotationSummary } from "@/lib/api/types";
 import { SubNav } from "@/components/SubNav";
 import { ScopeEcho } from "@/components/ShellContext";
 import type { SP } from "@/lib/query";
-import { chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
+import { VerifyStaffEmail } from "./VerifyEmail";
+import { canVerifyEmail, chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
 import { roleAtLeast } from "@/lib/roles";
 import { loadPeople } from "./load-people";
 import { AddStaff } from "./AddStaff";
@@ -83,7 +84,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                     <td className="pp-c-name"><span className="pp-name">{p.name}</span></td>
                     <td data-label="Kind">Staff</td>
                     {admin ? <td data-label="Customers" data-testid="people-customers" title={`Responder for ${plural(p.customerCount ?? 0, "customer")}`}>{p.customerCount ?? 0}</td> : null}
-                    {admin ? <td data-label="Contact" className="pp-mono">{[p.emailMasked, p.phoneMasked].filter(Boolean).join(" · ") || "—"}</td> : null}
+                    {admin ? (
+                      <td data-label="Contact">
+                        <span className="pp-mono">{[p.emailMasked, p.phoneMasked].filter(Boolean).join(" · ") || "—"}</span>
+                        {p.emailMasked && p.channels.EMAIL === "VERIFIED" ? <span className="pp-ok" data-testid="pp-email-verified"><span aria-hidden="true">✓</span> E-mail verified</span> : null}
+                        {canVerifyEmail(p, admin) ? <VerifyStaffEmail id={p.id} name={p.name} emailMasked={p.emailMasked!} /> : null}
+                      </td>
+                    ) : null}
                     <td data-label="Channels needing action">
                       {chips.length === 0 ? <span>None</span> : (
                         <ul className="pp-chips">
