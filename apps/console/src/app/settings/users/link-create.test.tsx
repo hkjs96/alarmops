@@ -4,13 +4,13 @@
  * Assumed: UsersScreen takes `staffError?: boolean`; action createStaffContactForUser(userId, { slackUserId? }) in ./actions.
  * Test ids: us-link-read-error, us-link-empty, us-create-area, us-create-slack, us-create-btn, us-create-error, us-result.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserItem } from "@/lib/api/types";
 
-const h = vi.hoisted(() => ({ create: vi.fn(), refresh: vi.fn() }));
+const h = vi.hoisted(() => ({ create: vi.fn(), link: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: h.refresh, push: vi.fn(), replace: vi.fn() }), usePathname: () => "/settings/users" }));
-vi.mock("./actions", () => ({ addUserAccount: vi.fn(), changeUserAccount: vi.fn(), linkUserContact: vi.fn(), createStaffContactForUser: h.create }));
+vi.mock("./actions", () => ({ addUserAccount: vi.fn(), changeUserAccount: vi.fn(), linkUserContact: h.link, createStaffContactForUser: h.create }));
 
 import { ShellContext, type ShellApi } from "@/components/ShellContext";
 import { UsersScreen } from "./UsersScreen";
@@ -28,7 +28,7 @@ const mount = (o: Record<string, unknown> = {}) => render(
 const rowOf = (name: string) => screen.getAllByTestId("us-row").find((r) => r.textContent?.includes(name))!;
 const openRobin = () => fireEvent.click(rowOf("Robin Operator").querySelector('[data-testid="us-act-link"]')!);
 
-beforeEach(() => { h.create.mockReset(); h.refresh.mockReset(); });
+beforeEach(() => { h.create.mockReset(); h.link.mockReset(); h.refresh.mockReset(); });
 
 describe("#280 the states of the people list", () => {
   it("read failed: the reload sentence, not the empty one", () => {
@@ -129,7 +129,8 @@ describe("#281 create a staff member from this login", () => {
 describe("QA review of #286: wording", () => {
   it("one always-visible line under the title says what linking is for", () => {
     mount(); openRobin();
-    expect(screen.getByTestId("us-link-purpose").textContent).toBe("Linking connects this sign-in to a staff member on the People page, so shifts, pages and summary e-mail reach them under their own name.");
+    expect(screen.getByTestId("us-link-purpose").textContent).toBe("Linking connects this sign-in to a staff member on the People page, so they are recognised when they sign in (their own shifts and contact numbers) and get the summary e-mail copies (they also need a verified company e-mail).");
+    expect(screen.getByTestId("us-link-purpose").textContent).not.toMatch(/pages|reach them/);
   });
   it("one term in the dialog: 'staff member' (no 'person' in the title, label, placeholder or hint)", () => {
     mount(); openRobin();
@@ -179,5 +180,34 @@ describe("QA review of #286: wording", () => {
     fireEvent.click(screen.getByTestId("us-create-btn"));
     await waitFor(() => expect(screen.getByTestId("us-result").textContent).toContain("E-mail verified by Google sign-in"));
     expect(screen.getByTestId("us-result").textContent).not.toContain("Next:");
+  });
+});
+
+describe("QA round 2 of #286: the pick path says the next step too", () => {
+  const pickAnn = async (ann: Record<string, unknown>) => {
+    h.link.mockResolvedValue({ ok: true, data: {} });
+    mount({ staff: [{ id: "ct_a", name: "Ann Staff", kind: "INTERNAL", active: true, ...ann }] }); openRobin();
+    fireEvent.change(screen.getByTestId("us-link-select"), { target: { value: "ct_a" } });
+    await new Promise((r) => setTimeout(r, 700));
+    fireEvent.click(document.querySelector('button[data-role="confirm"]')!);
+    await waitFor(() => expect(screen.getByTestId("us-result").textContent).toContain("now acts as Ann Staff"));
+    return screen.getByTestId("us-result");
+  };
+  it("e-mail not verified: 'Next: confirm the e-mail on People (Mark e-mail verified…) …' with an Open People link; 'next page load' comes last", async () => {
+    const r = await pickAnn({ emailUnverified: true });
+    expect(r.textContent).toContain("Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies.");
+    expect(r.textContent!.indexOf("Next:")).toBeLessThan(r.textContent!.indexOf("It applies from their next page load."));
+    expect(r.querySelector('a[href="/people"]')).not.toBeNull();
+  });
+  it("e-mail verified: no 'Next' and no link", async () => {
+    const r = await pickAnn({ emailUnverified: false });
+    expect(r.textContent).not.toContain("Next:");
+    expect(r.querySelector("a")).toBeNull();
+  });
+  it("unknown: no 'Next' and no link", async () => {
+    cleanup();
+    const r = await pickAnn({});
+    expect(r.textContent).not.toContain("Next:");
+    expect(r.querySelector("a")).toBeNull();
   });
 });
