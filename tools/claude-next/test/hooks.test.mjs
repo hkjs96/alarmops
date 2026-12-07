@@ -90,6 +90,8 @@ test('guard: pushes to main/master are blocked', () => {
     'git push origin main # 메모',
     'git push origin main:main fix/x',
     'git push origin HEAD:heads/main',
+    'git push origin main #\u2028x',
+    'git push origin main #\u2029x',
     'git push origin HEAD:heads/master',
     "git push -o 'a;b' origin main",
     "git push origin 'x|y' main",
