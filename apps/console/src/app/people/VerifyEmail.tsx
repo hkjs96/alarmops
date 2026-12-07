@@ -32,7 +32,7 @@ export function VerifyStaffEmail({ id, name, emailMasked }: { id: string; name: 
       return;
     }
     setOpen(false); setNote("");
-    toast(`E-mail of ${name} is marked verified. It is recorded in the audit log.`);
+    toast(`E-mail of ${name} is marked verified. For summary copies they also need a sign-in linked to them (Settings › Users). Recorded in the audit log.`, { label: "Open Settings › Users", href: "/settings/users" });
     router.refresh();
   }
 
@@ -49,9 +49,10 @@ export function VerifyStaffEmail({ id, name, emailMasked }: { id: string; name: 
       >
         <div className="pp-vdlg">
           <p style={{ marginTop: 0 }}><b>{name}</b> · <span className="pp-mono">{emailMasked}</span></p>
-          <p><b>Only do this if you know this address belongs to this person.</b> Verified staff e-mail addresses receive copies of the summary e-mail.</p>
+          <p><b>Only do this if you know this address belongs to this person.</b> This sends nothing.</p>
+          <p>Summary e-mail copies go to staff whose sign-in is linked to this person (Settings › Users › Link…), whose e-mail is verified and on the company domain.</p>
           <div className="pp-f">
-            <label htmlFor="pp-verify-note">Note (optional)</label>
+            <label htmlFor="pp-verify-note">Note (optional, saved in the audit log)</label>
             <input id="pp-verify-note" className="inp" value={note} maxLength={NOTE_MAX} onChange={(e) => setNote(e.target.value)} placeholder="For example: confirmed in person" autoComplete="off" data-testid="pp-verify-note" />
           </div>
           {err ? <p className="pp-err" role="alert" data-testid="pp-verify-error"><span aria-hidden="true">✕ </span>{err}</p> : null}

@@ -30,6 +30,14 @@ export function canVerifyEmail(p: PersonRow, admin: boolean): boolean {
   return admin && Boolean(p.emailMasked) && s !== undefined && s !== "VERIFIED" && s !== "NOT_SET";
 }
 
+/**
+ * "No sign-in linked" (admin only): nobody signs in as this person, so no summary e-mail copy reaches them. `linkedIds` = the staff Contact ids that
+ * some login is linked to (GET /users, an admin with all customers); undefined = that read failed or was not allowed, and then nothing is claimed.
+ */
+export function noSignInLinked(p: PersonRow, linkedIds: ReadonlySet<string> | undefined): boolean {
+  return linkedIds !== undefined && !linkedIds.has(p.id);
+}
+
 /** a channel that is set but not verified: the person still has something to do (a shape, a name and words; never colour alone) */
 export interface Chip { key: ContactChannelKey; text: string; state: ChannelState }
 export function chipsOf(p: PersonRow): Chip[] {

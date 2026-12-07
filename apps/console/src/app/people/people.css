@@ -32,6 +32,9 @@
 .pp-chip.sent { border-color: var(--accent); background: var(--accent-t); }
 .pp-ok { display: block; font-size: 13px; color: var(--ink); }
 .pp-ok span[aria-hidden] { color: var(--green); font-weight: 700; }
+.pp-nolink { display: block; font-size: 13px; color: var(--ink); margin-top: 2px; }
+.pp-nolink span[aria-hidden] { color: var(--amber); }
+.pp-nolink a { display: inline-flex; align-items: center; min-height: 44px; }
 .pp-verify { min-height: 44px; margin-top: 4px; display: block; }
 .pp-vdlg { display: grid; gap: 8px; }
 .pp-vdlg p { margin: 0; }
