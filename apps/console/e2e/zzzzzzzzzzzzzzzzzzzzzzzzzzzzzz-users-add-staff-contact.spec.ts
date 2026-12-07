@@ -16,7 +16,7 @@ const row = (page: Page, name: string) => page.getByTestId("us-row").filter({ ha
 test("Not linked warning at 390px: an active staff login without a staff member; none on linked, disabled or portal rows", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
-  await expect(row(page, "Robin Operator").getByTestId("us-notlinked")).toContainText("Not linked: no summary e-mail. Use Link… to fix this.");
+  await expect(row(page, "Robin Operator").getByTestId("us-notlinked")).toContainText("No staff member linked: no summary e-mail. Use Link… to fix this.");
   for (const n of ["Haeun Kim", "Sora Yoon", "Dana Choi", "Yuna Seo"]) await expect(row(page, n).getByTestId("us-notlinked")).toHaveCount(0);
   await noHScroll(page);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/notlinked-390.png` });
@@ -27,7 +27,7 @@ test("Add user (staff) at 390px: the box is on, the reason shows, a same-e-mail 
   await signIn(page);
   await page.getByTestId("us-add").click();
   await expect(page.getByTestId("us-staffcontact")).toBeChecked();
-  await expect(page.getByTestId("us-staffcontact-why")).toContainText("Without it they get no summary e-mail");
+  await expect(page.getByTestId("us-staffcontact-why")).toContainText("Without it they get no summary e-mail, and they are not on People at all");
   await page.getByTestId("us-kind-portal").click();
   await expect(page.getByTestId("us-staffcontact")).toHaveCount(0);
   await page.getByTestId("us-kind-staff").click();
@@ -61,5 +61,5 @@ test("Add user with the box off: nothing is linked and the row warns", async ({ 
   await page.getByTestId("us-email-in").fill("yan.nolink@msp.example");
   await page.getByTestId("us-newrole-VIEWER").click();
   await page.getByTestId("us-submit").click();
-  await expect(row(page, "Yan Nolink").getByTestId("us-notlinked")).toContainText("Not linked");
+  await expect(row(page, "Yan Nolink").getByTestId("us-notlinked")).toContainText("No staff member linked");
 });

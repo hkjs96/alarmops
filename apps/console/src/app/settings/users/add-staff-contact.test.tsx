@@ -39,7 +39,8 @@ describe("Add user: also add them as a staff member", () => {
     const box = screen.getByTestId("us-staffcontact") as HTMLInputElement;
     expect(box.checked).toBe(true);
     expect(box.closest("label")!.textContent).toContain("Also add them as a staff member on People (recommended)");
-    expect(screen.getByTestId("us-staffcontact-why").textContent).toBe("Without it they get no summary e-mail and are not an alert fallback for admins, and they can't be put on a shift. You can also do it later with Link… in this list.");
+    // no role chosen yet: the admin-only sentence is not there
+    expect(screen.getByTestId("us-staffcontact-why").textContent).toBe("Without it they get no summary e-mail, and they are not on People at all, so they can't be put on a shift. You can also do it later with Link… in this list.");
     expect(screen.getByTestId("us-staffcontact-slack")).toBeTruthy();
     expect(screen.getByTestId("us-add-form").textContent).toContain("Copy member ID");
     expect(screen.getByTestId("us-add-form").textContent).toContain("Without it, Slack pages can't reach them.");
@@ -99,9 +100,26 @@ describe("Add user: also add them as a staff member", () => {
   });
 });
 
+describe("QA round 2 of #290", () => {
+  it("'not an alert fallback for admins' only when the Admin role is chosen", () => {
+    mount(); openAdd();
+    fireEvent.click(screen.getByTestId("us-newrole-OPERATOR"));
+    expect(screen.getByTestId("us-staffcontact-why").textContent).not.toContain("alert fallback");
+    fireEvent.click(screen.getByTestId("us-newrole-ADMIN"));
+    expect(screen.getByTestId("us-staffcontact-why").textContent).toBe("Without it they get no summary e-mail and are not an alert fallback for admins, and they are not on People at all, so they can't be put on a shift. You can also do it later with Link… in this list.");
+  });
+  it("the result ends with what to do for the summary copies: confirm the e-mail on People and check the company domain", async () => {
+    h.add.mockResolvedValue({ ok: true, data: { name: "New Hire", role: "OPERATOR", kind: "INTERNAL" } });
+    mount(); openAdd(); fillStaff();
+    fireEvent.click(screen.getByTestId("us-submit"));
+    await waitFor(() => expect(screen.getByTestId("us-result").textContent).toContain("Also added to People as a staff member."));
+    expect(screen.getByTestId("us-result").textContent).toContain("Also added to People as a staff member. For summary e-mail copies, confirm their e-mail on People (Mark e-mail verified…) and make sure it is on the company domain.");
+  });
+});
+
 describe("the list: Not linked", () => {
   it("notLinkedWarning: only for an ACTIVE staff login; none or a deactivated contact warns, a linked active one does not", () => {
-    expect(notLinkedWarning(U({}))).toMatch(/^Not linked: /);
+    expect(notLinkedWarning(U({}))).toMatch(/^No staff member linked: /);
     expect(notLinkedWarning(U({ contactId: "ct_a", contactName: "A", contactActive: false }))).toMatch(/^Linked staff member is deactivated: /);
     expect(notLinkedWarning(U({ contactId: "ct_a", contactName: "A", contactActive: true }))).toBeNull();
     expect(notLinkedWarning(U({ contactId: "ct_a", contactName: "A", contactActive: undefined }))).toBeNull(); // an older server: no claim
@@ -110,8 +128,8 @@ describe("the list: Not linked", () => {
     expect(notLinkedWarning(U({ kind: "CUSTOMER", customerId: "cus_a", role: "VIEWER" }))).toBeNull();
   });
   it("the words are exact: summary e-mail and the admin fallback, never 'no alerts'; a non-admin is not told about the fallback", () => {
-    expect(notLinkedWarning(U({ role: "ADMIN" }))).toBe("Not linked: no summary e-mail, and not an alert fallback for admins. Use Link… to fix this.");
-    expect(notLinkedWarning(U({ role: "OPERATOR" }))).toBe("Not linked: no summary e-mail. Use Link… to fix this.");
+    expect(notLinkedWarning(U({ role: "ADMIN" }))).toBe("No staff member linked: no summary e-mail, and not an alert fallback for admins. Use Link… to fix this.");
+    expect(notLinkedWarning(U({ role: "OPERATOR" }))).toBe("No staff member linked: no summary e-mail. Use Link… to fix this.");
     expect(notLinkedWarning(U({ role: "ADMIN" }))).not.toMatch(/no alerts/i);
   });
   it("shown in the Acts as cell of an active staff row with a shape and words; not on a linked row, a disabled row or a portal row", () => {
@@ -123,7 +141,7 @@ describe("the list: Not linked", () => {
     ]);
     const rows = screen.getAllByTestId("us-row");
     const cell = (n: string) => rows.find((r) => r.textContent?.includes(n))!;
-    expect(cell("Robin Operator").querySelector('[data-testid="us-notlinked"]')!.textContent).toContain("Not linked: no summary e-mail.");
+    expect(cell("Robin Operator").querySelector('[data-testid="us-notlinked"]')!.textContent).toContain("No staff member linked: no summary e-mail.");
     expect(cell("Robin Operator").querySelector('[data-testid="us-notlinked"] [aria-hidden="true"]')).not.toBeNull();
     for (const n of ["Ann Linked", "Dana Off", "Yuna Seo"]) expect(cell(n).querySelector('[data-testid="us-notlinked"]')).toBeNull();
   });

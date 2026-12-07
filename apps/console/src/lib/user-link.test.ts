@@ -62,7 +62,7 @@ describe("the choice of contacts to link", () => {
     const opts = buildLinkOptions(await read(store));
     const taken = optionOf(opts, "Jiwoo Han")!;
     expect(taken.disabled).toBe(true);
-    expect(taken.label).toContain("already linked to login Sora Yoon");
+    expect(taken.label).toContain("already linked to sign-in Sora Yoon");
     const free = optionOf(opts, store.paging.contacts["ct_eunji"]!.name)!; // staff with no login of their own in the fixture
     expect(free.disabled).toBe(false);
     expect(free.label).not.toContain("linked to");
@@ -81,11 +81,11 @@ describe("the choice does not follow the list filter", () => {
   ];
   const shown = all.filter((u) => u.id === "usr_nolink_op"); // what the filtered list holds
 
-  it("a person linked to a login the filter hides: still disabled, 'linked to <that login>'", () => {
+  it("a person linked to a sign-in the filter hides: still disabled, 'linked to <that sign-in>'", () => {
     const opts = buildLinkOptions({ contacts, users: shown, holders: all, userId: "usr_nolink_op" } as Parameters<typeof buildLinkOptions>[0]);
     const jiwoo = opts.find((o) => o.id === "ct_jiwoo")!;
     expect(jiwoo.disabled).toBe(true);
-    expect(jiwoo.label).toContain("already linked to login Sora Yoon");
+    expect(jiwoo.label).toContain("already linked to sign-in Sora Yoon");
     const eunji = opts.find((o) => o.id === "ct_eunji")!;
     expect(eunji.disabled).toBe(false);
     expect(eunji.label).not.toContain("linked to");
