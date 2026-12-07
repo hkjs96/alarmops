@@ -972,7 +972,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    2. **이미 로그인 계정이 있는데 연결이 없으면**(그 행에 "No staff member linked: …" 경고가 보이고 Acts as가 `Nobody yet`): 그 행의 **Link…** → **Create a staff member from this sign-in** → **Create and link**(People에 이미 그 사람이 있으면 목록에서 골라 **Link to <이름>**). 본인 행은 0번처럼 다른 Admin이 한다.
    3. **이메일 확인.** 요약 이메일은 **확인된** 회사 도메인 주소로만 간다(감시자는 미확인 주소에도 보낸다).
       - **1번으로 만든 사람**은 그 사람이 콘솔에 **처음** Google로 로그인할 때 자동으로 확인된다(로그인 메일과 staff member 메일이 같을 때).
-      - **이미 Google로 로그인한 적이 있는 계정**(Users 목록에서 Google linked가 Yes인 본인·기존 직원, 2번으로 나중에 연결한 사람)은 다시 로그인해도 자동 확인되지 않는다. Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인 표시한다(감사 기록이 남는다). SQL로 고치지 않는다.
+      - **이미 Google로 로그인한 적이 있는 계정**(Users 목록에서 Google linked가 Yes인 본인·기존 직원, 로그인한 뒤에 2번으로 연결한 사람)은 다시 로그인해도 자동 확인되지 않는다. Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인 표시한다(감사 기록이 남는다). SQL로 고치지 않는다.
    4. **회사 도메인 제한.** 요약 이메일 사본은 `central` 환경 변수 `SSO_ALLOWED_DOMAINS`(4-2 표)의 도메인 주소로만 간다(12/6 사용자 결정, 감시자가 막는다). 이 변수가 없으면 사본이 하나도 나가지 않는다. 개인 메일(Gmail 등)로 만든 사람은 사본을 받지 못한다.
    5. (선택) 당번을 정한다. **Call order › Rotations** → **New shared rotation**으로 MSP 공용 교대표를 만들고 직원을 넣으면 감시자는 지금 당번에게만 보낸다. 교대표가 없으면 Admin 직원 모두에게 간다. 파일럿 전에는 이것으로 충분하다.
    - 확인: **Settings › Users** 목록의 Staff·Active 행에 "No staff member linked"·"Linked staff member is deactivated" 경고가 없다. 가의 첫 조회에서 그 사람 행이 `email_verified = t`, `status = ACTIVE`이고(Slack DM을 받을 사람은 `slack = t`), 대체 수신을 받을 사람은 `role = ADMIN`이다. 8번의 sandbox가 풀리기 전이면 그 주소를 SES에도 인증해야 메일이 간다(8번).
@@ -1072,7 +1072,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 |---|---|
 | 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 `central`의 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
 | 로그에 `monitor.store_dropped` | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. 감시자 DB 비밀(5-2의 7번)이나 DB 상태를 고치면 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
-| 직원이 Google로 로그인했는데 메일이 계속 미확인, 콘솔 로그에 `user.google_bind.sso_confirm_failed` | 첫 로그인 때 자동 메일 확인이 DB 오류로 건너뛰어졌다(로그인은 정상). 다시 시도되지 않으므로 Admin이 **People** → 그 사람 → **Mark e-mail verified…**로 확인한다 |
+| 직원이 Google로 로그인했는데 메일이 계속 미확인, 콘솔 로그에 `user.google_bind.sso_confirm_failed` | 첫 로그인 때 자동 메일 확인이 DB 오류로 건너뛰어졌다(로그인은 정상). 다시 시도되지 않으므로 Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `DATABASE_URL_SECRET_ARN` | 감시자 DB 비밀 값이 비어 있거나, 연결 문자열 모양이 아니거나, `sslmode=require`(또는 `verify-ca`·`verify-full`)가 없다. Lambda는 `sslmode`가 없는 주소를 거부한다. 5-2의 7번 5·6을 다시 한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
 | 로그에 `monitor.failed`, `error`가 `resource_not_found` | 감시자 DB 비밀에 값이 아직 한 번도 들어가지 않았다. 5-2의 7번 6 |
