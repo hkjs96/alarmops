@@ -111,6 +111,7 @@ class Function(unittest.TestCase):
             "SLACK_BOT_TOKEN_SECRET_ARN": {"Ref": "SlackBotTokenSecret"},
             "SES_IDENTITY_ARN": {"Ref": "SesIdentityArn"},
             "SES_FROM_ADDRESS": {"Ref": "SesFromAddress"},
+            "SSO_ALLOWED_DOMAINS": {"Ref": "SsoAllowedDomains"},
         })
 
     def test_no_event_source_and_own_log_group(self):
