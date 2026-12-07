@@ -1,4 +1,4 @@
-// Settings › Users › Link… › "Create a staff member from this login" (#281; API-CONTRACT POST /users/{id}/staff-contact) on the mock API.
+// Settings › Users › Link… › "Create a staff member from this sign-in" (#281; API-CONTRACT POST /users/{id}/staff-contact) on the mock API.
 // Runs last: it links Robin Operator (`usr_nolink_op`, linked to nobody) and unlinks him again (the created staff member stays in the mock store).
 // Page parts (data-testid): us-row, us-name, us-act-link, us-act-unlink, us-create-area, us-create-slack, us-create-btn, us-create-error, us-result, confirm-dialog.
 import { test, expect, type Page } from "@playwright/test";
@@ -23,12 +23,12 @@ test("create a staff member from a login: area, bad id, success, own row unchang
   await expect(own.getByTestId("us-act-link")).toHaveAttribute("aria-disabled", "true");
   await own.getByTestId("us-act-link").click({ force: true });
   await expect(dialog(page)).toHaveCount(0);
-  await expect(own.getByTestId("us-link-note")).toContainText("You can't link or unlink your own login. Ask another admin.");
+  await expect(own.getByTestId("us-link-note")).toContainText("You can't link or unlink your own sign-in. Ask another admin.");
 
   await row(page, "Robin Operator").getByTestId("us-act-link").click();
   await expect(dialog(page)).toBeVisible();
   const area = page.getByTestId("us-create-area");
-  await expect(area).toContainText("Create a staff member from this login");
+  await expect(area).toContainText("Create a staff member from this sign-in");
   await expect(area).toContainText("Robin Operator");
   await expect(area).toContainText("r•••@msp.example");
   await expect(area).toContainText("Copy member ID");

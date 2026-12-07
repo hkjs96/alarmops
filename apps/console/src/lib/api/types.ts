@@ -718,10 +718,13 @@ export interface UserItem {
   emailMasked: string; googleBound: boolean; lastLoginAt: string | null; createdAt: string;
   /** the person (Contact) this login acts as; always null for a portal user, absent from an older server. Linking is an ADMIN action (API-CONTRACT 직원-Contact 연결, #209). */
   contactId?: string | null; contactName?: string | null;
+  /** true only when a Contact is linked and active (GET /users `contactActive`); absent from an older server, and then no claim is made */
+  contactActive?: boolean;
 }
 export interface UserListQuery { kind?: UserKind; customerId?: string; status?: UserStatus; role?: Role; q?: string }
 /** POST /users: staff = kind INTERNAL + role; portal user = kind CUSTOMER + customerId (role is always VIEWER). */
-export interface NewUserInput { email: string; name: string; kind: UserKind; role?: Role; customerId?: string }
+/** `staffContact` (staff only): also make a linked staff Contact in the same step; `false` or absent = do not. */
+export interface NewUserInput { email: string; name: string; kind: UserKind; role?: Role; customerId?: string; staffContact?: { slackUserId?: string } | false }
 /** PATCH /users/{id}: at least one field. `clearGoogleSub` can only be true. */
 export interface UserPatchInput { role?: Role; status?: "ACTIVE" | "DISABLED"; customerId?: string; clearGoogleSub?: true; /** link (a staff Contact id) or unlink (null); sent alone */ contactId?: string | null }
 /** POST /users/{id}/staff-contact body: only the Slack user id (starts with U), optional. The name and e-mail come from the login on the server. */

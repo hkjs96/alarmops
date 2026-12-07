@@ -65,6 +65,10 @@
 .us-create .inp { min-height: 44px; width: 100%; }
 .us-create .btn { min-height: 44px; justify-self: start; }
 .us-create-err { display: flex; gap: 8px; align-items: baseline; font-size: 14px; padding: 8px 12px; border-left: 3px solid var(--red); background: var(--red-t); }
+.us-check { display: flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; }
+.us-check input { width: 20px; height: 20px; flex: none; }
+.us-staffbox { display: grid; gap: 4px; }
+.us-notlinked { display: block; margin-top: 4px; padding: 4px 8px; font-size: 13px; color: var(--ink); border-left: 3px solid var(--amber); background: var(--amber-t); }
 .us-empty { margin: 12px 0 0; padding: 8px 12px; font-size: 14px; border-left: 3px solid var(--amber); background: var(--amber-t); display: grid; gap: 4px; }
 .us-empty a { min-height: 44px; display: inline-flex; align-items: center; }
 

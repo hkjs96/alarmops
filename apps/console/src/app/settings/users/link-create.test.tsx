@@ -1,6 +1,6 @@
 /**
  * Settings › Users › Link: (#280) a failed read of the people, an empty list and a list where nobody can be chosen are different
- * sentences; (#281) "Create a staff member from this login" in the dialog of a staff login (not on your own row, not on a portal user).
+ * sentences; (#281) "Create a staff member from this sign-in" in the dialog of a staff login (not on your own row, not on a portal user).
  * Assumed: UsersScreen takes `staffError?: boolean`; action createStaffContactForUser(userId, { slackUserId? }) in ./actions.
  * Test ids: us-link-read-error, us-link-empty, us-create-area, us-create-slack, us-create-btn, us-create-error, us-result.
  */
@@ -40,7 +40,7 @@ describe("#280 the states of the people list", () => {
     mount({ staff: [], staffError: false }); openRobin();
     const box = screen.getByTestId("us-link-empty");
     expect(box.textContent).toContain("No MSP staff member can be chosen yet.");
-    expect(box.textContent).toContain("Create a staff member from this login");
+    expect(box.textContent).toContain("Create a staff member from this sign-in");
     expect(box.querySelector('a[href="/people"]')).not.toBeNull();
     expect(screen.queryByText(/could not be read/)).toBeNull();
   });
@@ -59,7 +59,7 @@ describe("#281 create a staff member from this login", () => {
   it("shows the login's name and masked e-mail, the Slack id format help and the button; the picker stays", () => {
     mount(); openRobin();
     const area = screen.getByTestId("us-create-area");
-    expect(area.textContent).toContain("Create a staff member from this login");
+    expect(area.textContent).toContain("Create a staff member from this sign-in");
     expect(area.textContent).toContain("Robin Operator");
     expect(area.textContent).toContain("r•••@msp.example");
     expect(area.textContent).toContain("Copy member ID");
@@ -72,7 +72,7 @@ describe("#281 create a staff member from this login", () => {
     expect(own.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(own);
     expect(screen.queryByTestId("us-create-area")).toBeNull();
-    expect(rowOf("Me Admin").textContent).toContain("You can't link or unlink your own login. Ask another admin.");
+    expect(rowOf("Me Admin").textContent).toContain("You can't link or unlink your own sign-in. Ask another admin.");
     expect(rowOf("Yuna Seo").querySelector('[data-testid="us-act-link"]')).toBeNull();
   });
   it("a login that is already linked (Change…) has no create area", () => {
@@ -144,10 +144,10 @@ describe("QA review of #286: wording", () => {
     mount(); openRobin();
     expect(screen.getByTestId("us-create-why").textContent).toBe("Without it, Slack pages can't reach them. Leave it empty to add it later on People.");
   });
-  it("a taken staff member reads 'already linked to login <name>', not like a self-reference", () => {
+  it("a taken staff member reads 'already linked to sign-in <name>', not like a self-reference", () => {
     mount({ holders: [{ id: "usr_x", name: "Xavi Login", contactId: "ct_a" }] }); openRobin();
     const opt = Array.from(screen.getByTestId("us-link-select").querySelectorAll("option")).find((o) => o.textContent?.includes("Ann Staff"))!;
-    expect(opt.textContent).toBe("Ann Staff — already linked to login Xavi Login");
+    expect(opt.textContent).toBe("Ann Staff — already linked to sign-in Xavi Login");
     expect(opt.hasAttribute("disabled")).toBe(true);
   });
   it("the empty sentence says 'deactivated', not 'inactive'", () => {
@@ -161,7 +161,7 @@ describe("QA review of #286: wording", () => {
     mount(); openRobin();
     fireEvent.click(screen.getByTestId("us-create-btn"));
     const t = (await screen.findByTestId("us-create-error")).textContent!;
-    expect(t).toContain("If they are greyed out in the list, they already have another login: unlink that login first.");
+    expect(t).toContain("If they are greyed out in the list, they already have another sign-in: unlink that sign-in first.");
   });
   it("success without Google: the next step is on People › Mark e-mail verified…, with a link; the names are not repeated as 'acts as'", async () => {
     h.create.mockResolvedValue({ ok: true, data: { contactId: "ct_new", emailVerified: false } });
@@ -169,7 +169,7 @@ describe("QA review of #286: wording", () => {
     fireEvent.click(screen.getByTestId("us-create-btn"));
     await waitFor(() => expect(screen.getByTestId("us-result").textContent).toContain("E-mail not verified yet"));
     const r = screen.getByTestId("us-result");
-    expect(r.textContent).toContain("Robin Operator is now on People as a staff member and this login acts as them.");
+    expect(r.textContent).toContain("Robin Operator is now on People as a staff member and this sign-in acts as them.");
     expect(r.textContent).toContain("Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies.");
     expect(r.querySelector('a[href="/people"]')).not.toBeNull();
     expect(r.textContent).not.toContain("now acts as Robin Operator");

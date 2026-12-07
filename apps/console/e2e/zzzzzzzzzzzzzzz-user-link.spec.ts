@@ -61,7 +61,7 @@ test.describe("Settings › Users › Link at 1440", () => {
     const mine = row(page, "Haeun Kim");
     const btn = mine.getByTestId("us-act-link");
     await expect(btn).toHaveAttribute("aria-disabled", "true");
-    await expect(mine).toContainText(/You can.t link or unlink your own login\. Ask another admin\./);
+    await expect(mine).toContainText(/You can.t link or unlink your own sign-in\. Ask another admin\./);
     // Playwright counts aria-disabled as not enabled and would wait: force the real press, which must do nothing
     await btn.click({ force: true });
     await expect(dialog(page)).toHaveCount(0);
@@ -73,7 +73,7 @@ test.describe("Settings › Users › Link at 1440", () => {
     const texts = await optionTexts(page);
     const junho = dialog(page).getByRole("combobox").locator("option", { hasText: "Junho Park" });
     await expect(junho).toBeDisabled();
-    await expect(junho).toContainText("already linked to login Junho Park");
+    await expect(junho).toContainText("already linked to sign-in Junho Park");
     const jiwoo = dialog(page).getByRole("combobox").locator("option", { hasText: "Jiwoo Han" });
     await expect(jiwoo).toBeEnabled();
     expect(texts.join("\n")).not.toMatch(/Yuna Seo|Kyungmin Oh|Paul Seong/);

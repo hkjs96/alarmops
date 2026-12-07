@@ -81,6 +81,31 @@ export function rowRules(u: UserItem, c: RowContext): RowRules {
   return rules;
 }
 
+/**
+ * The warning in the "Acts as" cell of an ACTIVE staff login that has no active staff Contact (#281). Only what is true (services/monitor digest.ts
+ * pickEmailRecipients, recipients.ts resolveTargets): the summary e-mail copy goes to an active staff Contact with a verified e-mail that an ACTIVE login is
+ * linked to, and the watcher's fallback for admins picks admins the same way. It does NOT say "no alerts": a Contact put on an MSP rotation directly is paged
+ * whatever any login says. null = no warning (not staff, not active, linked to an active Contact, or an older server that sends neither field).
+ */
+export function notLinkedWarning(u: Pick<UserItem, "kind" | "status" | "role" | "contactId" | "contactActive">): string | null {
+  if (u.kind !== "INTERNAL" || u.status !== "ACTIVE") return null;
+  const linked = typeof u.contactId === "string";
+  if (linked && u.contactActive !== false) return null;
+  if (!linked && u.contactId === undefined) return null;
+  const effect = u.role === "ADMIN" ? "no summary e-mail, and not an alert fallback for admins" : "no summary e-mail";
+  return `${linked ? "Linked staff member is deactivated" : "No staff member linked"}: ${effect}. Use Link… to fix this.`;
+}
+
+/** What Add user says when the API refuses the staff member that was to be made with the user: nobody was added. null = not one of these. */
+export function addStaffContactErrorText(f: Failure): { text: string; peopleLink: boolean } | null {
+  const fields = Array.isArray(f.details?.fields) ? (f.details!.fields as { field?: unknown }[]) : [];
+  const on = (name: string) => fields.some((x) => x.field === name);
+  if (f.code === "ALREADY_EXISTS" && on("email")) return { text: "A staff member with this e-mail already exists. Nobody was added. Find them on People, add the user without “Also add them as a staff member”, then use Link… in this list.", peopleLink: true };
+  if (f.code === "ALREADY_EXISTS" && on("slackUserId")) return { text: "This Slack user is already a staff member's. Check the Slack member ID, or leave it empty. Nobody was added.", peopleLink: false };
+  if (f.code === "VALIDATION_FAILED" && on("slackUserId")) return { text: `${SLACK_ID_BAD} Nobody was added.`, peopleLink: false };
+  return null;
+}
+
 export interface UserErrorContext { what: string; name?: string }
 /**
  * Plain words for what the API refused, with the next step. Codes of this screen first (LAST_ADMIN, CONTACT_LINKED,
@@ -118,11 +143,11 @@ export function createContactErrorText(f: Failure): { text: string; peopleLink: 
     case "ALREADY_EXISTS":
       return onSlack
         ? { text: "This Slack user is already a staff member's. Check the Slack member ID, or leave it empty. Nothing was created.", peopleLink: false }
-        : { text: "A staff member with this e-mail already exists. Link that one instead: choose them in the list above. If they are greyed out in the list, they already have another login: unlink that login first.", peopleLink: true };
-    case "VALIDATION_FAILED": return { text: onSlack ? SLACK_ID_BAD : "This login can't get a staff member. Nothing was created.", peopleLink: false };
-    case "USER_INACTIVE": return { text: "This login is disabled. Enable it first, then create the staff member. Nothing was created.", peopleLink: false };
-    case "ALREADY_LINKED": return { text: "This login is already linked to a staff member. Reload the list. Nothing was created.", peopleLink: false };
-    case "FORBIDDEN": return { text: "You can't link or unlink your own login. Ask another admin. Nothing was created.", peopleLink: false };
+        : { text: "A staff member with this e-mail already exists. Link that one instead: choose them in the list above. If they are greyed out in the list, they already have another sign-in: unlink that sign-in first.", peopleLink: true };
+    case "VALIDATION_FAILED": return { text: onSlack ? SLACK_ID_BAD : "This sign-in can't get a staff member. Nothing was created.", peopleLink: false };
+    case "USER_INACTIVE": return { text: "This sign-in is disabled. Enable it first, then create the staff member. Nothing was created.", peopleLink: false };
+    case "ALREADY_LINKED": return { text: "This sign-in is already linked to a staff member. Reload the list. Nothing was created.", peopleLink: false };
+    case "FORBIDDEN": return { text: "You can't link or unlink your own sign-in. Ask another admin. Nothing was created.", peopleLink: false };
     case "NOT_FOUND": return { text: "This user was not found any more. Reload the list.", peopleLink: false };
     default: return { text: errorLine(f, { what: "Creating the staff member" }), peopleLink: false };
   }
@@ -145,9 +170,9 @@ export function unlinkConfirmText(userName: string, contactName: string): string
 /** the words for what the API refused when linking (the dialog shows them where the focus goes) */
 export function linkErrorText(f: Failure): string {
   switch (f.code) {
-    case "ALREADY_EXISTS": return "This person is already linked to another login. Nothing was changed.";
+    case "ALREADY_EXISTS": return "This person is already linked to another sign-in. Nothing was changed.";
     case "VALIDATION_FAILED": return "This person can't be linked (inactive or not MSP staff). Nothing was changed.";
-    case "FORBIDDEN": return "You can't link or unlink your own login. Ask another admin. Nothing was changed.";
+    case "FORBIDDEN": return "You can't link or unlink your own sign-in. Ask another admin. Nothing was changed.";
     case "NOT_FOUND": return "This user was not found any more. Reload the list.";
     default: return errorLine(f, { what: "Linking a login" });
   }

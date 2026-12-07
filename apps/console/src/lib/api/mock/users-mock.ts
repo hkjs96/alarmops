@@ -51,6 +51,7 @@ const makeView = (paging: FxPaging) => (r: Row): UserItem => ({
   id: r.id, name: r.name, kind: r.kind, customerId: r.customerId, role: r.kind === "CUSTOMER" ? "VIEWER" : r.role, status: r.status,
   emailMasked: r.emailMasked, googleBound: r.googleBound, lastLoginAt: r.lastLoginAt, createdAt: r.createdAt,
   contactId: linkedId(r), contactName: linkedId(r) ? (paging.contacts[linkedId(r)!]?.name ?? null) : null,
+  contactActive: linkedId(r) !== null && paging.contacts[linkedId(r)!] !== undefined && paging.contacts[linkedId(r)!]!.active !== false,
 });
 
 export function createUsersApi(deps: {
@@ -107,7 +108,7 @@ export function createUsersApi(deps: {
     async createUser(b: NewUserInput): Promise<UserItem> {
       adminAll();
       const body = b as unknown as Record<string, unknown>;
-      const unknown = Object.keys(body).filter((k) => !["email", "name", "kind", "role", "customerId"].includes(k) && body[k] !== undefined);
+      const unknown = Object.keys(body).filter((k) => !["email", "name", "kind", "role", "customerId", "staffContact"].includes(k) && body[k] !== undefined);
       if (unknown.length) throw err(400, "VALIDATION_FAILED", "Validation failed.", { fields: unknown.map((field) => ({ field, message: "Not accepted here." })) });
       const email = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
       if (!email || email.length > 254 || !EMAIL_RE.test(email)) throw invalid("email", "email must be a valid address.");
@@ -125,17 +126,41 @@ export function createUsersApi(deps: {
         if (typeof b.customerId !== "string" || !b.customerId) throw invalid("customerId", "A portal user belongs to exactly one customer: customerId is required.");
         customerId = b.customerId;
       }
+      // staffContact (API-CONTRACT "Add user 때 직원 Contact 같이 만들기"): absent / null / false = as before; staff only; keys: slackUserId only
+      const sc = (body as { staffContact?: unknown }).staffContact;
+      const wantContact = sc !== undefined && sc !== null && sc !== false;
+      let slack: string | null = null;
+      if (wantContact) {
+        if (b.kind !== "INTERNAL") throw invalid("staffContact", "staffContact is for MSP staff only.");
+        if (typeof sc !== "object" || Array.isArray(sc) || Object.keys(sc as object).some((k) => k !== "slackUserId")) throw invalid("staffContact", "staffContact accepts only slackUserId.");
+        const sl = (sc as { slackUserId?: unknown }).slackUserId;
+        if (sl !== undefined && sl !== null && sl !== "") {
+          if (typeof sl !== "string" || !/^[UW][A-Z0-9]{2,20}$/.test(sl.trim())) throw invalid("slackUserId", "slackUserId must look like U01ABCDEF.");
+          slack = sl.trim();
+        }
+      }
       if (store.rows.some((r) => r.email === email)) throw err(409, "ALREADY_EXISTS", "A user with this e-mail already exists.");
       if (customerId && !liveCustomer(customerId)) throw invalid("customerId", "No such customer.");
+      if (wantContact) {
+        // the mock holds only masked contact addresses: the same masked form and the same name stand for the same e-mail
+        if (Object.values(deps.paging.contacts).some((c) => c.kind === "STAFF" && c.emailMasked === mask(email) && c.name.toLowerCase() === name.toLowerCase())) throw err(409, "ALREADY_EXISTS", "A staff member with this e-mail already exists. Link that one instead.", { fields: [{ field: "email", message: "A staff member with this e-mail already exists." }] });
+        if (slack && deps.paging.staffSlack[slack]) throw err(409, "ALREADY_EXISTS", "This Slack user is already a contact.", { fields: [{ field: "slackUserId", message: "This Slack user is already a contact." }] });
+      }
       const r = row(`usr_new${++store.seq}`, name, email, b.kind, role, "ACTIVE", { customerId, createdAt: deps.now() });
       store.rows.push(r);
+      if (wantContact) {
+        const cid = `ct_staff_new_${Object.keys(deps.paging.contacts).filter((k) => k.startsWith("ct_staff_new_")).length + 1}`;
+        deps.paging.contacts[cid] = { id: cid, kind: "STAFF", name, title: "MSP staff", channels: { EMAIL: "UNVERIFIED", ...(slack ? { SLACK: "UNVERIFIED" } : {}) } as never, emailMasked: r.emailMasked };
+        if (slack) deps.paging.staffSlack[slack] = cid;
+        r.contactId = cid;
+      }
       return structuredClone(view(r));
     },
 
     /**
      * POST /users/{id}/staff-contact: a staff Contact made from the login's name and e-mail, linked at once. 404, 403 (your own login),
      * 400 (slackUserId or a portal user), 409 USER_INACTIVE / ALREADY_LINKED / ALREADY_EXISTS (same e-mail, or a Slack id that is taken).
-     * The mock only holds masked contact addresses, so "same e-mail" compares the masked form (first letter + domain).
+     * The mock only holds masked contact addresses, so "same e-mail" = the same masked form (first letter + domain) and the same name.
      */
     async createUserStaffContact(id: string, b: { slackUserId?: string }): Promise<{ contactId: string; emailVerified: boolean }> {
       adminAll();
@@ -153,7 +178,7 @@ export function createUsersApi(deps: {
       if (cur.kind !== "INTERNAL") throw invalid("id", "Portal users are not MSP staff.");
       if (cur.status === "DISABLED") throw err(409, "USER_INACTIVE", "This login is disabled.");
       if (cur.contactId) throw err(409, "ALREADY_LINKED", "This login is already linked to a staff member.");
-      if (Object.values(deps.paging.contacts).some((c) => c.kind === "STAFF" && c.emailMasked === cur.emailMasked)) throw err(409, "ALREADY_EXISTS", "A staff member with this e-mail already exists. Link that one instead.");
+      if (Object.values(deps.paging.contacts).some((c) => c.kind === "STAFF" && c.emailMasked === cur.emailMasked && c.name.toLowerCase() === cur.name.toLowerCase())) throw err(409, "ALREADY_EXISTS", "A staff member with this e-mail already exists. Link that one instead.");
       if (slack && deps.paging.staffSlack[slack]) throw err(409, "ALREADY_EXISTS", "This Slack user is already a contact.", { fields: [{ field: "slackUserId", message: "This Slack user is already a contact." }] });
       const cid = `ct_staff_new_${Object.keys(deps.paging.contacts).filter((k) => k.startsWith("ct_staff_new_")).length + 1}`;
       deps.paging.contacts[cid] = { id: cid, kind: "STAFF", name: cur.name, title: "MSP staff", channels: { EMAIL: cur.googleBound ? "VERIFIED" : "UNVERIFIED", ...(slack ? { SLACK: "UNVERIFIED" } : {}) } as never, emailMasked: cur.emailMasked };

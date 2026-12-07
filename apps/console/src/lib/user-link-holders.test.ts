@@ -1,7 +1,7 @@
 /**
  * Settings › Users › Link when the unfiltered read of the staff logins fails (API-CONTRACT 직원-Contact 연결 #209, D-35).
  * page.tsx reads `holders` with listUsers({ kind: "INTERNAL" }) (no list filter) so 'linked to …' does not follow the filter. When that read
- * fails, the dialog must fall back to the filtered `users` it already has: a person linked to a shown login is still disabled. Today the page
+ * fails, the dialog must fall back to the filtered `users` it already has: a person linked to a shown sign-in is still disabled. Today the page
  * leaves `holders = []` on failure, and buildLinkOptions then takes [] (not `users`), so every person reads as free.
  *
  * Interface for the implementer (to add to app/settings/users/link-options.ts; no server-only imports there):
@@ -35,7 +35,7 @@ describe("buildLinkOptions without holders", () => {
     const opts = buildLinkOptions({ contacts, users: shown, holders: undefined, userId: "usr_nolink_op" });
     const jiwoo = opts.find((o) => o.id === "ct_jiwoo")!;
     expect(jiwoo.disabled).toBe(true);
-    expect(jiwoo.label).toContain("already linked to login Sora Yoon");
+    expect(jiwoo.label).toContain("already linked to sign-in Sora Yoon");
     expect(opts.find((o) => o.id === "ct_eunji")!.disabled).toBe(false);
   });
 });
@@ -68,6 +68,6 @@ describe("readLinkHolders: the unfiltered read of the staff logins", () => {
     const opts = buildLinkOptions({ contacts, users: shown, holders, userId: "usr_nolink_op" });
     const jiwoo = opts.find((o) => o.id === "ct_jiwoo")!;
     expect(jiwoo.disabled).toBe(true);
-    expect(jiwoo.label).toContain("already linked to login Sora Yoon");
+    expect(jiwoo.label).toContain("already linked to sign-in Sora Yoon");
   });
 });

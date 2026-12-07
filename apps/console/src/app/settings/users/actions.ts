@@ -34,8 +34,20 @@ const isRole = (v: unknown): v is (typeof ROLES)[number] => typeof v === "string
 export async function addUserAccount(input: NewUserInput): Promise<ActionResult<UserItem>> {
   return run(async () => {
     const o = (input ?? {}) as unknown as Record<string, unknown>;
-    const extra = Object.keys(o).filter((k) => !["email", "name", "kind", "role", "customerId"].includes(k));
+    const extra = Object.keys(o).filter((k) => !["email", "name", "kind", "role", "customerId", "staffContact"].includes(k));
     if (extra.length) throw new InvalidInputError("Invalid input.");
+    // staffContact: staff only, `{ slackUserId? }` or false/absent; the Slack id is checked here as in the Link dialog (the API repeats it)
+    const sc = o.staffContact;
+    let staffContact: { slackUserId?: string } | undefined;
+    if (sc !== undefined && sc !== null && sc !== false) {
+      if (o.kind !== "INTERNAL") throw new InvalidInputError("Only staff can be added as a staff member.");
+      if (typeof sc !== "object" || Array.isArray(sc) || Object.keys(sc as object).some((k) => k !== "slackUserId")) throw new InvalidInputError("Invalid input.");
+      const sl = (sc as { slackUserId?: unknown }).slackUserId;
+      if (sl !== undefined && typeof sl !== "string") throw new InvalidInputError(SLACK_ID_BAD);
+      const slack = (sl ?? "").trim();
+      if (slack && !SLACK_ID_RE.test(slack)) throw new InvalidInputError(SLACK_ID_BAD);
+      staffContact = slack ? { slackUserId: slack } : {};
+    }
     const email = typeof o.email === "string" ? normalizeEmail(o.email) : null;
     if (!email) throw new InvalidInputError("Enter a valid e-mail address.");
     const name = typeof o.name === "string" ? o.name.trim() : "";
@@ -43,7 +55,7 @@ export async function addUserAccount(input: NewUserInput): Promise<ActionResult<
     if (o.kind === "INTERNAL") {
       if (!isRole(o.role)) throw new InvalidInputError("Choose a role: Admin, Operator or Viewer.");
       if (o.customerId !== undefined && o.customerId !== "") throw new InvalidInputError("Staff are not tied to a customer.");
-      return (await getApi()).createUser({ email, name, kind: "INTERNAL", role: o.role });
+      return (await getApi()).createUser({ email, name, kind: "INTERNAL", role: o.role, ...(staffContact ? { staffContact } : {}) });
     }
     if (o.kind === "CUSTOMER") {
       const customerId = assertId(o.customerId, "customer");
