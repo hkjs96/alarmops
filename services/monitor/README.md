@@ -39,7 +39,7 @@ Environment (template `!Ref` values, not secrets): `DATABASE_URL_SECRET_ARN` (se
 provider call (fail closed: the CloudWatch alarm on Lambda errors reports it). Any failed run throws `MonitorFailedError`
 carrying only an error label. In Lambda the connection string must carry `sslmode=require|verify-ca|verify-full`.
 
-Optional `SSO_ALLOWED_DOMAINS` (the console's login domains, D-55): digest e-mail copies go only to single plain addresses in these domains; empty = no copies. Wiring it into the template is a follow-up infra PR; until then the Lambda has no value and no digest e-mail copy is sent. A connection or login failure (also one inside the digest step) closes and drops the cached pool, so a corrected secret is read on the next minute.
+Optional `SSO_ALLOWED_DOMAINS` (the console's login domains, D-55): digest e-mail copies go only to single plain addresses in these domains; empty = no copies. The central stack passes it from the `SsoAllowedDomains` parameter (GitHub `central` variable `SSO_ALLOWED_DOMAINS`, #270). A connection or login failure (also one inside the digest step) closes and drops the cached pool, so a corrected secret is read on the next minute.
 
 Logs are JSON lines with fixed event names, job names, counts and adapter reason codes. No token, address, Slack id, customer
 name, provider text or ARN.
