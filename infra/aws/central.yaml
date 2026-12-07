@@ -55,6 +55,12 @@ Parameters:
     Default: ""
     AllowedPattern: '^$|^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$'
     Description: Required with SesIdentityArn. The only From address the Vercel role may use.
+  SsoAllowedDomains:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*$'
+    ConstraintDescription: Comma-separated plain domains without spaces, "@" or "*" (same format as the console's SSO_ALLOWED_DOMAINS), or empty.
+    Description: Optional. Company domains the watcher's summary email copy may go to (monitor Lambda SSO_ALLOWED_DOMAINS). Empty means no email copy is sent (fail-closed).
   EngineDbSecretName:
     Type: String
     Default: alarmops/central/engine-database-url
@@ -851,6 +857,7 @@ Resources:
           SLACK_BOT_TOKEN_SECRET_ARN: !Ref SlackBotTokenSecret
           SES_IDENTITY_ARN: !Ref SesIdentityArn
           SES_FROM_ADDRESS: !Ref SesFromAddress
+          SSO_ALLOWED_DOMAINS: !Ref SsoAllowedDomains
       # SAM-generated function role (like the ingest functions; Globals puts the boundary on it; logs come from SAM's basic
       # execution policy, bounded by the boundary). Exactly: GetSecretValue on the two ARNs, and SendEmail on the one SES identity
       # with the one From address (only when HasSes). Nothing else.
