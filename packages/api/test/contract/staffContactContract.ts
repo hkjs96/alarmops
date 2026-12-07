@@ -56,6 +56,8 @@ export async function sworld(make: MakeApiFixture): Promise<CWorld> {
     s.contacts.set('ct_bo_cust', { id: 'ct_bo_cust', kind: 'CUSTOMER', customerId: 'cus_mirae', name: 'Bo At Mirae', active: true, email: 'bo@msp.example', phone: null, slackUserId: null });
     // linked to a Contact that is switched off: still "already linked"
     s.contacts.set('ct_lena_off', icontact('ct_lena_off', 'Lena Old Contact', { active: false }));
+    s.contacts.set('ct_cust2', { id: 'ct_cust2', kind: 'CUSTOMER', customerId: 'cus_mirae', name: 'New Cust', active: true, email: 'newcust@msp.example', phone: null, slackUserId: null });
+    s.contacts.set('ct_stray', icontact('ct_stray', 'Stella Stray', { email: 'Stray@MSP.example' }));
     s.contacts.set('ct_holder', icontact('ct_holder', 'Hugo Holder', { slackUserId: HOLDER_SLACK }));
   });
 }
@@ -289,21 +291,21 @@ export function staffContactContract(make: MakeApiFixture): void {
     });
 
     describe('audit', () => {
-      it('one row user.contact.create_link: targetType User, customerId null, before {contactId:null}, after exactly {contactId, emailVerified, emailVerifiedVia, slackProvided}', async () => {
+      it('one row user.contact.create_link: targetType User, customerId null, before {contactId:null}, after exactly {contactId, emailVerified, emailVerifiedVia, slackProvided, via}', async () => {
         await open();
         const n = (await w.fx.audits()).length;
         const r = await staffContact(w, SROOT, SU.gina.id, { slackUserId: 'U01ABCDEF' });
         const rows = await created(w);
         expect((await w.fx.audits()).length).toBe(n + 1);
         expect(rows).toHaveLength(1);
-        expect(rows[0]).toMatchObject({ action: 'user.contact.create_link', targetType: 'User', targetId: SU.gina.id, customerId: null, actorType: 'USER', actorId: 'usr_root', before: { contactId: null }, after: { contactId: body(r).contactId, emailVerified: true, emailVerifiedVia: 'sso', slackProvided: true } });
-        expect(Object.keys(rows[0]!.after as object).sort()).toEqual(['contactId', 'emailVerified', 'emailVerifiedVia', 'slackProvided']);
+        expect(rows[0]).toMatchObject({ action: 'user.contact.create_link', targetType: 'User', targetId: SU.gina.id, customerId: null, actorType: 'USER', actorId: 'usr_root', before: { contactId: null }, after: { contactId: body(r).contactId, emailVerified: true, emailVerifiedVia: 'sso', slackProvided: true, via: 'manual' } });
+        expect(Object.keys(rows[0]!.after as object).sort()).toEqual(['contactId', 'emailVerified', 'emailVerifiedVia', 'slackProvided', 'via']);
       });
 
       it('an unverified creation records emailVerified false, emailVerifiedVia null, slackProvided false', async () => {
         await open();
         const r = await staffContact(w, SROOT, SU.nogoogle.id, {});
-        expect((await created(w))[0]!.after).toEqual({ contactId: body(r).contactId, emailVerified: false, emailVerifiedVia: null, slackProvided: false });
+        expect((await created(w))[0]!.after).toEqual({ contactId: body(r).contactId, emailVerified: false, emailVerifiedVia: null, slackProvided: false, via: 'manual' });
       });
 
       it('no e-mail, name or Slack id in the audit row, and a refused request writes none', async () => {
@@ -329,5 +331,283 @@ export function staffContactContract(make: MakeApiFixture): void {
         expect(JSON.stringify(list)).not.toContain('@msp.example');
       });
     });
+
+  describe('Add user with a staff Contact (POST /users { staffContact })', () => {
+    const add = (who: AuthContext | null, b: Record<string, unknown>, headers?: Record<string, string>) => w.call(who, 'POST', '/users', { body: { email: 'new.hire@msp.example', name: 'Nina New', kind: 'INTERNAL', role: 'OPERATOR', ...b }, headers });
+    const users = async () => body(await w.call(SROOT, 'GET', '/users')).items as any[];
+    const both = async () => ({ users: (await users()).length, contacts: (await staffList(w)).length, audits: (await w.fx.audits()).length });
+
+    it('without staffContact (or false / null) nothing changes from before: no Contact, contactActive false, no create_link audit', async () => {
+      await open();
+      for (const [i, b] of [{}, { staffContact: false }, { staffContact: null }].entries()) {
+        const r = await add(SROOT, { ...b, email: `plain${i}@msp.example` });
+        expect([r.status, body(r).contactId, body(r).contactName, body(r).contactActive]).toEqual([201, null, null, false]);
+      }
+      expect(await created(w)).toHaveLength(0);
+    });
+
+    it('{} creates the User and its Contact in one go: 201 with contactId / contactName / contactActive; the e-mail is UNVERIFIED (no Google yet)', async () => {
+      await open();
+      const r = await add(SROOT, { staffContact: {} });
+      expect(r.status).toBe(201);
+      expect(body(r)).toMatchObject({ name: 'Nina New', kind: 'INTERNAL', contactName: 'Nina New', contactActive: true });
+      const c = (await staffList(w)).find((x) => x.id === body(r).contactId);
+      expect(c).toMatchObject({ kind: 'INTERNAL', name: 'Nina New', active: true, hasSlack: false });
+      expect(c.channels.EMAIL.status).toBe('UNVERIFIED');
+    });
+
+    it('two audit rows with one requestId: user.create and user.contact.create_link (via add_user, no e-mail, name or Slack id)', async () => {
+      await open();
+      const r = await add(SROOT, { staffContact: { slackUserId: 'U01ABCDEF' } }); // requestId of the call
+      expect(r.status).toBe(201);
+      const rows = (await w.fx.audits()).filter((a) => a.targetId === body(r).id);
+      expect(rows.map((a) => a.action).sort()).toEqual(['user.contact.create_link', 'user.create']);
+      expect(new Set(rows.map((a) => a.requestId)).size).toBe(1);
+      const link = rows.find((a) => a.action === 'user.contact.create_link')!;
+      expect(link).toMatchObject({ targetType: 'User', customerId: null, actorId: 'usr_root', before: { contactId: null }, after: { contactId: body(r).contactId, emailVerified: false, emailVerifiedVia: null, slackProvided: true, via: 'add_user' } });
+      for (const a of rows) { const t = JSON.stringify(a); for (const leak of ['new.hire@msp.example', 'Nina', 'U01ABCDEF']) expect(t).not.toContain(leak); }
+    });
+
+    it('GET /user-contact-links shows it as LINK with the actor and via add_user; the manual button shows via manual; link / unlink rows have via null', async () => {
+      await open();
+      const a = await add(SROOT, { staffContact: {} });
+      const m = await staffContact(w, SROOT, SU.gina.id, {});
+      await w.call(SROOT, 'PATCH', `/users/${SU.nogoogle.id}`, { body: { contactId: 'ct_stray' } });
+      const items = body(await w.call(SROOT, 'GET', '/user-contact-links')).items as any[];
+      const by = (uid: string) => items.find((i) => i.user.id === uid);
+      expect(by(body(a).id)).toMatchObject({ action: 'LINK', via: 'add_user', actor: { kind: 'USER', id: 'usr_root' }, before: null, after: { id: body(a).contactId } });
+      expect(by(SU.gina.id)).toMatchObject({ action: 'LINK', via: 'manual', after: { id: body(m).contactId } });
+      expect(by(SU.nogoogle.id)).toMatchObject({ action: 'LINK', via: null });
+    });
+
+    it('kind CUSTOMER with staffContact is 400 field staffContact and nothing is created; staffContact false is fine for a portal user', async () => {
+      await open();
+      const n = await both();
+      const r = await add(SROOT, { kind: 'CUSTOMER', role: undefined, customerId: 'cus_mirae', staffContact: {} });
+      expect([r.status, err(r).code, fields(r)]).toEqual([400, 'VALIDATION_FAILED', ['staffContact']]);
+      expect(await both()).toEqual(n);
+      const ok = await add(SROOT, { kind: 'CUSTOMER', role: undefined, customerId: 'cus_mirae', staffContact: false });
+      expect(ok.status).toBe(201);
+    });
+
+    it('a bad staffContact is 400 and nothing is created: another key, true, a string, an array, a bad Slack id', async () => {
+      await open();
+      const n = await both();
+      for (const [v, field] of [[{ name: 'x' }, 'staffContact'], [{ email: 'a@b.example' }, 'staffContact'], [true, 'staffContact'], ['yes', 'staffContact'], [[], 'staffContact'], [{ slackUserId: 'nope' }, 'slackUserId'], [{ slackUserId: 7 }, 'slackUserId']] as const) {
+        const r = await add(SROOT, { staffContact: v });
+        expect([JSON.stringify(v), r.status, fields(r)]).toEqual([JSON.stringify(v), 400, [field]]);
+      }
+      expect(await both()).toEqual(n);
+    });
+
+    it('a staff Contact with the same e-mail (other letters) already exists: 409 ALREADY_EXISTS field email, NO User is created, the text is the Contact one, no id or name', async () => {
+      await open();
+      const n = await both();
+      const r = await add(SROOT, { email: 'STRAY@msp.example', staffContact: {} });
+      expect([r.status, err(r).code, err(r).details.field, err(r).message]).toEqual([409, 'ALREADY_EXISTS', 'email', 'A staff member with this e-mail already exists. Link that one instead.']);
+      expect(JSON.stringify(r.body)).not.toMatch(/ct_stray|Stella/);
+      expect(await both()).toEqual(n);
+      // without staffContact the same address is a plain new user (the old behaviour)
+      expect((await add(SROOT, { email: 'STRAY@msp.example' })).status).toBe(201);
+    });
+
+    it('a User with that e-mail already exists: 409 with the User text (different from the Contact one); a CUSTOMER Contact with the address does not block', async () => {
+      await open();
+      const r = await add(SROOT, { email: SU.gina.email, staffContact: {} });
+      expect([r.status, err(r).code, err(r).message]).toEqual([409, 'ALREADY_EXISTS', 'A user with this e-mail already exists.']);
+      expect((await add(SROOT, { email: 'newcust@msp.example', staffContact: {} })).status).toBe(201);
+    });
+
+    it('a Slack id used by another Contact: 409 ALREADY_EXISTS field slackUserId, no User created', async () => {
+      await open();
+      const n = await both();
+      const r = await add(SROOT, { staffContact: { slackUserId: HOLDER_SLACK } });
+      expect([r.status, err(r).code, err(r).details.field]).toEqual([409, 'ALREADY_EXISTS', 'slackUserId']);
+      expect(JSON.stringify(r.body)).not.toMatch(/ct_holder|Hugo/);
+      expect(await both()).toEqual(n);
+    });
+
+    it('permissions: OPERATOR / VIEWER 403, a narrower ADMIN 403 FORBIDDEN, portal 404, no session 401; nothing created', async () => {
+      await open();
+      const n = await both();
+      expect((await add(OP, { staffContact: {} })).status).toBe(403);
+      expect((await add(VIEWER, { staffContact: {} })).status).toBe(403);
+      expect(err(await add(NARROW, { staffContact: {} })).code).toBe('FORBIDDEN');
+      expect((await add(USERS.yuna, { staffContact: {} })).status).toBe(404);
+      expect((await add(null, { staffContact: {} })).status).toBe(401);
+      expect(await both()).toEqual(n);
+    });
+
+    it('Idempotency-Key: the same key again replays the answer; one User, one Contact, two audit rows', async () => {
+      await open();
+      const n = await both();
+      const h = { 'idempotency-key': 'key-add-1' };
+      const a = await add(SROOT, { staffContact: {} }, h);
+      const b = await add(SROOT, { staffContact: {} }, h);
+      expect([a.status, b.status]).toEqual([201, 201]);
+      expect(body(b)).toEqual(body(a));
+      expect(await both()).toEqual({ users: n.users + 1, contacts: n.contacts + 1, audits: n.audits + 2 });
+    });
+
+    it('two Add user calls for one e-mail at once: one 201, one 409; one User, one Contact', async () => {
+      await open();
+      const n = await both();
+      const rs = await Promise.all([add(SROOT, { staffContact: {} }), add(OTHER_ADMIN, { staffContact: {} })]);
+      expect(rs.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(await both()).toEqual({ users: n.users + 1, contacts: n.contacts + 1, audits: n.audits + 2 });
+    });
+
+    it('a PENDING login with a Contact has no session (no Responder, reveal, assignee=me, swap-receiver decision) until it is ACTIVE', async () => {
+      await open();
+      const r = await staffContact(w, SROOT, SU.pending.id, {});
+      expect(r.status).toBe(201);
+      expect(await w.fx.repo.sessionPrincipal(SU.pending.id)).toBeNull();
+    });
+
+    it('disabling the User leaves its Contact as it is (active); nothing else is written', async () => {
+      await open();
+      const a = await add(SROOT, { staffContact: {} });
+      expect((await w.call(SROOT, 'PATCH', `/users/${body(a).id}`, { body: { status: 'DISABLED' } })).status).toBe(200);
+      expect((await staffList(w)).find((x) => x.id === body(a).contactId)).toMatchObject({ active: true });
+    });
+  });
+
+  describe('first Google sign-in confirms the e-mail (bindGoogleSub bound)', () => {
+    const emailOf = async (contactId: string) => (await staffList(w)).find((x) => x.id === contactId).channels.EMAIL;
+    const ssoAudits = async () => (await w.fx.audits()).filter((a) => a.action === 'contact.verify.sso');
+    /** nogoogle (no Google, ACTIVE) gets a Contact through the button. */
+    const withContact = async (): Promise<string> => { const r = await staffContact(w, SROOT, SU.nogoogle.id, {}); expect(r.status).toBe(201); return body(r).contactId; };
+    const bind = (sub = 'g-new-1') => w.fx.repo.bindGoogleSub(SU.nogoogle.id, sub, w.sim.now);
+
+    it('bound: the linked INTERNAL active Contact with the same e-mail becomes VERIFIED via sso; one audit row contact.verify.sso (SYSTEM, no e-mail, no sub)', async () => {
+      await open();
+      const cid = await withContact();
+      expect((await emailOf(cid)).status).toBe('UNVERIFIED');
+      expect(await bind('g-secret-sub')).toBe('bound');
+      expect(await emailOf(cid)).toMatchObject({ status: 'VERIFIED', via: 'sso' });
+      const rows = await ssoAudits();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ actorType: 'SYSTEM', actorId: null, targetType: 'Contact', targetId: cid, customerId: null, after: { channel: 'EMAIL', via: 'sso' } });
+      const t = JSON.stringify(rows);
+      for (const leak of ['noah@msp.example', 'g-secret-sub']) expect(t).not.toContain(leak);
+    });
+
+    it('the e-mail match ignores letters: a Contact address in capitals still matches', async () => {
+      await open();
+      const cid = await withContact();
+      expect((await w.call(SROOT, 'PATCH', `/contacts/${cid}`, { body: { email: 'NOAH@MSP.EXAMPLE' } })).status).toBe(200);
+      expect(await bind()).toBe('bound');
+      expect((await emailOf(cid)).status).toBe('VERIFIED');
+    });
+
+    it('nothing is confirmed when: the User has no Contact', async () => {
+      await open();
+      expect(await bind()).toBe('bound');
+      expect(await ssoAudits()).toHaveLength(0);
+    });
+
+    it('nothing is confirmed when: the Contact is inactive', async () => {
+      await open();
+      const cid = await withContact();
+      await w.call(SROOT, 'PATCH', `/contacts/${cid}`, { body: { active: false } });
+      expect(await bind()).toBe('bound');
+      expect((await emailOf(cid)).status).toBe('UNVERIFIED');
+      expect(await ssoAudits()).toHaveLength(0);
+    });
+
+    it('nothing is confirmed when: the Contact address differs from the login address (an admin edited it)', async () => {
+      await open();
+      const cid = await withContact();
+      await w.call(SROOT, 'PATCH', `/contacts/${cid}`, { body: { email: 'someone.else@msp.example' } });
+      expect(await bind()).toBe('bound');
+      expect((await emailOf(cid)).status).toBe('UNVERIFIED');
+      expect(await ssoAudits()).toHaveLength(0);
+    });
+
+    it('nothing is overwritten when: the e-mail is already verified (manual stays manual)', async () => {
+      await open();
+      const cid = await withContact();
+      expect((await w.call(SROOT, 'POST', `/contacts/${cid}/verify`, { body: { channel: 'EMAIL', method: 'manual' } })).status).toBe(200);
+      const before = await emailOf(cid);
+      expect(await bind()).toBe('bound');
+      expect(await emailOf(cid)).toEqual(before);
+      expect(await ssoAudits()).toHaveLength(0);
+    });
+
+    it('ok (the same Google account again) and mismatch (another account) change nothing', async () => {
+      await open();
+      const cid = await withContact();
+      await w.call(SROOT, 'PATCH', `/contacts/${cid}`, { body: { email: 'other@msp.example' } }); // so the first bind leaves it unverified
+      expect(await bind('g-1')).toBe('bound');
+      await w.call(SROOT, 'PATCH', `/contacts/${cid}`, { body: { email: SU.nogoogle.email } }); // now it would match
+      expect(await bind('g-1')).toBe('ok');
+      expect(await bind('g-2')).toBe('mismatch');
+      expect((await emailOf(cid)).status).toBe('UNVERIFIED');
+      expect(await ssoAudits()).toHaveLength(0);
+    });
+
+    it('a portal user binding Google never touches a Contact', async () => {
+      await open();
+      expect(await w.fx.repo.bindGoogleSub('usr_yuna', 'g-yuna', w.sim.now)).toBe('bound');
+      expect(await ssoAudits()).toHaveLength(0);
+    });
+
+    it('Add user, then the first sign-in: the e-mail becomes verified (acceptance 8)', async () => {
+      await open();
+      const a = await w.call(SROOT, 'POST', '/users', { body: { email: 'first.login@msp.example', name: 'Fay First', kind: 'INTERNAL', role: 'OPERATOR', staffContact: {} } });
+      expect((await emailOf(body(a).contactId)).status).toBe('UNVERIFIED');
+      expect(await w.fx.repo.bindGoogleSub(body(a).id, 'g-fay', w.sim.now)).toBe('bound');
+      expect(await emailOf(body(a).contactId)).toMatchObject({ status: 'VERIFIED', via: 'sso' });
+    });
+
+    it('clearGoogleSub takes the sso confirmation back (the next bound confirms again); a manual confirmation stays', async () => {
+      await open();
+      const r = await staffContact(w, SROOT, SU.gina.id, {}); // gina has Google: VERIFIED via sso
+      const cid = body(r).contactId;
+      expect((await emailOf(cid)).via).toBe('sso');
+      expect((await w.call(SROOT, 'PATCH', `/users/${SU.gina.id}`, { body: { clearGoogleSub: true } })).status).toBe(200);
+      expect((await emailOf(cid)).status).toBe('UNVERIFIED');
+      expect(await w.fx.repo.bindGoogleSub(SU.gina.id, 'g-gina-2', w.sim.now)).toBe('bound');
+      expect(await emailOf(cid)).toMatchObject({ status: 'VERIFIED', via: 'sso' });
+    });
+
+    it('a manual confirmation survives bound and a real clearGoogleSub (the Google account IS bound when it is cleared); only sso confirmations are taken back', async () => {
+      await open();
+      const cid = await withContact(); // nogoogle: no Google account, e-mail unverified
+      expect((await w.call(SROOT, 'POST', `/contacts/${cid}/verify`, { body: { channel: 'EMAIL', method: 'manual' } })).status).toBe(200);
+      const manual = await emailOf(cid);
+      expect(manual.status).toBe('VERIFIED');
+      expect(String(manual.via)).toMatch(/^admin:/);
+      expect(await bind('g-manual-1')).toBe('bound'); // already verified: bound does not overwrite it with sso
+      expect(await emailOf(cid)).toEqual(manual);
+      const cleared = await w.call(SROOT, 'PATCH', `/users/${SU.nogoogle.id}`, { body: { clearGoogleSub: true } });
+      expect([cleared.status, body(cleared).googleBound]).toEqual([200, false]); // the clear really happened (googleBound was true before)
+      expect(await emailOf(cid)).toEqual(manual); // a manual confirmation is not an sso one: it stays
+    });
+
+    it('editing the Contact e-mail clears an sso confirmation', async () => {
+      await open();
+      const cid = body(await staffContact(w, SROOT, SU.gina.id, {})).contactId;
+      expect((await w.call(SROOT, 'PATCH', `/contacts/${cid}`, { body: { email: 'gina.new@msp.example' } })).status).toBe(200);
+      expect((await emailOf(cid)).status).toBe('UNVERIFIED');
+    });
+  });
+
+  describe('GET /users contactActive', () => {
+    it('true only for a linked ACTIVE Contact; false for no link, an inactive Contact, a portal user; a Contact switched off later turns it false', async () => {
+      await open();
+      const items = async () => body(await w.call(SROOT, 'GET', '/users')).items as any[];
+      const by = async (id: string) => (await items()).find((i) => i.id === id);
+      expect((await items()).every((i) => typeof i.contactActive === 'boolean')).toBe(true);
+      expect((await by(SU.gina.id)).contactActive).toBe(false); // no link
+      expect(await by(SU.linked.id)).toMatchObject({ contactId: 'ct_lena_off', contactActive: false }); // linked to an inactive Contact
+      expect((await by('usr_yuna')).contactActive).toBe(false); // portal
+      const cid = body(await staffContact(w, SROOT, SU.gina.id, {})).contactId;
+      expect((await by(SU.gina.id)).contactActive).toBe(true);
+      await w.call(SROOT, 'PATCH', `/contacts/${cid}`, { body: { active: false } });
+      expect(await by(SU.gina.id)).toMatchObject({ contactId: cid, contactActive: false });
+      expect((await w.call(SROOT, 'GET', `/users/${SU.gina.id}`)).body).toHaveProperty('contactActive', false);
+    });
+  });
   });
 }

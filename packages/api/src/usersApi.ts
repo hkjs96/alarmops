@@ -46,7 +46,7 @@ export function userView(u: UserRecord) {
     id: u.id, name: u.name, kind: u.kind, customerId: u.customerId,
     role: u.kind === 'CUSTOMER' ? 'VIEWER' : u.role, status: u.status, emailMasked: maskEmail(u.email) ?? '', googleBound: u.googleBound,
     lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null, createdAt: u.createdAt.toISOString(),
-    contactId: u.kind === 'INTERNAL' ? u.contactId : null, contactName: u.kind === 'INTERNAL' ? u.contactName : null, // a portal user's own Contact is not a staff link
+    contactId: u.kind === 'INTERNAL' ? u.contactId : null, contactName: u.kind === 'INTERNAL' ? u.contactName : null, contactActive: u.kind === 'INTERNAL' && u.contactId !== null && u.contactActive, // a portal user's own Contact is not a staff link
   };
 }
 
@@ -72,7 +72,7 @@ export async function createUser(req: ApiRequest, deps: Deps): Promise<ApiRespon
   const auth = adminAll(req);
   if (!isRecord(req.body)) throw invalid('body', 'Body must be a JSON object.');
   const b = withoutUndefined(req.body);
-  const unknown = Object.keys(b).filter((k) => !['email', 'name', 'kind', 'role', 'customerId'].includes(k));
+  const unknown = Object.keys(b).filter((k) => !['email', 'name', 'kind', 'role', 'customerId', 'staffContact'].includes(k));
   if (unknown.length) throw validation(unknown.map((field) => ({ field, message: 'Not accepted here.' })));
   const email = normalizeEmail(b.email);
   if (!email) throw invalid('email', 'email must be a valid address.');
@@ -91,10 +91,23 @@ export async function createUser(req: ApiRequest, deps: Deps): Promise<ApiRespon
     role = 'VIEWER';
     customerId = b.customerId;
   }
-  const r = await deps.repo.createUser({ email, name, customerId, role, status: 'ACTIVE' }, {
-    at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'user.create', targetType: 'User', before: null,
+  // #281: a staff Contact together with the user (absent / false / null: the old behaviour, no link)
+  let slackUserId: string | null | undefined;
+  if (b.staffContact !== undefined && b.staffContact !== null && b.staffContact !== false) {
+    if (b.kind !== 'INTERNAL') throw invalid('staffContact', 'Only MSP staff get a staff contact.');
+    slackUserId = readStaffContact(b.staffContact, 'staffContact');
+  }
+  const at = deps.now();
+  const r = await deps.repo.createUser({
+    email, name, customerId, role, status: 'ACTIVE',
+    ...(slackUserId !== undefined ? { staffContact: { slackUserId, now: at, audit: { at, actorType: 'USER' as const, actorId: auth.userId, action: 'user.contact.create_link', targetType: 'User', before: { contactId: null }, after: null, requestId: req.requestId } } } : {}),
+  }, {
+    at, actorType: 'USER', actorId: auth.userId, action: 'user.create', targetType: 'User', before: null,
     after: { kind: b.kind, role, status: 'ACTIVE', customerId }, requestId: req.requestId,
   });
+  if (r === 'BUSY') throw busy();
+  if (r === 'STAFF_EMAIL_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', STAFF_EMAIL_TAKEN, { field: 'email' });
+  if (r === 'SLACK_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', SLACK_TAKEN, { field: 'slackUserId' });
   if (r === 'EMAIL_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', 'A user with this e-mail already exists.');
   if (r === 'NO_SUCH_CUSTOMER') throw invalid('customerId', 'No such customer.');
   return ok(userView(r), { location: `/api/v1/users/${r.id}` }, 201);
@@ -167,6 +180,24 @@ async function patchUserContact(req: ApiRequest, deps: Deps, auth: AuthContext, 
 
 // ───────────────────────────── POST /users/{id}/staff-contact (#281) ─────────────────────────────
 
+const STAFF_EMAIL_TAKEN = 'A staff member with this e-mail already exists. Link that one instead.';
+const SLACK_TAKEN = 'That Slack user is already linked to another contact.';
+
+/**
+ * The body of a staff Contact request, one reader for `POST /users/{id}/staff-contact` (the body itself, errors on the key) and `POST /users { staffContact }`
+ * (the nested object, errors on `staffContact`). Only `slackUserId` is accepted: name and e-mail come from the User row. Returns the Slack id or null.
+ */
+function readStaffContact(raw: unknown, wrapper: string | null): string | null {
+  if (!isRecord(raw)) throw invalid(wrapper ?? 'body', wrapper ? 'staffContact must be an object or false.' : 'Body must be a JSON object.');
+  const b = withoutUndefined(raw);
+  const unknown = Object.keys(b).filter((k) => k !== 'slackUserId');
+  if (unknown.length) throw validation(unknown.map((field) => ({ field: wrapper ?? field, message: 'Not accepted here.' })));
+  if (!('slackUserId' in b) || b.slackUserId === null) return null;
+  const v = typeof b.slackUserId === 'string' ? b.slackUserId.trim() : undefined;
+  if (v === undefined || (v !== '' && !SLACK_ID_RE.test(v))) throw invalid('slackUserId', 'slackUserId must look like U01ABCDEF.');
+  return v || null;
+}
+
 /**
  * Creates the staff Contact of a login from the User row (name, e-mail) and links it, in one transaction. The caller sends at most a Slack id; no
  * name or e-mail is accepted, so the new Contact can only describe the login it is linked to. Nobody creates their own (the link is a permission input).
@@ -176,25 +207,16 @@ export async function createStaffContact(req: ApiRequest, deps: Deps, id: string
   const auth = adminAll(req);
   const cur = await deps.repo.findUser(id);
   if (!cur) throw notFound();
-  if (req.body !== undefined && req.body !== null && !isRecord(req.body)) throw invalid('body', 'Body must be a JSON object.');
-  const b = withoutUndefined((req.body ?? {}) as Record<string, unknown>);
-  const unknown = Object.keys(b).filter((k) => k !== 'slackUserId');
-  if (unknown.length) throw validation(unknown.map((field) => ({ field, message: 'Not accepted here.' })));
-  let slackUserId: string | null = null;
-  if ('slackUserId' in b && b.slackUserId !== null) {
-    const v = typeof b.slackUserId === 'string' ? b.slackUserId.trim() : undefined;
-    if (v === undefined || (v !== '' && !SLACK_ID_RE.test(v))) throw invalid('slackUserId', 'slackUserId must look like U01ABCDEF.');
-    slackUserId = v || null;
-  }
+  const slackUserId = readStaffContact(req.body ?? {}, null);
   if (cur.kind !== 'INTERNAL') throw invalid('contactId', 'Only MSP staff can be linked to a contact.');
   if (cur.id === auth.userId) throw new ApiError(403, 'FORBIDDEN', 'You cannot create your own staff contact (another ADMIN does).');
-  const r = await deps.repo.createStaffContact(cur.id, slackUserId, deps.now(), { at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'user.contact.create_link', targetType: 'User', before: { contactId: null }, after: null, requestId: req.requestId });
+  const r = await deps.repo.createStaffContact(cur.id, slackUserId, deps.now(), { at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'user.contact.create_link', targetType: 'User', before: { contactId: null }, after: null, requestId: req.requestId }, 'manual');
   if (r === 'NOT_FOUND') throw notFound();
   if (r === 'NOT_INTERNAL') throw invalid('contactId', 'Only MSP staff can be linked to a contact.');
   if (r === 'USER_INACTIVE') throw new ApiError(409, 'USER_INACTIVE', 'This user is disabled.');
   if (r === 'ALREADY_LINKED') throw new ApiError(409, 'ALREADY_LINKED', 'This user is already linked to a contact.');
-  if (r === 'EMAIL_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', 'A staff member with this e-mail already exists. Link that one instead.');
-  if (r === 'SLACK_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', 'That Slack user is already linked to another contact.', { field: 'slackUserId' });
+  if (r === 'EMAIL_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', STAFF_EMAIL_TAKEN);
+  if (r === 'SLACK_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', SLACK_TAKEN, { field: 'slackUserId' });
   if (r === 'BUSY') throw busy();
   return ok({ contactId: r.contactId, emailVerified: r.emailVerified }, {}, 201);
 }
@@ -228,7 +250,7 @@ export async function listUserContactLinks(req: ApiRequest, deps: Deps): Promise
     items: page.rows.map((r) => ({
       id: r.id, at: r.at.toISOString(), action: r.action,
       actor: r.actorType === 'USER' ? { kind: 'USER', id: r.actorId, name: r.actorName } : r.actorType === 'SYSTEM' ? { kind: 'SYSTEM', id: null, name: null } : { kind: r.actorType, id: r.actorId, name: null },
-      user: { id: r.userId, name: r.userName }, before: r.beforeContact, after: r.afterContact,
+      user: { id: r.userId, name: r.userName }, before: r.beforeContact, after: r.afterContact, via: r.via,
     })),
     nextCursor: page.hasMore && last ? encodeCursor({ t: last.at.toISOString(), id: last.id } satisfies LinkCursor) : null,
   }, { 'cache-control': 'private, no-store' });
