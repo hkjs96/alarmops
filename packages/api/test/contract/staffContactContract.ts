@@ -291,7 +291,7 @@ export function staffContactContract(make: MakeApiFixture): void {
     });
 
     describe('audit', () => {
-      it('one row user.contact.create_link: targetType User, customerId null, before {contactId:null}, after exactly {contactId, emailVerified, emailVerifiedVia, slackProvided}', async () => {
+      it('one row user.contact.create_link: targetType User, customerId null, before {contactId:null}, after exactly {contactId, emailVerified, emailVerifiedVia, slackProvided, via}', async () => {
         await open();
         const n = (await w.fx.audits()).length;
         const r = await staffContact(w, SROOT, SU.gina.id, { slackUserId: 'U01ABCDEF' });
@@ -569,11 +569,20 @@ export function staffContactContract(make: MakeApiFixture): void {
       expect((await emailOf(cid)).status).toBe('UNVERIFIED');
       expect(await w.fx.repo.bindGoogleSub(SU.gina.id, 'g-gina-2', w.sim.now)).toBe('bound');
       expect(await emailOf(cid)).toMatchObject({ status: 'VERIFIED', via: 'sso' });
-      // manual: verify by hand after the reset, reset again, it stays
-      await w.call(SROOT, 'PATCH', `/users/${SU.gina.id}`, { body: { clearGoogleSub: true } });
-      await w.call(SROOT, 'POST', `/contacts/${cid}/verify`, { body: { channel: 'EMAIL', method: 'manual' } });
-      await w.call(SROOT, 'PATCH', `/users/${SU.gina.id}`, { body: { clearGoogleSub: true } });
-      expect((await emailOf(cid)).status).toBe('VERIFIED');
+    });
+
+    it('a manual confirmation survives bound and a real clearGoogleSub (the Google account IS bound when it is cleared); only sso confirmations are taken back', async () => {
+      await open();
+      const cid = await withContact(); // nogoogle: no Google account, e-mail unverified
+      expect((await w.call(SROOT, 'POST', `/contacts/${cid}/verify`, { body: { channel: 'EMAIL', method: 'manual' } })).status).toBe(200);
+      const manual = await emailOf(cid);
+      expect(manual.status).toBe('VERIFIED');
+      expect(String(manual.via)).toMatch(/^admin:/);
+      expect(await bind('g-manual-1')).toBe('bound'); // already verified: bound does not overwrite it with sso
+      expect(await emailOf(cid)).toEqual(manual);
+      const cleared = await w.call(SROOT, 'PATCH', `/users/${SU.nogoogle.id}`, { body: { clearGoogleSub: true } });
+      expect([cleared.status, body(cleared).googleBound]).toEqual([200, false]); // the clear really happened (googleBound was true before)
+      expect(await emailOf(cid)).toEqual(manual); // a manual confirmation is not an sso one: it stays
     });
 
     it('editing the Contact e-mail clears an sso confirmation', async () => {
