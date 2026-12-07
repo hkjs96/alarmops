@@ -35,7 +35,7 @@ export interface UsersScreenProps {
 }
 
 type Ask = { type: "role" | "disable" | "enable" | "move" | "google" | "link" | "unlink"; user: UserItem };
-const OWN_LINK = "You can't link or unlink your own login. Ask another admin.";
+const OWN_LINK = "You can't link or unlink your own sign-in. Ask another admin.";
 const ROLES: Role[] = ["ADMIN", "OPERATOR", "VIEWER"];
 
 export function UsersScreen({ users: loaded, customers, staff = [], staffError = false, staffTruncated = false, holders, meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
@@ -103,7 +103,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
     setBusy(false);
     if (!r.ok) { const e = createContactErrorText(r); setCreateErr({ ...e, field: r.details?.fields !== undefined }); return; }
     setAsk(null);
-    say(`${user.name} is now on People as a staff member and this login acts as them. ${r.data.emailVerified
+    say(`${user.name} is now on People as a staff member and this sign-in acts as them. ${r.data.emailVerified
       ? "E-mail verified by Google sign-in. It applies from their next page load."
       : "E-mail not verified yet. Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies."}`, !r.data.emailVerified);
     router.refresh();
@@ -286,20 +286,20 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
                     {linkOptions.map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>)}
                   </select>
                 </div>
-                {picked ? <p data-testid="us-link-words">{linkConfirmText(target.role, target.name, picked.name)}</p> : <p className="us-hint">Choose the staff member this login acts as. Only active MSP staff who have no login yet can be chosen.{target.role === "VIEWER" ? " As a Viewer, they still cannot open contact numbers." : ""}</p>}
+                {picked ? <p data-testid="us-link-words">{linkConfirmText(target.role, target.name, picked.name)}</p> : <p className="us-hint">Choose the staff member this sign-in acts as. Only active MSP staff who have no sign-in yet can be chosen.{target.role === "VIEWER" ? " As a Viewer, they still cannot open contact numbers." : ""}</p>}
                 {staffTruncated ? <p className="us-hint" role="status" data-testid="us-link-truncated">Only the first 1000 staff records could be listed; someone after them cannot be chosen here yet.</p> : null}
                 {staffError ? <p className="us-warn" role="status" data-testid="us-link-read-error"><span aria-hidden="true">▲</span><span>The people could not be read. Reload the page to try again.</span></p> : null}
                 {!staffError && !canChoose ? (
                   <div className="us-empty" role="status" data-testid="us-link-empty">
                     <b>No MSP staff member can be chosen yet.</b>
-                    <span>{target.contactId ? "Everyone is already linked to a login, or deactivated." : "Everyone is already linked to a login, or deactivated. Use “Create a staff member from this login” below, or add them on People first."}</span>
+                    <span>{target.contactId ? "Everyone is already linked to a sign-in, or deactivated." : "Everyone is already linked to a sign-in, or deactivated. Use “Create a staff member from this sign-in” below, or add them on People first."}</span>
                     <Link href="/people">Open People</Link>
                   </div>
                 ) : null}
                 {!target.contactId ? (
                   <section className="us-create" aria-labelledby="us-create-h" data-testid="us-create-area">
-                    <h3 id="us-create-h">Create a staff member from this login</h3>
-                    <p>Creates <b>{target.name}</b> ({target.emailMasked}) as an MSP staff member and links this login to them. Nothing else to type.</p>
+                    <h3 id="us-create-h">Create a staff member from this sign-in</h3>
+                    <p>Creates <b>{target.name}</b> ({target.emailMasked}) as an MSP staff member and links this sign-in to them. Nothing else to type.</p>
                     <div className="us-dlg-sel"><label htmlFor="us-create-slack" className="us-l b sm">Slack user id (optional)</label>
                       <input id="us-create-slack" className={`inp${createErr?.field ? " bad" : ""}`} value={slackIn} onChange={(e) => { setSlackIn(e.target.value); setCreateErr(null); }} placeholder="U01ABCDEF" autoComplete="off" spellCheck={false}
                         aria-describedby="us-create-help" aria-invalid={createErr?.field ? true : undefined} data-testid="us-create-slack" />
@@ -416,7 +416,7 @@ function AddUser({ customers, fenceDomains, onDone, onCancel }: {
     onDone(kind === "INTERNAL"
       ? (outside
         ? `${who} was added as ${ROLE_LABEL[r.data.role]}, but they cannot sign in yet. Their address is outside the allowed domains. They can sign in only after it is added to the sign-in exception list (a deployment setting: ask whoever manages the console's deployment).`
-        : `${who} was added as ${ROLE_LABEL[r.data.role]}. They can sign in with this Google account. ${passOn}${makeContact ? " Also added to People as a staff member; their e-mail there is not verified yet (an admin can use Mark e-mail verified… on People)." : ""}`)
+        : `${who} was added as ${ROLE_LABEL[r.data.role]}. They can sign in with this Google account. ${passOn}${makeContact ? " Also added to People as a staff member. For summary e-mail copies, confirm their e-mail on People (Mark e-mail verified…) and make sure it is on the company domain." : ""}`)
       : `${who} was added as a read-only portal user of ${cust?.name ?? "the customer"}. They can sign in with this Google account. ${passOn}`);
   }
 
@@ -474,7 +474,7 @@ function AddUser({ customers, fenceDomains, onDone, onCancel }: {
           <fieldset className="us-f us-staffbox"><legend>People</legend>
             <label className="us-check"><input type="checkbox" checked={withContact} onChange={(e) => { setWithContact(e.target.checked); setErr(null); }} data-testid="us-staffcontact" />
               <span>Also add them as a staff member on People (recommended)</span></label>
-            <p className="us-hint" data-testid="us-staffcontact-why">Without it they get no summary e-mail and are not an alert fallback for admins, and they can&apos;t be put on a shift. You can also do it later with Link… in this list.</p>
+            <p className="us-hint" data-testid="us-staffcontact-why">Without it they get no summary e-mail{role === "ADMIN" ? " and are not an alert fallback for admins" : ""}, and they are not on People at all, so they can&apos;t be put on a shift. You can also do it later with Link… in this list.</p>
             {withContact ? (
               <div className="us-dlg-sel"><label htmlFor={`${id}-slack`} className="us-l b sm">Slack user id (optional)</label>
                 <input id={`${id}-slack`} className="inp" value={slackIn} onChange={(e) => { setSlackIn(e.target.value); setErr(null); }} placeholder="U01ABCDEF" autoComplete="off" spellCheck={false} aria-describedby={`${id}-slack-h`} data-testid="us-staffcontact-slack" />
