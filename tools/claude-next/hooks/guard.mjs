@@ -6,17 +6,27 @@
 const PROD = /(prod|production|운영)/i; // 운영 AWS 프로필·계정 별칭에 맞게 수정
 const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 맞게 수정
 
-// main/master 푸시: 명령을 ; && || | 줄바꿈으로 나눈 뒤 `git push` 조각만 본다.
-// 옵션을 뺀 마지막 인자(대상 refspec)가 main·master·<x>:main·refs/heads/main 일 때만 true.
-// 명령 안의 다른 글자(origin/main, 브랜치 이름의 -main, 커밋 메시지)는 보지 않는다. (#289)
+// main/master 푸시 (#289, #293): `git push`가 있는 위치는 원본처럼 넓게 잡고(앞의 env·time·sudo·경로·괄호·따옴표,
+// 사이의 전역 옵션 -C x / -c k=v / --git-dir= 허용), 대상 판정만 좁힌다. 명령을 ; && || | 줄바꿈으로 나눈 조각마다
+// push 뒤의 토큰(리다이렉션·&·# 이후는 자르고 따옴표·괄호는 벗김) 중 하나라도 main·master·+main·:main·HEAD:main·*:main·
+// refs/heads/main 이거나 --all·--mirror 이면 차단한다. `origin/main`, `fix/remove-main-link`, 커밋 메시지는 대상이 아니다.
+// 대상이 보이지 않는 형태(bash -c, sh -c, eval, $(, 백틱, xargs)는 git push와 같이 있으면 차단(fail-closed).
 const PUSH_MAIN_REFSPEC = /^\+?(?:[^:]*:)?(?:refs\/heads\/)?(?:main|master)$/i;
+const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b(.*)$/;
+const OPAQUE = /\b(?:bash|sh|zsh|dash)\s+-\w*c\b|\beval\b|\$\(|`|\bxargs\b/;
 function pushesToMain(cmd) {
+  if (OPAQUE.test(cmd) && /\bgit(?:\.exe)?["']?[\s\S]*\bpush\b/.test(cmd)) return true;
   for (const seg of cmd.split(/&&|\|\||;|\||\n/)) {
-    const t = seg.trim().replace(/^(\w+=\S*\s+)+/, "").split(/\s+/);
-    if (t[0] !== "git" || t[1] !== "push") continue;
-    const args = t.slice(2).filter((a) => a && !a.startsWith("-")).map((a) => a.replace(/^["']|["']$/g, ""));
-    const target = args[args.length - 1];
-    if (target && PUSH_MAIN_REFSPEC.test(target)) return true;
+    const m = GIT_PUSH.exec(seg);
+    if (!m) continue;
+    const after = m[2].split(/(?:^|\s)#|[<>&]|\d>/)[0];
+    for (const raw of after.trim().split(/\s+/)) {
+      const a = raw.replace(/^["'(`{$]+|["')`};]+$/g, "");
+      if (!a) continue;
+      if (a === "--all" || a === "--mirror") return true;
+      if (a.startsWith("-")) continue;
+      if (PUSH_MAIN_REFSPEC.test(a)) return true;
+    }
   }
   return false;
 }
