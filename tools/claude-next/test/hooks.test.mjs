@@ -28,6 +28,9 @@ test('guard: allowed commands that merely mention main', () => {
   ok(guardBash('git fetch origin main && git log origin/main..HEAD'));
   ok(guardBash('git log origin/main'));
   ok(guardBash('git push -u origin fix/x 2>&1'));
+  ok(guardBash('git commit -m "main 푸시 메모" && git push -u origin fix/x'));
+  ok(guardBash('git push -u origin fix/x && git log origin/main'));
+  ok(guardBash('git push origin fix/heads-main'));
   ok(guardBash('git push origin fix/main.js'));
   ok(guardBash('git push origin main.js'));
   ok(guardBash('git push origin main-fix 2>&1'));
@@ -86,6 +89,11 @@ test('guard: pushes to main/master are blocked', () => {
     'git push origin main >/dev/null',
     'git push origin main # 메모',
     'git push origin main:main fix/x',
+    'git push origin HEAD:heads/main',
+    'git push origin HEAD:heads/master',
+    "git push -o 'a;b' origin main",
+    "git push origin 'x|y' main",
+    'git push --push-option="a&&b" origin main',
     'git push origin main>/dev/null',
     'git push origin main>>log',
     'git push origin main</dev/null',
