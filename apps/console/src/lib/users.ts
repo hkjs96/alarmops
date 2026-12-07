@@ -102,6 +102,32 @@ export function userErrorText(f: Failure, ctx: UserErrorContext): string {
   }
 }
 
+/** The Slack user id a staff member is created with: starts with U (a workspace member id), optional. Same shape as the API's SLACK_ID_RE. */
+export const SLACK_ID_RE = /^[UW][A-Z0-9]{2,20}$/;
+export const SLACK_ID_HELP = "In Slack, open their profile, choose ⋮ → Copy member ID. It starts with U, like U01ABCDEF.";
+export const SLACK_ID_BAD = "Enter a Slack member ID that starts with U, like U01ABCDEF, or leave it empty.";
+
+/**
+ * The words for what the API refused when creating a staff member from a login (POST /users/{id}/staff-contact). `slackTaken`: a 409 whose
+ * field is slackUserId (the Slack user is already a contact); a 409 without it means a staff member with the same e-mail exists (the page adds a People link).
+ */
+export function createContactErrorText(f: Failure): { text: string; peopleLink: boolean } {
+  const fields = Array.isArray(f.details?.fields) ? (f.details!.fields as { field?: unknown }[]) : [];
+  const onSlack = fields.some((x) => x.field === "slackUserId");
+  switch (f.code) {
+    case "ALREADY_EXISTS":
+      return onSlack
+        ? { text: "This Slack user is already a staff member's. Check the Slack member ID, or leave it empty. Nothing was created.", peopleLink: false }
+        : { text: "A staff member with this e-mail already exists. Link that one instead: choose them in the list above. If they are greyed out in the list, they already have another login: unlink that login first.", peopleLink: true };
+    case "VALIDATION_FAILED": return { text: onSlack ? SLACK_ID_BAD : "This login can't get a staff member. Nothing was created.", peopleLink: false };
+    case "USER_INACTIVE": return { text: "This login is disabled. Enable it first, then create the staff member. Nothing was created.", peopleLink: false };
+    case "ALREADY_LINKED": return { text: "This login is already linked to a staff member. Reload the list. Nothing was created.", peopleLink: false };
+    case "FORBIDDEN": return { text: "You can't link or unlink your own login. Ask another admin. Nothing was created.", peopleLink: false };
+    case "NOT_FOUND": return { text: "This user was not found any more. Reload the list.", peopleLink: false };
+    default: return { text: errorLine(f, { what: "Creating the staff member" }), peopleLink: false };
+  }
+}
+
 /**
  * The words of the Link / Unlink confirmation (API-CONTRACT 직원-Contact 연결, D-35, D-50). A link is a permission input: an OPERATOR or ADMIN
  * who acts as a person may open the contact numbers of the customers that person is a Responder of; a VIEWER never may (D-50), and the words

@@ -73,7 +73,7 @@ test.describe("Settings › Users › Link at 1440", () => {
     const texts = await optionTexts(page);
     const junho = dialog(page).getByRole("combobox").locator("option", { hasText: "Junho Park" });
     await expect(junho).toBeDisabled();
-    await expect(junho).toContainText("linked to Junho Park");
+    await expect(junho).toContainText("already linked to login Junho Park");
     const jiwoo = dialog(page).getByRole("combobox").locator("option", { hasText: "Jiwoo Han" });
     await expect(jiwoo).toBeEnabled();
     expect(texts.join("\n")).not.toMatch(/Yuna Seo|Kyungmin Oh|Paul Seong/);

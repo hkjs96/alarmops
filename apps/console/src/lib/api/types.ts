@@ -724,6 +724,10 @@ export interface UserListQuery { kind?: UserKind; customerId?: string; status?: 
 export interface NewUserInput { email: string; name: string; kind: UserKind; role?: Role; customerId?: string }
 /** PATCH /users/{id}: at least one field. `clearGoogleSub` can only be true. */
 export interface UserPatchInput { role?: Role; status?: "ACTIVE" | "DISABLED"; customerId?: string; clearGoogleSub?: true; /** link (a staff Contact id) or unlink (null); sent alone */ contactId?: string | null }
+/** POST /users/{id}/staff-contact body: only the Slack user id (starts with U), optional. The name and e-mail come from the login on the server. */
+export interface UserStaffContactInput { slackUserId?: string }
+/** 201: the new Contact (already linked) and whether its e-mail is verified (true when the login is bound to a Google account). */
+export interface UserStaffContactResult { contactId: string; emailVerified: boolean }
 /* ---- Settings › Integrations: MSP shared Slack channels (API-CONTRACT "구현 메모 #39 MSP 공용 채널") ---- */
 /** One row of GET /notification-channels?scope=MSP. Never deleted: switching it off is the end state. */
 export interface MspChannel { id: string; scope: "MSP"; kind: "SLACK_BOT"; slackChannelId: string; enabled: boolean; verifiedAt: string | null }

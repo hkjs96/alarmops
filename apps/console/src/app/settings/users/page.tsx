@@ -37,6 +37,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   let customers: { id: string; name: string; status: "ACTIVE" | "SUSPENDED" | "TERMINATED" }[] = [];
   let error: string | null = null;
   let staffTruncated = false;
+  let staffError = false;
   let staff: { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean }[] = [];
   try {
     if (unavailable) throw new ApiError(403, "FORBIDDEN", "", "");
@@ -62,7 +63,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     const r = await loadLinkStaff(api);
     staff = r.staff;
     staffTruncated = r.truncated;
-  } catch { /* the Link dialog then says the people could not be read; the list still shows */ }
+  } catch {
+    // only a failed read is an error: an empty list (or nobody left to choose) is a good read and the dialog says so differently (#280)
+    staffError = !unavailable;
+  }
 
   if (unavailable) {
     return (
@@ -80,7 +84,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     <div className="page">
       <div className="ph"><div><h1 tabIndex={-1}>Users</h1><div className="desc">Who can sign in to AlarmOps, and what they may do. Only admins with access to all customers see this page.</div></div></div>
       <SubNav />
-      <UsersScreen users={users} customers={customers} staff={staff} staffTruncated={staffTruncated} holders={holders} meId={me.id} activeAdmins={activeAdmins} fenceDomains={staffFenceDomains()} error={error} filters={{ kind, customerId, status, role }} />
+      <UsersScreen users={users} customers={customers} staff={staff} staffError={staffError} staffTruncated={staffTruncated} holders={holders} meId={me.id} activeAdmins={activeAdmins} fenceDomains={staffFenceDomains()} error={error} filters={{ kind, customerId, status, role }} />
     </div>
   );
 }

@@ -7,8 +7,8 @@ import { ScrollRegion } from "@/components/ScrollRegion";
 import type { CustomerStatusValue, Role, UserItem, UserKind, UserStatus } from "@/lib/api/types";
 import { kstDateTime } from "@/lib/format";
 import { callAction } from "@/lib/session-ended";
-import { NAME_MAX, ROLE_HELP, ROLE_LABEL, STATUS_LABEL, STATUS_MARK, linkConfirmText, linkErrorText, newUserProblems, normalizeEmail, outsideFence, rowRules, unlinkConfirmText, userErrorText } from "@/lib/users";
-import { addUserAccount, changeUserAccount, linkUserContact } from "./actions";
+import { NAME_MAX, SLACK_ID_BAD, SLACK_ID_HELP, SLACK_ID_RE, createContactErrorText, ROLE_HELP, ROLE_LABEL, STATUS_LABEL, STATUS_MARK, linkConfirmText, linkErrorText, newUserProblems, normalizeEmail, outsideFence, rowRules, unlinkConfirmText, userErrorText } from "@/lib/users";
+import { addUserAccount, changeUserAccount, createStaffContactForUser, linkUserContact } from "./actions";
 import { buildLinkOptions, type LinkContact } from "./link-options";
 import "./users.css";
 
@@ -20,6 +20,8 @@ export interface UsersScreenProps {
   staff?: LinkContact[];
   /** the staff list was cut at 1000 people: the Link dialog says so */
   staffTruncated?: boolean;
+  /** the staff list could not be read (not the same as an empty list): the Link dialog says so */
+  staffError?: boolean;
   /** every staff login's link, read without the list filter (who a person is linked to does not depend on what the list shows) */
   holders?: { id: string; name: string; contactId?: string | null }[];
   meId: string;
@@ -36,7 +38,7 @@ type Ask = { type: "role" | "disable" | "enable" | "move" | "google" | "link" | 
 const OWN_LINK = "You can't link or unlink your own login. Ask another admin.";
 const ROLES: Role[] = ["ADMIN", "OPERATOR", "VIEWER"];
 
-export function UsersScreen({ users: loaded, customers, staff = [], staffTruncated = false, holders, meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
+export function UsersScreen({ users: loaded, customers, staff = [], staffError = false, staffTruncated = false, holders, meId, activeAdmins, fenceDomains, filters, error }: UsersScreenProps) {
   const router = useRouter();
   const cname = (id: string | null) => customers.find((c) => c.id === id)?.name ?? "a customer";
   // the text search never leaves the browser: it narrows the list already loaded (names and masked addresses), so no address fragment reaches the URL, history, proxy logs or Referer
@@ -60,7 +62,8 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
   const [result, setResult] = useState("");
   const resultRef = useRef<HTMLDivElement>(null);
   const [said, setSaid] = useState(0);
-  const say = (text: string) => { setResult(text); setSaid((n) => n + 1); };
+  const [resultLink, setResultLink] = useState(false);
+  const say = (text: string, peopleLink = false) => { setResult(text); setResultLink(peopleLink); setSaid((n) => n + 1); };
   // after the commit: the line is display:none while empty, and an element that is not shown cannot take the focus
   useEffect(() => { if (said > 0) resultRef.current?.focus(); }, [said]);
 
@@ -72,6 +75,8 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
   const [roleSel, setRoleSel] = useState<Role>("VIEWER");
   const [custSel, setCustSel] = useState("");
   const [linkSel, setLinkSel] = useState("");
+  const [slackIn, setSlackIn] = useState("");
+  const [createErr, setCreateErr] = useState<{ text: string; peopleLink: boolean; field?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const errBox = useRef<HTMLDivElement>(null);
@@ -82,9 +87,27 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
     setRoleSel(user.role);
     setCustSel(customers.find((c) => c.id !== user.customerId && c.status !== "TERMINATED")?.id ?? "");
     setLinkSel(user.contactId ?? "");
+    setSlackIn(""); setCreateErr(null);
     setAsk({ type, user });
   };
   const close = () => { if (!busy) setAsk(null); };
+
+  /** "Create and link": the API makes the staff Contact from this login (name, e-mail) and links it; the e-mail is never sent from here */
+  async function createFromLogin() {
+    if (!ask || busy || ask.type !== "link") return;
+    const user = ask.user;
+    const slack = slackIn.trim();
+    if (slack && !SLACK_ID_RE.test(slack)) { setCreateErr({ text: SLACK_ID_BAD, peopleLink: false, field: true }); return; }
+    setBusy(true); setCreateErr(null);
+    const r = await callAction(() => createStaffContactForUser(user.id, slack ? { slackUserId: slack } : {}));
+    setBusy(false);
+    if (!r.ok) { const e = createContactErrorText(r); setCreateErr({ ...e, field: r.details?.fields !== undefined }); return; }
+    setAsk(null);
+    say(`${user.name} is now on People as a staff member and this login acts as them. ${r.data.emailVerified
+      ? "E-mail verified by Google sign-in. It applies from their next page load."
+      : "E-mail not verified yet. Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies."}`, !r.data.emailVerified);
+    router.refresh();
+  }
 
   async function confirm() {
     if (!ask || busy) return;
@@ -96,7 +119,9 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
       setBusy(false);
       if (!lr.ok) { setErr(linkErrorText(lr)); return; }
       setAsk(null);
-      say(type === "link" ? `${user.name} now acts as ${person?.name ?? "this person"}. It applies from their next page load.` : `${user.name} is no longer linked to ${user.contactName ?? "a person"}.`);
+      const chosen = type === "link" ? staff.find((c) => c.id === linkSel) : undefined;
+      const next = chosen?.emailUnverified === true;
+      say(type === "link" ? `${user.name} now acts as ${person?.name ?? "this person"}. ${next ? "Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies. " : ""}It applies from their next page load.` : `${user.name} is no longer linked to ${user.contactName ?? "a person"}.`, next);
       router.refresh();
       return;
     }
@@ -119,6 +144,8 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
   const target = ask?.user;
   const linkOptions = buildLinkOptions({ contacts: staff, users: loaded, holders, userId: target?.id });
   const picked = linkOptions.find((o) => o.id === linkSel);
+  // somebody other than the current person who can be chosen; false with a good read = nobody yet (no staff, all linked, all inactive)
+  const canChoose = linkOptions.some((o) => !o.disabled && !o.current);
   const movable = customers.filter((c) => c.id !== target?.customerId && c.status !== "TERMINATED");
 
   return (
@@ -134,7 +161,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
       </div>
 
       <div className="us-result" role="status" tabIndex={-1} ref={resultRef} data-testid="us-result">
-        {result ? <><span aria-hidden="true">✓</span><span>{result}</span></> : null}
+        {result ? <><span aria-hidden="true">✓</span><span>{result}{resultLink ? <> <Link href="/people">Open People</Link></> : null}</span></> : null}
       </div>
 
       {adding ? (
@@ -207,7 +234,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
       <ConfirmDialog
         open={ask !== null}
         title={!target ? "" : ask!.type === "role" ? `Change the role of ${target.name}` : ask!.type === "disable" ? `Disable ${target.name}?` : ask!.type === "enable" ? `${target.status === "PENDING" ? "Activate" : "Enable"} ${target.name}?`
-          : ask!.type === "move" ? `Move ${target.name} to another customer` : ask!.type === "link" ? `${target.contactId ? "Change" : "Link"} the person ${target.name} acts as` : ask!.type === "unlink" ? `Unlink ${target.name}?` : `Clear the Google link of ${target.name}?`}
+          : ask!.type === "move" ? `Move ${target.name} to another customer` : ask!.type === "link" ? (target.contactId ? `Change the staff member ${target.name} is linked to` : `Link ${target.name} to a staff member`) : ask!.type === "unlink" ? `Unlink ${target.name}?` : `Clear the Google link of ${target.name}?`}
         confirmLabel={busy ? "Working…" : !target ? "" : ask!.type === "role" ? `Change role to ${ROLE_LABEL[roleSel]}` : ask!.type === "disable" ? `Disable ${target.name}` : ask!.type === "enable" ? `${target.status === "PENDING" ? "Activate" : "Enable"} ${target.name}`
           : ask!.type === "move" ? `Move to ${cname(custSel)}` : ask!.type === "link" ? (picked ? `Link to ${picked.name}` : "Link") : ask!.type === "unlink" ? `Unlink ${target.name}` : "Clear Google link"}
         cancelLabel="Cancel" danger={ask?.type === "disable" || ask?.type === "google" || ask?.type === "unlink"} busy={busy}
@@ -250,16 +277,39 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffTruncat
             ) : null}
             {ask.type === "link" ? (
               <>
+                <p className="us-hint" data-testid="us-link-purpose">Linking connects this sign-in to a staff member on the People page, so they are recognised when they sign in (their own shifts and contact numbers) and get the summary e-mail copies (they also need a verified company e-mail).</p>
                 {/* a label around the select would make Playwright read an option's state from the select: the label sits beside it */}
-                <div className="us-dlg-sel"><label htmlFor="us-link-select" className="us-l b sm">Person (MSP staff)</label>
+                <div className="us-dlg-sel"><label htmlFor="us-link-select" className="us-l b sm">Staff member</label>
                   <select id="us-link-select" className="inp" value={linkSel} onChange={(e) => setLinkSel(e.target.value)} data-testid="us-link-select">
-                    <option value="">Choose a person…</option>
+                    <option value="">Choose a staff member…</option>
                     {linkOptions.map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>)}
                   </select>
                 </div>
                 {picked ? <p data-testid="us-link-words">{linkConfirmText(target.role, target.name, picked.name)}</p> : <p className="us-hint">Choose the staff member this login acts as. Only active MSP staff who have no login yet can be chosen.{target.role === "VIEWER" ? " As a Viewer, they still cannot open contact numbers." : ""}</p>}
-                {staffTruncated ? <p className="us-hint" role="status" data-testid="us-link-truncated">Only the first 1000 staff records could be listed; a person after them cannot be chosen here yet.</p> : null}
-                {staff.length === 0 ? <p className="us-hint" role="status">The people could not be read. Reload the page to try again.</p> : null}
+                {staffTruncated ? <p className="us-hint" role="status" data-testid="us-link-truncated">Only the first 1000 staff records could be listed; someone after them cannot be chosen here yet.</p> : null}
+                {staffError ? <p className="us-warn" role="status" data-testid="us-link-read-error"><span aria-hidden="true">▲</span><span>The people could not be read. Reload the page to try again.</span></p> : null}
+                {!staffError && !canChoose ? (
+                  <div className="us-empty" role="status" data-testid="us-link-empty">
+                    <b>No MSP staff member can be chosen yet.</b>
+                    <span>{target.contactId ? "Everyone is already linked to a login, or deactivated." : "Everyone is already linked to a login, or deactivated. Use “Create a staff member from this login” below, or add them on People first."}</span>
+                    <Link href="/people">Open People</Link>
+                  </div>
+                ) : null}
+                {!target.contactId ? (
+                  <section className="us-create" aria-labelledby="us-create-h" data-testid="us-create-area">
+                    <h3 id="us-create-h">Create a staff member from this login</h3>
+                    <p>Creates <b>{target.name}</b> ({target.emailMasked}) as an MSP staff member and links this login to them. Nothing else to type.</p>
+                    <div className="us-dlg-sel"><label htmlFor="us-create-slack" className="us-l b sm">Slack user id (optional)</label>
+                      <input id="us-create-slack" className={`inp${createErr?.field ? " bad" : ""}`} value={slackIn} onChange={(e) => { setSlackIn(e.target.value); setCreateErr(null); }} placeholder="U01ABCDEF" autoComplete="off" spellCheck={false}
+                        aria-describedby="us-create-help" aria-invalid={createErr?.field ? true : undefined} data-testid="us-create-slack" />
+                      <span id="us-create-help" className="us-hint"><span data-testid="us-create-why">Without it, Slack pages can&apos;t reach them. Leave it empty to add it later on People.</span> {SLACK_ID_HELP}</span>
+                    </div>
+                    {createErr ? (
+                      <div className="us-create-err" role="alert" data-testid="us-create-error"><span aria-hidden="true">✕</span><span>{createErr.text}{createErr.peopleLink ? <> <Link href="/people">Open People</Link></> : null}</span></div>
+                    ) : null}
+                    <button type="button" className="btn pri" data-testid="us-create-btn" disabled={busy} onClick={() => { void createFromLogin(); }}>Create and link</button>
+                  </section>
+                ) : null}
               </>
             ) : null}
             {ask.type === "unlink" ? <p data-testid="us-unlink-words">{unlinkConfirmText(target.name, target.contactName ?? "this person")}</p> : null}

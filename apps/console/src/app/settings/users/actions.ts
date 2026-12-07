@@ -4,10 +4,10 @@ import { getApi } from "@/lib/api";
 import { requireSession } from "@/lib/auth";
 import { requireRole } from "@/lib/auth/role";
 import { assertId, InvalidInputError } from "@/lib/validate";
-import type { NewUserInput, UserItem, UserPatchInput } from "@/lib/api/types";
+import type { NewUserInput, UserItem, UserPatchInput, UserStaffContactResult } from "@/lib/api/types";
 import { fail, type ActionResult } from "@/lib/action-result";
 import { failFields } from "@/lib/field-failure";
-import { NAME_MAX, normalizeEmail } from "@/lib/users";
+import { NAME_MAX, SLACK_ID_BAD, SLACK_ID_RE, normalizeEmail } from "@/lib/users";
 
 /**
  * Settings › Users writes (API-CONTRACT 8.4 #69, D-55): ADMIN only. Session first, then the role (a portal user and a
@@ -68,6 +68,31 @@ export async function changeUserAccount(userId: string, patch: UserPatchInput): 
     else { if (o.clearGoogleSub !== true) throw new InvalidInputError("Invalid input."); body.clearGoogleSub = true; }
     return (await getApi()).patchUser(id, body);
   });
+}
+
+/**
+ * POST /users/{id}/staff-contact { slackUserId? }: the API makes a staff Contact from the login's name and e-mail and links it (201).
+ * Same order as the link action: session, ADMIN, input, API. Only `slackUserId` may be sent; the name and e-mail never leave the server.
+ * The answer is `{ contactId, emailVerified }` only. A failure carries only `fields` entries about slackUserId.
+ */
+export async function createStaffContactForUser(userId: string, input?: { slackUserId?: string }): Promise<ActionResult<UserStaffContactResult>> {
+  try {
+    await requireSession();
+    await requireRole("ADMIN");
+    const id = assertId(userId, "user");
+    const o = (input ?? {}) as Record<string, unknown>;
+    if (Object.keys(o).some((k) => k !== "slackUserId" && o[k] !== undefined)) throw new InvalidInputError("Invalid input.");
+    const raw = o.slackUserId;
+    if (raw !== undefined && typeof raw !== "string") throw new InvalidInputError(SLACK_ID_BAD);
+    const slack = (raw ?? "").trim();
+    if (slack && !SLACK_ID_RE.test(slack)) throw new InvalidInputError(SLACK_ID_BAD);
+    const r = await (await getApi()).createUserStaffContact(id, slack ? { slackUserId: slack } : {});
+    revalidatePath("/settings/users");
+    revalidatePath("/people");
+    return { ok: true, data: { contactId: r.contactId, emailVerified: r.emailVerified === true } };
+  } catch (e) {
+    return failFields(e, ["slackUserId"]);
+  }
 }
 
 /**

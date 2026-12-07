@@ -132,6 +132,37 @@ export function createUsersApi(deps: {
       return structuredClone(view(r));
     },
 
+    /**
+     * POST /users/{id}/staff-contact: a staff Contact made from the login's name and e-mail, linked at once. 404, 403 (your own login),
+     * 400 (slackUserId or a portal user), 409 USER_INACTIVE / ALREADY_LINKED / ALREADY_EXISTS (same e-mail, or a Slack id that is taken).
+     * The mock only holds masked contact addresses, so "same e-mail" compares the masked form (first letter + domain).
+     */
+    async createUserStaffContact(id: string, b: { slackUserId?: string }): Promise<{ contactId: string; emailVerified: boolean }> {
+      adminAll();
+      const cur = store.rows.find((r) => r.id === id);
+      if (!cur) throw err(404, "NOT_FOUND", "Not found.");
+      if (cur.id === me.id) throw err(403, "FORBIDDEN", "You cannot link or unlink your own login.");
+      const body = (b ?? {}) as Record<string, unknown>;
+      const extra = Object.keys(body).filter((k) => k !== "slackUserId" && body[k] !== undefined);
+      if (extra.length) throw err(400, "VALIDATION_FAILED", "Validation failed.", { fields: extra.map((field) => ({ field, message: "Not accepted here." })) });
+      let slack: string | null = null;
+      if (body.slackUserId !== undefined && body.slackUserId !== null && body.slackUserId !== "") {
+        if (typeof body.slackUserId !== "string" || !/^[UW][A-Z0-9]{2,20}$/.test(body.slackUserId.trim())) throw invalid("slackUserId", "slackUserId must look like U01ABCDEF.");
+        slack = body.slackUserId.trim();
+      }
+      if (cur.kind !== "INTERNAL") throw invalid("id", "Portal users are not MSP staff.");
+      if (cur.status === "DISABLED") throw err(409, "USER_INACTIVE", "This login is disabled.");
+      if (cur.contactId) throw err(409, "ALREADY_LINKED", "This login is already linked to a staff member.");
+      if (Object.values(deps.paging.contacts).some((c) => c.kind === "STAFF" && c.emailMasked === cur.emailMasked)) throw err(409, "ALREADY_EXISTS", "A staff member with this e-mail already exists. Link that one instead.");
+      if (slack && deps.paging.staffSlack[slack]) throw err(409, "ALREADY_EXISTS", "This Slack user is already a contact.", { fields: [{ field: "slackUserId", message: "This Slack user is already a contact." }] });
+      const cid = `ct_staff_new_${Object.keys(deps.paging.contacts).filter((k) => k.startsWith("ct_staff_new_")).length + 1}`;
+      deps.paging.contacts[cid] = { id: cid, kind: "STAFF", name: cur.name, title: "MSP staff", channels: { EMAIL: cur.googleBound ? "VERIFIED" : "UNVERIFIED", ...(slack ? { SLACK: "UNVERIFIED" } : {}) } as never, emailMasked: cur.emailMasked };
+      if (slack) deps.paging.staffSlack[slack] = cid;
+      cur.contactId = cid;
+      if (deps.links) recordLinkChange(deps.links.store, deps.links.at(), { id: me.id, name: me.name ?? me.id }, { id: cur.id, name: cur.name }, null, { id: cid, name: cur.name });
+      return { contactId: cid, emailVerified: cur.googleBound };
+    },
+
     async patchUser(id: string, b: UserPatchInput): Promise<UserItem> {
       adminAll();
       const cur = store.rows.find((r) => r.id === id);

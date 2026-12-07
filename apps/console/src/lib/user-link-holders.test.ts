@@ -35,7 +35,7 @@ describe("buildLinkOptions without holders", () => {
     const opts = buildLinkOptions({ contacts, users: shown, holders: undefined, userId: "usr_nolink_op" });
     const jiwoo = opts.find((o) => o.id === "ct_jiwoo")!;
     expect(jiwoo.disabled).toBe(true);
-    expect(jiwoo.label).toContain("linked to Sora Yoon");
+    expect(jiwoo.label).toContain("already linked to login Sora Yoon");
     expect(opts.find((o) => o.id === "ct_eunji")!.disabled).toBe(false);
   });
 });
@@ -68,6 +68,6 @@ describe("readLinkHolders: the unfiltered read of the staff logins", () => {
     const opts = buildLinkOptions({ contacts, users: shown, holders, userId: "usr_nolink_op" });
     const jiwoo = opts.find((o) => o.id === "ct_jiwoo")!;
     expect(jiwoo.disabled).toBe(true);
-    expect(jiwoo.label).toContain("linked to Sora Yoon");
+    expect(jiwoo.label).toContain("already linked to login Sora Yoon");
   });
 });

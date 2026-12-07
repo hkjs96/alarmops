@@ -4,7 +4,7 @@
  * user list anyway, so it tells them nothing new). No server-only imports: the page, the dialog and the tests use this file.
  */
 export interface LinkOption { id: string; name: string; label: string; disabled: boolean; current: boolean }
-export interface LinkContact { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean }
+export interface LinkContact { id: string; name: string; kind: "INTERNAL" | "CUSTOMER"; active: boolean; /** has an e-mail that is not verified yet (the Link result then says to confirm it on People); absent = unknown */ emailUnverified?: boolean }
 export interface LinkUser { id: string; name: string; contactId?: string | null }
 
 /** `holders`: every staff login's link, read without the list filter (falls back to `users`) */
@@ -16,7 +16,7 @@ export function buildLinkOptions(o: { contacts: LinkContact[]; users: LinkUser[]
       const holder = (o.holders ?? o.users).find((u) => u.contactId === c.id);
       const current = holder !== undefined && holder.id === o.userId;
       const taken = holder !== undefined && !current;
-      return { id: c.id, name: c.name, current, disabled: taken, label: taken ? `${c.name} (linked to ${holder.name})` : current ? `${c.name} (current)` : c.name };
+      return { id: c.id, name: c.name, current, disabled: taken, label: taken ? `${c.name} — already linked to login ${holder.name}` : current ? `${c.name} (current)` : c.name };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
