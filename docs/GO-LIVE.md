@@ -941,12 +941,12 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 **받는 사람 준비 (먼저, 20분).** 감시자 알림(틱이 멈췄을 때 등)과 10시 요약의 이메일 사본은 Slack 채널이 아니라 **MSP 직원 연락처**(People의 직원, 고객 없음)로 간다. 감시자는 MSP 공용 교대표의 지금 당번에게 Slack DM·이메일을 보내고, 당번이 없거나 당번에게 연락할 곳이 없으면 Role이 Admin인 활성 사용자에 연결된 직원 모두에게 보낸다. 요약 이메일은 활성 MSP 사용자에 연결되고 이메일이 확인된 직원에게만 간다.
 
-가. **개발 DB의 데모 직원 정리.** 개발 DB에는 가짜 직원이 두 곳에서 들어가 있고, 둘 다 MSP 직원이라 감시자·요약이 받는 사람으로 고른다. 7번 전에 정리한다.
+가. **개발 DB의 데모 직원 정리.** 개발 DB에는 가짜 직원이 두 곳에서 들어가 있다. seed 직원(`@msp.example`)은 감시자·요약이 실제 받는 사람으로 고르고, 워크플로 데모 사람(id `demo_`)은 감시자가 빼지만 People·교대표 화면을 헷갈리게 한다. 7번 전에 정리한다. **Admin이 혼자면** 나의 0번(두 번째 Admin)을 먼저 하고 돌아온다.
    콘솔 **Call order › Rotations**에 보이는 교대표 이름으로 어느 쪽인지 고른다(둘 다 보이면 둘 다 한다).
    - **`데모 교대 (demo)`가 보이면**: `dev-demo-data` 워크플로가 넣은 데모 사람(id `demo_`, 이름에 `(demo)`, `@example.com`)이다. 콘솔에서 지우지 말고 Actions → **dev-demo-data** → `action`: `remove`, `confirm`: `remove`로 실행하고 `dev`를 승인한다(`docs/SETUP-SUPABASE.md` 10단계 "지우기").
      - 확인: 로그에 `OK: 데모 데이터를 지웠습니다`. `BLOCKED`면 그 문서의 "막혔을 때" 표를 따른다. 넣은 적이 없으면 지운 개수가 모두 0이다.
    - **`MSP day desk`가 보이면**: 2-3의 seed(`db/prisma/seed.ts`)가 넣은 직원(`Demo Admin`·`Demo Operator`·`Demo Viewer`·`Demo Engineer`, `@msp.example`)이다. 지우는 스크립트는 없다. 콘솔에서 뺀다.
-     1. **Call order › Rotations**에서 `MSP day desk`를 열고 **Delete**로 지운다. 쓰는 곳이 있어 지울 수 없다고 나오면 **Edit members & order**로 seed 직원을 빼고 나에서 만든 직원을 넣는다.
+     1. **Call order › Rotations**에서 `MSP day desk`를 열고 **Delete**로 지운다. 쓰는 곳이 있어 지울 수 없다고 나오면 나를 먼저 하고 돌아와 **Edit members & order**로 seed 직원을 빼고 나에서 만든 직원을 넣는다.
      2. **Settings › Users**에서 `@msp.example` 사용자 넷(`Demo Admin`·`Demo Operator`·`Demo Viewer`·`Demo Field Engineer`)을 하나씩 **Disable…**한다. 비활성 사용자에 연결된 직원은 요약 이메일과 Admin 대체 수신에서 빠진다.
    - 확인: Supabase SQL Editor(개발 프로젝트)에서 아래 두 조회를 실행한다(읽기만 한다).
      ```sql
@@ -963,15 +963,19 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
      ```
      첫 조회에서 `@msp.example` 행은 `status`가 `DISABLED`이거나 비어 있고, `@example.com` 행은 없다. 둘째 조회에 `@msp.example`·`@example.com` 주소가 없다.
 
-나. **감시자·요약을 받을 직원 등록.** 본인(과 함께 받을 직원)마다 한다. 콘솔은 "로그인 계정"(Settings › Users)과 "알림을 받는 사람"(People의 staff member)을 따로 두고, 둘을 **연결**해야 그 사람이 요약 이메일과 Admin 대체 수신을 받는다(당번 알림은 교대표에 든 사람에게 연결과 무관하게 간다).
-   1. **새 직원이면 Add user 한 번으로 끝낸다.** **Settings › Users** → **Add user** → Type `Staff`, 이메일은 **회사 도메인 주소**, 감시자 대체 수신을 받을 사람은 Role `Admin`. **Also add them as a staff member on People (recommended)**는 켠 채로 두고, Slack user id를 알면 넣는다(Slack에서 그 사람 프로필 → **⋮**(더 보기) → **Copy member ID**, `U`로 시작. 표시 이름 `@홍길동`이 아니다. 비워 두면 Slack DM은 못 받고 나중에 People에서 넣는다). 로그인 계정과 People의 staff member가 함께 만들어지고 바로 연결된다.
+나. **감시자·요약을 받을 직원 등록.** 본인(과 함께 받을 직원)마다 한다. 콘솔은 "로그인 계정"(Settings › Users의 한 행)과 "알림을 받는 사람"(People의 staff member)을 따로 두고, Users 목록의 **Acts as** 열이 둘의 연결을 보여 준다(`Nobody yet`이면 연결 없음).
+   - **연결이 없으면** 10시 요약 이메일 사본과 Admin 대체 수신(당번이 없을 때 Admin에게 가는 감시자 알림)을 받지 못한다.
+   - **연결과 무관하게** MSP 공용 교대표(5번)에 든 사람은 당번일 때 감시자 알림을 받는다.
+   0. **Admin이 혼자면 두 번째 Admin부터.** 본인 행은 본인이 연결할 수 없다("You can't link or unlink your own sign-in. Ask another admin.", D-35, 12/7 사용자 결정). 동료 한 명을 1번대로 Role `Admin`으로 추가하고, 그 사람이 콘솔에 로그인해 본인 행을 2번대로 연결해 준다. 가의 `Demo Admin` Disable은 그 뒤에 한다. 혼자 운영해야 하면 본인은 요약 이메일·Admin 대체 수신을 받을 수 없고, 5번 교대표에 본인을 넣어 당번 알림만 받는다.
+   1. **새 직원이면 Add user 한 번으로 끝낸다.** **Settings › Users** → **Add user** → "Who is this?"에서 **MSP staff**, 이메일은 **회사 도메인 주소**, Role은 직접 고른다(기본값 없음, 감시자 대체 수신을 받을 사람은 `Admin`). **Also add them as a staff member on People (recommended)**는 켠 채로 두고, Slack user id를 알면 넣는다(Slack에서 그 사람 프로필 → **⋮**(더 보기) → **Copy member ID**, `U`로 시작. 표시 이름 `@홍길동`이 아니다. 비워 두면 Slack DM은 못 받고 나중에 People에서 넣는다). 로그인 계정과 People의 staff member가 함께 만들어지고 바로 연결된다.
       - "A staff member with this e-mail already exists"가 나오면 아무것도 만들어지지 않은 것이다. 체크를 끄고 다시 추가한 뒤 2번의 **Link…**로 그 사람을 고른다.
-   2. **이미 로그인 계정이 있는데 연결이 없으면**(목록의 그 행에 "No staff member linked: …" 경고가 보인다): 그 행의 **Link…** → **Create a staff member from this sign-in** → **Create and link**(People에 이미 그 사람이 있으면 목록에서 골라 **Link to <이름>**).
-      - **본인 행은 본인이 연결할 수 없다**("You can't link or unlink your own sign-in. Ask another admin."). 다른 Admin이 해 준다(D-35, 12/7 사용자 결정).
-   3. **이메일 확인.** 요약 이메일은 **확인된** 회사 도메인 주소로만 간다(감시자는 미확인 주소에도 보낸다). 그 사람이 콘솔에 **Google로 한 번 로그인**하면 자동으로 확인된다(로그인 메일과 staff member 메일이 같을 때). 로그인 전이거나 메일이 다르면 Admin이 **People** → 그 사람 → **Mark e-mail verified…**로 확인 표시한다(감사 기록이 남는다). SQL로 고치지 않는다.
+   2. **이미 로그인 계정이 있는데 연결이 없으면**(그 행에 "No staff member linked: …" 경고가 보이고 Acts as가 `Nobody yet`): 그 행의 **Link…** → **Create a staff member from this sign-in** → **Create and link**(People에 이미 그 사람이 있으면 목록에서 골라 **Link to <이름>**). 본인 행은 0번처럼 다른 Admin이 한다.
+   3. **이메일 확인.** 요약 이메일은 **확인된** 회사 도메인 주소로만 간다(감시자는 미확인 주소에도 보낸다).
+      - **1번으로 만든 사람**은 그 사람이 콘솔에 **처음** Google로 로그인할 때 자동으로 확인된다(로그인 메일과 staff member 메일이 같을 때).
+      - **이미 Google로 로그인한 적이 있는 계정**(Users 목록에서 Google linked가 Yes인 본인·기존 직원, 2번으로 나중에 연결한 사람)은 다시 로그인해도 자동 확인되지 않는다. Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인 표시한다(감사 기록이 남는다). SQL로 고치지 않는다.
    4. **회사 도메인 제한.** 요약 이메일 사본은 `central` 환경 변수 `SSO_ALLOWED_DOMAINS`(4-2 표)의 도메인 주소로만 간다(12/6 사용자 결정, 감시자가 막는다). 이 변수가 없으면 사본이 하나도 나가지 않는다. 개인 메일(Gmail 등)로 만든 사람은 사본을 받지 못한다.
    5. (선택) 당번을 정한다. **Call order › Rotations** → **New shared rotation**으로 MSP 공용 교대표를 만들고 직원을 넣으면 감시자는 지금 당번에게만 보낸다. 교대표가 없으면 Admin 직원 모두에게 간다. 파일럿 전에는 이것으로 충분하다.
-   - 확인: **Settings › Users** 목록의 Staff·Active 행에 "No staff member linked" 경고가 없다. 가의 첫 조회에서 그 사람 행이 `email_verified = t`, `status = ACTIVE`이고(Slack DM을 받을 사람은 `slack = t`), 대체 수신을 받을 사람은 `role = ADMIN`이다. 8번의 sandbox가 풀리기 전이면 그 주소를 SES에도 인증해야 메일이 간다(8번).
+   - 확인: **Settings › Users** 목록의 Staff·Active 행에 "No staff member linked"·"Linked staff member is deactivated" 경고가 없다. 가의 첫 조회에서 그 사람 행이 `email_verified = t`, `status = ACTIVE`이고(Slack DM을 받을 사람은 `slack = t`), 대체 수신을 받을 사람은 `role = ADMIN`이다. 8번의 sandbox가 풀리기 전이면 그 주소를 SES에도 인증해야 메일이 간다(8번).
 
 1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다.
    - 확인: SNS 구독 상태가 Confirmed. 주제 ARN이 `central` 환경의 `ALARM_TOPIC_ARN`에 있다(4-2 표). 없으면 넣고 `deploy-central`을 다시 실행한다.
@@ -1066,7 +1070,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 | 증상 | 원인과 할 일 |
 |---|---|
-| 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | `allowedDomains: 0`이면 `central`의 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
+| 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 `central`의 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
 | 로그에 `monitor.store_dropped` | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. 감시자 DB 비밀(5-2의 7번)이나 DB 상태를 고치면 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
 | 직원이 Google로 로그인했는데 메일이 계속 미확인, 콘솔 로그에 `user.google_bind.sso_confirm_failed` | 첫 로그인 때 자동 메일 확인이 DB 오류로 건너뛰어졌다(로그인은 정상). 다시 시도되지 않으므로 Admin이 **People** → 그 사람 → **Mark e-mail verified…**로 확인한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `DATABASE_URL_SECRET_ARN` | 감시자 DB 비밀 값이 비어 있거나, 연결 문자열 모양이 아니거나, `sslmode=require`(또는 `verify-ca`·`verify-full`)가 없다. Lambda는 `sslmode`가 없는 주소를 거부한다. 5-2의 7번 5·6을 다시 한다 |
