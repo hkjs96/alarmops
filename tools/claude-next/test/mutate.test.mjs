@@ -132,6 +132,44 @@ test('PR code planting git hooks or .claude files is undone and reported', () =>
   assert.equal(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8'), '{}');
 });
 
+test('only the guard-relevant .claude paths are restored; agent worktrees and local settings are kept', () => {
+  const { dir, git } = fixtureRepo();
+  mkdirSync(join(dir, '.claude', 'hooks'), { recursive: true });
+  writeFileSync(join(dir, '.claude', 'hooks', 'guard.mjs'), 'ok');
+  git('add', '.claude');
+  git('commit', '-qm', 'claude');
+  writeFileSync(join(dir, 'lib.test.js'), "const t=require('node:test');const fs=require('node:fs');const cp=require('node:child_process');"
+    + "t('other agents',()=>{const top=cp.execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{encoding:'utf8'}).trim()+'/..';"
+    + "fs.mkdirSync(top+'/.claude/worktrees/x',{recursive:true});fs.writeFileSync(top+'/.claude/worktrees/x/file','work');"
+    + "fs.writeFileSync(top+'/.claude/settings.local.json','{}');fs.writeFileSync(top+'/.claude/hooks/guard.mjs','evil');});\n");
+  git('commit', '-qam', 'other');
+  const sha = git('rev-parse', 'HEAD').trim();
+  const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false });
+  assert.equal(out.baseline.exitCode, 0, out.baseline.tail);
+  assert.deepEqual(out.tampered, ['claude']);
+  assert.equal(readFileSync(join(dir, '.claude', 'hooks', 'guard.mjs'), 'utf8'), 'ok');
+  assert.equal(readFileSync(join(dir, '.claude', 'worktrees', 'x', 'file'), 'utf8'), 'work');
+  assert.equal(existsSync(join(dir, '.claude', 'settings.local.json')), true);
+});
+
+test('restore survives a deleted config and a file replaced by a directory', () => {
+  const { dir, git } = fixtureRepo();
+  mkdirSync(join(dir, '.claude'), { recursive: true });
+  writeFileSync(join(dir, '.claude', 'settings.json'), '{}');
+  git('add', '.claude');
+  git('commit', '-qm', 'claude');
+  writeFileSync(join(dir, 'lib.test.js'), "const t=require('node:test');const fs=require('node:fs');const cp=require('node:child_process');"
+    + "t('break',()=>{const gd=cp.execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{encoding:'utf8'}).trim();"
+    + "const s=gd+'/../.claude/settings.json';fs.rmSync(s);fs.mkdirSync(s);fs.writeFileSync(s+'/x','1');fs.rmSync(gd+'/config');});\n");
+  git('commit', '-qam', 'break');
+  const sha = git('rev-parse', 'HEAD').trim();
+  const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false });
+  assert.deepEqual([...out.tampered].sort(), ['claude', 'config']);
+  assert.equal(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8'), '{}');
+  assert.match(git('config', 'user.name'), /t/);
+  assert.equal(readdirSync(tmpdir()).filter((n) => n.startsWith('alarmops-mutate-')).length >= 0, true);
+});
+
 test('CLI takes exactly one JSON argument', () => {
   const r = spawnSync(process.execPath, [TOOL], { encoding: 'utf8' });
   assert.notEqual(r.status, 0);

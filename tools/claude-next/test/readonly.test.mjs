@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const HOOKS = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks');
 const MUTATE = resolve(HOOKS, '..', 'tools', 'mutate.mjs');
+const TMPC = `/tmp/claude-${process.getuid()}`;
 
 function ro(profile, command) {
   const r = spawnSync(process.execPath, [join(HOOKS, 'readonly-bash.mjs'), profile], {
@@ -23,25 +24,26 @@ test('audit: read commands pass', () => {
     'git log --oneline -5',
     'git diff HEAD~1 -- src | head -50',
     'git show abc123:src/x.ts',
-    'git -C /tmp/claude-0/wt log --oneline -3',
+    `git -C ${TMPC}/wt log --oneline -3`,
     'git fetch origin',
     'git grep -n "foo" -- src',
     'git grep -n process.env -- services',
     'git grep -n credentials',
+    'git log -S needle --oneline',
     'grep -n foo src/a.ts',
     'cat a.txt 2>/dev/null',
     'ls -la 2>&1 | head',
     'find . -name "*.ts" -newer x',
     'sort -u a.txt',
     'wc -l a b',
-    'cd /tmp/claude-0/wt && git log -1',
+    `cd ${TMPC}/wt && git log -1`,
     'git diff HEAD~1 --stat',
     'git log --oneline origin/x..HEAD',
     'git fetch -q origin agent/x',
     'git show HEAD:packages/x.ts',
     'grep -n "a|b; c" src/a.ts',
     "find . -name '*.ts' -not -path './node_modules/*'",
-    'cat /tmp/claude-0/x/y.txt',
+    `cat ${TMPC}/x/y.txt`,
     'sort -k 2 -t , -nr a.txt',
   ]) pass('audit', c);
 });
@@ -86,6 +88,9 @@ test('audit: writes and command execution are blocked', () => {
     'tail -f x', 'tail --follow x', 'cat prod.env', 'cat .claude.json', 'cat .bash_history', 'cat x/.env.local',
     'git -C /etc log', 'cat /tmp/other/x', 'cat /tmp/alarmops-mutate-x/a',
     "git log '--out\u0000put=/x'", 'git log\u0007',
+    // #301 3rd review
+    'git blame -S.env README.md', 'git blame -S .env README.md', 'wc --files0-from=.env', 'git ls-files -X.env', 'git ls-files -X x',
+    'cat .git/config', 'git show HEAD:x --format=%s -- .git/config', 'cat x/credentials', 'cat /tmp/claude-x/y', `cat /tmp/claude-${process.getuid() + 1}/y`,
   ]) deny('audit', c);
 });
 
