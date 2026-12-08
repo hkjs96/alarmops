@@ -52,6 +52,7 @@ process.stdin.on("end", () => {
   } catch {
     block("가드가 입력을 해석하지 못했습니다(안전을 위해 차단).");
   }
+  if (!data || typeof data !== "object") block("가드 입력이 객체가 아닙니다(안전을 위해 차단).");
   const tool = data.tool_name || "";
   const input = data.tool_input || {};
 
@@ -76,7 +77,7 @@ process.stdin.on("end", () => {
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
     const profile = Object.hasOwn(READONLY_AGENTS, data.agent_type) ? READONLY_AGENTS[data.agent_type] : null;
     if (profile) {
-      const r = spawnSync(process.execPath, [READONLY_HOOK, profile], { input: JSON.stringify({ tool_input: { command: cmd } }), encoding: "utf8" });
+      const r = spawnSync(process.execPath, [READONLY_HOOK, profile], { input: JSON.stringify({ tool_input: { command: cmd } }), encoding: "utf8", timeout: 5000, maxBuffer: 1 << 20 });
       if (r.status !== 0) {
         process.stderr.write(r.status === 2 && r.stderr ? r.stderr : `[guard] 차단: 읽기 전용 검사(${profile})를 실행하지 못했습니다(안전을 위해 차단).\n`);
         process.exit(2);

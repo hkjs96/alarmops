@@ -153,6 +153,10 @@ test('guard: file tools', () => {
 test('guard: unreadable input fails closed', () => {
   const r = spawnSync(process.execPath, [join(HOOKS, 'guard.mjs')], { input: 'not json', encoding: 'utf8' });
   assert.equal(r.status, 2);
+  for (const input of ['null', '42', '"x"']) {
+    const n = spawnSync(process.execPath, [join(HOOKS, 'guard.mjs')], { input, encoding: 'utf8' });
+    assert.equal(n.status, 2, input);
+  }
 });
 
 // ---------------- read-only subagents through guard (#294) ----------------

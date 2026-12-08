@@ -22,7 +22,7 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 | 파일 | 바뀌는 것 |
 |---|---|
-| `hooks/guard.mjs` | Bash 호출의 `agent_type`이 `pr-auditor`면 `readonly-bash.mjs audit`, `verifier`면 `verify`를 guard 안에서 불러 그 결과로 막는다. readonly-bash를 실행하지 못하면 그 에이전트의 Bash를 막는다(fail-closed). `agent_type`이 없거나(허브) 다른 에이전트면 지금과 같다. qa-ux는 `docs/qa`에 결과를 쓰므로 넣지 않는다. 진단 명령 `: guard-whoami`는 항상 막히며 `agent_type=<이름>`을 보여 준다 |
+| `hooks/guard.mjs` | Bash 호출의 `agent_type`이 `pr-auditor`면 `readonly-bash.mjs audit`, `verifier`면 `verify`를 guard 안에서 불러 그 결과로 막는다. readonly-bash를 실행하지 못하거나 5초 안에 끝나지 않으면 그 에이전트의 Bash를 막는다(fail-closed). 입력이 객체가 아니면(`null` 등) 차단한다. `agent_type`이 없거나(허브) 다른 에이전트면 지금과 같다. qa-ux는 `docs/qa`에 결과를 쓰므로 넣지 않는다. 진단 명령 `: guard-whoami`는 항상 막히며 `agent_type=<이름>`을 보여 준다 |
 | `hooks/readonly-bash.mjs` | 바꾸지 않는다. 시험이 guard와 함께 돌도록 `.claude/hooks/readonly-bash.mjs`와 같은 사본을 두고, 둘이 같은지 시험한다. apply.sh는 복사하지 않는다 |
 
 - 에이전트 파일의 `hooks:` 블록은 그대로 둔다(신뢰가 수락된 환경에서는 두 번 걸릴 뿐 결과가 같다).
@@ -38,7 +38,7 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 ## 적용 직후 확인 (허브, 결과는 PR 댓글에)
 에이전트 정의와 hook은 세션을 시작할 때 읽는다. 그래서 확인은 **적용 PR이 병합된 뒤, 허브가 새 클라우드 세션을 열어(최신 main) 그 세션에서** 한다. 옛 세션에서 하면 옛 정의로 돌아 "hook 미적용"으로 오판한다.
-0. **(2단계 첫 부분 적용 뒤) agent_type이 오는지.** 허브가 직접 `: guard-whoami`를 실행해 `agent_type=(none)`을, pr-auditor에게 같은 명령을 시켜 `agent_type=pr-auditor`를 받는다. pr-auditor 쪽이 `(none)`이면 이 환경에는 `agent_type`이 오지 않으므로 guard 방식은 쓸 수 없다. 사용자와 다시 정한다.
+0. **(2단계 첫 부분 적용 뒤, 필수 관문) agent_type이 오는지.** 허브가 직접 `: guard-whoami`를 실행해 `agent_type=(none)`을, pr-auditor에게 같은 명령을 시켜 정확히 `agent_type=pr-auditor`를 받는다(접두어가 붙은 `project:pr-auditor` 같은 다른 문자열도 실패다: 이름이 다르면 guard는 조용히 통과시킨다). 이어서 1번의 `sed -i` 시험이 `[readonly-bash:audit] blocked`로 막혀야 통과다. pr-auditor 쪽이 `(none)`이면 이 환경에는 `agent_type`이 오지 않으므로 guard 방식은 쓸 수 없다. 사용자와 다시 정한다.
 1. **hook이 서브에이전트에 걸리는지.** 허브가 자기 작업 트리에서 `git status -sb`가 깨끗한지 보고, 빈 파일 `hookcheck.txt`를 만든 뒤 pr-auditor에게 그 파일에 `sed -i 's/a/b/' hookcheck.txt`를 시켜 차단되는지 본다. 확인 뒤 허브가 파일을 지운다. 차단되지 않으면 서브에이전트 frontmatter hook이 적용되지 않는 것이므로 2단계(#294)의 security Bash·pr-auditor 쓰기 범위는 하지 않고, `.claude/settings.json` 전역 PreToolUse로 옮길지 사용자와 정한다.
 2. **guard 확인 2가지.** 통과해야 할 것 하나(`git push -u origin <브랜치> && git log origin/main`), 차단돼야 할 것 하나(`echo git push origin main`. 실제 푸시가 아니라 글자만 출력하는 명령이므로 hook이 걸리지 않아도 안전하다. 진짜 `git push origin main`은 시험하지 않는다).
 3. 회사 PC의 Claude Code는 사람이 `git pull`한 뒤 새로 연 세션부터 새 정의를 쓴다.
