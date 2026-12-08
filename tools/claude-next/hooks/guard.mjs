@@ -2,6 +2,15 @@
 // PreToolUse 가드. Windows(Git Bash)와 macOS/Linux 모두에서 동작하도록 Node로 작성.
 // 종료 코드 2 = 차단(stderr가 Claude에게 전달됨), 0 = 허용.
 // 입력을 해석하지 못하면 통과시키지 않고 차단한다(fail-closed).
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+// 읽기 전용 서브에이전트 (#294): 에이전트 파일의 frontmatter hook은 클라우드 세션에서 돌지 않았다(#298 댓글).
+// settings.json의 이 guard는 서브에이전트 도구 호출에도 돌고 입력에 agent_type이 실리므로, 여기서 같은
+// readonly-bash.mjs를 같은 프로필로 부른다. qa-ux는 docs/qa에 결과를 쓰므로 넣지 않는다.
+// readonly-bash를 실행하지 못하면 그 에이전트의 Bash는 막는다(fail-closed). 허브·코드 에이전트는 영향 없음.
+const READONLY_AGENTS = { "pr-auditor": "audit", verifier: "verify" };
+const READONLY_HOOK = fileURLToPath(new URL("./readonly-bash.mjs", import.meta.url));
 
 const PROD = /(prod|production|운영)/i; // 운영 AWS 프로필·계정 별칭에 맞게 수정
 const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 맞게 수정
@@ -61,8 +70,18 @@ process.stdin.on("end", () => {
       [/\.aws[\\\/](credentials|sso[\\\/]cache)/i, "AWS 자격증명·SSO 캐시 접근 금지."],
       [/\b(aws\s+sso\s+login|aws\s+configure\s+export-credentials)\b/i, "SSO 로그인과 자격증명 내보내기는 사람이 직접 합니다."],
     ];
+    // 진단: hook 입력에 agent_type이 실제로 오는지 확인할 때 쓴다(적용 직후 확인). 항상 차단하고 이름만 보여 준다.
+    if (cmd.trim() === ": guard-whoami") block(`whoami agent_type=${typeof data.agent_type === "string" && data.agent_type ? data.agent_type : "(none)"}`);
     if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
+    const profile = Object.hasOwn(READONLY_AGENTS, data.agent_type) ? READONLY_AGENTS[data.agent_type] : null;
+    if (profile) {
+      const r = spawnSync(process.execPath, [READONLY_HOOK, profile], { input: JSON.stringify({ tool_input: { command: cmd } }), encoding: "utf8" });
+      if (r.status !== 0) {
+        process.stderr.write(r.status === 2 && r.stderr ? r.stderr : `[guard] 차단: 읽기 전용 검사(${profile})를 실행하지 못했습니다(안전을 위해 차단).\n`);
+        process.exit(2);
+      }
+    }
   }
 
   if (["Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Grep", "Glob"].includes(tool)) {
