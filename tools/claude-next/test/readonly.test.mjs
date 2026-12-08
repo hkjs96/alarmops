@@ -90,7 +90,7 @@ test('audit: writes and command execution are blocked', () => {
     "git log '--out\u0000put=/x'", 'git log\u0007',
     // #301 3rd review
     'git blame -S.env README.md', 'git blame -S .env README.md', 'wc --files0-from=.env', 'git ls-files -X.env', 'git ls-files -X x',
-    'cat .git/config', 'git show HEAD:x --format=%s -- .git/config', 'cat x/credentials', 'cat /tmp/claude-x/y', `cat /tmp/claude-${process.getuid() + 1}/y`,
+    'cat .git/config', 'cat .git//config', 'cat .git/./config', 'head -50 ./.git/config', 'git show HEAD:x --format=%s -- .git/config', 'cat x/credentials', 'cat /tmp/claude-x/y', `cat /tmp/claude-${process.getuid() + 1}/y`,
   ]) deny('audit', c);
 });
 

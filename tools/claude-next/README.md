@@ -46,6 +46,8 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 - 프록시 주소에 인증 정보가 있으면 PR 코드에도 보인다(`npm ci`에 필요, 알고 쓰는 선택). PR 코드가 `setsid`로 빠져나간 프로세스는 `timeout`이 끝내지 못한다.
 - 도구가 Bash 시간 제한·SIGKILL로 중간에 죽으면 되돌림과 worktree 정리가 돌지 않는다(임시 폴더는 다음 실행 때 2시간 기준으로 지운다). 그래서 pr-auditor는 Bash 시간 제한을 넉넉히(최대) 주고 변형 수를 3~5개로 둔다.
 - `git -C`·`cd`로 들어간 `/tmp/claude-<uid>` 아래 저장소의 `.git/config`(fsmonitor·textconv·pager)는 그 저장소 설정을 따른다(허브가 만든 worktree만 쓴다).
+- audit·mutate 프로필은 Bash만 제한한다. 에이전트의 Read·Grep·Glob 도구 범위(`.env` 등)는 Claude Code의 permission deny 규칙과 guard의 파일 도구 규칙이 맡는다.
+- `settings.local.json`은 되돌리지 않고 바뀌면 `tampered`에 `claude-local`로만 남긴다(허브가 실행 중에 바꿀 수 있다). pr-auditor는 이것도 [차단]으로 받고 허브가 내용을 확인한다.
 - verify 프로필은 여전히 정규식 방식이라 이름 없는 읽기(`grep -r`, `/proc`)가 된다. verifier는 어차피 node를 실행하므로 설계 한계다.
 - 남는 위험: 도구가 돌리는 시험은 PR 코드라 CI처럼 임의 코드가 돈다(도구는 메인 작업 트리 밖 임시 폴더에서 돌릴 뿐 막지 않는다). verify 프로필도 같다.
 - pr-auditor 지시의 도구 경로는 클라우드 기준 절대 경로(`/home/user/alarmops/.claude/tools/mutate.mjs`)다. hook은 자기 위치 기준 `.claude/tools/mutate.mjs`와 정확히 같은 경로만 받는다.

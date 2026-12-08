@@ -146,7 +146,7 @@ test('only the guard-relevant .claude paths are restored; agent worktrees and lo
   const sha = git('rev-parse', 'HEAD').trim();
   const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false });
   assert.equal(out.baseline.exitCode, 0, out.baseline.tail);
-  assert.deepEqual(out.tampered, ['claude']);
+  assert.deepEqual([...out.tampered].sort(), ['claude', 'claude-local']);
   assert.equal(readFileSync(join(dir, '.claude', 'hooks', 'guard.mjs'), 'utf8'), 'ok');
   assert.equal(readFileSync(join(dir, '.claude', 'worktrees', 'x', 'file'), 'utf8'), 'work');
   assert.equal(existsSync(join(dir, '.claude', 'settings.local.json')), true);
@@ -163,11 +163,13 @@ test('restore survives a deleted config and a file replaced by a directory', () 
     + "const s=gd+'/../.claude/settings.json';fs.rmSync(s);fs.mkdirSync(s);fs.writeFileSync(s+'/x','1');fs.rmSync(gd+'/config');});\n");
   git('commit', '-qam', 'break');
   const sha = git('rev-parse', 'HEAD').trim();
+  const temps = () => readdirSync(tmpdir()).filter((n) => n.startsWith('alarmops-mutate-')).length;
+  const tmpBefore = temps();
   const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false });
   assert.deepEqual([...out.tampered].sort(), ['claude', 'config']);
   assert.equal(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8'), '{}');
   assert.match(git('config', 'user.name'), /t/);
-  assert.equal(readdirSync(tmpdir()).filter((n) => n.startsWith('alarmops-mutate-')).length >= 0, true);
+  assert.equal(temps(), tmpBefore, 'temp folder removed');
 });
 
 test('CLI takes exactly one JSON argument', () => {

@@ -145,11 +145,15 @@ export function runSpec(repo, spec) {
     ['hooks', join(commonDir, 'hooks')],
     ...CLAUDE_GUARDED.map((n) => ['claude', join(repo, '.claude', n)]),
   ].map(([tag, p]) => ({ tag, p, want: snap(p) }));
+  // settings.local.json은 허브가 실행 중에 바꿀 수 있어 되돌리지 않고, 바뀌면 알리기만 한다(pr-auditor가 확인).
+  const localPath = join(repo, '.claude', 'settings.local.json');
+  const localBefore = snap(localPath);
   const base = mkdtempSync(join(tmpdir(), 'alarmops-mutate-'));
   const wt = join(base, 'wt');
   const out = { sha: spec.sha, test: spec.test, install: null, baseline: null, mutants: [], tampered: [], error: null, restoreErrors: [] };
   // Each step on its own: one failure must not skip the others. Restore before any further git call.
   const finish = () => {
+    try { if (!sameSnap(snap(localPath), localBefore)) out.tampered.push('claude-local'); } catch (e) { out.restoreErrors.push(`claude-local: ${e.message}`); }
     for (const g of guarded) {
       try { if (restore(g.p, g.want) && !out.tampered.includes(g.tag)) out.tampered.push(g.tag); } catch (e) { out.restoreErrors.push(`${g.tag}: ${e.message}`); }
     }

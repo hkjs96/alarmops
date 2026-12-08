@@ -107,6 +107,8 @@ const rootOk = (p) => [PROJECT, TMP_OWN].some((r) => p === r || p.startsWith(`${
 function pathProblem(w) {
   const pieces = [w, ...w.split(/[=:]/)];
   if (/^-[A-Za-z]+./.test(w)) pieces.push(w.replace(/^-[A-Za-z]+/, ''));
+  // `.git//config`, `.git/./config` 도 같은 파일이다: 겹 슬래시·`./`를 접은 사본도 본다(#301 4차 권고).
+  for (const x of [...pieces]) pieces.push(x.replace(/\/(\.?\/)+/g, '/').replace(/^(\.\/)+/, ''));
   for (const x of pieces) {
     if (SECRET.test(x)) return 'secret path';
     if (x.split('/').includes('..')) return '.. in a path';
