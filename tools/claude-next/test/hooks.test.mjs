@@ -1,5 +1,5 @@
 // node --test tools/claude-next/test/hooks.test.mjs  (Linux에서 실행, #289)
-// 대상은 tools/claude-next/hooks/guard.mjs 이다(.claude 원본 아님). 1단계 범위(#293): readonly-bash 는 바꾸지 않는다.
+// 대상은 tools/claude-next/hooks/guard.mjs 이다(.claude 원본 아님). readonly-bash 자체의 거부 시험은 readonly.test.mjs(#294).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -146,6 +146,8 @@ test('guard: file tools', () => {
   ok(guardTool('Read', '/x/.env.example'));
   denied(guardTool('Edit', '/x/.claude/hooks/guard.mjs'));
   denied(guardTool('Write', '/x/.claude/settings.json'));
+  denied(guardTool('Edit', '/x/.claude/tools/mutate.mjs'));
+  denied(guardTool('Write', '/x/.claude/agents/security.md'));
   ok(guardTool('Read', '/x/.claude/settings.json'));
   denied(guardTool('Read', '/x/key.pem'));
 });
@@ -164,15 +166,31 @@ test('guard: unreadable input fails closed', () => {
 // 입력의 agent_type으로 어느 서브에이전트인지 안다. guard가 readonly-bash.mjs를 같은 프로필로 부른다.
 const asAgent = (agent_type, command) => run('guard.mjs', [], { tool_name: 'Bash', tool_input: { command }, agent_type, agent_id: 'a1' });
 
-test('guard: pr-auditor gets the audit profile', () => {
+test('guard: pr-auditor gets the mutate profile (audit + mutate tool)', () => {
   denied(asAgent('pr-auditor', "sed -i 's/a/b/' hookcheck.txt"), 'sed -i');
   denied(asAgent('pr-auditor', 'echo x > f.txt'), 'redirect');
   denied(asAgent('pr-auditor', 'npm test'), 'npm test is verify only');
   denied(asAgent('pr-auditor', 'git commit -m x'), 'git write');
   const r = asAgent('pr-auditor', "sed -i 's/a/b/' f");
-  assert.match(r.err, /readonly-bash:audit/);
+  assert.match(r.err, /readonly-bash:mutate/);
   ok(asAgent('pr-auditor', 'git log --oneline -3'));
   ok(asAgent('pr-auditor', 'git diff HEAD~1 -- src | head -50'));
+});
+
+test('guard: security and docs-auditor get the audit profile', () => {
+  for (const a of ['security', 'docs-auditor']) {
+    ok(asAgent(a, 'git log --oneline -3'), a);
+    ok(asAgent(a, 'git diff HEAD~1 --stat'), a);
+    denied(asAgent(a, "sed -i 's/a/b/' f"), a);
+    denied(asAgent(a, 'echo x > f'), a);
+    assert.match(asAgent(a, 'touch f').err, /readonly-bash:audit/);
+  }
+});
+
+test('guard: a prefixed agent_type maps by its last segment', () => {
+  denied(asAgent('project:security', 'touch f'));
+  ok(asAgent('project:security', 'git log -1'));
+  ok(asAgent('project:backend', 'touch f'));
 });
 
 test('guard: verifier gets the verify profile', () => {
@@ -207,8 +225,10 @@ test('guard: whoami diagnostic shows agent_type', () => {
   assert.match(hub.err, /agent_type=\(none\)/);
 });
 
-test('readonly-bash draft is the same file as .claude', () => {
-  const root = join(HOOKS, '..', '..', '..');
-  assert.equal(readFileSync(join(HOOKS, 'readonly-bash.mjs'), 'utf8'), readFileSync(join(root, '.claude', 'hooks', 'readonly-bash.mjs'), 'utf8'));
+test('apply.sh copies the read-only hook and the mutate tool', () => {
+  const files = readFileSync(join(HOOKS, '..', 'apply.sh'), 'utf8').match(/^FILES="([^"]*)"/m)[1].split(/\s+/);
+  for (const f of ['hooks/guard.mjs', 'hooks/readonly-bash.mjs', 'tools/mutate.mjs', 'agents/security.md', 'agents/docs-auditor.md', 'agents/pr-auditor.md']) {
+    assert.ok(files.includes(f), f);
+  }
 });
 

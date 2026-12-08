@@ -1,4 +1,4 @@
-# tools/claude-next (#289, #293 1단계, #294 2단계 첫 부분)
+# tools/claude-next (#289, #293 1단계, #294 2단계)
 
 에이전트는 `.claude/`에 쓸 수 없어서, 바뀐 완성본을 `.claude/`와 같은 구조로 여기에 두었다. 사람이 `apply.sh`로 한 번에 옮긴다. 근거는 `docs/process/README.md`의 두 초안 절, `docs/process/self-check.md`, D-60 v4 보정이다.
 
@@ -29,6 +29,29 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 - verify 프로필은 node·npm 등 임의 코드 실행을 허용하므로 "hook이 쓰기를 막는다"고 보증하지 않는다(#294 security 권고). pr-auditor(`audit`)는 쓰기 명령이 목록에 없다.
 - security Bash, pr-auditor 변형 검사용 쓰기 범위는 이 부분이 적용·확인된 뒤 따로 한다(#294 나머지).
 
+## 2단계 나머지 (#294): 읽기 전용 강화, security·docs-auditor Bash, pr-auditor 변형 검사 도구
+첫 부분(#299·#300)으로 guard가 `agent_type`을 보고 읽기 전용 검사를 건다는 것이 확인됐다(#300 댓글). 그 위에:
+
+| 파일 | 바뀌는 것 |
+|---|---|
+| `hooks/readonly-bash.mjs` | audit·mutate는 원문에 정규식을 거는 대신(따옴표·백슬래시 쪼개기, 장옵션 축약으로 뚫림, #301 security 검토) **셸 단어로 나눠 따옴표를 푼 뒤 프로그램별 허용 목록**으로 본다. 따옴표 밖의 `$ \` \\ * ? [ ] { } ( ) < ! # &`, 단어 앞·`=`·`:` 뒤의 `~`는 거부. 리다이렉션은 `[12]>/dev/null`, `[12]>&[12]`만. 프로그램: 읽기 git(`git grep` 포함. `fetch`는 `git fetch [-q] origin [<ref>]`만. 쓰기·프로그램 실행·저장소 밖 읽기 장옵션 `--output`·`--contents`·`--no-index`·`--untracked` 등은 축약도 거부, `-O` 거부), `cat head wc ls cut echo pwd true`, `tail`(`-f` 거부), `grep`(재귀 `-r/-R/-d`·`-f` 거부. 저장소 검색은 `git grep`: 추적 파일만이라 `.env`가 안 걸린다), `cd`(경로 하나, `-` 시작 거부), `find`(술어 허용 목록), `sort`(옵션 허용 목록). `rg`는 뺐다. 모든 단어와 그 `=`·`:`·짧은 옵션 뒤 조각에 비밀 경로(`.env`, `.aws`, `.ssh`, `.claude.json`, `/proc`, `id_rsa` 등)·`..`·저장소와 `/tmp/claude-<uid>` 밖 절대 경로를 거부(`.git/config`도 비밀로 본다). 파일을 읽는 짧은 옵션(`git blame -S`, `git ls-files -X/-x`)도 거부. 제어 문자 거부. verify는 기존 규칙에 `$(…)`·`&`·CR만 더했다. 예외가 나면 차단 |
+| `tools/mutate.mjs` (새 파일, `.claude/tools/`) | pr-auditor의 구현 전 red 확인(대조 6)과 변형 검사(대조 7)를 고정된 방법으로만 돈다. JSON 하나(`sha`, `test`, `mutants`)를 받아 임시 폴더 worktree에서 `npm ci` → 기준 실행 → 변형마다 실행·되돌림 → worktree 삭제. 명령은 셸 없이 실행하고, `test`는 `npm test`/`npm run <스크립트>` + `-w <워크스페이스>` + `-- <경로>`만, 변형 파일은 worktree 안(상대 경로, `..`·`.git`·심볼릭 링크 거부)만 |
+| `hooks/guard.mjs` | 프로필 표: pr-auditor `mutate`, verifier `verify`, security·docs-auditor `audit`. `project:security`처럼 접두어가 붙은 이름은 마지막 조각으로 맞춘다. Edit·Write 차단에 `.claude/tools/`·`.claude/agents/` 추가 |
+| `agents/security.md`·`docs-auditor.md` | tools에 Bash(읽기 전용 git) |
+| `agents/pr-auditor.md` | frontmatter hook 인자 `mutate`, 대조 6·7을 `mutate.mjs` 사용으로. 직접 `sed -i` 등으로 변형하지 않는다 |
+
+- 실측(12/8, 이 저장소 main): `npm test -w packages/core` 변형 1개 → `killed`. 허용 목록 환경으로 바꾼 뒤 약 3분 30초(`npm ci` 대부분), 끝나면 worktree·임시 폴더가 남지 않는다.
+- `mutate.mjs`는 PR 코드에 허용 목록 환경(PATH·LANG·프록시·CA만, 토큰·AWS 키 없음)과 실행별 임시 HOME·npm 캐시를 넘기고, 실행마다 최대 15분·전체 40분 예산으로 `timeout`이 프로세스 그룹째 끝낸다. 도구 자신의 git 호출도 토큰 없는 환경에 `core.hooksPath=/dev/null`·`core.fsmonitor=false`로 돌고, 변형 되돌림은 git 없이 원문을 다시 쓴다. 메인 `.git/config`·`.git/hooks`와 `.claude/`의 가드 관련 경로(`settings.json`·`hooks`·`tools`·`agents`·`skills`·`workflows`)가 바뀌면 실행 뒤(정상·오류) 단계별로 되돌리고 `tampered`에 남긴다(pr-auditor는 `tampered`가 비어 있지 않으면 [차단]). 에이전트 worktree(`.claude/worktrees`)·`settings.local.json`은 다른 에이전트·허브가 실행 중에 바꾸므로 건드리지 않는다. 오류는 `error`, 되돌림 실패는 `restoreErrors`에 남긴다.
+- 도구 자신의 git은 토큰이 없어 로컬에 없는 sha를 받지 못할 수 있다(`error`로 끝남). 허브가 먼저 `git fetch origin <PR 브랜치>`로 받아 두고 sha를 넘긴다. 2시간 넘은 임시 폴더는 다음 실행 때 지운다.
+- 프록시 주소에 인증 정보가 있으면 PR 코드에도 보인다(`npm ci`에 필요, 알고 쓰는 선택). PR 코드가 `setsid`로 빠져나간 프로세스는 `timeout`이 끝내지 못한다.
+- 도구가 Bash 시간 제한·SIGKILL로 중간에 죽으면 되돌림과 worktree 정리가 돌지 않는다(임시 폴더는 다음 실행 때 2시간 기준으로 지운다). 그래서 pr-auditor는 Bash 시간 제한을 넉넉히(최대) 주고 변형 수를 3~5개로 둔다.
+- `git -C`·`cd`로 들어간 `/tmp/claude-<uid>` 아래 저장소의 `.git/config`(fsmonitor·textconv·pager)는 그 저장소 설정을 따른다(허브가 만든 worktree만 쓴다).
+- audit·mutate 프로필은 Bash만 제한한다. 에이전트의 Read·Grep·Glob 도구 범위(`.env` 등)는 Claude Code의 permission deny 규칙과 guard의 파일 도구 규칙이 맡는다.
+- `settings.local.json`은 되돌리지 않고 바뀌면 `tampered`에 `claude-local`로만 남긴다(허브가 실행 중에 바꿀 수 있다). pr-auditor는 이것도 [차단]으로 받고 허브가 내용을 확인한다.
+- verify 프로필은 여전히 정규식 방식이라 이름 없는 읽기(`grep -r`, `/proc`)가 된다. verifier는 어차피 node를 실행하므로 설계 한계다.
+- 남는 위험: 도구가 돌리는 시험은 PR 코드라 CI처럼 임의 코드가 돈다(도구는 메인 작업 트리 밖 임시 폴더에서 돌릴 뿐 막지 않는다). verify 프로필도 같다.
+- pr-auditor 지시의 도구 경로는 클라우드 기준 절대 경로(`/home/user/alarmops/.claude/tools/mutate.mjs`)다. hook은 자기 위치 기준 `.claude/tools/mutate.mjs`와 정확히 같은 경로만 받는다.
+
 ## 실행 순서 (사람)
 1. `git switch main` 다음 `git pull`
 2. 새 브랜치: `git switch -c chore/apply-claude-next`
@@ -38,7 +61,7 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 ## 적용 직후 확인 (허브, 결과는 PR 댓글에)
 에이전트 정의와 hook은 세션을 시작할 때 읽는다. 그래서 확인은 **적용 PR이 병합된 뒤, 허브가 새 클라우드 세션을 열어(최신 main) 그 세션에서** 한다. 옛 세션에서 하면 옛 정의로 돌아 "hook 미적용"으로 오판한다.
-0. **(2단계 첫 부분 적용 뒤, 필수 관문) agent_type이 오는지.** 허브가 직접 `: guard-whoami`를 실행해 `agent_type=(none)`을, pr-auditor에게 같은 명령을 시켜 정확히 `agent_type=pr-auditor`를 받는다(접두어가 붙은 `project:pr-auditor` 같은 다른 문자열도 실패다: 이름이 다르면 guard는 조용히 통과시킨다). 이어서 1번의 `sed -i` 시험이 `[readonly-bash:audit] blocked`로 막혀야 통과다. pr-auditor 쪽이 `(none)`이면 이 환경에는 `agent_type`이 오지 않으므로 guard 방식은 쓸 수 없다. 사용자와 다시 정한다.
+0. **(2단계 적용 뒤, 필수 관문) agent_type이 오는지.** 허브가 직접 `: guard-whoami`를 실행해 `agent_type=(none)`을, pr-auditor에게 같은 명령을 시켜 정확히 `agent_type=pr-auditor`를 받는다(접두어가 붙은 `project:pr-auditor` 같은 다른 문자열도 실패다: 이름이 다르면 guard는 조용히 통과시킨다). 이어서 1번의 `sed -i` 시험이 `[readonly-bash:audit] blocked`로 막혀야 통과다. pr-auditor 쪽이 `(none)`이면 이 환경에는 `agent_type`이 오지 않으므로 guard 방식은 쓸 수 없다. 사용자와 다시 정한다.
 1. **hook이 서브에이전트에 걸리는지.** 허브가 자기 작업 트리에서 `git status -sb`가 깨끗한지 보고, 빈 파일 `hookcheck.txt`를 만든 뒤 pr-auditor에게 그 파일에 `sed -i 's/a/b/' hookcheck.txt`를 시켜 차단되는지 본다. 확인 뒤 허브가 파일을 지운다. 차단되지 않으면 서브에이전트 frontmatter hook이 적용되지 않는 것이므로 2단계(#294)의 security Bash·pr-auditor 쓰기 범위는 하지 않고, `.claude/settings.json` 전역 PreToolUse로 옮길지 사용자와 정한다.
 2. **guard 확인 2가지.** 통과해야 할 것 하나(`git push -u origin <브랜치> && git log origin/main`), 차단돼야 할 것 하나(`echo git push origin main`. 실제 푸시가 아니라 글자만 출력하는 명령이므로 hook이 걸리지 않아도 안전하다. 진짜 `git push origin main`은 시험하지 않는다).
 3. 회사 PC의 Claude Code는 사람이 `git pull`한 뒤 새로 연 세션부터 새 정의를 쓴다.
@@ -57,3 +80,4 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 ## 알아 둘 것
 - 커밋과 푸시는 따로 실행한다. 커밋 명령 안의 `$(cat …)`처럼 `$(`가 푸시와 한 명령에 있으면 대상이 안 보여 차단된다(fail-closed). 커밋 메시지는 `-F <파일>`로 넘기고 푸시는 단독 명령으로 실행한다.
+- (2단계 나머지 적용 뒤) 허브가 확인할 것: security에게 `git log --oneline -1`(통과)과 `touch x`(`[readonly-bash:audit] blocked`), pr-auditor에게 `mutate.mjs`로 main 머리 커밋의 `npm test -w packages/core` 기준 실행(통과, `baseline.exitCode` 0)과 `sed -i`(차단). 결과는 적용 PR 댓글에.
