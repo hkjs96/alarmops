@@ -1,0 +1,95 @@
+// node --test tools/claude-next/test/mutate.test.mjs  (Linux, #294)
+// tools/claude-next/tools/mutate.mjs: pr-auditor의 구현 전 red 확인(대조 6)과 변형 검사(대조 7)를 고정된 방법으로만 돌린다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const TOOL = join(dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'mutate.mjs');
+const { validateSpec, runSpec } = await import(TOOL);
+const SHA = 'a'.repeat(40);
+
+test('spec validation rejects anything outside the fixed shape', () => {
+  assert.doesNotThrow(() => validateSpec({ sha: SHA, test: ['npm', 'test'] }));
+  assert.doesNotThrow(() => validateSpec({ sha: SHA, test: ['npm', 'test', '-w', 'packages/api', '--', 'src/x.test.ts'], mutants: [{ file: 'packages/api/src/x.ts', from: 'a >= b', to: 'a > b' }] }));
+  assert.doesNotThrow(() => validateSpec({ sha: SHA, test: ['npm', 'run', 'typecheck'], install: false }));
+  for (const bad of [
+    {},
+    { sha: 'abc', test: ['npm', 'test'] },
+    { sha: SHA, test: ['node', '-e', '1'] },
+    { sha: SHA, test: ['npm', 'exec', 'x'] },
+    { sha: SHA, test: ['npm', 'test', '--prefix', '/'] },
+    { sha: SHA, test: ['npm', 'test', '-w', '../x'] },
+    { sha: SHA, test: ['npm', 'run', 'x;rm'] },
+    { sha: SHA, test: ['npm', 'test', '--', '$(x)'] },
+    { sha: SHA, test: ['npm', 'test'], mutants: [{ file: '../x', from: 'a', to: 'b' }] },
+    { sha: SHA, test: ['npm', 'test'], mutants: [{ file: '/etc/passwd', from: 'a', to: 'b' }] },
+    { sha: SHA, test: ['npm', 'test'], mutants: [{ file: 'a/../../x', from: 'a', to: 'b' }] },
+    { sha: SHA, test: ['npm', 'test'], mutants: [{ file: '.git/config', from: 'a', to: 'b' }] },
+    { sha: SHA, test: ['npm', 'test'], mutants: [{ file: 'x.ts', from: 'a', to: 'a' }] },
+    { sha: SHA, test: ['npm', 'test'], mutants: Array.from({ length: 11 }, () => ({ file: 'x.ts', from: 'a', to: 'b' })) },
+    { sha: SHA, test: ['npm', 'test'], extra: 1 },
+  ]) assert.throws(() => validateSpec(bad), undefined, JSON.stringify(bad));
+});
+
+function fixtureRepo() {
+  const dir = mkdtempSync(join(tmpdir(), 'mutate-fixture-'));
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' });
+  git('init', '-q');
+  git('config', 'user.email', 't@example.invalid');
+  git('config', 'user.name', 't');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'fx', private: true, scripts: { test: 'node --test' } }));
+  writeFileSync(join(dir, 'lib.js'), 'exports.ok = (n) => n >= 10;\n');
+  writeFileSync(join(dir, 'lib.test.js'), "const t=require('node:test');const a=require('node:assert');const {ok}=require('./lib.js');t('ok',()=>{a.equal(ok(10),true);a.equal(ok(9),false);});\n");
+  git('add', '.');
+  git('commit', '-qm', 'init');
+  return { dir, sha: git('rev-parse', 'HEAD').trim(), git };
+}
+
+test('runs baseline and mutants in a throwaway worktree, main tree untouched', () => {
+  const { dir, sha, git } = fixtureRepo();
+  const out = runSpec(dir, {
+    sha, test: ['npm', 'test'], install: false,
+    mutants: [
+      { file: 'lib.js', from: 'n >= 10', to: 'n > 10' },   // killed (ok(10) fails)
+      { file: 'lib.js', from: 'n >= 10', to: 'n >= 9' },  // killed (ok(9) fails)
+      { file: 'lib.js', from: 'exports.ok', to: 'exports.ok' + ' ' }, // survives
+      { file: 'lib.js', from: 'not there', to: 'x' },      // not applied
+    ],
+  });
+  assert.equal(out.baseline.exitCode, 0);
+  assert.deepEqual(out.mutants.map((m) => m.result), ['killed', 'killed', 'survived', 'not_applied']);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(git('worktree', 'list').trim().split('\n').length, 1, 'worktree removed');
+});
+
+test('baseline failure (red check) is reported and mutants are not run', () => {
+  const { dir, git } = fixtureRepo();
+  writeFileSync(join(dir, 'lib.js'), 'exports.ok = () => false;\n');
+  git('commit', '-qam', 'break');
+  const sha = git('rev-parse', 'HEAD').trim();
+  const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false, mutants: [{ file: 'lib.js', from: 'false', to: 'true' }] });
+  assert.notEqual(out.baseline.exitCode, 0);
+  assert.deepEqual(out.mutants, []);
+});
+
+test('symlink escaping the worktree is refused', () => {
+  const { dir, git } = fixtureRepo();
+  symlinkSync('/etc/hostname', join(dir, 'link.js'));
+  git('add', 'link.js');
+  git('commit', '-qm', 'link');
+  const sha = git('rev-parse', 'HEAD').trim();
+  const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false, mutants: [{ file: 'link.js', from: 'a', to: 'b' }] });
+  assert.equal(out.mutants[0].result, 'refused');
+});
+
+test('CLI takes exactly one JSON argument', () => {
+  const r = spawnSync(process.execPath, [TOOL], { encoding: 'utf8' });
+  assert.notEqual(r.status, 0);
+  const r2 = spawnSync(process.execPath, [TOOL, '{"sha":"x"}'], { encoding: 'utf8' });
+  assert.notEqual(r2.status, 0);
+  assert.match(r2.stderr, /sha/);
+});
