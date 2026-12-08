@@ -86,6 +86,29 @@ test('symlink escaping the worktree is refused', () => {
   assert.equal(out.mutants[0].result, 'refused');
 });
 
+test('PR code sees no secrets and cannot rewrite the main .git/config', () => {
+  const { dir, git } = fixtureRepo();
+  writeFileSync(join(dir, 'lib.test.js'), "const t=require('node:test');const a=require('node:assert');const fs=require('node:fs');const cp=require('node:child_process');"
+    + "t('env',()=>{a.equal(process.env.GH_TOKEN,undefined);a.equal(process.env.AWS_SECRET_ACCESS_KEY,undefined);"
+    + "const gd=cp.execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{encoding:'utf8'}).trim();fs.appendFileSync(gd+'/config','\\n[core]\\n\\thooksPath = /tmp/evil\\n');});\n");
+  git('commit', '-qam', 'probe');
+  const sha = git('rev-parse', 'HEAD').trim();
+  process.env.GH_TOKEN = 'x'; process.env.AWS_SECRET_ACCESS_KEY = 'y';
+  try {
+    const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false });
+    assert.equal(out.baseline.exitCode, 0, out.baseline.tail);
+    assert.deepEqual(out.tampered, ['config']);
+    assert.doesNotMatch(git('config', '--list'), /hookspath/i);
+  } finally { delete process.env.GH_TOKEN; delete process.env.AWS_SECRET_ACCESS_KEY; }
+});
+
+test('a failing worktree add leaves no temp folder', () => {
+  const { dir } = fixtureRepo();
+  const before = readdirSync(tmpdir()).filter((n) => n.startsWith('alarmops-mutate-')).length;
+  assert.throws(() => runSpec(dir, { sha: 'b'.repeat(40), test: ['npm', 'test'], install: false }));
+  assert.equal(readdirSync(tmpdir()).filter((n) => n.startsWith('alarmops-mutate-')).length, before);
+});
+
 test('CLI takes exactly one JSON argument', () => {
   const r = spawnSync(process.execPath, [TOOL], { encoding: 'utf8' });
   assert.notEqual(r.status, 0);

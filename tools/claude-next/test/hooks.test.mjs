@@ -146,6 +146,8 @@ test('guard: file tools', () => {
   ok(guardTool('Read', '/x/.env.example'));
   denied(guardTool('Edit', '/x/.claude/hooks/guard.mjs'));
   denied(guardTool('Write', '/x/.claude/settings.json'));
+  denied(guardTool('Edit', '/x/.claude/tools/mutate.mjs'));
+  denied(guardTool('Write', '/x/.claude/agents/security.md'));
   ok(guardTool('Read', '/x/.claude/settings.json'));
   denied(guardTool('Read', '/x/key.pem'));
 });
@@ -183,6 +185,12 @@ test('guard: security and docs-auditor get the audit profile', () => {
     denied(asAgent(a, 'echo x > f'), a);
     assert.match(asAgent(a, 'touch f').err, /readonly-bash:audit/);
   }
+});
+
+test('guard: a prefixed agent_type maps by its last segment', () => {
+  denied(asAgent('project:security', 'touch f'));
+  ok(asAgent('project:security', 'git log -1'));
+  ok(asAgent('project:backend', 'touch f'));
 });
 
 test('guard: verifier gets the verify profile', () => {
