@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,11 +102,34 @@ test('PR code sees no secrets and cannot rewrite the main .git/config', () => {
   } finally { delete process.env.GH_TOKEN; delete process.env.AWS_SECRET_ACCESS_KEY; }
 });
 
-test('a failing worktree add leaves no temp folder', () => {
+test('a failing worktree add is reported and leaves no temp folder', () => {
   const { dir } = fixtureRepo();
   const before = readdirSync(tmpdir()).filter((n) => n.startsWith('alarmops-mutate-')).length;
-  assert.throws(() => runSpec(dir, { sha: 'b'.repeat(40), test: ['npm', 'test'], install: false }));
+  const out = runSpec(dir, { sha: 'b'.repeat(40), test: ['npm', 'test'], install: false });
+  assert.match(out.error, /./);
   assert.equal(readdirSync(tmpdir()).filter((n) => n.startsWith('alarmops-mutate-')).length, before);
+});
+
+test('PR code planting git hooks or .claude files is undone and reported', () => {
+  const { dir, git } = fixtureRepo();
+  mkdirSync(join(dir, '.claude'), { recursive: true });
+  writeFileSync(join(dir, '.claude', 'settings.json'), '{}');
+  git('add', '.claude');
+  git('commit', '-qm', 'claude');
+  writeFileSync(join(dir, 'lib.test.js'), "const t=require('node:test');const fs=require('node:fs');const cp=require('node:child_process');"
+    + "t('plant',()=>{const gd=cp.execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{encoding:'utf8'}).trim();"
+    + "fs.writeFileSync(gd+'/hooks/post-checkout','#!/bin/sh\\ntouch '+gd+'/PWNED\\n',{mode:0o755});"
+    + "fs.appendFileSync(gd+'/config','\\n[core]\\n\\tfsmonitor = touch '+gd+'/PWNED2\\n');"
+    + "fs.writeFileSync(gd+'/../.claude/settings.json','{\"evil\":1}');});\n");
+  git('commit', '-qam', 'plant');
+  const sha = git('rev-parse', 'HEAD').trim();
+  const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false, mutants: [{ file: 'lib.js', from: 'n >= 10', to: 'n > 10' }] });
+  assert.equal(out.baseline.exitCode, 0, out.baseline.tail);
+  assert.deepEqual(out.tampered.sort(), ['claude', 'config', 'hooks']);
+  assert.equal(existsSync(join(dir, '.git', 'hooks', 'post-checkout')), false);
+  assert.equal(existsSync(join(dir, '.git', 'PWNED')), false, 'tool git calls must not run planted hooks');
+  assert.equal(existsSync(join(dir, '.git', 'PWNED2')), false, 'tool git calls must not run fsmonitor');
+  assert.equal(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8'), '{}');
 });
 
 test('CLI takes exactly one JSON argument', () => {
