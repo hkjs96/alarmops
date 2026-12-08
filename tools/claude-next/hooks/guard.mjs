@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 
 // 읽기 전용 서브에이전트 (#294): 에이전트 파일의 frontmatter hook은 클라우드 세션에서 돌지 않았다(#298 댓글).
 // settings.json의 이 guard는 서브에이전트 도구 호출에도 돌고 입력에 agent_type이 실리므로, 여기서 같은
-// readonly-bash.mjs를 같은 프로필로 부른다. qa-ux는 docs/qa에 결과를 쓰므로 넣지 않는다.
+// readonly-bash.mjs를 그 프로필로 부른다(#294: security·docs-auditor는 audit, pr-auditor는 mutate). qa-ux는 docs/qa에 결과를 쓰므로 넣지 않는다.
 // readonly-bash를 실행하지 못하면 그 에이전트의 Bash는 막는다(fail-closed). 허브·코드 에이전트는 영향 없음.
-const READONLY_AGENTS = { "pr-auditor": "audit", verifier: "verify" };
+const READONLY_AGENTS = { "pr-auditor": "mutate", verifier: "verify", security: "audit", "docs-auditor": "audit" };
 const READONLY_HOOK = fileURLToPath(new URL("./readonly-bash.mjs", import.meta.url));
 
 const PROD = /(prod|production|운영)/i; // 운영 AWS 프로필·계정 별칭에 맞게 수정

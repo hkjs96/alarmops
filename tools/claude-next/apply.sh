@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 사람이 실행한다(에이전트는 .claude/ 에 쓸 수 없다). #289, #293(1단계)
+# 사람이 실행한다(에이전트는 .claude/ 에 쓸 수 없다). #289, #293(1단계), #294(2단계)
 # 저장소 루트에서: bash tools/claude-next/apply.sh
-# Windows Git Bash 호환: GNU 전용 옵션 없음, cp -f 만 사용. .claude/settings*.json 과 readonly-bash.mjs 는 건드리지 않는다.
+# Windows Git Bash 호환: GNU 전용 옵션 없음, cp -f 만 사용. .claude/settings*.json 은 건드리지 않는다.
 set -euo pipefail
 
 if [ ! -f tools/claude-next/apply.sh ] || [ ! -d .claude ]; then
@@ -10,7 +10,7 @@ if [ ! -f tools/claude-next/apply.sh ] || [ ! -d .claude ]; then
 fi
 
 # 복사 대상 허용 목록(이 이름만 복사한다)
-FILES="agents/backend.md agents/console.md agents/infra.md agents/qa-ux.md agents/pr-auditor.md agents/security.md agents/docs-auditor.md hooks/guard.mjs"
+FILES="agents/backend.md agents/console.md agents/infra.md agents/qa-ux.md agents/pr-auditor.md agents/security.md agents/docs-auditor.md hooks/guard.mjs hooks/readonly-bash.mjs tools/mutate.mjs"
 
 echo "== 1/4 hook 시험"
 case "$(uname -s)" in
@@ -20,7 +20,7 @@ case "$(uname -s)" in
     ;;
   *)
     # Node 22 는 디렉터리 인자를 받지 못하므로 시험 파일을 직접 지정한다.
-    node --test tools/claude-next/test/hooks.test.mjs
+    node --test tools/claude-next/test/hooks.test.mjs tools/claude-next/test/readonly.test.mjs tools/claude-next/test/mutate.test.mjs
     ;;
 esac
 
@@ -42,7 +42,7 @@ for f in $FILES; do
 done
 
 echo "== 3/4 복사"
-mkdir -p .claude/agents .claude/hooks
+mkdir -p .claude/agents .claude/hooks .claude/tools
 for f in $FILES; do
   cp -f "tools/claude-next/$f" ".claude/$f"
 done
@@ -55,4 +55,4 @@ else
 fi
 echo
 echo "git diff .claude 로 확인하고 커밋하라."
-echo "(.claude/settings*.json 과 .claude/hooks/readonly-bash.mjs 는 바꾸지 않았다.)"
+echo "(.claude/settings*.json 은 바꾸지 않았다.)"
