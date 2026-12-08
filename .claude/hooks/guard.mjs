@@ -6,6 +6,28 @@
 const PROD = /(prod|production|운영)/i; // 운영 AWS 프로필·계정 별칭에 맞게 수정
 const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 맞게 수정
 
+// main/master 푸시 (#289, #293): `git push`가 나온 위치(앞의 env·time·sudo·경로·괄호·따옴표, 사이의 전역 옵션
+// -C x / -c k=v / --git-dir= 허용)부터 **그 줄 끝까지** 문자열에 정규식을 건다. 토큰 파싱도, ; && || | 분할도 없다
+// (따옴표 안 구분자로 조각이 갈리는 우회를 막으려고 줄바꿈 \r?\n|\r 으로만 나눈다).
+// 앞뒤가 글자·숫자·_·.·/·- 가 아닌 `main`/`master`(main, +main, :main, HEAD:main, 'main', main>x, main;),
+// `[refs/]heads/main|master`(HEAD:heads/main), --all, --mirror 면 차단한다. `origin/main`, `fix/remove-main-link`,
+// `main-fix`, `main.js` 는 앞뒤 조건으로 통과한다. push 앞의 커밋 메시지는 대상이 아니다.
+// 대상이 보이지 않는 형태(bash -c, sh -c, eval, $(, 백틱, xargs)는 같은 줄에 git push와 같이 있으면 차단(fail-closed).
+const PUSH_MAIN_AFTER = /(?<![\w./-])(?:main|master)(?![\w/-]|\.\w)/i;
+const PUSH_HEADS_AFTER = /(?:^|[\s:+'"=])(?:refs\/)?heads\/(?:main|master)(?![\w\/-]|\.\w)/i;
+const PUSH_ALL = /(?:^|\s)--(?:all|mirror)\b/;
+const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b([^\r\n]*)$/;
+const OPAQUE = /\b(?:bash|sh|zsh|dash)\s+-\w*c\b|\beval\b|\$\(|`|\bxargs\b/;
+function pushesToMain(cmd) {
+  for (const line of cmd.split(/\r?\n|\r/)) {
+    const m = GIT_PUSH.exec(line);
+    if (!m) continue;
+    if (OPAQUE.test(line)) return true;
+    if (PUSH_MAIN_AFTER.test(m[2]) || PUSH_HEADS_AFTER.test(m[2]) || PUSH_ALL.test(m[2])) return true;
+  }
+  return false;
+}
+
 function block(msg) {
   process.stderr.write(`[guard] 차단: ${msg}\n`);
   process.exit(2);
@@ -27,7 +49,6 @@ process.stdin.on("end", () => {
   if (tool === "Bash" || tool === "PowerShell") {
     const cmd = String(input.command || "");
     const rules = [
-      [/git\s+push\b[^\n]*\b(main|master)\b/i, "main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요."],
       [/git\s+push\b[^\n]*(\s--force\b|\s-f\b)(?!-with-lease)/i, "강제 푸시 금지."],
       [/git\s+(reset\s+--hard|clean\s+-[a-z]*f)/i, "작업 내용을 지우는 git 명령 금지."],
       [/\brm\s+-[a-z]*r[a-z]*\s+(\/|~|\$HOME|[a-z]:[\\\/]?)(\s|$)/i, "루트·홈·드라이브 삭제 금지."],
@@ -40,6 +61,7 @@ process.stdin.on("end", () => {
       [/\.aws[\\\/](credentials|sso[\\\/]cache)/i, "AWS 자격증명·SSO 캐시 접근 금지."],
       [/\b(aws\s+sso\s+login|aws\s+configure\s+export-credentials)\b/i, "SSO 로그인과 자격증명 내보내기는 사람이 직접 합니다."],
     ];
+    if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
   }
 
