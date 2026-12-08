@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 
 // 읽기 전용 서브에이전트 (#294): 에이전트 파일의 frontmatter hook은 클라우드 세션에서 돌지 않았다(#298 댓글).
 // settings.json의 이 guard는 서브에이전트 도구 호출에도 돌고 입력에 agent_type이 실리므로, 여기서 같은
-// readonly-bash.mjs를 같은 프로필로 부른다. qa-ux는 docs/qa에 결과를 쓰므로 넣지 않는다.
+// readonly-bash.mjs를 그 프로필로 부른다(#294: security·docs-auditor는 audit, pr-auditor는 mutate). qa-ux는 docs/qa에 결과를 쓰므로 넣지 않는다.
 // readonly-bash를 실행하지 못하면 그 에이전트의 Bash는 막는다(fail-closed). 허브·코드 에이전트는 영향 없음.
-const READONLY_AGENTS = { "pr-auditor": "audit", verifier: "verify" };
+const READONLY_AGENTS = { "pr-auditor": "mutate", verifier: "verify", security: "audit", "docs-auditor": "audit" };
 const READONLY_HOOK = fileURLToPath(new URL("./readonly-bash.mjs", import.meta.url));
 
 const PROD = /(prod|production|운영)/i; // 운영 AWS 프로필·계정 별칭에 맞게 수정
@@ -75,7 +75,9 @@ process.stdin.on("end", () => {
     if (cmd.trim() === ": guard-whoami") block(`whoami agent_type=${typeof data.agent_type === "string" && data.agent_type ? data.agent_type : "(none)"}`);
     if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
-    const profile = Object.hasOwn(READONLY_AGENTS, data.agent_type) ? READONLY_AGENTS[data.agent_type] : null;
+    // 접두어가 붙은 이름(project:security 등)도 마지막 조각으로 맞춘다(#301 security 권고).
+    const agentName = typeof data.agent_type === "string" ? data.agent_type.split(":").pop() : "";
+    const profile = Object.hasOwn(READONLY_AGENTS, agentName) ? READONLY_AGENTS[agentName] : null;
     if (profile) {
       const r = spawnSync(process.execPath, [READONLY_HOOK, profile], { input: JSON.stringify({ tool_input: { command: cmd } }), encoding: "utf8", timeout: 5000, maxBuffer: 1 << 20 });
       if (r.status !== 0) {
@@ -89,7 +91,7 @@ process.stdin.on("end", () => {
     const p = String(input.file_path || input.path || input.pattern || input.glob || "").replace(/\\/g, "/");
     if (/(^|\/)\.env(\.[^/]*)?$/.test(p) && !p.endsWith(".env.example")) block("환경변수 파일 접근 금지(.env.example만 허용).");
     if (/\.aws\/(credentials|sso\/cache)|id_rsa|\.pem$|\.pfx$/.test(p)) block("자격증명·키 파일 접근 금지.");
-    if (/(^|\/)\.claude\/(settings[^/]*\.json|hooks\/)/.test(p) && ["Edit", "Write", "MultiEdit"].includes(tool)) block("가드 설정은 사람이 직접 고칩니다.");
+    if (/(^|\/)\.claude\/(settings[^/]*\.json|hooks\/|tools\/|agents\/)/.test(p) && ["Edit", "Write", "MultiEdit"].includes(tool)) block("가드 설정은 사람이 직접 고칩니다.");
   }
 
   process.exit(0);
