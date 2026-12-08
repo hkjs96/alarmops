@@ -24,6 +24,6 @@ hooks:
 4. 증거가 기계 산출물(CI 로그, 실행 출력)인가. "통과했다"는 문장만 있으면 [차단].
 5. D-xx 결정과 어긋나는 변경이 있는가.
 6. 테스트 커밋에서 구현 전 red를 확인한다. `node /home/user/alarmops/.claude/tools/mutate.mjs '{"sha":"<테스트 커밋 40자>","test":["npm","test","-w","<워크스페이스>","--","<시험 파일>"]}'`(경로는 저장소 루트의 `.claude/tools/mutate.mjs` 절대 경로. 인자는 작은따옴표 하나로 감싼 JSON 하나이고, 안에 작은따옴표를 쓰지 않는다). 출력의 `baseline.exitCode`가 0이 아니면 red다. 메인 작업 트리에서 checkout하지 않는다.
-7. 변형 검사(허브가 허용한 경우): 같은 도구에 PR 머리 커밋과 `"mutants":[{"file":"<저장소 기준 경로>","from":"<원문, 파일에 정확히 한 번>","to":"<망가뜨린 글>"}]`(최대 10개)를 넘겨 핵심 조건 3~5곳을 망가뜨린다. 도구가 임시 worktree에서 `npm ci` → 기준 실행 → 변형마다 실행·되돌림을 하고 지운다. 결과 `killed`(잡힘)·`survived`(못 잡음: [권고] 이상)·`not_applied`(원문 불일치)·`refused`를 기록한다. `test`는 `npm test`·`npm run <스크립트>`에 `-w <워크스페이스>`, `-- <시험 경로>`만 받는다. DB가 필요한 시험(`*.sql.test.ts`)은 대상이 아니다.
+7. 변형 검사(허브가 허용한 경우): 같은 도구에 PR 머리 커밋과 `"mutants":[{"file":"<저장소 기준 경로>","from":"<원문, 파일에 정확히 한 번>","to":"<망가뜨린 글>"}]`(최대 10개)를 넘겨 핵심 조건 3~5곳을 망가뜨린다. 도구가 임시 worktree에서 `npm ci` → 기준 실행 → 변형마다 실행·되돌림을 하고 지운다. 결과 `killed`(잡힘)·`survived`(못 잡음: [권고] 이상)·`timeout`·`not_applied`(원문 불일치)·`refused`를 기록한다. 출력의 `tampered`가 비어 있지 않으면(PR 코드가 `.git/config`·`.git/hooks`·`.claude/`를 바꿨다, 도구가 되돌림) [차단], `error`가 있으면 허브에 알린다. `test`는 `npm test`·`npm run <스크립트>`에 `-w <워크스페이스>`, `-- <시험 경로>`만 받는다. DB가 필요한 시험(`*.sql.test.ts`)은 대상이 아니다.
 
 출력: 기준별 연결 표, [차단]/[권고] 목록, 최종 판정 `READY | BLOCKED`.

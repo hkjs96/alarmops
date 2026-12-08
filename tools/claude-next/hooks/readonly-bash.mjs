@@ -32,6 +32,7 @@ const PROJECT = resolve(HERE, '..', '..');
 
 // ---------------------------------------------------------------- audit / mutate
 function strictCheck(raw) {
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(raw)) block('control character');
   // mutate: the one extra command. One single-quoted argument, no quote or line break inside: bash expands nothing.
   if (profile === 'mutate') {
     const m = /^node ([^\s'"]+) '([^'\r\n]*)'$/.exec(raw.trim());
@@ -95,13 +96,21 @@ function tokenize(s) {
   return cmds;
 }
 
-const SECRET = /(^|\/)\.env(?!\.example$)|(^|\/)\.(aws|ssh|gnupg|npmrc|netrc|pgpass|git-credentials|docker|kube)(\/|$)|\.config\/(gh|gcloud)|(^|\/)proc(\/|$)|\.claude\/remote|^\/run\/|id_rsa|id_ed25519|\.(pem|pfx|p12|key)$|credentials/i;
-const ROOTS = [PROJECT, '/tmp'];
+// `.env` only where it starts a path segment, so `git grep process.env` still works.
+// Checked on every word, and on each piece after = or : and after a short option (`-O/x`), because option values
+// are paths too (`--contents=/etc/shadow`, #301 2nd review).
+const SECRET = /(^|\/)\.env(?!\.example$)|\.env\.(local|prod|production|dev|development)$|(^|\/)\.(aws|ssh|gnupg|npmrc|netrc|pgpass|git-credentials|docker|kube|claude\.json|bash_history|zsh_history|gitconfig)(\/|$)|\.config\/(gh|gcloud)|(^|\/)proc(\/|$)|\.claude\/remote|^\/run\/|id_rsa|id_ed25519|\.(pem|pfx|p12|key)$/i;
+// Allowed absolute roots: the project and Claude's own scratch folders (not all of /tmp: other programs and the
+// mutate tool's throwaway worktrees live there).
+const rootOk = (p) => p === PROJECT || p.startsWith(`${PROJECT}/`) || p.startsWith('/tmp/claude-');
 function pathProblem(w) {
-  if (!/\//.test(w) && !w.startsWith('.')) return null;
   if (SECRET.test(w)) return 'secret path';
-  if (w.split(/[/=:]/).includes('..')) return '.. in a path';
-  if (w.startsWith('/') && !ROOTS.some((r) => w === r || w.startsWith(`${r}/`))) return `absolute path outside ${ROOTS.join(', ')}`;
+  const pieces = [w, ...w.split(/[=:]/)];
+  if (/^-[A-Za-z]+./.test(w)) pieces.push(w.replace(/^-[A-Za-z]+/, ''));
+  for (const x of pieces) {
+    if (x.split('/').includes('..')) return '.. in a path';
+    if (x.startsWith('/') && !rootOk(x)) return `absolute path outside ${PROJECT} and /tmp/claude-*`;
+  }
   return null;
 }
 
@@ -112,8 +121,10 @@ const abbrevOf = (word, names) => {
   return names.some((d) => d.startsWith(n));
 };
 
-const GIT_READ = new Set(['log', 'show', 'diff', 'status', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'cat-file', 'merge-base', 'blame', 'shortlog', 'describe']);
-const GIT_DANGER = ['output', 'output-directory', 'upload-pack', 'receive-pack', 'exec', 'ext-diff', 'textconv', 'open-files-in-pager', 'paginate', 'filters', 'update-head-ok'];
+const GIT_READ = new Set(['log', 'show', 'diff', 'status', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'cat-file', 'merge-base', 'blame', 'shortlog', 'describe', 'grep']);
+// Long options that write, run programs, or read files outside the repository's tracked content.
+const GIT_DANGER = ['output', 'output-directory', 'upload-pack', 'receive-pack', 'exec', 'ext-diff', 'textconv', 'open-files-in-pager', 'paginate', 'filters', 'update-head-ok',
+  'contents', 'ignore-revs-file', 'no-index', 'untracked', 'orderfile', 'exclude-from', 'file', 'no-exclude-standard'];
 const BRANCH_FLAGS = new Set(['--list', '--show-current', '-a', '-r', '-v', '-vv', '--all', '--remotes']);
 const FIND_OK = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-type', '-maxdepth', '-mindepth', '-newer', '-mtime', '-mmin', '-size', '-empty', '-print', '-print0', '-not', '-o', '-or', '-a', '-and', '-regex', '-iregex', '-prune', '!', '(', ')']);
 const SORT_SHORT = /^-[bfhnrsuVMz]+$/;
@@ -122,16 +133,22 @@ const SORT_LONG = new Set(['--unique', '--reverse', '--numeric-sort', '--human-n
 function checkCommand(w) {
   for (const x of w) { const p = pathProblem(x); if (p) return `${p} (${x})`; }
   const [prog, ...args] = w;
+  // Programs that open their arguments as files: refuse any word that looks like an env file (prod.env, .env.x).
+  if (['cat', 'head', 'tail', 'wc', 'cut', 'grep', 'sort'].includes(prog) && args.some((a) => /\.env(?!\.example$)/i.test(a))) return 'env file';
   switch (prog) {
     case 'git': return checkGit(args);
-    case 'cat': case 'head': case 'tail': case 'wc': case 'ls': case 'cut': case 'echo': case 'grep':
+    case 'cat': case 'head': case 'wc': case 'ls': case 'cut': case 'echo':
       return null;
+    case 'tail':
+      return args.some((a) => /^-[A-Za-z0-9]*[fF]/.test(a) || abbrevOf(a, ['follow', 'retry'])) ? 'tail -f' : null;
+    case 'grep':
+      // No recursion: a recursive grep reads untracked files such as .env without naming them. Use `git grep`.
+      return args.some((a) => /^-[A-Za-z0-9]*[rRdDf]/.test(a) || abbrevOf(a, ['recursive', 'dereference-recursive', 'directories', 'devices', 'file', 'exclude-from']))
+        ? 'grep -r/-d/-f (use git grep for searching the repository)' : null;
     case 'pwd': case 'true':
       return args.length ? 'takes no arguments' : null;
     case 'cd':
-      return args.length === 1 ? null : 'cd takes one path';
-    case 'rg':
-      return args.some((a) => abbrevOf(a, ['pre', 'pre-glob', 'hostname-bin'])) ? 'rg option that runs programs' : null;
+      return args.length === 1 && !args[0].startsWith('-') ? null : 'cd takes one path';
     case 'find': {
       for (const a of args) if ((a.startsWith('-') || ['!', '(', ')'].includes(a)) && !FIND_OK.has(a)) return `find ${a} is not allowed`;
       return null;
@@ -155,7 +172,9 @@ function checkGit(args) {
   if (args[0] === '-C') { if (!args[1] || args[1].startsWith('-')) return 'git -C needs a path'; i = 2; }
   const sub = args[i];
   const rest = args.slice(i + 1);
-  if (rest.some((a) => abbrevOf(a, GIT_DANGER))) return 'git option that writes or runs programs';
+  if (rest.some((a) => abbrevOf(a, GIT_DANGER))) return 'git option that writes, runs programs or reads outside the repository';
+  if (rest.some((a) => /^-O/.test(a))) return 'git -O';
+  if (sub === 'grep' && rest.some((a) => /^-[A-Za-z0-9]*f/.test(a))) return 'git grep -f';
   if (GIT_READ.has(sub)) return null;
   if (sub === 'branch') {
     for (let j = 0; j < rest.length; j++) {

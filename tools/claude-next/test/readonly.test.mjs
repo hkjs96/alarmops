@@ -26,6 +26,8 @@ test('audit: read commands pass', () => {
     'git -C /tmp/claude-0/wt log --oneline -3',
     'git fetch origin',
     'git grep -n "foo" -- src',
+    'git grep -n process.env -- services',
+    'git grep -n credentials',
     'grep -n foo src/a.ts',
     'cat a.txt 2>/dev/null',
     'ls -la 2>&1 | head',
@@ -81,7 +83,7 @@ test('audit: writes and command execution are blocked', () => {
     'rg -uuu . .', 'rg -n foo src',
     'git diff --no-index a b', 'git log -O/etc/x', 'git grep --untracked KEY', 'git grep --no-index KEY', 'git grep -f x KEY',
     'git log --ignore-revs-file=/etc/x', 'git log --orderfile=x',
-    'tail -f x', 'tail --follow x', 'cat prod.env', 'cat .claude.json', 'cat .bash_history', 'cat credentials',
+    'tail -f x', 'tail --follow x', 'cat prod.env', 'cat .claude.json', 'cat .bash_history', 'cat x/.env.local',
     'git -C /etc log', 'cat /tmp/other/x', 'cat /tmp/alarmops-mutate-x/a',
     "git log '--out\u0000put=/x'", 'git log\u0007',
   ]) deny('audit', c);

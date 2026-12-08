@@ -8,7 +8,7 @@
 // 명령은 셸 없이, 허용 목록 환경(토큰·키 없음)과 임시 HOME으로 실행하고 15분이 넘으면 프로세스 그룹째 끝낸다.
 // 테스트 자체는 PR 코드라 CI처럼 임의 코드가 돈다. 메인 .git/config가 바뀌면 되돌리고 `tampered`에 남긴다.
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync, realpathSync, lstatSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, readlinkSync, statSync, writeFileSync, rmSync, realpathSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,31 +55,64 @@ export function validateSpec(s) {
   return s;
 }
 
-// PR 코드에 넘기는 환경은 허용 목록만(토큰·AWS 키를 넘기지 않는다, #301 security 권고). 프록시·CA는 npm ci에 필요하다.
+// PR 코드에 넘기는 환경은 허용 목록만(토큰·AWS 키를 넘기지 않는다, #301 security 권고). 프록시·CA는 npm ci에 필요하다
+// (이 환경의 프록시 주소에 인증 정보가 있으면 PR 코드에도 보인다. 알고 쓰는 선택이다).
+// HOME·TMPDIR·npm 캐시는 실행마다 임시 폴더라 실제 ~/.npm을 오염시키지 않는다.
 // NODE_TEST_CONTEXT는 넘기지 않는다(남아 있으면 안쪽 node --test가 실패해도 0으로 끝난다).
 const ENV_KEEP = ['PATH', 'LANG', 'LC_ALL', 'TZ', 'TERM', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy',
   'npm_config_https_proxy', 'npm_config_proxy', 'npm_config_noproxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE'];
-function childEnv(home) {
-  const env = { CI: '1', HOME: home, TMPDIR: home, npm_config_cache: join(process.env.HOME || home, '.npm') };
+function keptEnv(extra) {
+  const env = { ...extra };
   for (const k of ENV_KEEP) if (process.env[k] !== undefined) env[k] = process.env[k];
   return env;
 }
+const childEnv = (base) => keptEnv({ CI: '1', HOME: join(base, 'home'), TMPDIR: join(base, 'home'), npm_config_cache: join(base, 'npm-cache') });
+// 도구 자신의 git 호출: 토큰 없는 환경, hook·fsmonitor 끔(PR 코드가 .git/config·.git/hooks를 바꿔도 실행되지 않게).
+const gitEnv = () => keptEnv({ HOME: process.env.HOME || tmpdir() });
+const GIT_SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+const gitIn = (dir, ...a) => execFileSync('git', [...GIT_SAFE, '-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv() });
 
-// coreutils timeout은 자기 프로세스 그룹 전체에 신호를 보내므로 손자 프로세스까지 끝낸다.
-function run(cwd, argv, home) {
-  const r = spawnSync('timeout', ['-k', '10', '900', ...argv], { cwd, encoding: 'utf8', maxBuffer: 64 << 20, env: childEnv(home) });
+// 한 번 실행 전체 예산. 실행마다 남은 시간(최대 15분)으로 coreutils timeout을 건다(프로세스 그룹째 종료).
+const BUDGET_MS = 40 * 60 * 1000;
+function run(cwd, argv, base, deadline) {
+  const left = Math.floor((deadline - Date.now()) / 1000);
+  if (left < 30) return { exitCode: -1, timedOut: true, tail: 'skipped: time budget used up' };
+  const r = spawnSync('timeout', ['-k', '10', String(Math.min(900, left)), ...argv], { cwd, encoding: 'utf8', maxBuffer: 64 << 20, env: childEnv(base) });
   const text = `${r.stdout ?? ''}${r.stderr ?? ''}`;
   const exitCode = r.status ?? -1;
   return { exitCode, timedOut: exitCode === 124 || exitCode === 137, tail: text.split('\n').slice(-40).join('\n') };
 }
 
-// PR 코드는 같은 사용자로 돌기 때문에 메인 저장소 .git/config(core.hooksPath 등)나 .git/hooks를 바꿀 수 있다.
-// 실행 전후를 비교해 config는 되돌리고, 바뀐 것을 결과에 남긴다.
-function gitStateSnapshot(commonDir) {
-  const cfg = readFileSync(join(commonDir, 'config'), 'utf8');
-  let hooks = '';
-  try { hooks = readdirSync(join(commonDir, 'hooks')).filter((n) => !n.endsWith('.sample')).sort().join(','); } catch { /* none */ }
-  return { cfg, hooks };
+// PR 코드는 같은 사용자로 돌기 때문에 메인 저장소의 .git/config·.git/hooks와 .claude/를 바꿀 수 있다.
+// 실행 전 내용을 떠 두고, 끝나면(정상·오류·신호) 비교해 되돌리고 바뀐 것을 `tampered`에 남긴다.
+function readTree(dir) {
+  const files = new Map();
+  const walk = (d) => {
+    let names;
+    try { names = readdirSync(d); } catch { return; }
+    for (const n of names) {
+      const p = join(d, n);
+      const st = lstatSync(p);
+      if (st.isDirectory()) walk(p);
+      else files.set(p, st.isSymbolicLink() ? `link:${readlinkSync(p)}` : readFileSync(p));
+    }
+  };
+  walk(dir);
+  return files;
+}
+const same = (a, b) => (typeof a === 'string' || typeof b === 'string' ? a === b : Buffer.compare(a, b) === 0);
+function restoreTree(dir, snap) {
+  const now = readTree(dir);
+  let changed = false;
+  for (const [p, v] of now) if (!snap.has(p) || !same(snap.get(p), v)) { rmSync(p, { force: true }); changed = true; }
+  for (const [p, v] of snap) {
+    if (now.has(p) && same(now.get(p), v)) continue;
+    if (typeof v === 'string') continue; // a symlink that changed: removed above, not recreated
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, v);
+    changed = true;
+  }
+  return changed;
 }
 
 function cleanupStale(repo) {
@@ -89,28 +122,46 @@ function cleanupStale(repo) {
     const p = join(tmpdir(), n);
     try { if (now - statSync(p).mtimeMs > 2 * 60 * 60 * 1000) rmSync(p, { recursive: true, force: true }); } catch { /* skip */ }
   }
-  try { execFileSync('git', ['-C', repo, 'worktree', 'prune'], { stdio: 'ignore' }); } catch { /* best effort */ }
+  try { gitIn(repo, 'worktree', 'prune'); } catch { /* best effort */ }
 }
 
 export function runSpec(repo, spec) {
   validateSpec(spec);
-  const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const deadline = Date.now() + BUDGET_MS;
   cleanupStale(repo);
-  const commonDir = git('rev-parse', '--path-format=absolute', '--git-common-dir').trim();
-  const before = gitStateSnapshot(commonDir);
+  const commonDir = gitIn(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();
+  const guarded = { config: join(commonDir, 'config'), hooks: join(commonDir, 'hooks'), claude: join(repo, '.claude') };
+  const snaps = {
+    config: readFileSync(guarded.config),
+    hooks: readTree(guarded.hooks),
+    claude: readTree(guarded.claude),
+  };
   const base = mkdtempSync(join(tmpdir(), 'alarmops-mutate-'));
   const wt = join(base, 'wt');
-  const home = join(base, 'home');
-  const out = { sha: spec.sha, test: spec.test, install: null, baseline: null, mutants: [], tampered: [] };
+  const out = { sha: spec.sha, test: spec.test, install: null, baseline: null, mutants: [], tampered: [], error: null };
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (!readFileSync(guarded.config).equals(snaps.config)) { writeFileSync(guarded.config, snaps.config); out.tampered.push('config'); }
+    if (restoreTree(guarded.hooks, snaps.hooks)) out.tampered.push('hooks');
+    if (restoreTree(guarded.claude, snaps.claude)) out.tampered.push('claude');
+    try { gitIn(repo, 'worktree', 'remove', '--force', wt); } catch { /* removed below */ }
+    rmSync(base, { recursive: true, force: true });
+    try { gitIn(repo, 'worktree', 'prune'); } catch { /* best effort */ }
+  };
+  const onSignal = (sig) => { finish(); process.stderr.write(`[mutate] stopped by ${sig}; restored and cleaned up\n`); process.exit(1); };
+  const sigs = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+  for (const s of sigs) process.once(s, onSignal);
   try {
-    try { git('cat-file', '-e', `${spec.sha}^{commit}`); } catch { git('fetch', '-q', 'origin', spec.sha); }
-    git('worktree', 'add', '--detach', '-q', wt, spec.sha);
-    mkdirSync(home);
+    try { gitIn(repo, 'cat-file', '-e', `${spec.sha}^{commit}`); } catch { gitIn(repo, 'fetch', '-q', 'origin', spec.sha); }
+    gitIn(repo, 'worktree', 'add', '--detach', '-q', wt, spec.sha);
+    mkdirSync(join(base, 'home'));
     if (spec.install !== false) {
-      out.install = run(wt, ['npm', 'ci', '--no-audit', '--no-fund'], home);
+      out.install = run(wt, ['npm', 'ci', '--no-audit', '--no-fund'], base, deadline);
       if (out.install.exitCode !== 0) return out;
     }
-    out.baseline = run(wt, spec.test, home);
+    out.baseline = run(wt, spec.test, base, deadline);
     if (out.baseline.exitCode !== 0) return out;
     const root = realpathSync(wt);
     for (const m of spec.mutants ?? []) {
@@ -130,18 +181,17 @@ export function runSpec(repo, spec) {
         continue;
       }
       writeFileSync(real, src.replace(m.from, () => m.to));
-      const r = run(wt, spec.test, home);
-      execFileSync('git', ['-C', wt, 'checkout', '--', m.file], { stdio: 'ignore' });
-      out.mutants.push({ ...m, result: r.exitCode === 0 ? 'survived' : 'killed', exitCode: r.exitCode, tail: r.tail });
+      const r = run(wt, spec.test, base, deadline);
+      writeFileSync(real, src); // restore without running git in a tree the PR code could have changed
+      out.mutants.push({ ...m, result: r.timedOut ? 'timeout' : r.exitCode === 0 ? 'survived' : 'killed', exitCode: r.exitCode, tail: r.tail });
     }
     return out;
+  } catch (e) {
+    out.error = String(e?.message ?? e).split('\n')[0];
+    return out;
   } finally {
-    const after = gitStateSnapshot(commonDir);
-    if (after.cfg !== before.cfg) { writeFileSync(join(commonDir, 'config'), before.cfg); out.tampered.push('config'); }
-    if (after.hooks !== before.hooks) out.tampered.push('hooks');
-    try { git('worktree', 'remove', '--force', wt); } catch { /* removed below */ }
-    rmSync(base, { recursive: true, force: true });
-    try { git('worktree', 'prune'); } catch { /* best effort */ }
+    finish();
+    for (const s of sigs) process.removeListener(s, onSignal);
   }
 }
 
