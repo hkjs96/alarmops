@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, copyFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -151,5 +153,58 @@ test('guard: file tools', () => {
 test('guard: unreadable input fails closed', () => {
   const r = spawnSync(process.execPath, [join(HOOKS, 'guard.mjs')], { input: 'not json', encoding: 'utf8' });
   assert.equal(r.status, 2);
+});
+
+// ---------------- read-only subagents through guard (#294) ----------------
+// 서브에이전트 frontmatter hook은 클라우드 세션에서 돌지 않았다(#298 댓글). settings.json의 guard는 돌고,
+// 입력의 agent_type으로 어느 서브에이전트인지 안다. guard가 readonly-bash.mjs를 같은 프로필로 부른다.
+const asAgent = (agent_type, command) => run('guard.mjs', [], { tool_name: 'Bash', tool_input: { command }, agent_type, agent_id: 'a1' });
+
+test('guard: pr-auditor gets the audit profile', () => {
+  denied(asAgent('pr-auditor', "sed -i 's/a/b/' hookcheck.txt"), 'sed -i');
+  denied(asAgent('pr-auditor', 'echo x > f.txt'), 'redirect');
+  denied(asAgent('pr-auditor', 'npm test'), 'npm test is verify only');
+  denied(asAgent('pr-auditor', 'git commit -m x'), 'git write');
+  const r = asAgent('pr-auditor', "sed -i 's/a/b/' f");
+  assert.match(r.err, /readonly-bash:audit/);
+  ok(asAgent('pr-auditor', 'git log --oneline -3'));
+  ok(asAgent('pr-auditor', 'git diff HEAD~1 -- src | head -50'));
+});
+
+test('guard: verifier gets the verify profile', () => {
+  ok(asAgent('verifier', 'npm test'));
+  denied(asAgent('verifier', "sed -i 's/a/b/' f"), 'sed -i');
+  denied(asAgent('verifier', 'rm f'), 'rm');
+});
+
+test('guard: other sessions and agents keep their behavior', () => {
+  ok(guardBash("sed -i 's/a/b/' f"), 'hub (no agent_type)');
+  ok(asAgent('backend', "sed -i 's/a/b/' f"), 'code agent');
+  ok(asAgent('qa-ux', 'echo "| x |" >> docs/qa/results.md'), 'qa-ux records results');
+  denied(asAgent('backend', 'git push origin ' + 'ma' + 'in'), 'main push still blocked for agents');
+});
+
+test('guard: missing readonly-bash fails closed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'guard-'));
+  copyFileSync(join(HOOKS, 'guard.mjs'), join(dir, 'guard.mjs'));
+  const payload = { tool_name: 'Bash', tool_input: { command: 'git log' }, agent_type: 'pr-auditor' };
+  const r = spawnSync(process.execPath, [join(dir, 'guard.mjs')], { input: JSON.stringify(payload), encoding: 'utf8' });
+  assert.equal(r.status, 2, r.stderr);
+  const hub = spawnSync(process.execPath, [join(dir, 'guard.mjs')], { input: JSON.stringify({ ...payload, agent_type: undefined }), encoding: 'utf8' });
+  assert.equal(hub.status, 0, 'hub does not need readonly-bash');
+});
+
+test('guard: whoami diagnostic shows agent_type', () => {
+  const sub = asAgent('pr-auditor', ': guard-whoami');
+  denied(sub);
+  assert.match(sub.err, /agent_type=pr-auditor/);
+  const hub = guardBash(': guard-whoami');
+  denied(hub);
+  assert.match(hub.err, /agent_type=\(none\)/);
+});
+
+test('readonly-bash draft is the same file as .claude', () => {
+  const root = join(HOOKS, '..', '..', '..');
+  assert.equal(readFileSync(join(HOOKS, 'readonly-bash.mjs'), 'utf8'), readFileSync(join(root, '.claude', 'hooks', 'readonly-bash.mjs'), 'utf8'));
 });
 
