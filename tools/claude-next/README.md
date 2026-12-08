@@ -34,13 +34,14 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 | 파일 | 바뀌는 것 |
 |---|---|
-| `hooks/readonly-bash.mjs` | 우회 사례(#293 1차·#299 security)를 거부 시험(`test/readonly.test.mjs`)으로 먼저 적고 막았다: `&` 단독·CR 구분, `$(…)`·백틱·`<(…)`, `1>f`·`&>f` 같은 리다이렉션(허용은 `N>&M`, `>/dev/null`뿐), `find -delete/-exec`, `sort -o`, `rg --pre`, `git diff --output`, `git fetch --upload-pack`, `git -c`, `git checkout/worktree`, 환경변수 앞붙이기(audit·mutate). `awk`·`uniq`는 목록에서 뺐다. 모르는 프로필은 차단. 새 프로필 `mutate` = audit + 아래 도구 한 가지 호출 형태 |
+| `hooks/readonly-bash.mjs` | audit·mutate는 원문에 정규식을 거는 대신(따옴표·백슬래시 쪼개기, 장옵션 축약으로 뚫림, #301 security 검토) **셸 단어로 나눠 따옴표를 푼 뒤 프로그램별 허용 목록**으로 본다. 따옴표 밖의 `$ \` \\ * ? [ ] { } ( ) < ! # &`, 단어 앞·`=`·`:` 뒤의 `~`는 거부. 리다이렉션은 `[12]>/dev/null`, `[12]>&[12]`만. 프로그램: 읽기 git(`fetch`는 `git fetch [-q] origin [<ref>]`만, 위험 장옵션은 축약도 거부), `cat head tail wc ls cut echo grep pwd true cd`, `rg`(`--pre`·`--hostname-bin` 거부), `find`(술어 허용 목록), `sort`(옵션 허용 목록). 경로처럼 보이는 단어는 비밀 경로(`.env`, `.aws`, `.ssh`, `/proc`, `id_rsa` 등)·`..`·저장소와 `/tmp` 밖 절대 경로를 거부. verify는 기존 규칙에 `$(…)`·`&`·CR만 더했다. 예외가 나면 차단 |
 | `tools/mutate.mjs` (새 파일, `.claude/tools/`) | pr-auditor의 구현 전 red 확인(대조 6)과 변형 검사(대조 7)를 고정된 방법으로만 돈다. JSON 하나(`sha`, `test`, `mutants`)를 받아 임시 폴더 worktree에서 `npm ci` → 기준 실행 → 변형마다 실행·되돌림 → worktree 삭제. 명령은 셸 없이 실행하고, `test`는 `npm test`/`npm run <스크립트>` + `-w <워크스페이스>` + `-- <경로>`만, 변형 파일은 worktree 안(상대 경로, `..`·`.git`·심볼릭 링크 거부)만 |
-| `hooks/guard.mjs` | 프로필 표: pr-auditor `mutate`, verifier `verify`, security·docs-auditor `audit` |
+| `hooks/guard.mjs` | 프로필 표: pr-auditor `mutate`, verifier `verify`, security·docs-auditor `audit`. `project:security`처럼 접두어가 붙은 이름은 마지막 조각으로 맞춘다. Edit·Write 차단에 `.claude/tools/`·`.claude/agents/` 추가 |
 | `agents/security.md`·`docs-auditor.md` | tools에 Bash(읽기 전용 git) |
 | `agents/pr-auditor.md` | frontmatter hook 인자 `mutate`, 대조 6·7을 `mutate.mjs` 사용으로. 직접 `sed -i` 등으로 변형하지 않는다 |
 
-- 실측(12/8, 이 저장소 main): `npm test -w packages/core` 변형 1개 포함 17~40초(`npm ci` 포함), 끝나면 worktree가 남지 않는다.
+- 실측(12/8, 이 저장소 main): `npm test -w packages/core` 변형 1개 → `killed`. 허용 목록 환경으로 바꾼 뒤 약 3분 30초(`npm ci` 대부분), 끝나면 worktree·임시 폴더가 남지 않는다.
+- `mutate.mjs`는 PR 코드에 허용 목록 환경(PATH·LANG·프록시·CA만, 토큰·AWS 키 없음)과 임시 HOME을 넘기고, 15분이 넘으면 `timeout`으로 프로세스 그룹째 끝낸다. 메인 `.git/config`가 바뀌면 되돌리고 `tampered`에 남긴다(`.git/hooks` 변화는 기록만). 2시간 넘은 임시 폴더는 다음 실행 때 지운다.
 - 남는 위험: 도구가 돌리는 시험은 PR 코드라 CI처럼 임의 코드가 돈다(도구는 메인 작업 트리 밖 임시 폴더에서 돌릴 뿐 막지 않는다). verify 프로필도 같다.
 - pr-auditor 지시의 도구 경로는 클라우드 기준 절대 경로(`/home/user/alarmops/.claude/tools/mutate.mjs`)다. hook은 자기 위치 기준 `.claude/tools/mutate.mjs`와 정확히 같은 경로만 받는다.
 

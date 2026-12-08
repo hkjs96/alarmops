@@ -102,7 +102,7 @@ test('mutate: only the fixed mutate tool with one single-quoted argument', () =>
 test('verify: existing profile still runs tests but not writes', () => {
   pass('verify', 'npm test');
   pass('verify', 'DATABASE_URL=postgres://x npm test');
-  pass('verify', 'npm install');
+  pass('verify', 'pnpm install');
   pass('verify', 'grep -rn install src');
   deny('verify', 'sed -i s/a/b/ f');
   deny('verify', 'rm f');
