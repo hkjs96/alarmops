@@ -99,17 +99,18 @@ function tokenize(s) {
 // `.env` only where it starts a path segment, so `git grep process.env` still works.
 // Checked on every word, and on each piece after = or : and after a short option (`-O/x`), because option values
 // are paths too (`--contents=/etc/shadow`, #301 2nd review).
-const SECRET = /(^|\/)\.env(?!\.example$)|\.env\.(local|prod|production|dev|development)$|(^|\/)\.(aws|ssh|gnupg|npmrc|netrc|pgpass|git-credentials|docker|kube|claude\.json|bash_history|zsh_history|gitconfig)(\/|$)|\.config\/(gh|gcloud)|(^|\/)proc(\/|$)|\.claude\/remote|^\/run\/|id_rsa|id_ed25519|\.(pem|pfx|p12|key)$/i;
+const SECRET = /(^|\/)\.git\/(config|credentials)|\/credentials(\.json)?$|(^|\/)\.env(?!\.example$)|\.env\.(local|prod|production|dev|development)$|(^|\/)\.(aws|ssh|gnupg|npmrc|netrc|pgpass|git-credentials|docker|kube|claude\.json|bash_history|zsh_history|gitconfig)(\/|$)|\.config\/(gh|gcloud)|(^|\/)proc(\/|$)|\.claude\/remote|^\/run\/|id_rsa|id_ed25519|\.(pem|pfx|p12|key)$/i;
 // Allowed absolute roots: the project and Claude's own scratch folders (not all of /tmp: other programs and the
 // mutate tool's throwaway worktrees live there).
-const rootOk = (p) => p === PROJECT || p.startsWith(`${PROJECT}/`) || p.startsWith('/tmp/claude-');
+const TMP_OWN = `/tmp/claude-${typeof process.getuid === 'function' ? process.getuid() : 'x'}`;
+const rootOk = (p) => [PROJECT, TMP_OWN].some((r) => p === r || p.startsWith(`${r}/`));
 function pathProblem(w) {
-  if (SECRET.test(w)) return 'secret path';
   const pieces = [w, ...w.split(/[=:]/)];
   if (/^-[A-Za-z]+./.test(w)) pieces.push(w.replace(/^-[A-Za-z]+/, ''));
   for (const x of pieces) {
+    if (SECRET.test(x)) return 'secret path';
     if (x.split('/').includes('..')) return '.. in a path';
-    if (x.startsWith('/') && !rootOk(x)) return `absolute path outside ${PROJECT} and /tmp/claude-*`;
+    if (x.startsWith('/') && !rootOk(x)) return `absolute path outside ${PROJECT} and ${TMP_OWN}`;
   }
   return null;
 }
@@ -175,6 +176,9 @@ function checkGit(args) {
   if (rest.some((a) => abbrevOf(a, GIT_DANGER))) return 'git option that writes, runs programs or reads outside the repository';
   if (rest.some((a) => /^-O/.test(a))) return 'git -O';
   if (sub === 'grep' && rest.some((a) => /^-[A-Za-z0-9]*f/.test(a))) return 'git grep -f';
+  // Options that read a file named by the caller (revs file, exclude patterns file).
+  if (sub === 'blame' && rest.some((a) => /^-[A-Za-z0-9]*S/.test(a))) return 'git blame -S';
+  if (sub === 'ls-files' && rest.some((a) => /^-[A-Za-z0-9]*[Xx]/.test(a))) return 'git ls-files -X/-x';
   if (GIT_READ.has(sub)) return null;
   if (sub === 'branch') {
     for (let j = 0; j < rest.length; j++) {

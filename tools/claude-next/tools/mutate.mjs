@@ -83,36 +83,46 @@ function run(cwd, argv, base, deadline) {
   return { exitCode, timedOut: exitCode === 124 || exitCode === 137, tail: text.split('\n').slice(-40).join('\n') };
 }
 
-// PR 코드는 같은 사용자로 돌기 때문에 메인 저장소의 .git/config·.git/hooks와 .claude/를 바꿀 수 있다.
-// 실행 전 내용을 떠 두고, 끝나면(정상·오류·신호) 비교해 되돌리고 바뀐 것을 `tampered`에 남긴다.
-function readTree(dir) {
-  const files = new Map();
-  const walk = (d) => {
-    let names;
-    try { names = readdirSync(d); } catch { return; }
-    for (const n of names) {
-      const p = join(d, n);
-      const st = lstatSync(p);
-      if (st.isDirectory()) walk(p);
-      else files.set(p, st.isSymbolicLink() ? `link:${readlinkSync(p)}` : readFileSync(p));
-    }
-  };
-  walk(dir);
-  return files;
-}
-const same = (a, b) => (typeof a === 'string' || typeof b === 'string' ? a === b : Buffer.compare(a, b) === 0);
-function restoreTree(dir, snap) {
-  const now = readTree(dir);
-  let changed = false;
-  for (const [p, v] of now) if (!snap.has(p) || !same(snap.get(p), v)) { rmSync(p, { force: true }); changed = true; }
-  for (const [p, v] of snap) {
-    if (now.has(p) && same(now.get(p), v)) continue;
-    if (typeof v === 'string') continue; // a symlink that changed: removed above, not recreated
-    mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, v);
-    changed = true;
+// PR 코드는 같은 사용자로 돌기 때문에 메인 저장소의 .git/config·.git/hooks와 .claude의 가드 관련 경로를 바꿀 수 있다.
+// 실행 전 내용을 떠 두고, 끝나면(정상·오류) 비교해 되돌리고 바뀐 것을 `tampered`에 남긴다.
+// .claude는 가드가 의존하는 경로만 본다: 에이전트 worktree(.claude/worktrees)·settings.local.json은 다른 에이전트·허브가
+// 실행 중에 정상적으로 바꾸므로 건드리지 않는다(#301 3차 검토).
+const CLAUDE_GUARDED = ['settings.json', 'hooks', 'tools', 'agents', 'skills', 'workflows'];
+function snap(p) {
+  let st;
+  try { st = lstatSync(p); } catch { return null; }
+  if (st.isSymbolicLink()) return { link: readlinkSync(p) };
+  if (st.isFile()) return { file: readFileSync(p) };
+  if (st.isDirectory()) {
+    const dir = new Map();
+    for (const n of readdirSync(p)) dir.set(n, snap(join(p, n)));
+    return { dir };
   }
-  return changed;
+  return { other: true };
+}
+const sameSnap = (a, b) => {
+  if (!a || !b) return a === b;
+  if (a.link !== undefined || b.link !== undefined) return a.link === b.link;
+  if (a.file || b.file) return !!(a.file && b.file) && a.file.equals(b.file);
+  if (a.dir && b.dir) return a.dir.size === b.dir.size && [...a.dir].every(([k, v]) => b.dir.has(k) && sameSnap(v, b.dir.get(k)));
+  return false;
+};
+// Put p back to `want`. Returns true if anything differed. Type changes (file ↔ directory) are removed first.
+function restore(p, want) {
+  const now = snap(p);
+  if (sameSnap(now, want)) return false;
+  if (want?.dir && now?.dir) {
+    for (const n of now.dir.keys()) if (!want.dir.has(n)) rmSync(join(p, n), { recursive: true, force: true });
+    for (const [n, v] of want.dir) restore(join(p, n), v);
+    return true;
+  }
+  rmSync(p, { recursive: true, force: true });
+  if (!want) return true;
+  mkdirSync(dirname(p), { recursive: true });
+  if (want.file) writeFileSync(p, want.file);
+  else if (want.dir) { mkdirSync(p); for (const [n, v] of want.dir) restore(join(p, n), v); }
+  // a symlink that changed is removed and not recreated
+  return true;
 }
 
 function cleanupStale(repo) {
@@ -130,29 +140,23 @@ export function runSpec(repo, spec) {
   const deadline = Date.now() + BUDGET_MS;
   cleanupStale(repo);
   const commonDir = gitIn(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim();
-  const guarded = { config: join(commonDir, 'config'), hooks: join(commonDir, 'hooks'), claude: join(repo, '.claude') };
-  const snaps = {
-    config: readFileSync(guarded.config),
-    hooks: readTree(guarded.hooks),
-    claude: readTree(guarded.claude),
-  };
+  const guarded = [
+    ['config', join(commonDir, 'config')],
+    ['hooks', join(commonDir, 'hooks')],
+    ...CLAUDE_GUARDED.map((n) => ['claude', join(repo, '.claude', n)]),
+  ].map(([tag, p]) => ({ tag, p, want: snap(p) }));
   const base = mkdtempSync(join(tmpdir(), 'alarmops-mutate-'));
   const wt = join(base, 'wt');
-  const out = { sha: spec.sha, test: spec.test, install: null, baseline: null, mutants: [], tampered: [], error: null };
-  let finished = false;
+  const out = { sha: spec.sha, test: spec.test, install: null, baseline: null, mutants: [], tampered: [], error: null, restoreErrors: [] };
+  // Each step on its own: one failure must not skip the others. Restore before any further git call.
   const finish = () => {
-    if (finished) return;
-    finished = true;
-    if (!readFileSync(guarded.config).equals(snaps.config)) { writeFileSync(guarded.config, snaps.config); out.tampered.push('config'); }
-    if (restoreTree(guarded.hooks, snaps.hooks)) out.tampered.push('hooks');
-    if (restoreTree(guarded.claude, snaps.claude)) out.tampered.push('claude');
+    for (const g of guarded) {
+      try { if (restore(g.p, g.want) && !out.tampered.includes(g.tag)) out.tampered.push(g.tag); } catch (e) { out.restoreErrors.push(`${g.tag}: ${e.message}`); }
+    }
     try { gitIn(repo, 'worktree', 'remove', '--force', wt); } catch { /* removed below */ }
-    rmSync(base, { recursive: true, force: true });
+    try { rmSync(base, { recursive: true, force: true }); } catch (e) { out.restoreErrors.push(`temp: ${e.message}`); }
     try { gitIn(repo, 'worktree', 'prune'); } catch { /* best effort */ }
   };
-  const onSignal = (sig) => { finish(); process.stderr.write(`[mutate] stopped by ${sig}; restored and cleaned up\n`); process.exit(1); };
-  const sigs = ['SIGTERM', 'SIGINT', 'SIGHUP'];
-  for (const s of sigs) process.once(s, onSignal);
   try {
     try { gitIn(repo, 'cat-file', '-e', `${spec.sha}^{commit}`); } catch { gitIn(repo, 'fetch', '-q', 'origin', spec.sha); }
     gitIn(repo, 'worktree', 'add', '--detach', '-q', wt, spec.sha);
@@ -191,7 +195,6 @@ export function runSpec(repo, spec) {
     return out;
   } finally {
     finish();
-    for (const s of sigs) process.removeListener(s, onSignal);
   }
 }
 
