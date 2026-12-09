@@ -123,6 +123,123 @@ test('guard: pushes to main/master are blocked', () => {
   ]) denied(guardBash(c), c);
 });
 
+// #294 후속(12/9): 강제 푸시 검사는 그 git push 명령 덩어리만 보고, -f는 소문자만.
+test('guard: force push — later -F on the same line is not a force push', () => {
+  for (const c of [
+    'git push -u origin feat/x && git commit -F m.txt',
+    'git push -u origin feat/x && grep -F x a',
+    'git push -u origin feat/x; ls -F',
+    'git push -u origin feat/x | grep -F remote',
+    'git push -u origin feat/x 2>&1 | tail -f',
+    'git push -u origin feat/x\ngit diff -f',
+    'git push --force-with-lease origin feat/x',
+    'git push --force-with-lease --force-if-includes origin feat/x',
+    'git push --follow-tags origin feat/x',
+    'git push -u origin feat/x && git log --format=%f -1',
+    'git push -u origin feat/x 2>&1 | tail -3',
+    'git push -u origin feat/x &>/dev/null && tail -f log',
+    'git push -u origin feat/x |& grep -F remote',
+    "git push -u origin 'feat/x' && git commit -F m.txt",
+    'git -C /home/user/alarmops push -u origin feat/x 2>&1',
+  ]) ok(guardBash(c), c);
+});
+
+test('guard: force push — every form is blocked', () => {
+  for (const c of [
+    'git push -f origin feat/x',
+    'git push -uf origin feat/x',
+    'git push -fu origin feat/x',
+    'git push origin feat/x -f',
+    'git push --force origin feat/x',
+    'git push origin feat/x --force',
+    'git push origin +feat/x',
+    'git push origin +HEAD:feat/x',
+    "git push origin '+feat/x'",
+    'git -C /home/user/alarmops push -f origin feat/x',
+    'git status && git push -f origin feat/x',
+    'git commit -F m.txt && git push -f origin feat/x',
+    'git push -u origin a; git push -f origin b',
+    'git push --force-with-lease --force origin feat/x',
+    // security 1차 검토 [차단] A: 리다이렉션·따옴표 안의 & | 뒤
+    'git push origin feat/x 2>&1 --force',
+    'git push origin feat/x >/dev/null 2>&1 -f',
+    'git push &>/dev/null -f origin feat/x',
+    "git push 'https://h/r.git?a=1&b=2' -f HEAD:feat/x",
+    "git push -o 'ci.a=1|2' origin feat/x --force",
+    'git push origin "a;b" -f',
+    // [차단] B: git 대소문자
+    'Git push -f origin feat/x',
+    'GIT push --force origin feat/x',
+    'GIT.EXE push -f origin feat/x',
+    // [권고] C: 줄 잇기, 따옴표·이스케이프로 감싼 플래그, 값이 안 보이는 인자
+    'git push origin feat/x \\\n  --force',
+    'git push origin feat/x \\\r\n  -f',
+    "git push '-f' origin feat/x",
+    'git push "--force" origin feat/x',
+    'git push origin \\+feat/x',
+    "git push origin '+'feat/x",
+    'git push origin ""+feat/x',
+    "git push --for''ce origin feat/x",
+    'F=-f; git push $F origin feat/x',
+    'git push "$F" origin feat/x',
+    'git push ${IFS}-f origin feat/x',
+  ]) denied(guardBash(c), c);
+});
+
+// security 2차 검토 [권고] 1~3
+test('guard: push words — >|, process substitution, brace expansion, split main', () => {
+  for (const c of [
+    'git push origin feat/x >| out.log --force',
+    'git push <(echo a|cat) -f origin feat/x',
+    'git push -{f,} origin feat/x',
+    'git push origin feat/x --{force,}',
+    'git push origin feat/x --forc{e,e}',
+    "git push origin ma''in",
+    'git push origin ma\\in',
+    'git push origin HEAD:ma"in"',
+    'git push origin ma{in,}',
+    "git push origin 'refs/heads/'main",
+    "git push --a''ll origin",
+  ]) denied(guardBash(c), c);
+  ok(guardBash('git push -u origin feat/x >| out.log'));
+  ok(guardBash('(git push -u origin feat/x)'));
+});
+
+// security 3차 [권고]: 따옴표 안의 git push 글자는 그 따옴표 안만 보고, $·{·( 검사는 하지 않는다. --al·--mir 약어.
+test('guard: git push text inside quotes', () => {
+  for (const c of [
+    'git commit -m "fix: git push 규칙 (#294)"',
+    'git commit -m "docs: git push 설명"\ngit checkout main',
+    'gh pr create --body "... git push {x} ..."',
+    "echo 'git push $X (y)' && git push -u origin feat/x",
+    'git commit -m "git push 오탐" && git push -u origin feat/x 2>&1',
+  ]) ok(guardBash(c), c);
+  for (const c of [
+    'bash -c "git push -f origin feat/x"',
+    "sh -c 'git push --force origin feat/x'",
+    'bash -c "git push origin +feat/x; echo ok"',
+    'git push --al origin',
+    'git push --mir origin',
+    'git push --mirro origin',
+    // security 4차 [차단] 1: 따옴표 상태 오인(주석·$'…'·heredoc의 아포스트로피)
+    "echo ok # it's\ngit push origin 'feat/x' -f",
+    "echo $'it\\'s'; git push origin 'x' --force",
+    "cat <<EOF\nit's\nEOF\ngit push origin \"x\" -f",
+    // [차단] 2: 감싸는 명령 안의 리다이렉션·따옴표 안 구분자·'\\'' 관용구
+    'ssh host "git push origin x 2>&1 --force"',
+    'powershell -Command "git push &>/dev/null -f origin x"',
+    "docker exec c \"git push 'a;b' -f\"",
+    "ssh host 'git push origin '\\''x'\\'' -f'",
+    'ssh host "git push origin main"',
+  ]) denied(guardBash(c), c);
+});
+
+test('guard: main push — git is case-insensitive (Windows)', () => {
+  denied(guardBash('Git push origin main'));
+  denied(guardBash('GIT.EXE push origin main'));
+  ok(guardBash('Git push -u origin feat/x'));
+});
+
 test('guard: other rules unchanged', () => {
   denied(guardBash('git push --force origin fix/x'), 'force');
   denied(guardBash('git push -f origin fix/x'), 'force -f');

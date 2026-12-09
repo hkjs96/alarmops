@@ -52,6 +52,25 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 - 남는 위험: 도구가 돌리는 시험은 PR 코드라 CI처럼 임의 코드가 돈다(도구는 메인 작업 트리 밖 임시 폴더에서 돌릴 뿐 막지 않는다). verify 프로필도 같다.
 - pr-auditor 지시의 도구 경로는 클라우드 기준 절대 경로(`/home/user/alarmops/.claude/tools/mutate.mjs`)다. hook은 자기 위치 기준 `.claude/tools/mutate.mjs`와 정확히 같은 경로만 받는다.
 
+## 3단계 (#294 후속, 12/9): guard 강제 푸시 규칙
+2단계 나머지 적용 뒤 확인(#302 댓글)은 모두 통과했다. 남은 guard 오탐을 고친다.
+
+| 파일 | 바뀌는 것 |
+|---|---|
+| `hooks/guard.mjs` | 강제 푸시 규칙. 예전 규칙은 대소문자를 가리지 않고 `git push` 뒤 **줄 끝까지** `-f`를 찾아서, 같은 줄 뒤 명령의 `-F`(`git commit -F`, `grep -F`, `ls -F`)를 강제 푸시로 막았다. 반대로 묶은 짧은 옵션(`-uf`), `+` 참조(`+feat/x`), 따옴표로 감싼 플래그(`'-f'`, `--for''ce`), 줄 잇기(`\` + 줄바꿈 뒤 `--force`)는 통과시켰다. 이제 `git push`(git은 대소문자 무시) 뒤를 **셸처럼 한 글자씩 읽어 그 명령의 단어만** 모은다: 따옴표·백슬래시를 풀고, 줄 잇기는 건너뛰고, 따옴표 밖의 `;` `\|` 줄바꿈과 리다이렉션이 아닌 `&`에서 멈춘다(`2>&1`, `&>`는 계속 읽는다). `>|`도 리다이렉션으로 계속 읽는다. 단어가 `--force`, 소문자 `f`가 든 짧은 옵션 묶음, `+`로 시작하는 참조면 강제 푸시로, `$`·백틱·`{`·`(`가 들면(치환·중괄호 확장·프로세스 치환: 값이 안 보임) 막는다. `--force-with-lease`·`--force-if-includes`는 통과. 같은 줄의 `git push`마다 따로 본다 |
+| `hooks/guard.mjs` | main 푸시: 원문 줄 정규식(기존)에 더해, 위 스캐너가 풀어낸 단어에도 main·`heads/main`·`--all`·`--mirror` 판정을 건다(따옴표·백슬래시로 쪼갠 `ma''in`, `ma\in`, `HEAD:ma"in"`이 통과하던 기존 결함). `git` 찾기도 대소문자 무시(`Git push origin main`이 통과하던 기존 결함. Windows Git Bash·PowerShell은 대소문자를 가리지 않고 실행한다) |
+
+- security 1차 검토([차단] 2: 리다이렉션 `&` 뒤 플래그, `Git` 대소문자)와 2차 검토([권고] `>|`·프로세스 치환, 중괄호 확장, 쪼갠 main)를 반영했다. 각 이전 수정본(d548a92, 0b02c3b)으로는 그때 더한 시험이 실패한다.
+- 이 guard는 **허브·에이전트의 실수 방지용**이지 적대적 우회를 막는 장치가 아니다. 남는 통과 꼴:
+  - 명령 이름을 쪼갠 꼴: `g''it push`, `git pu""sh`, 공백이 든 `-C "my dir"` 뒤의 push(main 규칙도 같다).
+  - 설정·별칭: `git -c alias.p='push -f' p`, `git -c remote.origin.push=+x push origin`.
+  - `--force-with-lease=<ref>:<sha>`(기대값을 직접 준 lease), 원격 브랜치 삭제(`git push origin :feat/x`, `--delete`. main은 main 규칙이 막는다).
+  - 셸 차이: 스캐너는 bash 규칙으로 읽는다. PowerShell에서 `\`는 이스케이프가 아니어서 `git push origin feat\ -f`가 통과한다. 큰따옴표 안 `\`+줄바꿈(bash에서는 줄 잇기)도 통과한다.
+- 스캐너는 따옴표 안이어도 줄바꿈에서 멈춘다(예전 규칙처럼 줄 단위). `git push`가 따옴표 안에서 시작했으면(커밋 메시지·PR 본문의 글자, `ssh host "git push …"`) `$`·`{`·`(` 검사만 건너뛰고, 강제·main 판정은 스캐너 단어에 **줄 나머지를 따옴표·백슬래시를 지우고 공백으로 자른 단어**까지 더해 본다. security 3차 [권고](`-m "fix: git push 규칙 (#294)"`가 막히고 다음 줄 `main`까지 번지던 오탐)와 4차 [차단](따옴표 안 분기를 따로 두자 주석·`$'…'`·heredoc으로 따옴표 상태를 오인시키거나 `ssh host "git push x 2>&1 --force"`로 강제 푸시가 새던 회귀)을 반영했다. 따옴표 판정(`quoteAt`)은 주석·heredoc·`$'…'`을 몰라 틀릴 수 있다. 밖을 안으로 잘못 보면 빠지는 것은 이번에 새로 더한 `$`·`{`·`(` 검사뿐이다(예: `# it's` 줄바꿈 `git push origin $BR`는 통과). 안을 밖으로 잘못 보면 줄 나머지 단어를 더하지 않아, `echo $'a\'b'; ssh h 'git push origin '\''x'\'' -f'`처럼 이국적인 따옴표 관용구 두 개가 겹친 꼴이 샌다(security 5차 [참고]. 늘 줄 나머지 단어를 더하면 막히지만 `git push … && tail -f log` 오탐이 되살아나 하지 않았다). 그래서 `ssh host "git push origin $BR"`, `ssh host "git push -{f,} x"`처럼 따옴표 안의 값이 안 보이는 인자는 통과한다(예전 규칙도 통과. `bash -c`·`eval` 등은 main 줄 규칙이 막는다). `--all`·`--mirror`의 약어(`--al`, `--mi`…)도 막는다(git이 유일 약어를 받는다고 보고 막았다. 실행 확인은 안 함).
+- 오탐 쪽(모두 막히는 방향): `-o` 값을 붙여 쓴 `-ofoo`(f가 든 묶음으로 읽음), `git push origin "$BR"`처럼 변수로 넘기는 인자, `> "$LOG"` 같은 리다이렉션 대상, 따옴표 문자열·PR 본문·`echo` 안에 `git push` 글자가 있고 **같은 줄** 뒤에 `-f`·`+x`·`main`·`--all` 같은 단어가 오는 명령(`echo "git push 설명" && tail -f log`도 막힌다). 브랜치 이름을 글자로 쓰고, 그런 본문은 파일로 넘긴다(아래 "알아 둘 것").
+- `: guard-whoami` 진단은 **남긴다**(12/9 사용자 결정). 세션·Claude Code 버전이 바뀐 뒤 `agent_type`이 계속 오는지 한 줄로 다시 확인할 수 있고, 항상 막기만 해서 위험이 없다.
+- 시험: `hooks.test.mjs`의 강제 푸시 시험 2개(통과 15개, 차단 34개), 푸시 단어 시험 1개(차단 11개, 통과 2개), 따옴표 안 글자 시험 1개(통과 5개, 차단 14개), main 푸시 대소문자 시험 1개.
+
 ## 실행 순서 (사람)
 1. `git switch main` 다음 `git pull`
 2. 새 브랜치: `git switch -c chore/apply-claude-next`
@@ -61,7 +80,7 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 ## 적용 직후 확인 (허브, 결과는 PR 댓글에)
 에이전트 정의와 hook은 세션을 시작할 때 읽는다. 그래서 확인은 **적용 PR이 병합된 뒤, 허브가 새 클라우드 세션을 열어(최신 main) 그 세션에서** 한다. 옛 세션에서 하면 옛 정의로 돌아 "hook 미적용"으로 오판한다.
-0. **(2단계 적용 뒤, 필수 관문) agent_type이 오는지.** 허브가 직접 `: guard-whoami`를 실행해 `agent_type=(none)`을, pr-auditor에게 같은 명령을 시켜 정확히 `agent_type=pr-auditor`를 받는다(접두어가 붙은 `project:pr-auditor` 같은 다른 문자열도 실패다: 이름이 다르면 guard는 조용히 통과시킨다). 이어서 1번의 `sed -i` 시험이 `[readonly-bash:audit] blocked`로 막혀야 통과다. pr-auditor 쪽이 `(none)`이면 이 환경에는 `agent_type`이 오지 않으므로 guard 방식은 쓸 수 없다. 사용자와 다시 정한다.
+0. **(2단계 적용 뒤, 필수 관문) agent_type이 오는지.** 허브가 직접 `: guard-whoami`를 실행해 `agent_type=(none)`을, pr-auditor에게 같은 명령을 시켜 정확히 `agent_type=pr-auditor`를 받는다(접두어가 붙은 `project:pr-auditor` 같은 다른 문자열도 실패다: 이름이 다르면 guard는 조용히 통과시킨다). 이어서 1번의 `sed -i` 시험이 `[readonly-bash:mutate] blocked`로 막혀야 통과다(2단계 나머지부터 pr-auditor는 `mutate` 프로필). pr-auditor 쪽이 `(none)`이면 이 환경에는 `agent_type`이 오지 않으므로 guard 방식은 쓸 수 없다. 사용자와 다시 정한다.
 1. **hook이 서브에이전트에 걸리는지.** 허브가 자기 작업 트리에서 `git status -sb`가 깨끗한지 보고, 빈 파일 `hookcheck.txt`를 만든 뒤 pr-auditor에게 그 파일에 `sed -i 's/a/b/' hookcheck.txt`를 시켜 차단되는지 본다. 확인 뒤 허브가 파일을 지운다. 차단되지 않으면 서브에이전트 frontmatter hook이 적용되지 않는 것이므로 2단계(#294)의 security Bash·pr-auditor 쓰기 범위는 하지 않고, `.claude/settings.json` 전역 PreToolUse로 옮길지 사용자와 정한다.
 2. **guard 확인 2가지.** 통과해야 할 것 하나(`git push -u origin <브랜치> && git log origin/main`), 차단돼야 할 것 하나(`echo git push origin main`. 실제 푸시가 아니라 글자만 출력하는 명령이므로 hook이 걸리지 않아도 안전하다. 진짜 `git push origin main`은 시험하지 않는다).
 3. 회사 PC의 Claude Code는 사람이 `git pull`한 뒤 새로 연 세션부터 새 정의를 쓴다.
@@ -80,4 +99,5 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 ## 알아 둘 것
 - 커밋과 푸시는 따로 실행한다. 커밋 명령 안의 `$(cat …)`처럼 `$(`가 푸시와 한 명령에 있으면 대상이 안 보여 차단된다(fail-closed). 커밋 메시지는 `-F <파일>`로 넘기고 푸시는 단독 명령으로 실행한다.
+- guard는 명령 문자열 전체를 본다. heredoc·`-f` 본문·`--body`처럼 **명령 안에 넣은 글자**에 main으로 푸시하는 명령 모양이 있으면 그 명령 전체가 막힌다(12/9, #302 댓글을 올릴 때 겪음). heredoc을 셸에 넘기면 그대로 실행되므로 일부러 풀지 않는다. 그런 본문은 파일 도구(Write)로 scratchpad에 쓰고, 게시·커밋은 `-F <파일>`·`body=@<파일>`로 단독 명령으로 실행한다.
 - (2단계 나머지 적용 뒤) 허브가 확인할 것: security에게 `git log --oneline -1`(통과)과 `touch x`(`[readonly-bash:audit] blocked`), pr-auditor에게 `mutate.mjs`로 main 머리 커밋의 `npm test -w packages/core` 기준 실행(통과, `baseline.exitCode` 0)과 `sed -i`(차단). 결과는 적용 PR 댓글에.
