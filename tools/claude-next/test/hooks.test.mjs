@@ -221,6 +221,16 @@ test('guard: git push text inside quotes', () => {
     'git push --al origin',
     'git push --mir origin',
     'git push --mirro origin',
+    // security 4차 [차단] 1: 따옴표 상태 오인(주석·$'…'·heredoc의 아포스트로피)
+    "echo ok # it's\ngit push origin 'feat/x' -f",
+    "echo $'it\\'s'; git push origin 'x' --force",
+    "cat <<EOF\nit's\nEOF\ngit push origin \"x\" -f",
+    // [차단] 2: 감싸는 명령 안의 리다이렉션·따옴표 안 구분자·'\\'' 관용구
+    'ssh host "git push origin x 2>&1 --force"',
+    'powershell -Command "git push &>/dev/null -f origin x"',
+    "docker exec c \"git push 'a;b' -f\"",
+    "ssh host 'git push origin '\\''x'\\'' -f'",
+    'ssh host "git push origin main"',
   ]) denied(guardBash(c), c);
 });
 

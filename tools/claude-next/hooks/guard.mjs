@@ -51,6 +51,8 @@ function pushWords(cmd, from) {
   const end = () => { if (has) words.push(w); w = ""; has = false; };
   for (let i = from; i < cmd.length; i++) {
     const c = cmd[i], n = cmd[i + 1];
+    // 따옴표 안이어도 줄바꿈에서 멈춘다(예전 규칙처럼 줄 단위. 열린 따옴표가 다음 줄로 번지는 오탐을 막는다).
+    if (q && (c === "\n" || c === "\r")) break;
     if (q === "'") { if (c === "'") q = null; else w += c; continue; }
     if (q === '"') {
       if (c === '"') q = null;
@@ -95,24 +97,19 @@ function quoteAt(cmd, idx) {
   }
   return q;
 }
-// 따옴표 안에서 시작한 git push(bash -c "git push -f x", 커밋 메시지 안의 글자): 그 따옴표가 닫히는 곳까지만,
-// 안쪽 셸의 구분자(; | & 줄바꿈)에서도 멈춘다. 안쪽 따옴표·백슬래시는 지운다.
-function quotedPushWords(cmd, from, q) {
-  let s = "";
-  for (let i = from; i < cmd.length; i++) {
-    const c = cmd[i];
-    if (c === q) break;
-    if (q === '"' && c === "\\") { s += cmd[++i] ?? ""; continue; }
-    s += c;
-  }
-  return s.split(/[;|&\r\n]/)[0].replace(/['"\\]/g, "").split(/\s+/).filter(Boolean);
+// 줄 나머지를 따옴표·백슬래시를 지우고 공백으로만 자른 단어(예전 규칙처럼 줄 끝까지, 구분자 무시).
+function rawLineWords(cmd, from) {
+  return cmd.slice(from).split(/\r?\n|\r/)[0].replace(/['"\\]/g, "").split(/\s+/).filter(Boolean);
 }
 function pushVerdict(cmd) {
   for (const m of cmd.matchAll(GIT_PUSH_START)) {
     const from = m.index + m[0].length;
+    // git push가 따옴표 안에서 시작했으면(커밋 메시지·PR 본문의 글자, ssh host "git push …") 값이 안 보이는 글자
+    // 검사만 건너뛴다. quoteAt는 주석·heredoc·$'…'을 몰라 틀릴 수 있으므로, 강제·main 판정은 따옴표 안이어도
+    // 같은 스캐너(pushWords)에 줄 나머지 전체 단어(rawLineWords)까지 더해 본다. 오판해도 빠지는 것은 새로 더한 opaque뿐이다.
     const q = quoteAt(cmd, from);
-    // 따옴표 안이면 글자일 가능성이 커서(커밋 메시지·PR 본문) 값이 안 보이는 글자 검사는 하지 않는다.
-    const words = q ? quotedPushWords(cmd, from, q) : pushWords(cmd, from);
+    const scanned = pushWords(cmd, from);
+    const words = q ? scanned.concat(rawLineWords(cmd, from)) : scanned;
     for (const x of words) {
       if (!q && OPAQUE_WORD.test(x)) return "opaque";
       if (PUSH_MAIN_AFTER.test(x) || PUSH_HEADS_AFTER.test(x) || PUSH_ALL.test(x) || PUSH_ALL_WORD.test(x)) return "main";
