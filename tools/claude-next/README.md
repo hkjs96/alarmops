@@ -66,9 +66,10 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
   - 설정·별칭: `git -c alias.p='push -f' p`, `git -c remote.origin.push=+x push origin`.
   - `--force-with-lease=<ref>:<sha>`(기대값을 직접 준 lease), 원격 브랜치 삭제(`git push origin :feat/x`, `--delete`. main은 main 규칙이 막는다).
   - 셸 차이: 스캐너는 bash 규칙으로 읽는다. PowerShell에서 `\`는 이스케이프가 아니어서 `git push origin feat\ -f`가 통과한다. 큰따옴표 안 `\`+줄바꿈(bash에서는 줄 잇기)도 통과한다.
-- 오탐 쪽(모두 막히는 방향): `-o` 값을 붙여 쓴 `-ofoo`(f가 든 묶음으로 읽음), `git push origin "$BR"`처럼 변수로 넘기는 인자, `> "$LOG"` 같은 리다이렉션 대상, 따옴표 문자열·PR 본문·`echo` 안에 `git push` 글자가 있고 그 뒤에 `-f`·`+x`·`$VAR`·`main`이 오는 명령. 브랜치 이름을 글자로 쓰고, 그런 본문은 파일로 넘긴다(아래 "알아 둘 것").
+- 따옴표 안에서 시작한 `git push`(`bash -c "git push -f x"`, 커밋 메시지 안의 글자)는 그 따옴표가 닫히는 곳과 안쪽 구분자까지만 보고, `$`·`{`·`(` 검사는 하지 않는다(security 3차 [권고]: `-m "fix: git push 규칙 (#294)"`가 막히고 따옴표 상태가 어긋나 다음 줄의 `main`까지 번지던 오탐). 그래서 `bash -c "git push $F"`처럼 따옴표 안 변수 인자는 통과한다(main은 기존 줄 규칙이 `bash -c`를 막는다). `--all`·`--mirror`의 약어(`--al`, `--mi`…)도 막는다(git이 유일 약어를 받는다고 보고 막았다. 실행 확인은 안 함).
+- 오탐 쪽(모두 막히는 방향): `-o` 값을 붙여 쓴 `-ofoo`(f가 든 묶음으로 읽음), `git push origin "$BR"`처럼 변수로 넘기는 인자, `> "$LOG"` 같은 리다이렉션 대상, 따옴표 문자열·PR 본문·`echo` 안에 `git push` 글자가 있고 같은 따옴표 안에서 그 뒤에 `-f`·`+x`·`main`이 오는 명령. 브랜치 이름을 글자로 쓰고, 그런 본문은 파일로 넘긴다(아래 "알아 둘 것").
 - `: guard-whoami` 진단은 **남긴다**(12/9 사용자 결정). 세션·Claude Code 버전이 바뀐 뒤 `agent_type`이 계속 오는지 한 줄로 다시 확인할 수 있고, 항상 막기만 해서 위험이 없다.
-- 시험: `hooks.test.mjs`의 강제 푸시 시험 2개(통과 15개, 차단 34개), 푸시 단어 시험 1개(차단 11개, 통과 2개), main 푸시 대소문자 시험 1개.
+- 시험: `hooks.test.mjs`의 강제 푸시 시험 2개(통과 15개, 차단 34개), 푸시 단어 시험 1개(차단 11개, 통과 2개), 따옴표 안 글자 시험 1개(통과 5개, 차단 6개), main 푸시 대소문자 시험 1개.
 
 ## 실행 순서 (사람)
 1. `git switch main` 다음 `git pull`

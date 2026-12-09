@@ -205,6 +205,25 @@ test('guard: push words — >|, process substitution, brace expansion, split mai
   ok(guardBash('(git push -u origin feat/x)'));
 });
 
+// security 3차 [권고]: 따옴표 안의 git push 글자는 그 따옴표 안만 보고, $·{·( 검사는 하지 않는다. --al·--mir 약어.
+test('guard: git push text inside quotes', () => {
+  for (const c of [
+    'git commit -m "fix: git push 규칙 (#294)"',
+    'git commit -m "docs: git push 설명"\ngit checkout main',
+    'gh pr create --body "... git push {x} ..."',
+    "echo 'git push $X (y)' && git push -u origin feat/x",
+    'git commit -m "git push 오탐" && git push -u origin feat/x 2>&1',
+  ]) ok(guardBash(c), c);
+  for (const c of [
+    'bash -c "git push -f origin feat/x"',
+    "sh -c 'git push --force origin feat/x'",
+    'bash -c "git push origin +feat/x; echo ok"',
+    'git push --al origin',
+    'git push --mir origin',
+    'git push --mirro origin',
+  ]) denied(guardBash(c), c);
+});
+
 test('guard: main push — git is case-insensitive (Windows)', () => {
   denied(guardBash('Git push origin main'));
   denied(guardBash('GIT.EXE push origin main'));

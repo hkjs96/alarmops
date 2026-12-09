@@ -81,11 +81,41 @@ function pushWords(cmd, from) {
 const OPAQUE_WORD = /[$`{(]/;
 const FORCE_WORD = /^(?:--force|-[a-zA-Z0-9]*f[a-zA-Z0-9]*|\+.*)$/;
 // 풀어낸 단어로 본 판정. main 규칙(원문 줄 정규식)이 놓치는 따옴표·백슬래시로 쪼갠 main(ma''in, ma\in)도 여기서 잡는다.
+// --all·--mirror는 git이 받는 유일 약어(--al, --mi, --mir…)도 같은 뜻이다.
+const PUSH_ALL_WORD = /^--(?:all?|mi(?:r(?:r(?:or?)?)?)?)(?:=|$)/;
+// idx 위치가 따옴표 안인지(셸 규칙으로 앞에서부터 읽는다).
+function quoteAt(cmd, idx) {
+  let q = null;
+  for (let i = 0; i < idx; i++) {
+    const c = cmd[i];
+    if (q === "'") { if (c === "'") q = null; continue; }
+    if (c === "\\") { i++; continue; }
+    if (q === '"') { if (c === '"') q = null; continue; }
+    if (c === "'" || c === '"') q = c;
+  }
+  return q;
+}
+// 따옴표 안에서 시작한 git push(bash -c "git push -f x", 커밋 메시지 안의 글자): 그 따옴표가 닫히는 곳까지만,
+// 안쪽 셸의 구분자(; | & 줄바꿈)에서도 멈춘다. 안쪽 따옴표·백슬래시는 지운다.
+function quotedPushWords(cmd, from, q) {
+  let s = "";
+  for (let i = from; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === q) break;
+    if (q === '"' && c === "\\") { s += cmd[++i] ?? ""; continue; }
+    s += c;
+  }
+  return s.split(/[;|&\r\n]/)[0].replace(/['"\\]/g, "").split(/\s+/).filter(Boolean);
+}
 function pushVerdict(cmd) {
   for (const m of cmd.matchAll(GIT_PUSH_START)) {
-    for (const x of pushWords(cmd, m.index + m[0].length)) {
-      if (OPAQUE_WORD.test(x)) return "opaque";
-      if (PUSH_MAIN_AFTER.test(x) || PUSH_HEADS_AFTER.test(x) || PUSH_ALL.test(x)) return "main";
+    const from = m.index + m[0].length;
+    const q = quoteAt(cmd, from);
+    // 따옴표 안이면 글자일 가능성이 커서(커밋 메시지·PR 본문) 값이 안 보이는 글자 검사는 하지 않는다.
+    const words = q ? quotedPushWords(cmd, from, q) : pushWords(cmd, from);
+    for (const x of words) {
+      if (!q && OPAQUE_WORD.test(x)) return "opaque";
+      if (PUSH_MAIN_AFTER.test(x) || PUSH_HEADS_AFTER.test(x) || PUSH_ALL.test(x) || PUSH_ALL_WORD.test(x)) return "main";
       if (FORCE_WORD.test(x)) return "force";
     }
   }
