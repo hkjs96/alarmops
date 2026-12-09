@@ -25,7 +25,7 @@ const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 
 const PUSH_MAIN_AFTER = /(?<![\w./-])(?:main|master)(?![\w/-]|\.\w)/i;
 const PUSH_HEADS_AFTER = /(?:^|[\s:+'"=])(?:refs\/)?heads\/(?:main|master)(?![\w\/-]|\.\w)/i;
 const PUSH_ALL = /(?:^|\s)--(?:all|mirror)\b/;
-const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b([^\r\n]*)$/;
+const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b([^\r\n]*)$/i; // i: Windows·PowerShell은 Git push도 실행한다(#294 후속 security)
 const OPAQUE = /\b(?:bash|sh|zsh|dash)\s+-\w*c\b|\beval\b|\$\(|`|\bxargs\b/;
 function pushesToMain(cmd) {
   for (const line of cmd.split(/\r?\n|\r/)) {
@@ -35,6 +35,88 @@ function pushesToMain(cmd) {
     if (PUSH_MAIN_AFTER.test(m[2]) || PUSH_HEADS_AFTER.test(m[2]) || PUSH_ALL.test(m[2])) return true;
   }
   return false;
+}
+
+// 강제 푸시 (#294 후속, 12/9): 예전 규칙은 대소문자 무시로 `git push` 뒤 줄 끝까지 -f를 찾아 뒤 명령의
+// -F(git commit -F, grep -F, ls -F)를 강제 푸시로 읽었고, -uf·+참조·따옴표로 감싼 플래그·줄 잇기는 놓쳤다.
+// 이제 `git push`(git은 대소문자 무시: Windows) 뒤를 셸처럼 한 글자씩 읽어 그 명령의 단어만 모은다.
+// - 따옴표·백슬래시는 풀어서 단어에 붙인다('-f', --for''ce, \+x → -f, --force, +x). 줄 잇기(\ + 줄바꿈)는 건너뛴다.
+// - 따옴표 밖의 ; | 줄바꿈, 그리고 리다이렉션이 아닌 &(&&, 백그라운드)에서 멈춘다. >&·<&·&>는 리다이렉션이라 계속 읽는다.
+// - 단어가 --force(값 없음), 소문자 f가 든 짧은 옵션 묶음(-f, -uf), +로 시작하는 참조, 또는 $·백틱(값이 안 보임)이면 차단.
+//   --force-with-lease·--force-if-includes는 통과(-f는 소문자만: git push에 -F는 없다).
+const GIT_PUSH_START = /\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*\s+["']?push\b["']?/gi;
+function pushWords(cmd, from) {
+  const words = [];
+  let w = "", has = false, q = null;
+  const end = () => { if (has) words.push(w); w = ""; has = false; };
+  for (let i = from; i < cmd.length; i++) {
+    const c = cmd[i], n = cmd[i + 1];
+    // 따옴표 안이어도 줄바꿈에서 멈춘다(예전 규칙처럼 줄 단위. 열린 따옴표가 다음 줄로 번지는 오탐을 막는다).
+    if (q && (c === "\n" || c === "\r")) break;
+    if (q === "'") { if (c === "'") q = null; else w += c; continue; }
+    if (q === '"') {
+      if (c === '"') q = null;
+      else if (c === "\\" && n !== undefined) { w += n; i++; }
+      else w += c;
+      continue;
+    }
+    if (c === "'" || c === '"') { q = c; has = true; continue; }
+    if (c === "\\") {
+      if (n === "\n") { i++; continue; }
+      if (n === "\r" && cmd[i + 2] === "\n") { i += 2; continue; }
+      if (n !== undefined) { w += n; has = true; i++; }
+      continue;
+    }
+    if (c === "|" && cmd[i - 1] === ">") { w += c; has = true; continue; } // >| 리다이렉션
+    if (c === "\n" || c === "\r" || c === ";" || c === "|") break;
+    if (c === "&") {
+      if (/[<>]/.test(cmd[i - 1] || "") || n === ">") { w += c; has = true; continue; }
+      break;
+    }
+    if (/\s/.test(c)) { end(); continue; }
+    w += c; has = true;
+  }
+  end();
+  return words;
+}
+// 값이 안 보이는 단어: $·백틱(치환), {(중괄호 확장), ((프로세스 치환). 푸시 인자에 쓸 일이 없으므로 막는다(fail-closed).
+const OPAQUE_WORD = /[$`{(]/;
+const FORCE_WORD = /^(?:--force|-[a-zA-Z0-9]*f[a-zA-Z0-9]*|\+.*)$/;
+// 풀어낸 단어로 본 판정. main 규칙(원문 줄 정규식)이 놓치는 따옴표·백슬래시로 쪼갠 main(ma''in, ma\in)도 여기서 잡는다.
+// --all·--mirror는 git이 받는 유일 약어(--al, --mi, --mir…)도 같은 뜻이다.
+const PUSH_ALL_WORD = /^--(?:all?|mi(?:r(?:r(?:or?)?)?)?)(?:=|$)/;
+// idx 위치가 따옴표 안인지(셸 규칙으로 앞에서부터 읽는다).
+function quoteAt(cmd, idx) {
+  let q = null;
+  for (let i = 0; i < idx; i++) {
+    const c = cmd[i];
+    if (q === "'") { if (c === "'") q = null; continue; }
+    if (c === "\\") { i++; continue; }
+    if (q === '"') { if (c === '"') q = null; continue; }
+    if (c === "'" || c === '"') q = c;
+  }
+  return q;
+}
+// 줄 나머지를 따옴표·백슬래시를 지우고 공백으로만 자른 단어(예전 규칙처럼 줄 끝까지, 구분자 무시).
+function rawLineWords(cmd, from) {
+  return cmd.slice(from).split(/\r?\n|\r/)[0].replace(/['"\\]/g, "").split(/\s+/).filter(Boolean);
+}
+function pushVerdict(cmd) {
+  for (const m of cmd.matchAll(GIT_PUSH_START)) {
+    const from = m.index + m[0].length;
+    // git push가 따옴표 안에서 시작했으면(커밋 메시지·PR 본문의 글자, ssh host "git push …") 값이 안 보이는 글자
+    // 검사만 건너뛴다. quoteAt는 주석·heredoc·$'…'을 몰라 틀릴 수 있으므로, 강제·main 판정은 따옴표 안이어도
+    // 같은 스캐너(pushWords)에 줄 나머지 전체 단어(rawLineWords)까지 더해 본다. 오판해도 빠지는 것은 새로 더한 opaque뿐이다.
+    const q = quoteAt(cmd, from);
+    const scanned = pushWords(cmd, from);
+    const words = q ? scanned.concat(rawLineWords(cmd, from)) : scanned;
+    for (const x of words) {
+      if (!q && OPAQUE_WORD.test(x)) return "opaque";
+      if (PUSH_MAIN_AFTER.test(x) || PUSH_HEADS_AFTER.test(x) || PUSH_ALL.test(x) || PUSH_ALL_WORD.test(x)) return "main";
+      if (FORCE_WORD.test(x)) return "force";
+    }
+  }
+  return null;
 }
 
 function block(msg) {
@@ -59,7 +141,6 @@ process.stdin.on("end", () => {
   if (tool === "Bash" || tool === "PowerShell") {
     const cmd = String(input.command || "");
     const rules = [
-      [/git\s+push\b[^\n]*(\s--force\b|\s-f\b)(?!-with-lease)/i, "강제 푸시 금지."],
       [/git\s+(reset\s+--hard|clean\s+-[a-z]*f)/i, "작업 내용을 지우는 git 명령 금지."],
       [/\brm\s+-[a-z]*r[a-z]*\s+(\/|~|\$HOME|[a-z]:[\\\/]?)(\s|$)/i, "루트·홈·드라이브 삭제 금지."],
       [/Remove-Item[^\n]*-Recurse[^\n]*(\s[a-z]:\\?(\s|$)|\$HOME|~)/i, "드라이브·홈 재귀 삭제 금지."],
@@ -74,6 +155,10 @@ process.stdin.on("end", () => {
     // 진단: hook 입력에 agent_type이 실제로 오는지 확인할 때 쓴다(적용 직후 확인). 항상 차단하고 이름만 보여 준다.
     if (cmd.trim() === ": guard-whoami") block(`whoami agent_type=${typeof data.agent_type === "string" && data.agent_type ? data.agent_type : "(none)"}`);
     if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
+    const verdict = pushVerdict(cmd);
+    if (verdict === "main") block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
+    if (verdict === "force") block("강제 푸시 금지.");
+    if (verdict === "opaque") block("푸시 인자에 $·백틱·{·( 가 있어 대상이 안 보입니다. 브랜치 이름을 글자로 쓰세요.");
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
     // 접두어가 붙은 이름(project:security 등)도 마지막 조각으로 맞춘다(#301 security 권고).
     const agentName = typeof data.agent_type === "string" ? data.agent_type.split(":").pop() : "";
