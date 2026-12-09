@@ -37,6 +37,16 @@ function pushesToMain(cmd) {
   return false;
 }
 
+// 강제 푸시 (#294 후속, 12/9): `git push`(사이 전역 옵션 허용)부터 그 명령이 끝나는 곳(; & | 줄바꿈)까지만 본다.
+// 예전 규칙은 대소문자 무시로 줄 끝까지 봐서 뒤 명령의 -F(git commit -F, grep -F, ls -F)를 강제 푸시로 읽었고,
+// 묶은 짧은 옵션(-uf)과 + 참조(+feat/x)는 놓쳤다. -f는 소문자만(git push에 -F는 없다), --force는 -with-lease·-if-includes 제외.
+const GIT_PUSH_SEG = /\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*\s+["']?push\b([^\r\n;&|]*)/g;
+const FORCE_IN_SEG = /(?:^|\s)(?:--force(?![\w-])|-[a-zA-Z0-9]*f[a-zA-Z0-9]*(?![\w-])|["']?\+[^\s'"])/;
+function forcePush(cmd) {
+  for (const m of cmd.matchAll(GIT_PUSH_SEG)) if (FORCE_IN_SEG.test(m[1])) return true;
+  return false;
+}
+
 function block(msg) {
   process.stderr.write(`[guard] 차단: ${msg}\n`);
   process.exit(2);
@@ -59,7 +69,6 @@ process.stdin.on("end", () => {
   if (tool === "Bash" || tool === "PowerShell") {
     const cmd = String(input.command || "");
     const rules = [
-      [/git\s+push\b[^\n]*(\s--force\b|\s-f\b)(?!-with-lease)/i, "강제 푸시 금지."],
       [/git\s+(reset\s+--hard|clean\s+-[a-z]*f)/i, "작업 내용을 지우는 git 명령 금지."],
       [/\brm\s+-[a-z]*r[a-z]*\s+(\/|~|\$HOME|[a-z]:[\\\/]?)(\s|$)/i, "루트·홈·드라이브 삭제 금지."],
       [/Remove-Item[^\n]*-Recurse[^\n]*(\s[a-z]:\\?(\s|$)|\$HOME|~)/i, "드라이브·홈 재귀 삭제 금지."],
@@ -74,6 +83,7 @@ process.stdin.on("end", () => {
     // 진단: hook 입력에 agent_type이 실제로 오는지 확인할 때 쓴다(적용 직후 확인). 항상 차단하고 이름만 보여 준다.
     if (cmd.trim() === ": guard-whoami") block(`whoami agent_type=${typeof data.agent_type === "string" && data.agent_type ? data.agent_type : "(none)"}`);
     if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
+    if (forcePush(cmd)) block("강제 푸시 금지.");
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
     // 접두어가 붙은 이름(project:security 등)도 마지막 조각으로 맞춘다(#301 security 권고).
     const agentName = typeof data.agent_type === "string" ? data.agent_type.split(":").pop() : "";

@@ -123,6 +123,41 @@ test('guard: pushes to main/master are blocked', () => {
   ]) denied(guardBash(c), c);
 });
 
+// #294 후속(12/9): 강제 푸시 검사는 그 git push 명령 덩어리만 보고, -f는 소문자만.
+test('guard: force push — later -F on the same line is not a force push', () => {
+  for (const c of [
+    'git push -u origin feat/x && git commit -F m.txt',
+    'git push -u origin feat/x && grep -F x a',
+    'git push -u origin feat/x; ls -F',
+    'git push -u origin feat/x | grep -F remote',
+    'git push -u origin feat/x 2>&1 | tail -f',
+    'git push -u origin feat/x\ngit diff -f',
+    'git push --force-with-lease origin feat/x',
+    'git push --force-with-lease --force-if-includes origin feat/x',
+    'git push --follow-tags origin feat/x',
+    'git push -u origin feat/x && git log --format=%f -1',
+  ]) ok(guardBash(c), c);
+});
+
+test('guard: force push — every form is blocked', () => {
+  for (const c of [
+    'git push -f origin feat/x',
+    'git push -uf origin feat/x',
+    'git push -fu origin feat/x',
+    'git push origin feat/x -f',
+    'git push --force origin feat/x',
+    'git push origin feat/x --force',
+    'git push origin +feat/x',
+    'git push origin +HEAD:feat/x',
+    "git push origin '+feat/x'",
+    'git -C /home/user/alarmops push -f origin feat/x',
+    'git status && git push -f origin feat/x',
+    'git commit -F m.txt && git push -f origin feat/x',
+    'git push -u origin a; git push -f origin b',
+    'git push --force-with-lease --force origin feat/x',
+  ]) denied(guardBash(c), c);
+});
+
 test('guard: other rules unchanged', () => {
   denied(guardBash('git push --force origin fix/x'), 'force');
   denied(guardBash('git push -f origin fix/x'), 'force -f');

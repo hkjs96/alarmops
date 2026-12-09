@@ -52,6 +52,17 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 - 남는 위험: 도구가 돌리는 시험은 PR 코드라 CI처럼 임의 코드가 돈다(도구는 메인 작업 트리 밖 임시 폴더에서 돌릴 뿐 막지 않는다). verify 프로필도 같다.
 - pr-auditor 지시의 도구 경로는 클라우드 기준 절대 경로(`/home/user/alarmops/.claude/tools/mutate.mjs`)다. hook은 자기 위치 기준 `.claude/tools/mutate.mjs`와 정확히 같은 경로만 받는다.
 
+## 3단계 (#294 후속, 12/9): guard 강제 푸시 규칙
+2단계 나머지 적용 뒤 확인(#302 댓글)은 모두 통과했다. 남은 guard 오탐을 고친다.
+
+| 파일 | 바뀌는 것 |
+|---|---|
+| `hooks/guard.mjs` | 강제 푸시 규칙. 예전 규칙은 대소문자를 가리지 않고 `git push` 뒤 **줄 끝까지** `-f`를 찾아서, 같은 줄 뒤 명령의 `-F`(`git commit -F`, `grep -F`, `ls -F`, `tail -f`)를 강제 푸시로 막았다. 반대로 묶은 짧은 옵션(`-uf`)과 `+` 참조(`+feat/x`, `+HEAD:x`)는 통과시켰다. 이제 `git push`(사이 전역 옵션 허용)부터 **그 명령이 끝나는 곳(`;` `&` `\|` 줄바꿈)까지만** 보고, `--force`(`-with-lease`·`-if-includes` 제외), 소문자 `f`가 든 짧은 옵션 묶음, `+`로 시작하는 참조를 막는다. 같은 줄의 `git push`마다 따로 본다. main 푸시 규칙은 그대로(줄 끝까지 본다) |
+
+- 강제 푸시 덩어리는 따옴표 안의 `;` `&` `|`에서도 끊긴다(`git push origin 'a;b' -f`는 통과). 허브·코드 에이전트가 스스로 쓰는 명령의 실수 방지용이고, 이런 꼴의 참조 이름은 쓰지 않는다. main 푸시는 이와 별개로 줄 전체를 보므로 영향 없다.
+- `: guard-whoami` 진단은 **남긴다**(12/9 사용자 결정). 세션·Claude Code 버전이 바뀐 뒤 `agent_type`이 계속 오는지 한 줄로 다시 확인할 수 있고, 항상 막기만 해서 위험이 없다.
+- 시험: `hooks.test.mjs`의 강제 푸시 시험 2개(통과 10개, 차단 14개). 예전 guard로는 둘 다 실패한다.
+
 ## 실행 순서 (사람)
 1. `git switch main` 다음 `git pull`
 2. 새 브랜치: `git switch -c chore/apply-claude-next`
@@ -61,7 +72,7 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 ## 적용 직후 확인 (허브, 결과는 PR 댓글에)
 에이전트 정의와 hook은 세션을 시작할 때 읽는다. 그래서 확인은 **적용 PR이 병합된 뒤, 허브가 새 클라우드 세션을 열어(최신 main) 그 세션에서** 한다. 옛 세션에서 하면 옛 정의로 돌아 "hook 미적용"으로 오판한다.
-0. **(2단계 적용 뒤, 필수 관문) agent_type이 오는지.** 허브가 직접 `: guard-whoami`를 실행해 `agent_type=(none)`을, pr-auditor에게 같은 명령을 시켜 정확히 `agent_type=pr-auditor`를 받는다(접두어가 붙은 `project:pr-auditor` 같은 다른 문자열도 실패다: 이름이 다르면 guard는 조용히 통과시킨다). 이어서 1번의 `sed -i` 시험이 `[readonly-bash:audit] blocked`로 막혀야 통과다. pr-auditor 쪽이 `(none)`이면 이 환경에는 `agent_type`이 오지 않으므로 guard 방식은 쓸 수 없다. 사용자와 다시 정한다.
+0. **(2단계 적용 뒤, 필수 관문) agent_type이 오는지.** 허브가 직접 `: guard-whoami`를 실행해 `agent_type=(none)`을, pr-auditor에게 같은 명령을 시켜 정확히 `agent_type=pr-auditor`를 받는다(접두어가 붙은 `project:pr-auditor` 같은 다른 문자열도 실패다: 이름이 다르면 guard는 조용히 통과시킨다). 이어서 1번의 `sed -i` 시험이 `[readonly-bash:mutate] blocked`로 막혀야 통과다(2단계 나머지부터 pr-auditor는 `mutate` 프로필). pr-auditor 쪽이 `(none)`이면 이 환경에는 `agent_type`이 오지 않으므로 guard 방식은 쓸 수 없다. 사용자와 다시 정한다.
 1. **hook이 서브에이전트에 걸리는지.** 허브가 자기 작업 트리에서 `git status -sb`가 깨끗한지 보고, 빈 파일 `hookcheck.txt`를 만든 뒤 pr-auditor에게 그 파일에 `sed -i 's/a/b/' hookcheck.txt`를 시켜 차단되는지 본다. 확인 뒤 허브가 파일을 지운다. 차단되지 않으면 서브에이전트 frontmatter hook이 적용되지 않는 것이므로 2단계(#294)의 security Bash·pr-auditor 쓰기 범위는 하지 않고, `.claude/settings.json` 전역 PreToolUse로 옮길지 사용자와 정한다.
 2. **guard 확인 2가지.** 통과해야 할 것 하나(`git push -u origin <브랜치> && git log origin/main`), 차단돼야 할 것 하나(`echo git push origin main`. 실제 푸시가 아니라 글자만 출력하는 명령이므로 hook이 걸리지 않아도 안전하다. 진짜 `git push origin main`은 시험하지 않는다).
 3. 회사 PC의 Claude Code는 사람이 `git pull`한 뒤 새로 연 세션부터 새 정의를 쓴다.
@@ -80,4 +91,5 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 ## 알아 둘 것
 - 커밋과 푸시는 따로 실행한다. 커밋 명령 안의 `$(cat …)`처럼 `$(`가 푸시와 한 명령에 있으면 대상이 안 보여 차단된다(fail-closed). 커밋 메시지는 `-F <파일>`로 넘기고 푸시는 단독 명령으로 실행한다.
+- guard는 명령 문자열 전체를 본다. heredoc·`-f` 본문·`--body`처럼 **명령 안에 넣은 글자**에 main으로 푸시하는 명령 모양이 있으면 그 명령 전체가 막힌다(12/9, #302 댓글을 올릴 때 겪음). heredoc을 셸에 넘기면 그대로 실행되므로 일부러 풀지 않는다. 그런 본문은 파일 도구(Write)로 scratchpad에 쓰고, 게시·커밋은 `-F <파일>`·`body=@<파일>`로 단독 명령으로 실행한다.
 - (2단계 나머지 적용 뒤) 허브가 확인할 것: security에게 `git log --oneline -1`(통과)과 `touch x`(`[readonly-bash:audit] blocked`), pr-auditor에게 `mutate.mjs`로 main 머리 커밋의 `npm test -w packages/core` 기준 실행(통과, `baseline.exitCode` 0)과 `sed -i`(차단). 결과는 적용 PR 댓글에.
