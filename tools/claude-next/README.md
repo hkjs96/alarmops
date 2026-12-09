@@ -57,11 +57,14 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 
 | 파일 | 바뀌는 것 |
 |---|---|
-| `hooks/guard.mjs` | 강제 푸시 규칙. 예전 규칙은 대소문자를 가리지 않고 `git push` 뒤 **줄 끝까지** `-f`를 찾아서, 같은 줄 뒤 명령의 `-F`(`git commit -F`, `grep -F`, `ls -F`, `tail -f`)를 강제 푸시로 막았다. 반대로 묶은 짧은 옵션(`-uf`)과 `+` 참조(`+feat/x`, `+HEAD:x`)는 통과시켰다. 이제 `git push`(사이 전역 옵션 허용)부터 **그 명령이 끝나는 곳(`;` `&` `\|` 줄바꿈)까지만** 보고, `--force`(`-with-lease`·`-if-includes` 제외), 소문자 `f`가 든 짧은 옵션 묶음, `+`로 시작하는 참조를 막는다. 같은 줄의 `git push`마다 따로 본다. main 푸시 규칙은 그대로(줄 끝까지 본다) |
+| `hooks/guard.mjs` | 강제 푸시 규칙. 예전 규칙은 대소문자를 가리지 않고 `git push` 뒤 **줄 끝까지** `-f`를 찾아서, 같은 줄 뒤 명령의 `-F`(`git commit -F`, `grep -F`, `ls -F`)를 강제 푸시로 막았다. 반대로 묶은 짧은 옵션(`-uf`), `+` 참조(`+feat/x`), 따옴표로 감싼 플래그(`'-f'`, `--for''ce`), 줄 잇기(`\` + 줄바꿈 뒤 `--force`)는 통과시켰다. 이제 `git push`(git은 대소문자 무시) 뒤를 **셸처럼 한 글자씩 읽어 그 명령의 단어만** 모은다: 따옴표·백슬래시를 풀고, 줄 잇기는 건너뛰고, 따옴표 밖의 `;` `\|` 줄바꿈과 리다이렉션이 아닌 `&`에서 멈춘다(`2>&1`, `&>`는 계속 읽는다). 단어가 `--force`, 소문자 `f`가 든 짧은 옵션 묶음, `+`로 시작하는 참조, `$`·백틱이 든 단어(값이 안 보임)면 막는다. `--force-with-lease`·`--force-if-includes`는 통과. 같은 줄의 `git push`마다 따로 본다 |
+| `hooks/guard.mjs` | main 푸시 규칙의 `git` 찾기를 대소문자 무시로(`Git push origin main`이 통과하던 기존 결함. Windows Git Bash·PowerShell은 대소문자를 가리지 않고 실행한다). 대상 판정은 그대로 |
 
-- 강제 푸시 덩어리는 따옴표 안의 `;` `&` `|`에서도 끊긴다(`git push origin 'a;b' -f`는 통과). 허브·코드 에이전트가 스스로 쓰는 명령의 실수 방지용이고, 이런 꼴의 참조 이름은 쓰지 않는다. main 푸시는 이와 별개로 줄 전체를 보므로 영향 없다.
+- security 1차 검토([차단] 2: 리다이렉션 `&` 뒤 플래그, `Git` 대소문자)를 반영했다. 1차 수정본(d548a92)으로는 새 차단 시험이 실패한다.
+- 이 guard는 **허브·에이전트의 실수 방지용**이지 적대적 우회를 막는 장치가 아니다. 남는 통과 꼴: `git -c alias.p='push -f' p`(별칭), `git -c remote.origin.push=+x push origin`(설정 주입), 공백이 든 `-C "my dir"` 뒤의 push(main 규칙도 같다), `--force-with-lease=<ref>:<sha>`(기대값을 직접 준 lease), 원격 브랜치 삭제(`git push origin :feat/x`, `--delete`. main은 main 규칙이 막는다).
+- 오탐 쪽: `-o` 값을 붙여 쓴 `-ofoo`(f가 든 묶음으로 읽음), `git push origin "$BR"`처럼 변수로 브랜치를 넘기는 푸시는 막힌다. 브랜치 이름을 글자로 쓴다.
 - `: guard-whoami` 진단은 **남긴다**(12/9 사용자 결정). 세션·Claude Code 버전이 바뀐 뒤 `agent_type`이 계속 오는지 한 줄로 다시 확인할 수 있고, 항상 막기만 해서 위험이 없다.
-- 시험: `hooks.test.mjs`의 강제 푸시 시험 2개(통과 10개, 차단 14개). 예전 guard로는 둘 다 실패한다.
+- 시험: `hooks.test.mjs`의 강제 푸시 시험 2개(통과 15개, 차단 35개), main 푸시 대소문자 시험 1개.
 
 ## 실행 순서 (사람)
 1. `git switch main` 다음 `git pull`

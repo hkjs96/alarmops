@@ -136,6 +136,11 @@ test('guard: force push — later -F on the same line is not a force push', () =
     'git push --force-with-lease --force-if-includes origin feat/x',
     'git push --follow-tags origin feat/x',
     'git push -u origin feat/x && git log --format=%f -1',
+    'git push -u origin feat/x 2>&1 | tail -3',
+    'git push -u origin feat/x &>/dev/null && tail -f log',
+    'git push -u origin feat/x |& grep -F remote',
+    "git push -u origin 'feat/x' && git commit -F m.txt",
+    'git -C /home/user/alarmops push -u origin feat/x 2>&1',
   ]) ok(guardBash(c), c);
 });
 
@@ -155,7 +160,36 @@ test('guard: force push — every form is blocked', () => {
     'git commit -F m.txt && git push -f origin feat/x',
     'git push -u origin a; git push -f origin b',
     'git push --force-with-lease --force origin feat/x',
+    // security 1차 검토 [차단] A: 리다이렉션·따옴표 안의 & | 뒤
+    'git push origin feat/x 2>&1 --force',
+    'git push origin feat/x >/dev/null 2>&1 -f',
+    'git push &>/dev/null -f origin feat/x',
+    "git push 'https://h/r.git?a=1&b=2' -f HEAD:feat/x",
+    "git push -o 'ci.a=1|2' origin feat/x --force",
+    'git push origin "a;b" -f',
+    // [차단] B: git 대소문자
+    'Git push -f origin feat/x',
+    'GIT push --force origin feat/x',
+    'GIT.EXE push -f origin feat/x',
+    // [권고] C: 줄 잇기, 따옴표·이스케이프로 감싼 플래그, 값이 안 보이는 인자
+    'git push origin feat/x \\\n  --force',
+    'git push origin feat/x \\\r\n  -f',
+    "git push '-f' origin feat/x",
+    'git push "--force" origin feat/x',
+    'git push origin \\+feat/x',
+    "git push origin '+'feat/x",
+    'git push origin ""+feat/x',
+    "git push --for''ce origin feat/x",
+    'F=-f; git push $F origin feat/x',
+    'git push "$F" origin feat/x',
+    'git push ${IFS}-f origin feat/x',
   ]) denied(guardBash(c), c);
+});
+
+test('guard: main push — git is case-insensitive (Windows)', () => {
+  denied(guardBash('Git push origin main'));
+  denied(guardBash('GIT.EXE push origin main'));
+  ok(guardBash('Git push -u origin feat/x'));
 });
 
 test('guard: other rules unchanged', () => {

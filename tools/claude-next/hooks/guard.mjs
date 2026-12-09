@@ -25,7 +25,7 @@ const CUSTOMER = /(cust-|customer-)/i;  // 실고객 SSO 프로필 접두어에 
 const PUSH_MAIN_AFTER = /(?<![\w./-])(?:main|master)(?![\w/-]|\.\w)/i;
 const PUSH_HEADS_AFTER = /(?:^|[\s:+'"=])(?:refs\/)?heads\/(?:main|master)(?![\w\/-]|\.\w)/i;
 const PUSH_ALL = /(?:^|\s)--(?:all|mirror)\b/;
-const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b([^\r\n]*)$/;
+const GIT_PUSH = /\bgit(?:\.exe)?["']?((?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*)\s+["']?push\b([^\r\n]*)$/i; // i: Windows·PowerShell은 Git push도 실행한다(#294 후속 security)
 const OPAQUE = /\b(?:bash|sh|zsh|dash)\s+-\w*c\b|\beval\b|\$\(|`|\bxargs\b/;
 function pushesToMain(cmd) {
   for (const line of cmd.split(/\r?\n|\r/)) {
@@ -37,13 +37,48 @@ function pushesToMain(cmd) {
   return false;
 }
 
-// 강제 푸시 (#294 후속, 12/9): `git push`(사이 전역 옵션 허용)부터 그 명령이 끝나는 곳(; & | 줄바꿈)까지만 본다.
-// 예전 규칙은 대소문자 무시로 줄 끝까지 봐서 뒤 명령의 -F(git commit -F, grep -F, ls -F)를 강제 푸시로 읽었고,
-// 묶은 짧은 옵션(-uf)과 + 참조(+feat/x)는 놓쳤다. -f는 소문자만(git push에 -F는 없다), --force는 -with-lease·-if-includes 제외.
-const GIT_PUSH_SEG = /\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*\s+["']?push\b([^\r\n;&|]*)/g;
-const FORCE_IN_SEG = /(?:^|\s)(?:--force(?![\w-])|-[a-zA-Z0-9]*f[a-zA-Z0-9]*(?![\w-])|["']?\+[^\s'"])/;
+// 강제 푸시 (#294 후속, 12/9): 예전 규칙은 대소문자 무시로 `git push` 뒤 줄 끝까지 -f를 찾아 뒤 명령의
+// -F(git commit -F, grep -F, ls -F)를 강제 푸시로 읽었고, -uf·+참조·따옴표로 감싼 플래그·줄 잇기는 놓쳤다.
+// 이제 `git push`(git은 대소문자 무시: Windows) 뒤를 셸처럼 한 글자씩 읽어 그 명령의 단어만 모은다.
+// - 따옴표·백슬래시는 풀어서 단어에 붙인다('-f', --for''ce, \+x → -f, --force, +x). 줄 잇기(\ + 줄바꿈)는 건너뛴다.
+// - 따옴표 밖의 ; | 줄바꿈, 그리고 리다이렉션이 아닌 &(&&, 백그라운드)에서 멈춘다. >&·<&·&>는 리다이렉션이라 계속 읽는다.
+// - 단어가 --force(값 없음), 소문자 f가 든 짧은 옵션 묶음(-f, -uf), +로 시작하는 참조, 또는 $·백틱(값이 안 보임)이면 차단.
+//   --force-with-lease·--force-if-includes는 통과(-f는 소문자만: git push에 -F는 없다).
+const GIT_PUSH_START = /\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+\S+|-\S*))*\s+["']?push\b["']?/gi;
+function pushWords(cmd, from) {
+  const words = [];
+  let w = "", has = false, q = null;
+  const end = () => { if (has) words.push(w); w = ""; has = false; };
+  for (let i = from; i < cmd.length; i++) {
+    const c = cmd[i], n = cmd[i + 1];
+    if (q === "'") { if (c === "'") q = null; else w += c; continue; }
+    if (q === '"') {
+      if (c === '"') q = null;
+      else if (c === "\\" && n !== undefined) { w += n; i++; }
+      else w += c;
+      continue;
+    }
+    if (c === "'" || c === '"') { q = c; has = true; continue; }
+    if (c === "\\") {
+      if (n === "\n") { i++; continue; }
+      if (n === "\r" && cmd[i + 2] === "\n") { i += 2; continue; }
+      if (n !== undefined) { w += n; has = true; i++; }
+      continue;
+    }
+    if (c === "\n" || c === "\r" || c === ";" || c === "|") break;
+    if (c === "&") {
+      if (/[<>]/.test(cmd[i - 1] || "") || n === ">") { w += c; has = true; continue; }
+      break;
+    }
+    if (/\s/.test(c)) { end(); continue; }
+    w += c; has = true;
+  }
+  end();
+  return words;
+}
+const FORCE_WORD = /^(?:--force|-[a-zA-Z0-9]*f[a-zA-Z0-9]*|\+.*)$|[$`]/;
 function forcePush(cmd) {
-  for (const m of cmd.matchAll(GIT_PUSH_SEG)) if (FORCE_IN_SEG.test(m[1])) return true;
+  for (const m of cmd.matchAll(GIT_PUSH_START)) if (pushWords(cmd, m.index + m[0].length).some((x) => FORCE_WORD.test(x))) return true;
   return false;
 }
 
@@ -83,7 +118,7 @@ process.stdin.on("end", () => {
     // 진단: hook 입력에 agent_type이 실제로 오는지 확인할 때 쓴다(적용 직후 확인). 항상 차단하고 이름만 보여 준다.
     if (cmd.trim() === ": guard-whoami") block(`whoami agent_type=${typeof data.agent_type === "string" && data.agent_type ? data.agent_type : "(none)"}`);
     if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
-    if (forcePush(cmd)) block("강제 푸시 금지.");
+    if (forcePush(cmd)) block("강제 푸시 금지(푸시 인자에 $·백틱이 있어도 대상이 안 보여 막는다).");
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
     // 접두어가 붙은 이름(project:security 등)도 마지막 조각으로 맞춘다(#301 security 권고).
     const agentName = typeof data.agent_type === "string" ? data.agent_type.split(":").pop() : "";
