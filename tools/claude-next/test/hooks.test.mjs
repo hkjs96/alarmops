@@ -186,6 +186,25 @@ test('guard: force push — every form is blocked', () => {
   ]) denied(guardBash(c), c);
 });
 
+// security 2차 검토 [권고] 1~3
+test('guard: push words — >|, process substitution, brace expansion, split main', () => {
+  for (const c of [
+    'git push origin feat/x >| out.log --force',
+    'git push <(echo a|cat) -f origin feat/x',
+    'git push -{f,} origin feat/x',
+    'git push origin feat/x --{force,}',
+    'git push origin feat/x --forc{e,e}',
+    "git push origin ma''in",
+    'git push origin ma\\in',
+    'git push origin HEAD:ma"in"',
+    'git push origin ma{in,}',
+    "git push origin 'refs/heads/'main",
+    "git push --a''ll origin",
+  ]) denied(guardBash(c), c);
+  ok(guardBash('git push -u origin feat/x >| out.log'));
+  ok(guardBash('(git push -u origin feat/x)'));
+});
+
 test('guard: main push — git is case-insensitive (Windows)', () => {
   denied(guardBash('Git push origin main'));
   denied(guardBash('GIT.EXE push origin main'));

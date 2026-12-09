@@ -65,6 +65,7 @@ function pushWords(cmd, from) {
       if (n !== undefined) { w += n; has = true; i++; }
       continue;
     }
+    if (c === "|" && cmd[i - 1] === ">") { w += c; has = true; continue; } // >| 리다이렉션
     if (c === "\n" || c === "\r" || c === ";" || c === "|") break;
     if (c === "&") {
       if (/[<>]/.test(cmd[i - 1] || "") || n === ">") { w += c; has = true; continue; }
@@ -76,10 +77,19 @@ function pushWords(cmd, from) {
   end();
   return words;
 }
-const FORCE_WORD = /^(?:--force|-[a-zA-Z0-9]*f[a-zA-Z0-9]*|\+.*)$|[$`]/;
-function forcePush(cmd) {
-  for (const m of cmd.matchAll(GIT_PUSH_START)) if (pushWords(cmd, m.index + m[0].length).some((x) => FORCE_WORD.test(x))) return true;
-  return false;
+// 값이 안 보이는 단어: $·백틱(치환), {(중괄호 확장), ((프로세스 치환). 푸시 인자에 쓸 일이 없으므로 막는다(fail-closed).
+const OPAQUE_WORD = /[$`{(]/;
+const FORCE_WORD = /^(?:--force|-[a-zA-Z0-9]*f[a-zA-Z0-9]*|\+.*)$/;
+// 풀어낸 단어로 본 판정. main 규칙(원문 줄 정규식)이 놓치는 따옴표·백슬래시로 쪼갠 main(ma''in, ma\in)도 여기서 잡는다.
+function pushVerdict(cmd) {
+  for (const m of cmd.matchAll(GIT_PUSH_START)) {
+    for (const x of pushWords(cmd, m.index + m[0].length)) {
+      if (OPAQUE_WORD.test(x)) return "opaque";
+      if (PUSH_MAIN_AFTER.test(x) || PUSH_HEADS_AFTER.test(x) || PUSH_ALL.test(x)) return "main";
+      if (FORCE_WORD.test(x)) return "force";
+    }
+  }
+  return null;
 }
 
 function block(msg) {
@@ -118,7 +128,10 @@ process.stdin.on("end", () => {
     // 진단: hook 입력에 agent_type이 실제로 오는지 확인할 때 쓴다(적용 직후 확인). 항상 차단하고 이름만 보여 준다.
     if (cmd.trim() === ": guard-whoami") block(`whoami agent_type=${typeof data.agent_type === "string" && data.agent_type ? data.agent_type : "(none)"}`);
     if (pushesToMain(cmd)) block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
-    if (forcePush(cmd)) block("강제 푸시 금지(푸시 인자에 $·백틱이 있어도 대상이 안 보여 막는다).");
+    const verdict = pushVerdict(cmd);
+    if (verdict === "main") block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
+    if (verdict === "force") block("강제 푸시 금지.");
+    if (verdict === "opaque") block("푸시 인자에 $·백틱·{·( 가 있어 대상이 안 보입니다. 브랜치 이름을 글자로 쓰세요.");
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
     // 접두어가 붙은 이름(project:security 등)도 마지막 조각으로 맞춘다(#301 security 권고).
     const agentName = typeof data.agent_type === "string" ? data.agent_type.split(":").pop() : "";
