@@ -37,3 +37,12 @@ GET `/staff?q=` → `{id,name,customerCount,onShift[],nextShift,channels}`; GET 
 - Leave & replace: 입력은 첫/마지막 휴가일, 대체는 교대 경계(09:00 인계)로 계산. 예: Fri 20–Tue 24 → Thu 19 09:00 → Wed 25 09:00. 넘겨받는 교대를 정확한 시각으로 나열, 주간 로테이션은 부분 구간과 복귀 시각 표시.
 - 경고: everyone 인원 축소(N → N-1, 대체자가 이미 Responder), 단계가 유일한 호출 가능자를 잃음(대체자에게 해당 채널 미검증 또는 everyone에 검증 채널 0).
 - 직원 상세의 Customers covered 목록은 스크롤 없이 전부 표시("12 listed"), 헤더 수와 일치.
+
+## 직원 행 Edit… · Mark Slack verified… (#306)
+사람 패널(`Edit <이름> for <고객>` → Save + Undo)이 생기기 전의 임시 진입점이다. PATCH `/contacts/{id}`·POST `/contacts/{id}/verify`만 쓴다(API-CONTRACT 8.4 구현 메모 #62). 서버 API는 바뀌지 않는다.
+- 전 고객 범위 ADMIN만 본다(GET `/users`가 403이면 숨김). OPERATOR·VIEWER·범위가 좁은 ADMIN에게는 버튼이 없다.
+- 직원 행마다 `Edit…`(`pp-edit-btn`). Slack이 확인 전(UNVERIFIED·LINK_SENT·EXPIRED)인 행에는 `Mark Slack verified…`(`pp-slack-verify-btn`)도 있다.
+- 현재 값은 가린 값만 보인다(Slack은 Set / Not set). 원래 값은 화면·HTML에 없다. 빈칸은 "바꾸지 않음"이고, 지우기는 칸마다 Remove로 따로 한다. 연락 수단이 하나도 안 남으면 보내지 않고 이유를 보인다.
+- 저장 전에 입력하는 동안 경고한다: 지금 확인된 채널에 새 값을 넣거나 Remove하면 확인이 풀린다(같은 값은 유지). 새로 넣는 채널은 "starts not verified".
+- 오류 위치: Slack id 중복(409)은 Slack 칸 옆, 형식 오류는 그 칸 옆, 권한·나머지는 대화상자 안. 실패하면 입력을 그대로 둔다.
+- Undo는 없다. 값을 되돌려도 풀린 확인은 돌아오지 않기 때문이다. 되돌리려면 다시 Edit하고 다시 확인한다.
