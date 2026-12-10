@@ -28,6 +28,8 @@ const SLACK_PENDING = new Set(["UNVERIFIED", "LINK_SENT", "EXPIRED"]);
 
 describe("People page: the buttons", () => {
   it("usr-haeun (ADMIN, all customers): Edit… on every staff row, Mark Slack verified… on the rows whose Slack is not verified only", async () => {
+    // Make an unverified Slack inside the test (Eunji has none in the fixtures; every other staff Slack is verified): a new id resets it to UNVERIFIED.
+    await (createMockApi(store, undefined, MOCK_USERS["usr-haeun"]!) as unknown as { updateContact(i: string, b: unknown): Promise<unknown> }).updateContact("ct_eunji", { slackUserId: "U0E2EEUNJI7" });
     const rows = rowsOf(await html("usr-haeun"));
     const staff = Object.values(store.paging.contacts).filter((c) => c.kind === "STAFF" && c.active !== false);
     expect(rows.length).toBe(staff.length);
@@ -38,7 +40,11 @@ describe("People page: the buttons", () => {
       expect(row.querySelectorAll('[data-testid="pp-edit-btn"]').length, c.id).toBe(1);
       expect(row.querySelectorAll('[data-testid="pp-slack-verify-btn"]').length, c.id).toBe(pending ? 1 : 0);
     }
-    // the controls: some row has a pending Slack, some has a verified one (the fixtures hold both)
+    expect(store.paging.contacts["ct_eunji"]!.channels.SLACK).toBe("UNVERIFIED");
+    const rowOf = (id: string) => rows.find((r) => r.getAttribute("data-person") === id)!;
+    expect(rowOf("ct_eunji").querySelectorAll('[data-testid="pp-slack-verify-btn"]').length).toBe(1);
+    expect(rowOf("ct_sora").querySelectorAll('[data-testid="pp-slack-verify-btn"]').length).toBe(0);
+    // the controls: some row has a pending Slack, some has a verified one (Eunji made pending above, the rest verified)
     expect(staff.some((c) => SLACK_PENDING.has(c.channels.SLACK ?? "NOT_SET"))).toBe(true);
     expect(staff.some((c) => c.channels.SLACK === "VERIFIED")).toBe(true);
   });
