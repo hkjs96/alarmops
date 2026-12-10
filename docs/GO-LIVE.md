@@ -942,7 +942,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 **받는 사람 준비 (먼저, 20분).** 감시자 알림(틱이 멈췄을 때 등)과 10시 요약의 이메일 사본은 Slack 채널이 아니라 **MSP 직원 연락처**(People의 직원, 고객 없음)로 간다. 감시자는 MSP 공용 교대표의 지금 당번에게 Slack DM·이메일을 보내고, 당번이 없거나 당번에게 연락할 곳이 없으면 Role이 Admin인 활성 사용자에 연결된 직원 모두에게 보낸다. 요약 이메일은 활성 MSP 사용자에 연결되고 이메일이 확인된 직원에게만 간다.
 
 가. **개발 DB의 데모 직원 정리.** 개발 DB에는 가짜 직원이 두 곳에서 들어가 있다. seed 직원(`@msp.example`)은 감시자·요약이 실제 받는 사람으로 고르고, 워크플로 데모 사람(id `demo_`)은 감시자가 빼지만 People·교대표 화면을 헷갈리게 한다. 7번 전에 정리한다. **Admin이 혼자면** 나의 0번(두 번째 Admin)을 먼저 하고 돌아온다.
-   콘솔 위쪽 메뉴 **Call order** → 그 아래 탭 **Rotations**(`/call-order/rotations`, Admin만 보인다)에서 **New shared rotation** 버튼 왼쪽에 탭처럼 나란히 있는 교대표 이름으로 어느 쪽인지 고른다(둘 다 보이면 둘 다 한다). 둘 다 없으면(직접 만든 교대표만 있거나 "No shared rotations yet") 교대표는 그대로 두고, 아래 **`MSP day desk`가 보이면**의 2번(`@msp.example` 사용자 Disable)과 확인 조회만 한다.
+   콘솔 위쪽 메뉴 **Call order** → 그 아래 탭 **Rotations**(`/call-order/rotations`, 직원에게 보인다. 만들기·편집·Delete는 Admin만)에서 **New shared rotation** 버튼 왼쪽에 탭처럼 나란히 있는 교대표 이름으로 어느 쪽인지 고른다(둘 다 보이면 둘 다 한다). 둘 다 없으면(직접 만든 교대표만 있거나 "No shared rotations yet") 교대표는 그대로 두고, 아래 **`MSP day desk`가 보이면**의 2번(`@msp.example` 사용자 Disable)과 확인 조회만 한다.
    - **`데모 교대 (demo)`가 보이면**: `dev-demo-data` 워크플로가 넣은 데모 사람(id `demo_`, 이름에 `(demo)`, `@example.com`)이다. 콘솔에서 지우지 말고 Actions → **dev-demo-data** → `action`: `remove`, `confirm`: `remove`로 실행하고 `dev`를 승인한다(`docs/SETUP-SUPABASE.md` 10단계 "지우기").
      - 확인: 로그에 `OK: 데모 데이터를 지웠습니다`. `BLOCKED`면 그 문서의 "막혔을 때" 표를 따른다. 넣은 적이 없으면 지운 개수가 모두 0이다.
    - **`MSP day desk`가 보이면**: 2-3의 seed(`db/prisma/seed.ts`)가 넣은 직원(`Demo Admin`·`Demo Operator`·`Demo Viewer`·`Demo Engineer`, `@msp.example`)이다. 지우는 스크립트는 없다. 콘솔에서 뺀다.
