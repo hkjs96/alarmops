@@ -1,13 +1,15 @@
+import { SUPABASE_ROOT_2021_CA, stripSslParams } from '@alarmops/core/db-tls';
 import { NotConfiguredError } from '../config.js';
 
-export interface DbConnOptions { ssl?: { rejectUnauthorized: true }; pooler?: 'transaction' }
+export interface DbConnOptions { ssl?: { rejectUnauthorized: true; ca: string }; connectionString?: string; pooler?: 'transaction' }
 
 /**
  * Connection hardening for the Lambda (security review lambda-packaging 2, 6). In Lambda (AWS_LAMBDA_FUNCTION_NAME set)
  * the URL must ask for TLS (`sslmode=require|verify-ca|verify-full`); a missing, `disable`, `allow` or `prefer` mode
  * refuses to start (only the setting name is reported, never the URL). Certificates are always verified
- * (`rejectUnauthorized: true`); if the database CA is not in the Node trust store, add `sslrootcert=<file in the bundle>`
- * to the URL (pg reads it). Port 6543 (or DATABASE_POOLER=transaction) means a transaction-mode pooler: no startup options.
+ * (`rejectUnauthorized: true`) against the bundled Supabase Root 2021 CA (@alarmops/core/db-tls). pg lets the URL's
+ * `sslmode` replace the `ssl` object, so the returned `connectionString` has the URL's ssl parameters removed (it overrides
+ * the URL the pool is built with). Port 6543 (or DATABASE_POOLER=transaction) means a transaction-mode pooler: no startup options.
  * Outside Lambda (local runs) nothing is enforced.
  */
 export function dbConnOptions(url: string, env: Record<string, string | undefined> = process.env): DbConnOptions {
@@ -26,7 +28,8 @@ export function dbConnOptions(url: string, env: Record<string, string | undefine
     if (!mode || !['require', 'verify-ca', 'verify-full'].includes(mode)) {
       throw new NotConfiguredError('DATABASE_URL_SECRET_ARN (connection string needs sslmode=require, verify-ca or verify-full)');
     }
-    out.ssl = { rejectUnauthorized: true };
+    out.connectionString = stripSslParams(url);
+    out.ssl = { rejectUnauthorized: true, ca: SUPABASE_ROOT_2021_CA };
   }
   return out;
 }

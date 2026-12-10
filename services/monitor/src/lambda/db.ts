@@ -1,8 +1,9 @@
 import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
+import { SUPABASE_ROOT_2021_CA, stripSslParams } from '@alarmops/core/db-tls';
 import { NotConfiguredError } from '../config.js';
 
 export interface SecretsReader { send(cmd: { input: { SecretId?: string } }): Promise<{ SecretString?: string }> }
-export interface DbConnOptions { ssl?: { rejectUnauthorized: true } }
+export interface DbConnOptions { ssl?: { rejectUnauthorized: true; ca: string }; connectionString?: string }
 
 /**
  * Reads the connection string of `alarmops_monitor` from Secrets Manager (`DATABASE_URL_SECRET_ARN`, MonitorDbSecret).
@@ -25,7 +26,8 @@ export async function readDatabaseUrl(client: SecretsReader, arn: string): Promi
 /**
  * Connection hardening, as in services/ingest: in Lambda (AWS_LAMBDA_FUNCTION_NAME set) the URL must ask for TLS
  * (`sslmode=require|verify-ca|verify-full`) or the start is refused (only the setting name is reported); certificates
- * are verified. Outside Lambda nothing is enforced (local runs, tests).
+ * are verified against the bundled Supabase Root 2021 CA. pg lets the URL's `sslmode` replace the `ssl` object, so the
+ * returned `connectionString` has the URL's ssl parameters removed (it overrides the URL the pool is built with). Outside Lambda nothing is enforced (local runs, tests).
  */
 export function dbConnOptions(url: string, env: Record<string, string | undefined> = process.env): DbConnOptions {
   let mode: string | null = null;
@@ -34,5 +36,5 @@ export function dbConnOptions(url: string, env: Record<string, string | undefine
   if (!mode || !['require', 'verify-ca', 'verify-full'].includes(mode)) {
     throw new NotConfiguredError('DATABASE_URL_SECRET_ARN (connection string needs sslmode=require, verify-ca or verify-full)');
   }
-  return { ssl: { rejectUnauthorized: true } };
+  return { connectionString: stripSslParams(url), ssl: { rejectUnauthorized: true, ca: SUPABASE_ROOT_2021_CA } };
 }
