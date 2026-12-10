@@ -942,7 +942,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 **받는 사람 준비 (먼저, 20분).** 감시자 알림(틱이 멈췄을 때 등)과 10시 요약의 이메일 사본은 Slack 채널이 아니라 **MSP 직원 연락처**(People의 직원, 고객 없음)로 간다. 감시자는 MSP 공용 교대표의 지금 당번에게 Slack DM·이메일을 보내고, 당번이 없거나 당번에게 연락할 곳이 없으면 Role이 Admin인 활성 사용자에 연결된 직원 모두에게 보낸다. 요약 이메일은 활성 MSP 사용자에 연결되고 이메일이 확인된 직원에게만 간다.
 
 가. **개발 DB의 데모 직원 정리.** 개발 DB에는 가짜 직원이 두 곳에서 들어가 있다. seed 직원(`@msp.example`)은 감시자·요약이 실제 받는 사람으로 고르고, 워크플로 데모 사람(id `demo_`)은 감시자가 빼지만 People·교대표 화면을 헷갈리게 한다. 7번 전에 정리한다. **Admin이 혼자면** 나의 0번(두 번째 Admin)을 먼저 하고 돌아온다.
-   콘솔 **Call order › Rotations**에 보이는 교대표 이름으로 어느 쪽인지 고른다(둘 다 보이면 둘 다 한다).
+   콘솔 위쪽 메뉴 **Call order** → 그 아래 탭 **Rotations**(`/call-order/rotations`, Admin만 보인다)에서 **New shared rotation** 버튼 왼쪽에 탭처럼 나란히 있는 교대표 이름으로 어느 쪽인지 고른다(둘 다 보이면 둘 다 한다). 둘 다 없으면(직접 만든 교대표만 있거나 "No shared rotations yet") 교대표는 그대로 두고, 아래 **`MSP day desk`가 보이면**의 2번(`@msp.example` 사용자 Disable)과 확인 조회만 한다.
    - **`데모 교대 (demo)`가 보이면**: `dev-demo-data` 워크플로가 넣은 데모 사람(id `demo_`, 이름에 `(demo)`, `@example.com`)이다. 콘솔에서 지우지 말고 Actions → **dev-demo-data** → `action`: `remove`, `confirm`: `remove`로 실행하고 `dev`를 승인한다(`docs/SETUP-SUPABASE.md` 10단계 "지우기").
      - 확인: 로그에 `OK: 데모 데이터를 지웠습니다`. `BLOCKED`면 그 문서의 "막혔을 때" 표를 따른다. 넣은 적이 없으면 지운 개수가 모두 0이다.
    - **`MSP day desk`가 보이면**: 2-3의 seed(`db/prisma/seed.ts`)가 넣은 직원(`Demo Admin`·`Demo Operator`·`Demo Viewer`·`Demo Engineer`, `@msp.example`)이다. 지우는 스크립트는 없다. 콘솔에서 뺀다.
@@ -967,7 +967,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    - **연결이 없으면** 10시 요약 이메일 사본과 Admin 대체 수신(당번이 없을 때 Admin에게 가는 감시자 알림)을 받지 못한다.
    - **연결과 무관하게** MSP 공용 교대표(5번)에 든 사람은 당번일 때 감시자 알림을 받는다.
    0. **Admin이 혼자면 두 번째 Admin부터.** 본인 행은 본인이 연결할 수 없다("You can't link or unlink your own sign-in. Ask another admin.", D-35, 12/7 사용자 결정). 동료 한 명을 1번대로 Role `Admin`으로 추가하고, 그 사람이 콘솔에 로그인해 본인 행을 2번대로 연결해 준다. 가의 `Demo Admin` Disable은 그 뒤에 한다. 혼자 운영해야 하면 본인은 요약 이메일·Admin 대체 수신을 받을 수 없고, 5번 교대표에 본인을 넣어 당번 알림만 받는다.
-   1. **새 직원이면 Add user 한 번으로 끝낸다.** **Settings › Users** → **Add user** → "Who is this?"에서 **MSP staff**, 이메일은 **회사 도메인 주소**, Role은 직접 고른다(기본값 없음, 감시자 대체 수신을 받을 사람은 `Admin`). **Also add them as a staff member on People (recommended)**는 켠 채로 두고, Slack user id를 알면 넣는다(Slack에서 그 사람 프로필 → **⋮**(더 보기) → **Copy member ID**, `U`로 시작. 표시 이름 `@홍길동`이 아니다. 비워 두면 Slack DM은 못 받고 나중에 People에서 넣는다). 로그인 계정과 People의 staff member가 함께 만들어지고 바로 연결된다.
+   1. **새 직원이면 Add user 한 번으로 끝낸다.** **Settings › Users** → **Add user** → "Who is this?"에서 **MSP staff**, 이메일은 **회사 도메인 주소**, Role은 직접 고른다(기본값 없음, 감시자 대체 수신을 받을 사람은 `Admin`). **Also add them as a staff member on People (recommended)**는 켠 채로 두고, Slack user id를 알면 넣는다(Slack에서 그 사람 프로필 → **⋮**(더 보기) → **Copy member ID**, `U`로 시작. 표시 이름 `@홍길동`이 아니다. 비워 두면 Slack DM은 못 받는다. **지금 콘솔에는 기존 직원의 Slack id를 나중에 넣는 화면이 없다**(#306에서 People에 Edit… 추가 중). 그 전에 넣어야 하면 아래 "기존 직원의 Slack id 넣기(개발 DB, #306 전까지)"를 따른다). 로그인 계정과 People의 staff member가 함께 만들어지고 바로 연결된다.
       - "A staff member with this e-mail already exists"가 나오면 아무것도 만들어지지 않은 것이다. 체크를 끄고 다시 추가한 뒤 2번의 **Link…**로 그 사람을 고른다.
    2. **이미 로그인 계정이 있는데 연결이 없으면**(그 행에 "No staff member linked: …" 경고가 보이고 Acts as가 `Nobody yet`): 그 행의 **Link…** → **Create a staff member from this sign-in** → **Create and link**(People에 이미 그 사람이 있으면 목록에서 골라 **Link to <이름>**). 본인 행은 0번처럼 다른 Admin이 한다.
    3. **이메일 확인.** 요약 이메일은 **확인된** 회사 도메인 주소로만 간다(감시자는 미확인 주소에도 보낸다).
@@ -975,6 +975,17 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
       - **이미 Google로 로그인한 적이 있는 계정**(Users 목록에서 Google linked가 Yes인 본인·기존 직원, 로그인한 뒤에 2번으로 연결한 사람)은 다시 로그인해도 자동 확인되지 않는다. Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인 표시한다(감사 기록이 남는다). SQL로 고치지 않는다.
    4. **회사 도메인 제한.** 요약 이메일 사본은 `central` 환경 변수 `SSO_ALLOWED_DOMAINS`(4-2 표)의 도메인 주소로만 간다(12/6 사용자 결정, 감시자가 막는다). 이 변수가 없으면 사본이 하나도 나가지 않는다. 개인 메일(Gmail 등)로 만든 사람은 사본을 받지 못한다.
    5. (선택) 당번을 정한다. **Call order › Rotations** → **New shared rotation**으로 MSP 공용 교대표를 만들고 직원을 넣으면 감시자는 지금 당번에게만 보낸다. 교대표가 없으면 Admin 직원 모두에게 간다. 파일럿 전에는 이것으로 충분하다.
+   6. **기존 직원의 Slack id 넣기(개발 DB, #306 전까지).** 이미 만든 직원에 Slack id를 더하는 화면은 #306에서 만들고 있다. 그 전에 리허설을 해야 하면 개발 DB에서만 SQL로 넣는다(감사 기록이 남지 않으니 운영 DB에서는 하지 않는다). Supabase SQL Editor(개발 프로젝트)에서 먼저 대상이 한 줄인지 본다.
+      ```sql
+      select "id", "name", "slackUserId" from "Contact"
+      where "kind" = 'INTERNAL' and "customerId" is null and "active" and lower("email") = lower('<그 직원의 회사 메일>');
+      ```
+      한 줄이면 그 `id`로 넣는다(`U…`는 1번의 Copy member ID 값).
+      ```sql
+      update "Contact" set "slackUserId" = '<U로 시작하는 ID>' where "id" = '<위에서 나온 id>' and "slackUserId" is null;
+      ```
+      - 확인: `UPDATE 1`. `UPDATE 0`이면 이미 값이 있거나 id가 틀렸다. 다시 실행하지 않고 허브에 알린다.
+      - 이렇게 넣은 Slack id는 "미확인"이다. 감시자 알림과 인시던트 호출의 Slack DM은 미확인 id에도 나가지만, 호출 경로 상태는 확인된 주소만 "닿는다"로 세므로 그 직원만 든 고객에 `UNREACHABLE`이 보일 수 있다. 확인 표시도 #306의 **Mark Slack verified…**가 생긴 뒤에 한다.
    - 확인: **Settings › Users** 목록의 Staff·Active 행에 "No staff member linked"·"Linked staff member is deactivated" 경고가 없다. 가의 첫 조회에서 그 사람 행이 `email_verified = t`, `status = ACTIVE`이고(Slack DM을 받을 사람은 `slack = t`), 대체 수신을 받을 사람은 `role = ADMIN`이다. 8번의 sandbox가 풀리기 전이면 그 주소를 SES에도 인증해야 메일이 간다(8번).
 
 1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다.
@@ -1083,6 +1094,8 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 로그에 `monitor.digest_failed`, `label`이 `send_failed`(앞 줄 `digest.send_failed`) | 10시 요약 일부가 안 나갔다. `kind` `EMAIL`·`code` `PROVIDER_REJECTED`면 sandbox에서 받는 주소가 인증되지 않았다(5-2의 8번). `kind` `SLACK`·`INVALID_DESTINATION`이면 봇이 MSP 채널에 없거나 채널 ID가 틀렸다(5-2의 4·6번). 요약은 하루 한 번만 보내고 그날은 다시 보내지 않는다. 10:30부터 감시자가 "10시 요약 발송" 이상 알림을 보내고, 고친 뒤 다음 업무일에 풀린다 |
 | 로그에 `monitor.digest_failed`, `label`이 `record_failed`·`error` | 요약 데이터 조회나 발송 기록이 DB에서 실패했다. 허브에 로그 시각을 알린다 |
 | 10:00이 지났는데 요약이 없고 로그에 `digest.no_targets`(오류 아님) | 요약 보낼 곳이 없다: MSP 채널이 켜져 있지 않고(5-2의 6번) 이메일 받을 직원도 없다(5-2의 나). `digest.no_slack_channel`만 있으면 채널만 없다 |
+| 기존 직원에 Slack id를 넣으려는데 People에 수정 버튼이 없다 | 아직 화면이 없다(#306). 개발 환경이면 5-2 나의 6번(개발 DB SQL)으로 넣는다. 운영 DB에서는 하지 않고 #306을 기다린다 |
+| Call order › Rotations에 `데모 교대 (demo)`도 `MSP day desk`도 없다 | 정리할 데모 교대표가 없다. 5-2 가에서 `@msp.example` 사용자 Disable과 확인 조회만 한다 |
 | 경보 `alarmops-monitor-watcher-errors`가 ALARM인데 메일이 안 옴 | `AlarmTopicArn`이 비었거나 구독 미확인이다. 5-2의 1번. 주제는 Slack·SES가 아닌 이메일 구독이어야 한다 |
 | 5-2를 다 했는데도 경보가 5분 넘게 ALARM | 위 `monitor.` 로그 중 하나를 찾아 해당 행을 따른다. 로그 그룹에 아무것도 없으면 `deploy-central`이 성공했는지(4-3), 함수 `alarmops-monitor-watcher`가 있는지 본다 |
 | 시험 버튼을 누르자 "Slack is not set up on the server yet (no bot token), so nothing was sent. …" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`(ARN 모양)·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지 본다(5-2의 9번, 4-5) |
