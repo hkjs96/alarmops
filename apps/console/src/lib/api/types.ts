@@ -777,6 +777,8 @@ export interface ContactRecord {
 export interface NewContactInput { customerId: string; name: string; email?: string; phone?: string }
 /** POST /contacts with kind INTERNAL (ADMIN with all customers). No customerId. At least one of email, phone, slackUserId. */
 export interface NewStaffContactInput { kind: "INTERNAL"; name: string; email?: string; phone?: string; slackUserId?: string }
+/** PATCH /contacts/{id} for an MSP staff contact (#306). null clears e-mail, phone or Slack ('' is a 400 for e-mail). The server resets the check of a value that changed. */
+export interface StaffContactPatch { name?: string; email?: string | null; phone?: string | null; slackUserId?: string | null }
 /** GET /contacts: one customer's people, or the MSP staff */
 export type ContactListQuery = { customerId: string; needsAction?: boolean } | { kind: "INTERNAL"; limit?: number; cursor?: string };
 export interface VerifyContactInput { channel: VerifyChannel; method: "link" | "manual"; note?: string }

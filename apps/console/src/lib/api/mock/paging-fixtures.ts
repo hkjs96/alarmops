@@ -68,6 +68,11 @@ export interface FxPaging {
   byCustomer: Record<string, FxCustomerPaging>;
   /** Slack user ids given when a staff member was added through POST /contacts (id -> contact id), for the ALREADY_EXISTS check. The fixtures hold none. */
   staffSlack: Record<string, string>;
+  /**
+   * The original values of the MSP staff, the one place a full value exists in the mock (the real API keeps them in the database; D-35: no answer carries them).
+   * Kept here, not in a closure of the people mock, because createMockApi builds that mock again for every request. Not part of FxContact.
+   */
+  staffValues: Record<string, { email?: string; phone?: string; slackUserId?: string }>;
 }
 
 const S: Record<string, ChannelState> = { ok: "VERIFIED", exp: "EXPIRED", unv: "UNVERIFIED", sent: "LINK_SENT", none: "NOT_SET" };
@@ -143,7 +148,18 @@ const EDITED: Record<string, [string, string]> = { mirae: ["Minjae Lee", "2026-1
 
 export function createPaging(customers: FxCustomer[] = customers34): FxPaging {
   const contacts: Record<string, FxContact> = {};
-  for (const [id, name, title, c] of STAFF) contacts[id] = { id, kind: "STAFF", name, title, channels: ch(c), ...masked(name, "msp.example", ch(c)) };
+  const staffValues: FxPaging["staffValues"] = {};
+  const staffSlack: Record<string, string> = {};
+  for (const [id, name, title, c] of STAFF) {
+    const m = masked(name, "msp.example", ch(c));
+    contacts[id] = { id, kind: "STAFF", name, title, channels: ch(c), ...m };
+    // originals that match the masked values above: sora@msp.example is s•••@msp.example, a phone ending in the masked four digits
+    const v: FxPaging["staffValues"][string] = {};
+    if (m.emailMasked) v.email = `${name.split(" ")[0]!.toLowerCase()}@msp.example`;
+    if (m.phoneMasked) v.phone = `010-5555-${m.phoneMasked.slice(-4)}`;
+    if (ch(c).SLACK) { v.slackUserId = `U0FX${id.slice(3).toUpperCase().padEnd(6, "0")}`; staffSlack[v.slackUserId] = id; }
+    staffValues[id] = v;
+  }
   for (const [id, cs, name, title, , , c] of PEOPLE) contacts[id] = { id, kind: "CUSTOMER", customerId: `cus_${cs}`, name, title, channels: ch(c), ...masked(name, `${cs}.example`, ch(c)) };
   const onShift = (id: string, until: string) => ({ contactId: id, name: contacts[id]!.name, until, channels: contacts[id]!.channels });
   const member = (id: string) => ({ contactId: id, name: contacts[id]!.name });
@@ -190,7 +206,7 @@ export function createPaging(customers: FxCustomer[] = customers34): FxPaging {
     };
   });
   return {
-    contacts, rotations, byCustomer, rotationPlans: {}, staffSlack: {},
+    contacts, rotations, byCustomer, rotationPlans: {}, staffSlack, staffValues,
     // Haeun Kim has asked Minjae Lee to cover her whole shift of Wed Nov 11 (PENDING, runs out 48 h after it was asked)
     rotationOverrides: [{
       // Minjae Lee (the dev login `operator`) holds Jiwoo Han's shift of Fri Nov 13 (09:00 KST on) as an accepted cover: an OPERATOR who is on shift ahead
