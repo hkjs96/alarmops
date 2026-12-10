@@ -37,10 +37,15 @@ export class MonitorFailedError extends Error {
 export { safeErrorCode };
 
 /** `opts.connectionString` (Lambda: the URL without ssl parameters) deliberately overrides `url`: see dbConnOptions. */
-function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
+/** The pool the watcher uses. Exported so a test checks the real merged settings (not a copy of the merge). */
+export function monitorPool(url: string, opts: DbConnOptions): pg.Pool {
   const pool = new pg.Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 10_000, query_timeout: 10_000, ...opts });
   pool.on('error', () => undefined); // an idle client dropping must not crash the container; the next query reconnects
-  return new PgMonitorStore(pool);
+  return pool;
+}
+
+export function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
+  return new PgMonitorStore(monitorPool(url, opts));
 }
 
 const TLS_CODES = ['SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID'];
