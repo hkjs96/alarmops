@@ -268,6 +268,15 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
       if (b.method === "manual" && (b.channel === "EMAIL" || b.channel === "SMS" || b.channel === "SLACK") && peopleApi.verifyStaffManual(id, b.channel)) return { verified: true, channel: b.channel, method: "manual" };
       return onboardingApi.verifyContact(id, b);
     },
+    /**
+     * PATCH /contacts/{id}: an MSP staff contact is the people store's (#306). The console does not PATCH a customer's person yet (the People panel
+     * will, a later issue), so any other id is 404 here.
+     */
+    async updateContact(id, b) {
+      const r = await peopleApi.patchStaffContact(id, b);
+      if (r) return r;
+      throw new ApiError(404, "NOT_FOUND", "Not found.", `req_mock_${++reqSeq}`);
+    },
     async createContact(b) { return "kind" in b ? peopleApi.createStaffContact(b) : onboardingApi.createContact(b); },
     async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}), contactId: ME.kind === "CUSTOMER" ? null : ME.contactId || null }; },
     async listIncidents(q = {}) {

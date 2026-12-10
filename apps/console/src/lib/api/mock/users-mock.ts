@@ -56,17 +56,18 @@ const makeView = (paging: FxPaging) => (r: Row): UserItem => ({
 
 export function createUsersApi(deps: {
   store: UsersStore; customers: FxCustomer[]; paging: FxPaging; terminated: () => Set<string>;
-  me: { id: string; name?: string; role: Role; kind?: "INTERNAL" | "CUSTOMER" }; now: () => string;
+  me: { id: string; name?: string; role: Role; kind?: "INTERNAL" | "CUSTOMER"; scoped?: boolean }; now: () => string;
   /** the login/staff link record GET /user-contact-links reads, and the full-precision clock its rows are stamped with */
   links?: { store: LinkLogStore; at: () => string }; err: (status: number, code: string, message: string, details?: Record<string, unknown>) => ApiError;
 }) {
   const { store, me, err } = deps;
   const view = makeView(deps.paging);
   const invalid = (field: string, message: string) => err(400, "VALIDATION_FAILED", "Validation failed.", { fields: [{ field, message }] });
-  /** portal 404, other staff 403 ROLE_REQUIRED (the mock user has no narrower ADMIN) */
+  /** portal 404, other staff 403 ROLE_REQUIRED, an ADMIN whose range is narrower than all customers 403 FORBIDDEN (API-CONTRACT GET /users) */
   const adminAll = () => {
     if (me.kind === "CUSTOMER") throw err(404, "NOT_FOUND", "Not found.");
     if (me.role !== "ADMIN") throw err(403, "ROLE_REQUIRED", "This action needs the ADMIN role.", { role: "ADMIN" });
+    if (me.scoped) throw err(403, "FORBIDDEN", "Only an admin with access to all customers can do this.");
   };
   const liveCustomer = (id: string) => deps.customers.some((c) => c.id === id) && !deps.terminated().has(id);
   /** PATCH { contactId }: link (a Contact id) or unlink (null), sent alone. The order of the checks is the contract's (직원-Contact 연결). */
@@ -152,6 +153,7 @@ export function createUsersApi(deps: {
         const cid = `ct_staff_new_${Object.keys(deps.paging.contacts).filter((k) => k.startsWith("ct_staff_new_")).length + 1}`;
         deps.paging.contacts[cid] = { id: cid, kind: "STAFF", name, title: "MSP staff", channels: { EMAIL: "UNVERIFIED", ...(slack ? { SLACK: "UNVERIFIED" } : {}) } as never, emailMasked: r.emailMasked };
         if (slack) deps.paging.staffSlack[slack] = cid;
+        deps.paging.staffValues[cid] = { email, ...(slack ? { slackUserId: slack } : {}) };
         r.contactId = cid;
       }
       return structuredClone(view(r));
@@ -183,6 +185,7 @@ export function createUsersApi(deps: {
       const cid = `ct_staff_new_${Object.keys(deps.paging.contacts).filter((k) => k.startsWith("ct_staff_new_")).length + 1}`;
       deps.paging.contacts[cid] = { id: cid, kind: "STAFF", name: cur.name, title: "MSP staff", channels: { EMAIL: cur.googleBound ? "VERIFIED" : "UNVERIFIED", ...(slack ? { SLACK: "UNVERIFIED" } : {}) } as never, emailMasked: cur.emailMasked };
       if (slack) deps.paging.staffSlack[slack] = cid;
+      deps.paging.staffValues[cid] = { email: cur.email, ...(slack ? { slackUserId: slack } : {}) };
       cur.contactId = cid;
       if (deps.links) recordLinkChange(deps.links.store, deps.links.at(), { id: me.id, name: me.name ?? me.id }, { id: cur.id, name: cur.name }, null, { id: cid, name: cur.name });
       return { contactId: cid, emailVerified: cur.googleBound };

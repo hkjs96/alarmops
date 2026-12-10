@@ -30,6 +30,12 @@ export function canVerifyEmail(p: PersonRow, admin: boolean): boolean {
   return admin && Boolean(p.emailMasked) && s !== undefined && s !== "VERIFIED" && s !== "NOT_SET";
 }
 
+/** The "Mark Slack verified…" button (#306): a staff Slack id that is there and not verified yet (UNVERIFIED, LINK_SENT or EXPIRED). `canManage`: an ADMIN with all customers. */
+export function canVerifySlack(p: PersonRow, canManage: boolean): boolean {
+  const s = p.channels.SLACK;
+  return canManage && s !== undefined && s !== "VERIFIED" && s !== "NOT_SET";
+}
+
 /**
  * "No sign-in linked" (admin only): nobody signs in as this person, so no summary e-mail copy reaches them. `linkedIds` = the staff Contact ids that
  * some login is linked to (GET /users, an admin with all customers); undefined = that read failed or was not allowed, and then nothing is claimed.

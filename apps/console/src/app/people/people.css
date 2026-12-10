@@ -52,3 +52,8 @@
   .pp-add .btn, .pp-acts .btn { flex: 1 1 100%; }
   .pp-add { width: 100%; justify-items: stretch; }
 }
+.pp-rm { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; font-weight: 400; }
+.pp-rm input { width: 24px; height: 24px; margin: 0; }
+.pp-warn { padding: 8px 12px; font-size: 14px; border-left: 3px solid var(--amber); background: var(--amber-t); color: var(--ink); }
+.pp-warn ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.pp-warn span[aria-hidden] { color: var(--amber); }

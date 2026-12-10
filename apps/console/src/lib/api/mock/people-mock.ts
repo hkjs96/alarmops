@@ -22,17 +22,19 @@ const maskPhone = (p: string) => `010-••••-${p.replace(/\D/g, "").slice(
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 export function createPeopleApi(x: {
-  customers: FxCustomer[]; paging: FxPaging; me: RevealMe;
+  customers: FxCustomer[]; paging: FxPaging; me: RevealMe & { scoped?: boolean };
   err: (status: number, code: string, message: string, details?: Record<string, unknown>) => ApiError;
 }) {
   const { paging, me, err } = x;
   const invalid = (field: string, message: string) => err(400, "VALIDATION_FAILED", "Validation failed.", { fields: [{ field, message }] });
-  /** portal 404, other staff 403 ROLE_REQUIRED (the mock user has no narrower ADMIN) */
+  /** portal 404, other staff 403 ROLE_REQUIRED. A scoped ADMIN passes here (reads); `writeAll` below refuses its writes. */
   const adminAll = () => {
     if (me.kind === "CUSTOMER") throw err(404, "NOT_FOUND", "Not found.");
     if (RANK[me.role] < RANK.ADMIN) throw err(403, "ROLE_REQUIRED", "This action needs the ADMIN role.", { role: "ADMIN" });
   };
 
+  /** writes on an INTERNAL contact: the real API answers an ADMIN with a narrower range 404, as for a contact outside the range */
+  const writeAll = () => { if (me.scoped) throw err(404, "NOT_FOUND", "Not found."); };
   const view = (k: FxContact): ContactRecord => {
     const channels = Object.fromEntries(KEYS.map((key) => {
       const status: ChannelState = k.channels[key] ?? "NOT_SET";
@@ -67,6 +69,7 @@ export function createPeopleApi(x: {
       const k = paging.contacts[id];
       if (!k || k.kind !== "STAFF") return false;
       adminAll();
+      writeAll();
       const cur = k.channels[channel];
       if (cur === undefined || cur === "NOT_SET") throw err(422, "VALIDATION_FAILED", "That channel has no value to verify.", { fields: [{ field: "channel", message: "No value." }] });
       k.channels[channel] = "VERIFIED";
@@ -118,7 +121,95 @@ export function createPeopleApi(x: {
         ...(email ? { emailMasked: maskEmail(email) } : {}), ...(phone ? { phoneMasked: maskPhone(phone) } : {}),
       };
       if (slack) paging.staffSlack[slack] = id;
+      paging.staffValues[id] = { ...(email ? { email } : {}), ...(phone ? { phone } : {}), ...(slack ? { slackUserId: slack } : {}) };
       return view(paging.contacts[id]!);
+    },
+
+    /**
+     * PATCH /contacts/{id} for a STAFF contact (API-CONTRACT 8.4 "구현 메모 #62"). false = not a staff id (the caller goes on). The order of the checks is the
+     * one of packages/api contactsApi.ts patchContact. email '' is a 400 (null clears it); phone and Slack '' or null clear them. A channel whose value really
+     * changed (trim, then exactly equal) goes back to UNVERIFIED; one that is cleared becomes NOT_SET. The answer is the masked view.
+     */
+    async patchStaffContact(id: string, input: unknown): Promise<ContactRecord | false> {
+      const k = paging.contacts[id];
+      if (!k || k.kind !== "STAFF") return false;
+      adminAll();
+      writeAll();
+      if (input === null || typeof input !== "object" || Array.isArray(input)) throw invalid("body", "A JSON object is required.");
+      const b = input as Record<string, unknown>;
+      const unknown = Object.keys(b).filter((key) => !["name", "email", "phone", "slackUserId", "active"].includes(key) && b[key] !== undefined);
+      if (unknown.length) throw err(400, "VALIDATION_FAILED", "Validation failed.", { fields: unknown.map((field) => ({ field, message: "Not accepted here." })) });
+      const cur = paging.staffValues[id] ?? {};
+      // undefined = not sent, null = clear, string = the new trimmed value
+      let email: string | null | undefined;
+      let phone: string | null | undefined;
+      let slack: string | null | undefined;
+      if (b.email !== undefined) {
+        if (b.email === null) email = null;
+        else {
+          const v = typeof b.email === "string" ? b.email.trim() : "";
+          if (!v || v.length > 200 || !EMAIL_RE.test(v)) throw invalid("email", "email is not valid.");
+          email = v;
+        }
+      }
+      if (b.phone !== undefined) {
+        if (b.phone === null) phone = null;
+        else {
+          const v = typeof b.phone === "string" ? b.phone.trim() : null;
+          if (v === null || (v !== "" && !PHONE_RE.test(v))) throw invalid("phone", "phone is not valid.");
+          phone = v || null;
+        }
+      }
+      if (b.slackUserId !== undefined) {
+        if (b.slackUserId === null) slack = null;
+        else {
+          const v = typeof b.slackUserId === "string" ? b.slackUserId.trim() : null;
+          if (v === null || (v !== "" && !SLACK_RE.test(v))) throw invalid("slackUserId", "slackUserId is not valid.");
+          slack = v || null;
+        }
+      }
+      let name: string | undefined;
+      if (b.name !== undefined) {
+        name = typeof b.name === "string" ? b.name.trim() : "";
+        if (!name || name.length > 80 || CONTROL.test(name)) throw invalid("name", "name is required (1-80 characters).");
+      }
+      if (b.active !== undefined && typeof b.active !== "boolean") throw invalid("active", "active is true or false.");
+      if (name === undefined && email === undefined && phone === undefined && slack === undefined && b.active === undefined) throw invalid("body", "Nothing to change.");
+      const nextEmail = email === undefined ? cur.email : email ?? undefined;
+      const nextPhone = phone === undefined ? cur.phone : phone ?? undefined;
+      const nextSlack = slack === undefined ? cur.slackUserId : slack ?? undefined;
+      if (!nextEmail && !nextPhone && !nextSlack) throw invalid("email", "A contact needs an e-mail, a phone number or a Slack id.");
+      const emailChanged = email !== undefined && (email ?? undefined) !== cur.email;
+      const phoneChanged = phone !== undefined && (phone ?? undefined) !== cur.phone;
+      const slackChanged = slack !== undefined && (slack ?? undefined) !== cur.slackUserId;
+      if (slackChanged && slack && paging.staffSlack[slack] && paging.staffSlack[slack] !== id) {
+        // the API's 409 for a taken Slack id has no `details` (contactsApi.ts); ApiError would default them to {}
+        const e = err(409, "ALREADY_EXISTS", "This Slack user is already a contact.");
+        (e as { details?: unknown }).details = undefined;
+        throw e;
+      }
+
+      const unv: ChannelState = "UNVERIFIED";
+      if (name !== undefined) k.name = name;
+      if (typeof b.active === "boolean") k.active = b.active;
+      if (emailChanged) {
+        if (email) k.channels.EMAIL = unv; else delete k.channels.EMAIL;
+        k.emailMasked = email ? maskEmail(email) : undefined;
+      }
+      if (phoneChanged) {
+        if (phone) { k.channels.SMS = unv; k.channels.VOICE = unv; } else { delete k.channels.SMS; delete k.channels.VOICE; }
+        k.phoneMasked = phone ? maskPhone(phone) : undefined;
+      }
+      if (slackChanged) {
+        if (cur.slackUserId) delete paging.staffSlack[cur.slackUserId];
+        if (slack) { k.channels.SLACK = unv; paging.staffSlack[slack] = id; } else delete k.channels.SLACK;
+      }
+      const next: { email?: string; phone?: string; slackUserId?: string } = {};
+      if (nextEmail) next.email = nextEmail;
+      if (nextPhone) next.phone = nextPhone;
+      if (nextSlack) next.slackUserId = nextSlack;
+      paging.staffValues[id] = next;
+      return view(k);
     },
   };
 }

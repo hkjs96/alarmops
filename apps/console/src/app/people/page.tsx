@@ -9,10 +9,12 @@ import { SubNav } from "@/components/SubNav";
 import { ScopeEcho } from "@/components/ShellContext";
 import type { SP } from "@/lib/query";
 import { VerifyStaffEmail } from "./VerifyEmail";
-import { canVerifyEmail, noSignInLinked, chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
+import { canVerifyEmail, canVerifySlack, noSignInLinked, chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
 import { roleAtLeast } from "@/lib/roles";
 import { loadPeople } from "./load-people";
 import { AddStaff } from "./AddStaff";
+import { EditStaff } from "./EditStaff";
+import { VerifyStaffSlack } from "./VerifySlack";
 import "./people.css";
 
 /**
@@ -51,6 +53,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       linkedIds = new Set((await api.listUsers({ kind: "INTERNAL" })).items.filter((u) => u.status !== "DISABLED" && u.contactId).map((u) => u.contactId!));
     } catch { linkedIds = undefined; }
   }
+  // Edit… and Mark Slack verified… need an admin with access to all customers: GET /users answering is the proof, so a refused read hides them (fail-closed)
+  const canManageStaff = admin && linkedIds !== undefined;
   const unfiltered = !hasUnappliedFilter(sp);
   const shifts = onShiftNow(rotations, nowMs());
 
@@ -98,6 +102,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                         {p.emailMasked && p.channels.EMAIL === "VERIFIED" ? <span className="pp-ok" data-testid="pp-email-verified"><span aria-hidden="true">✓</span> E-mail verified</span> : null}
                         {noSignInLinked(p, linkedIds) ? <span className="pp-nolink" data-testid="pp-no-login"><span aria-hidden="true">▲</span> No sign-in linked, so no summary e-mail copies. <Link href="/settings/users">Settings › Users</Link></span> : null}
                         {canVerifyEmail(p, admin) ? <VerifyStaffEmail id={p.id} name={p.name} emailMasked={p.emailMasked!} signInLinked={linkedIds === undefined ? undefined : linkedIds.has(p.id)} /> : null}
+                        {canManageStaff ? <EditStaff person={p} /> : null}
+                        {canVerifySlack(p, canManageStaff) ? <VerifyStaffSlack id={p.id} name={p.name} /> : null}
                       </td>
                     ) : null}
                     <td data-label="Channels needing action">

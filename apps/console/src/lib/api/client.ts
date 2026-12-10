@@ -6,7 +6,7 @@ import type {
   CustomerStatusChange, CustomerStatusInput, CustomerStatusResponse, Offboarding, OffboardStepKey,
   Digest, LegalHold, PurgeLog, RevealChannel, RevealResult, ContactRevealEntry, ContactRevealQuery, UserContactLinkEntry, UserContactLinkQuery,
   MspChannel, MspChannelPatch, MspChannelTest, NewUserInput, UserItem, UserListQuery, UserPatchInput, UserStaffContactInput, UserStaffContactResult,
-  CustomerRecord, ProjectRecord, ServiceRecord, AccountRecord, AccountStatus, NewAccountInput, AccountCapabilities, ContactRecord, NewContactInput, NewStaffContactInput, ContactListQuery,
+  CustomerRecord, ProjectRecord, ServiceRecord, AccountRecord, AccountStatus, NewAccountInput, AccountCapabilities, ContactRecord, StaffContactPatch, NewContactInput, NewStaffContactInput, ContactListQuery,
   VerifyContactInput, VerifyContactResult, VerifyBulkResult, VerifyPeek, VerifyDone,
   ResponderTemplate, TemplateProposal, TemplatePreview, TemplateSaveResult, CustomerTemplatePreview, CustomerTemplateResult,
   ResourceListQuery, ResourceListResponse, ManagedAlarmListResponse, MonitoringAction, MonitoringCommandResult,
@@ -198,6 +198,8 @@ export interface ConsoleApi {
   listContacts(q: ContactListQuery): Promise<{ items: ContactRecord[]; nextCursor: string | null }>;
   /** POST /contacts: a customer's person (customerId) or an MSP staff member (kind INTERNAL) */
   createContact(body: NewContactInput | NewStaffContactInput): Promise<ContactRecord>;
+  /** PATCH /contacts/{id}: change an MSP staff contact (ADMIN with all customers; #306) */
+  updateContact(contactId: string, body: StaffContactPatch): Promise<ContactRecord>;
   /** POST /contacts/{id}/verify. link: 202 LINK_SENT, 503 VERIFICATION_UNAVAILABLE / NOT_CONFIGURED when nothing can send; manual: 200 (ADMIN). */
   verifyContact(contactId: string, body: VerifyContactInput): Promise<VerifyContactResult>;
   /** POST /contacts/verify-bulk with `{ contactIds }` */
@@ -339,6 +341,7 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     getAccountStatus: (id) => call("GET", `/accounts/${enc(id)}/status`),
     listContacts: (q) => call("GET", "/contacts" + ("kind" in q ? toQuery({ kind: "INTERNAL", limit: q.limit, cursor: q.cursor }) : toQuery({ kind: "CUSTOMER", customerId: q.customerId, needsAction: q.needsAction ? true : undefined }))),
     createContact: (body) => call("POST", "/contacts", "kind" in body ? body : { kind: "CUSTOMER", ...body }),
+    updateContact: (id, body) => call("PATCH", `/contacts/${enc(id)}`, body),
     verifyContact: (id, body) => call("POST", `/contacts/${enc(id)}/verify`, body),
     verifyBulk: (contactIds) => call("POST", "/contacts/verify-bulk", { contactIds }),
     peekVerify: (token) => call("GET", `/verify/${enc(token)}`),
