@@ -976,7 +976,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    4. **회사 도메인 제한.** 요약 이메일 사본은 `central` 환경 변수 `SSO_ALLOWED_DOMAINS`(4-2 표)의 도메인 주소로만 간다(12/6 사용자 결정, 감시자가 막는다). 이 변수가 없으면 사본이 하나도 나가지 않는다. 개인 메일(Gmail 등)로 만든 사람은 사본을 받지 못한다.
    5. (선택) 당번을 정한다. **Call order › Rotations** → **New shared rotation**으로 MSP 공용 교대표를 만들고 직원을 넣으면 감시자는 지금 당번에게만 보낸다. 교대표가 없으면 Admin 직원 모두에게 간다. 파일럿 전에는 이것으로 충분하다.
    6. **기존 직원의 Slack id 넣기·확인 표시.** 전 고객 범위 Admin이 **People** → MSP staff의 그 사람 행 → **Edit…** → **Slack user id**에 `U…`(1번의 Copy member ID 값)를 넣고 **Save**. 저장 전에 "A new Slack user id starts not verified" 안내가 나오고, 저장하면 그 행에 `Slack: Needs action: not verified`가 붙는다. 그 Slack 계정이 그 사람 것임을 알면 같은 행의 **Mark Slack verified…** → **Mark Slack verified**(메모는 선택, 주소·번호·Slack ID는 적지 않는다). SQL로 넣지 않는다(감사 기록이 남지 않는다).
-      - 확인: 그 행의 Channels needing action이 `None`(다른 채널이 남았으면 그 채널만). Settings › Audit log에 연락처 수정·확인 기록이 남는다.
+      - 확인: 그 행의 Channels needing action이 `None`(다른 채널이 남았으면 그 채널만). 저장·확인 직후 토스트에 "Recorded in the audit log"가 뜬다(DB 감사 기록 `contact.update`·`contact.verify.manual`). 콘솔 Settings › Audit log 화면에는 아직 이 기록이 보이지 않는다(연락처 열람·로그인 연결 기록만 보인다).
       - 확인 전의 Slack id에도 감시자 알림과 인시던트 호출의 Slack DM은 나간다. 다만 호출 경로 상태는 확인된 주소만 "닿는다"로 세므로, 확인 전에는 그 직원만 든 고객에 `UNREACHABLE`이 보인다.
       - Slack id를 다른 값으로 바꾸면 확인이 풀린다(같은 값이면 유지). 되돌려도 확인은 돌아오지 않으니 다시 확인 표시한다.
    - 확인: **Settings › Users** 목록의 Staff·Active 행에 "No staff member linked"·"Linked staff member is deactivated" 경고가 없다. 가의 첫 조회에서 그 사람 행이 `email_verified = t`, `status = ACTIVE`이고(Slack DM을 받을 사람은 `slack = t`), 대체 수신을 받을 사람은 `role = ADMIN`이다. 8번의 sandbox가 풀리기 전이면 그 주소를 SES에도 인증해야 메일이 간다(8번).
