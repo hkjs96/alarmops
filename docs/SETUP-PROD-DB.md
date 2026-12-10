@@ -317,4 +317,4 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 엔진 로그에 `prepared statement ... does not exist` | 엔진이 6543(Transaction)에 붙었다 | 엔진 비밀의 포트를 5432로 |
 | 엔진을 `sslmode=verify-full`로 바꾸고 싶다 | 코드는 받지만 CA 파일(`sslrootcert`)을 묶는 부분이 없고 Supabase CA의 출처도 **확인 필요** | backend 후속 작업 전에는 `require`를 유지하고 허브에 알린다 |
 | Lambda가 시작하지 않고 `sslmode` 언급 | 주소 끝에 `?sslmode=require`가 없다 | 7단계 1번 |
-| 수집 Lambda가 `self-signed certificate` 류의 TLS 오류 | Node가 Supabase 인증서 체인을 믿지 못한다 | 허브에 알린다(`sslrootcert`를 번들에 넣는 방법이 있다, 7단계의 `sslmode` 설명) |
+| 수집 Lambda가 `self-signed certificate` 류의 TLS 오류 | 번들에 넣은 Supabase CA 상수와 서버 인증서가 맞지 않거나 CA가 만료됐다 | CA 상수 불일치·만료 → 허브에 알린다(상수 교체 PR, 재배포) |

@@ -1044,7 +1044,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
       aws secretsmanager put-secret-value --profile dev --region ap-northeast-2 --secret-id alarmops/central/monitor-database-url --secret-string "$MONITOR_DB_URL"
       unset MONITOR_DB_URL
       ```
-      - 확인: 출력에 `VersionId`가 있다. 1~2분 뒤 감시자 로그 그룹 `/aws/lambda/alarmops-monitor-watcher`에 `monitor.failed`·`monitor.not_configured`가 더 나오지 않는다.
+      - 확인: 출력에 `VersionId`가 있다. 1~2분 뒤 감시자 로그 그룹 `/aws/lambda/alarmops-monitor-watcher`에 `monitor.failed`·`monitor.not_configured`·`monitor.store_dropped`가 더 나오지 않는다.
 8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.
    - SES 계정 대시보드에서 프로덕션 액세스(sandbox 해제)를 요청한다. 용도는 "사내 직원에게 장애 알림, 받는 사람은 회사 직원만"으로 적는다. 답이 오기까지 하루 이상 걸릴 수 있다.
@@ -1091,7 +1091,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 증상 | 원인과 할 일 |
 |---|---|
 | 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 `central`의 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
-| 로그에 `monitor.store_dropped` | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. 감시자 DB 비밀(5-2의 7번)이나 DB 상태를 고치면 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
+| 로그에 `monitor.store_dropped` (`code` 필드) | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. `code`로 가른다. `SELF_SIGNED_CERT_IN_CHAIN`·`CERT_HAS_EXPIRED`·`UNABLE_TO_*`·`ERR_TLS_CERT_ALTNAME_INVALID`(TLS)면 허브에 알린다. CA 상수 교체 PR과 재배포가 필요하다. `28P01`이면 비밀번호가 틀렸으니 5-2의 7번 4를 다시 한다. `08xxx`·`ECONN*`·`ETIMEDOUT`이면 DB 상태를 본다. `UNKNOWN`이면 허브에 로그 시각을 알린다. 비밀·DB 원인이면 고친 뒤 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
 | 직원이 Google로 로그인했는데 메일이 계속 미확인, 콘솔 로그에 `user.google_bind.sso_confirm_failed` | 첫 로그인 때 자동 메일 확인이 DB 오류로 건너뛰어졌다(로그인은 정상). 다시 시도되지 않으므로 Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `DATABASE_URL_SECRET_ARN` | 감시자 DB 비밀 값이 비어 있거나, 연결 문자열 모양이 아니거나, `sslmode=require`(또는 `verify-ca`·`verify-full`)가 없다. Lambda는 `sslmode`가 없는 주소를 거부한다. 5-2의 7번 5·6을 다시 한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
