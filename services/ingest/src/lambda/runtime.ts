@@ -32,9 +32,21 @@ export interface IngestRuntime {
 
 export interface RuntimeParts { secrets: SecretsClient; sqs: ConstructorParameters<typeof SqsQueueSender>[0] }
 
+/**
+ * The SQL client the ingest Lambdas use. `opts.connectionString` (Lambda: the URL without ssl parameters) deliberately
+ * overrides `url` (see dbConnOptions). Exported so a test checks the real merged settings.
+ */
+export function ingestSqlClient(url: string, opts: DbConnOptions): ReturnType<typeof pgClient> {
+  return pgClient({ connectionString: url, max: 2, ...opts });
+}
+
+export function defaultMakeStore(url: string, opts: DbConnOptions): SqlIngestStore {
+  return new SqlIngestStore(ingestSqlClient(url, opts));
+}
+
 /** Builds the dependencies once per container: DB URL from Secrets Manager, pg pool, SQS sender. Exported for tests. */
 export function createRuntimeLoader(env: Record<string, string | undefined> = process.env, parts?: Partial<RuntimeParts>,
-  makeStore: (url: string, opts: DbConnOptions) => SqlIngestStore = (url, opts) => new SqlIngestStore(pgClient({ connectionString: url, max: 2, ...opts }))) {
+  makeStore: (url: string, opts: DbConnOptions) => SqlIngestStore = defaultMakeStore) {
   return onceAsync(async (): Promise<IngestRuntime> => {
     const region = env.AWS_REGION ?? 'ap-northeast-2';
     const queueUrl = requireEnv('ALERT_EVENTS_QUEUE_URL', env);

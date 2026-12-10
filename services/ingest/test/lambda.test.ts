@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { SUPABASE_ROOT_2021_CA } from '@alarmops/core';
 import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { NotConfiguredError } from '../src/config.js';
@@ -157,7 +158,7 @@ describe('DB connection hardening (security review lambda-packaging)', () => {
   const lam = { AWS_LAMBDA_FUNCTION_NAME: 'alarmops-ingest-webhook' };
   it('in Lambda: TLS modes only, certificates verified; otherwise refuses without echoing the URL', () => {
     for (const m of ['require', 'verify-ca', 'verify-full']) {
-      expect(dbConnOptions(`postgresql://u:s3cr3t-pw@h:5432/db?sslmode=${m}`, lam).ssl).toEqual({ rejectUnauthorized: true });
+      expect(dbConnOptions(`postgresql://u:s3cr3t-pw@h:5432/db?sslmode=${m}`, lam).ssl).toEqual({ rejectUnauthorized: true, ca: SUPABASE_ROOT_2021_CA });
     }
     for (const q of ['', '?sslmode=disable', '?sslmode=allow', '?sslmode=prefer']) {
       const e = (() => { try { dbConnOptions(`postgresql://u:s3cr3t-pw@h:5432/db${q}`, lam); } catch (x) { return x as Error; } })();
@@ -168,7 +169,7 @@ describe('DB connection hardening (security review lambda-packaging)', () => {
   });
   it('outside Lambda nothing is enforced; port 6543 or DATABASE_POOLER selects the transaction pooler', () => {
     expect(dbConnOptions('postgresql://u:p@h:5432/db', {})).toEqual({});
-    expect(dbConnOptions('postgresql://u:p@h:6543/db?sslmode=require', lam)).toEqual({ ssl: { rejectUnauthorized: true }, pooler: 'transaction' });
+    expect(dbConnOptions('postgresql://u:p@h:6543/db?sslmode=require', lam)).toEqual({ ssl: { rejectUnauthorized: true, ca: SUPABASE_ROOT_2021_CA }, pooler: 'transaction', connectionString: 'postgresql://u:p@h:6543/db' });
     expect(dbConnOptions('postgresql://u:p@h:5432/db', { DATABASE_POOLER: 'transaction' }).pooler).toBe('transaction');
   });
   it('the loader refuses a non-TLS URL in Lambda before building the store', async () => {
@@ -178,7 +179,7 @@ describe('DB connection hardening (security review lambda-packaging)', () => {
     expect(makeStore).not.toHaveBeenCalled();
     const ok = createRuntimeLoader({ ...env, ...lam }, { secrets: secretsStub(`${URL_SECRET}?sslmode=require`), sqs: { send: vi.fn() as never } }, makeStore);
     await ok();
-    expect(makeStore).toHaveBeenCalledWith(`${URL_SECRET}?sslmode=require`, { ssl: { rejectUnauthorized: true } });
+    expect(makeStore).toHaveBeenCalledWith(`${URL_SECRET}?sslmode=require`, { ssl: { rejectUnauthorized: true, ca: SUPABASE_ROOT_2021_CA }, connectionString: URL_SECRET });
   });
   it('safeError keeps only name and a short code', () => {
     const e = Object.assign(new Error(`connect to ${URL_SECRET} failed`), { code: '28P01' });

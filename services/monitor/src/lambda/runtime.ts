@@ -1,4 +1,5 @@
 import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { safeErrorCode } from '@alarmops/core/db-tls';
 import { SecretTokenSource, createSesSender, createSlackSender, errorLabel, type SecretsClientLike, type SesClientLike } from '@alarmops/core/senders';
 import pg from 'pg';
 import { NotConfiguredError, loadConfig } from '../config.js';
@@ -33,11 +34,21 @@ export class MonitorFailedError extends Error {
   }
 }
 
-function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
+export { safeErrorCode };
+
+/** `opts.connectionString` (Lambda: the URL without ssl parameters) deliberately overrides `url`: see dbConnOptions. */
+/** The pool the watcher uses. Exported so a test checks the real merged settings (not a copy of the merge). */
+export function monitorPool(url: string, opts: DbConnOptions): pg.Pool {
   const pool = new pg.Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 10_000, query_timeout: 10_000, ...opts });
   pool.on('error', () => undefined); // an idle client dropping must not crash the container; the next query reconnects
-  return new PgMonitorStore(pool);
+  return pool;
 }
+
+export function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
+  return new PgMonitorStore(monitorPool(url, opts));
+}
+
+const TLS_CODES = ['SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID'];
 
 /**
  * A failure of the connection or the login (not of one statement): the pool is dropped so that the next invocation reads
@@ -50,7 +61,7 @@ export function isConnectionFailure(e: unknown, depth = 0): boolean {
   if (cause !== undefined && depth < 3 && isConnectionFailure(cause, depth + 1)) return true;
   const x = e as { code?: unknown; message?: unknown } | null;
   const code = typeof x?.code === 'string' ? x.code : '';
-  if (/^(08|28|57P)/.test(code) || ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return true;
+  if (/^(08|28|57P)/.test(code) || TLS_CODES.includes(code) || ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return true;
   return /Connection terminated|timeout exceeded when trying to connect|password authentication failed|no pg_hba|Client has encountered a connection error|server does not support SSL|SSL connection is required|self[- ]signed certificate|unable to verify the first certificate|certificate has expired/i.test(typeof x?.message === 'string' ? x.message : '');
 }
 
@@ -80,7 +91,13 @@ export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Prom
       const st = await store;
       // A failure that may come from the connection or the login marks the store for dropping (after both steps ran).
       let connectionFailed = false;
-      const noteFailure = (e: unknown): void => { if (isConnectionFailure(e)) connectionFailed = true; };
+      let digestCode: string | undefined;
+      let watchCode: string | undefined;
+      const noteFailure = (e: unknown, which: 'digest' | 'watch'): void => {
+        if (!isConnectionFailure(e)) return;
+        connectionFailed = true;
+        if (which === 'watch') watchCode = safeErrorCode(e); else digestCode = safeErrorCode(e);
+      };
       // In-memory per invocation: the DB claim, not this, is what stops a duplicate across invocations (lookup.ts).
       const lookup = createInvocationLookup();
       const senders = {
@@ -92,17 +109,17 @@ export function createHandler(deps: HandlerDeps = {}): (event?: unknown) => Prom
       let digestError: unknown;
       const digestStore = isDigestStore(st) ? withAllowedDomains(st, parseAllowedDomains(env), log) : undefined;
       if (digestStore) {
-        try { await runDigest({ store: digestStore, senders, log }); } catch (e) { digestError = e; noteFailure(e); }
+        try { await runDigest({ store: digestStore, senders, log }); } catch (e) { digestError = e; noteFailure(e, 'digest'); }
       }
       let summary: WatchSummary | undefined;
       let watchError: unknown;
       try {
         summary = await runWatcher({ store: st, senders, log, extraProblems: digestStore ? async (now) => { const p = await judgeDigest(digestStore, now); return p ? [p] : []; } : undefined });
-      } catch (e) { watchError = e; noteFailure(e); }
+      } catch (e) { watchError = e; noteFailure(e, 'watch'); }
       if (connectionFailed) {
         store = undefined; // the next invocation reads the secret and connects again
         try { await st.close?.(); } catch { /* the original failure is what matters */ }
-        log('warn', 'monitor.store_dropped', {});
+        log('warn', 'monitor.store_dropped', { code: watchCode ?? digestCode ?? 'UNKNOWN' }); // the code only: never message, host, user or URL
       }
       if (watchError !== undefined) throw watchError;
       if (digestError !== undefined) {

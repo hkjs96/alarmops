@@ -37,7 +37,9 @@ invocation (`src/lookup.ts`): the DB claim, not the lookup, is what stops a dupl
 Environment (template `!Ref` values, not secrets): `DATABASE_URL_SECRET_ARN` (secret `MonitorDbSecret`, user `alarmops_monitor`),
 `SLACK_BOT_TOKEN_SECRET_ARN`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`. A missing one throws `NotConfiguredError` before any DB or
 provider call (fail closed: the CloudWatch alarm on Lambda errors reports it). Any failed run throws `MonitorFailedError`
-carrying only an error label. In Lambda the connection string must carry `sslmode=require|verify-ca|verify-full`.
+carrying only an error label. In Lambda the connection string must carry `sslmode=require|verify-ca|verify-full`. Lambda strips the URL's TLS parameters and verifies the server against the bundled Supabase Root 2021 CA
+(`@alarmops/core` `SUPABASE_ROOT_2021_CA`, valid until 2031-04-26; see `docs/security/reviews/lambda-packaging.md`). A dropped
+connection logs `monitor.store_dropped` with only `code` (a driver/SQLSTATE code, else `UNKNOWN`).
 
 Optional `SSO_ALLOWED_DOMAINS` (the console's login domains, D-55): digest e-mail copies go only to single plain addresses in these domains; empty = no copies. The central stack passes it from the `SsoAllowedDomains` parameter (GitHub `central` variable `SSO_ALLOWED_DOMAINS`, #270). A connection or login failure (also one inside the digest step) closes and drops the cached pool, so a corrected secret is read on the next minute.
 

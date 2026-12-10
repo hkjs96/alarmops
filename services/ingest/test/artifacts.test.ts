@@ -1,8 +1,20 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { X509Certificate } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
+
+/** PEM CERTIFICATE blocks in a bundle (string literals may hold them with escaped newlines). */
+function certFingerprints(file: string): string[] {
+  const text = readFileSync(file, 'utf8').replace(/\\r\\n|\\n/g, '\n');
+  const out: string[] = [];
+  for (const m of text.matchAll(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)) {
+    try { out.push(new X509Certificate(m[0]).fingerprint256); } catch { /* not a certificate */ }
+  }
+  return out;
+}
+const SUPABASE_FP = '80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -17,5 +29,11 @@ describe('lambda artifacts', () => {
       const mod = await import(pathToFileURL(file).href);
       expect(typeof mod.handler).toBe('function');
     }, 30_000);
+  }
+
+  for (const name of ['webhook', 'eventbridge', 'consumer']) {
+    it(`dist/${name}/index.mjs bundles the Supabase Root 2021 CA`, () => {
+      expect(certFingerprints(join(root, 'dist', name, 'index.mjs'))).toContain(SUPABASE_FP);
+    });
   }
 });
