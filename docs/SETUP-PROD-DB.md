@@ -247,7 +247,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 
 주소에 이미 `?`가 있으면 `?sslmode=require` 대신 `&sslmode=require`로 이어 붙인다. Lambda는 `sslmode`가 `require`·`verify-ca`·`verify-full`이 아니면 시작을 거부한다.
 
-`sslmode=require`는 암호화만 하고 **서버 인증서를 검증하지 않는다**(엔진의 psycopg/libpq). 엔진 코드는 `require`·`verify-ca`·`verify-full`을 받아들이지만(`pg_repository.py`), `verify-full`에 필요한 CA 파일(`sslrootcert`)을 Lambda 묶음에 넣는 부분은 아직 없다. 그래서 지금은 `require`로 시작하고, `verify-full` 전환은 backend 후속 작업(CA 파일 묶기)이 끝난 뒤에 한다. Supabase CA 파일을 어디서 받는지는 확인 필요(Supabase 문서에서 직접 확인한 뒤 적는다).
+`sslmode=require`는 암호화만 하고 **서버 인증서를 검증하지 않는다**(엔진의 psycopg/libpq). 엔진 코드는 `require`·`verify-ca`·`verify-full`을 받아들이지만(`pg_repository.py`), `verify-full`에 필요한 CA 파일(`sslrootcert`)을 **엔진(Python) Lambda** 묶음에 넣는 부분은 아직 없다. 그래서 엔진은 지금 `require`로 시작하고, `verify-full` 전환은 backend 후속 작업(CA 파일 묶기)이 끝난 뒤에 한다. 수집·감시자(Node) Lambda는 이와 달리 Supabase Root 2021 CA를 코드에 번들해 서버 인증서를 검증한다(#311). CA 파일은 Supabase 대시보드 **Database** → **Settings** → **SSL configuration** → **Download certificate**에서 받는다.
 
 1. **어디서:** AWS 콘솔(중앙 계정, SSO·MFA 로그인) > Secrets Manager > `EngineDbSecretArn` 비밀 > **Retrieve secret value** > **Edit** > **Plaintext**. (권장: 파일도 셸 기록도 남지 않는다.)
    **값:** 엔진용 한 줄을 붙여 넣는다. 줄바꿈 없이, 따옴표 없이, 비밀번호 관리자에서 복사한다.
@@ -315,6 +315,6 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | `password authentication failed for user "alarmops_…"` | 6단계 4번을 안 했거나, 주소의 비밀번호가 다르다 | 6단계 4번, 7단계 1·2번 |
 | `Tenant or user not found` | 풀러 사용자 이름에 `.프로젝트ID`가 빠졌다 | 7단계 표대로 `<사용자>.<프로젝트ID>` |
 | 엔진 로그에 `prepared statement ... does not exist` | 엔진이 6543(Transaction)에 붙었다 | 엔진 비밀의 포트를 5432로 |
-| 엔진을 `sslmode=verify-full`로 바꾸고 싶다 | 코드는 받지만 CA 파일(`sslrootcert`)을 묶는 부분이 없고 Supabase CA의 출처도 **확인 필요** | backend 후속 작업 전에는 `require`를 유지하고 허브에 알린다 |
+| 엔진을 `sslmode=verify-full`로 바꾸고 싶다 | 엔진(Python) 코드는 받지만 엔진 Lambda에 CA 파일(`sslrootcert`)을 묶는 부분이 없다(수집·감시자는 번들 CA로 이미 검증). CA는 대시보드 Database → Settings → SSL configuration에서 받는다 | backend 후속 작업 전에는 `require`를 유지하고 허브에 알린다 |
 | Lambda가 시작하지 않고 `sslmode` 언급 | 주소 끝에 `?sslmode=require`가 없다 | 7단계 1번 |
 | 수집 Lambda가 `self-signed certificate` 류의 TLS 오류 | 번들에 넣은 Supabase CA 상수와 서버 인증서가 맞지 않거나 CA가 만료됐다 | CA 상수 불일치·만료 → 허브에 알린다(상수 교체 PR, 재배포) |

@@ -1037,6 +1037,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
       postgresql://alarmops_monitor.<프로젝트ID>:<감시자 비밀번호>@<Connect 화면의 호스트 그대로>:6543/postgres?sslmode=require
       ```
       - `sslmode=require`가 없으면 감시자가 시작을 거부한다(`monitor.not_configured`). 소유자(`postgres.`) 주소는 넣지 않는다.
+      - 주소 끝의 `?sslmode=require`는 그대로 둔다. Lambda가 읽은 뒤 번들한 Supabase CA로 검증하는 연결 설정으로 바꿔 쓰므로, 이미 넣은 비밀을 다시 넣을 필요는 없다.
    6. 4-3 출력 `MonitorDbSecretArn`의 비밀(기본 이름 `alarmops/central/monitor-database-url`)에 넣는다. AWS 콘솔이면 Secrets Manager(서울) → 그 비밀 → **비밀 값 검색**(또는 **비밀 값 설정**) → **편집** → **일반 텍스트**에 한 줄만 붙이고 저장한다. 메모장은 저장하지 않고 닫는다. 터미널이면:
       ```bash
       aws sso login --profile dev
@@ -1091,7 +1092,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 증상 | 원인과 할 일 |
 |---|---|
 | 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 `central`의 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
-| 로그에 `monitor.store_dropped` (`code` 필드) | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. `code`로 가른다. `SELF_SIGNED_CERT_IN_CHAIN`·`CERT_HAS_EXPIRED`·`UNABLE_TO_*`·`ERR_TLS_CERT_ALTNAME_INVALID`(TLS)면 허브에 알린다. CA 상수 교체 PR과 재배포가 필요하다. `28P01`이면 비밀번호가 틀렸으니 5-2의 7번 4를 다시 한다. `08xxx`·`ECONN*`·`ETIMEDOUT`이면 DB 상태를 본다. `UNKNOWN`이면 허브에 로그 시각을 알린다. 비밀·DB 원인이면 고친 뒤 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
+| 로그에 `monitor.store_dropped` (`code` 필드) | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. `code`로 가른다. `SELF_SIGNED_CERT_IN_CHAIN`·`DEPTH_ZERO_SELF_SIGNED_CERT`·`CERT_HAS_EXPIRED`·`UNABLE_TO_*`(TLS 인증서)면 허브에 알린다. 번들한 Supabase Root 2021 CA(2031-04-26까지 유효)와 서버 인증서가 맞지 않거나 만료된 것이라 CA 상수 교체 PR과 재배포가 필요하다. `ERR_TLS_CERT_ALTNAME_INVALID`면 비밀 주소의 호스트가 pooler 인증서 이름과 다르다. CA 교체가 아니라 5-2의 7번 5대로 호스트를 Connect 화면 값 그대로 다시 넣는다. `28xxx`(`28P01` 등)이면 비밀번호·사용자가 틀렸으니 5-2의 7번 4·5를 다시 한다. `ENOTFOUND`·`EAI_AGAIN`이면 호스트 이름이 틀렸거나 DNS 문제다. 5-2의 7번 5의 호스트를 확인한다. `08xxx`·`57Pxx`·`ECONN*`·`ETIMEDOUT`·`EPIPE`·`EHOSTUNREACH`·`ENETUNREACH`면 DB 상태(Supabase 일시 중지·재시작·네트워크)를 본다. `UNKNOWN`이면 오류 메시지만으로 연결 실패로 판정된 경우다(코드 없음). 허브에 로그 시각을 알린다. 비밀·DB 원인이면 고친 뒤 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
 | 직원이 Google로 로그인했는데 메일이 계속 미확인, 콘솔 로그에 `user.google_bind.sso_confirm_failed` | 첫 로그인 때 자동 메일 확인이 DB 오류로 건너뛰어졌다(로그인은 정상). 다시 시도되지 않으므로 Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `DATABASE_URL_SECRET_ARN` | 감시자 DB 비밀 값이 비어 있거나, 연결 문자열 모양이 아니거나, `sslmode=require`(또는 `verify-ca`·`verify-full`)가 없다. Lambda는 `sslmode`가 없는 주소를 거부한다. 5-2의 7번 5·6을 다시 한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
