@@ -84,8 +84,11 @@ class PreflightWorkflow(unittest.TestCase):
     def test_ci_runs_the_preflight_tests_and_lints_the_role(self):
         ci = CI.read_text(encoding="utf-8")
         infra_job = ci[ci.index("\n  infra:") : ci.index("\n  e2e:")]
-        self.assertIn(".github/scripts/preflight-*.test.mjs", infra_job)
-        lint = [l for l in infra_job.splitlines() if "cfn-lint" in l and "infra/" in l]
+        runs = [l.strip() for l in infra_job.splitlines() if l.strip().startswith(("run:", "- run:"))]
+        runs = [re.sub(r"^(-\s*)?run:\s*", "", l) for l in runs]
+        node = [l for l in runs if l.startswith("node --test")]
+        self.assertTrue(any(".github/scripts/preflight-*.test.mjs" in l for l in node), node)
+        lint = [l for l in runs if "cfn-lint" in l and "infra/" in l]
         self.assertTrue(any("infra/preflight/preflight-role.yaml" in l for l in lint), lint)
 
 

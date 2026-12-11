@@ -12,7 +12,7 @@
 //   Row shapes the fake client returns (a query is routed by the table it names):
 //        TickHeartbeat      { name, lastStatus, lastFinishedAt (string|null), ageSec (number|null, computed by the DB clock) }
 //        cron.job           { jobname, active, command }
-//        net._http_response { status_code, ageSec }      (the query itself limits to the last 10 minutes)
+//        net._http_response { status_code, ageSec }      (the query itself limits to the last 10 minutes; the implementation also treats ageSec > 600 as no row)
 //        vault              { count }                    (select count(*) ... where name = 'tick_secret')
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -209,6 +209,18 @@ test('cron response: 200 OK; 401 NG with the tick_secret / TICK_SECRET hint; no 
   const none = await run(okRows({ responses: [] }));
   assert.equal(none.item('cron.response').ok, false);
   assert.equal(none.exitCode, 1);
+});
+
+test('cron response: the query is limited to 10 minutes, and a 200 older than 10 minutes is NG', async () => {
+  const r = await run(okRows());
+  const q = r.queries.filter((s) => /_http_response/i.test(s));
+  assert.ok(q.length >= 1);
+  for (const s of q) assert.match(s, /interval\s+'10\s+minutes?'|\b600\b/i, s);
+  const old200 = await run(okRows({ responses: [{ status_code: 200, ageSec: 601 }] }));
+  assert.equal(old200.item('cron.response').ok, false);
+  assert.equal(old200.exitCode, 1);
+  const edge = await run(okRows({ responses: [{ status_code: 200, ageSec: 600 }] }));
+  assert.equal(edge.item('cron.response').ok, true);
 });
 
 // ------------------------------------------------------------------ read-only transaction
