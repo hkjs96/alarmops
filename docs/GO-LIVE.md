@@ -1074,7 +1074,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
      ```sql
      select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := false);
      ```
-     4~5분 뒤 감시자가 당번(없으면 Admin 직원)에게 이메일과 Slack DM을 보낸다. 같은 실행에서 멈춘 작업은 1통으로 묶인다: 여럿이면 이메일 제목 `[SEV_1] [AlarmOps] 문제 N건: 틱 작업 … 외 N-1`에 작업마다 한 줄(`- 틱 작업 …: 사유`)이고, 하나면 제목 `[SEV_1] [AlarmOps] 이상: 틱 작업 …`과 Slack DM `틱 작업 …에 문제가 있습니다`다. Slack DM도 같은 제목·줄 형식이다. 받았으면 바로 다시 켠다.
+     4~5분 뒤 감시자가 당번(없으면 Admin 직원)에게 이메일과 Slack DM을 보낸다. 같은 실행에서 멈춘 작업은 1통으로 묶인다: 여럿이면 이메일 제목 `[SEV_1] [AlarmOps] 문제 N건: 틱 작업 … 외 N-1`에 작업마다 한 줄(`- 틱 작업 …: 사유`)이고, 하나면 제목 `[SEV_1] [AlarmOps] 이상: 틱 작업 …`과 Slack DM `틱 작업 …에 문제가 있습니다`다. Slack DM에는 제목이 없어서 본문 첫 줄이 `문제 N건`(복구는 `복구 N건`)이고, 그 아래에 같은 `- 틱 작업 …: 사유` 줄이 온다. 받았으면 바로 다시 켠다.
      ```sql
      select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := true);
      ```
