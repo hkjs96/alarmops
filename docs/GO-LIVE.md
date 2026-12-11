@@ -1074,11 +1074,11 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
      ```sql
      select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := false);
      ```
-     4~5분 뒤 감시자가 당번(없으면 Admin 직원)에게 이메일(제목 `[SEV_1] [AlarmOps] 이상: 틱 작업 …`)과 Slack DM(`틱 작업 …에 문제가 있습니다`)을 보낸다(멈춘 작업마다 1통씩 여러 통). 받았으면 바로 다시 켠다.
+     4~5분 뒤 감시자가 당번(없으면 Admin 직원)에게 이메일과 Slack DM을 보낸다. 같은 실행에서 멈춘 작업은 1통으로 묶인다: 여럿이면 이메일 제목 `[SEV_1] [AlarmOps] 문제 N건: 틱 작업 … 외 N-1`에 작업마다 한 줄(`- 틱 작업 …: 사유`)이고, 하나면 제목 `[SEV_1] [AlarmOps] 이상: 틱 작업 …`과 Slack DM `틱 작업 …에 문제가 있습니다`다. Slack DM도 같은 제목·줄 형식이다. 받았으면 바로 다시 켠다.
      ```sql
      select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := true);
      ```
-     - 확인: 1~2분 뒤 복구 알림(이메일 제목 `[SEV_3] [AlarmOps] 복구: 틱 작업 …`)이 온다. 3-5의 4번 조회로 `lastFinishedAt`이 다시 바뀌는 것을 본다. 틱이 멈춘 동안에는 인시던트 호출도 멈추므로 실고객이 연결된 뒤에는 하지 않는다.
+     - 확인: 1~2분 뒤 복구 알림(이메일 제목 `[SEV_3] [AlarmOps] 복구 N건: 틱 작업 … 외 N-1`, 하나면 `[SEV_3] [AlarmOps] 복구: 틱 작업 …`)이 온다. 3-5의 4번 조회로 `lastFinishedAt`이 다시 바뀌는 것을 본다. 틱이 멈춘 동안에는 인시던트 호출도 멈추므로 실고객이 연결된 뒤에는 하지 않는다.
 3. 확인: 정한 Slack 채널에 테스트 메시지가 오고, 그 채널 행에 확인 시각("Verified at …")이 찍힌다. 2번의 이메일이 온다. 문자·전화는 #10이 끝난 뒤에 온다.
 4. 다음 업무일 10:00 KST에 MSP 공용 채널에 요약이 1건 온다. 내용이 없으면 "해당 없음" 1줄이다(D-66 보충). 아무것도 안 오면 아래 "막혔을 때 (5단계)" 표의 `digest` 줄을 보고 허브에 알린다.
 5. 결과를 허브에 알린다: "Slack 왔다 / 이메일 왔다 / 요약 왔다 / 안 왔다".
