@@ -19,10 +19,14 @@ export function setup(): void {
 export async function teardown(): Promise<void> {
   const id = process.env.TEST_RUN_ID;
   if (!url || !perDb || !id) return;
+  // Cleanup only: a failure here must not turn a green run red (vitest would exit 1 with "Startup Error"). No names or URLs in the warning.
   const c = new pg.Client({ connectionString: url });
-  await c.connect();
   try {
+    await c.connect();
     const rows = (await c.query(`SELECT datname FROM pg_database WHERE datname LIKE $1`, [`t\\_${id}\\_%`])).rows as { datname: string }[];
     for (const r of rows) await c.query(`DROP DATABASE IF EXISTS "${r.datname}" WITH (FORCE)`);
-  } finally { await c.end(); }
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    console.warn(`test databases of this run were not dropped (${err.code ?? 'no code'}: ${err.message ?? 'unknown'})`);
+  } finally { await c.end().catch(() => undefined); }
 }
