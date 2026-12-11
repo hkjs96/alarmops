@@ -17,6 +17,8 @@ const MIGRATIONS_DIR = new URL('../../../db/prisma/migrations/', import.meta.url
 export const ALL_MIGRATIONS: string[] = readdirSync(MIGRATIONS_DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()
   .map((m) => readFileSync(new URL(`${m}/migration.sql`, MIGRATIONS_DIR), 'utf8'));
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL || '';
+/** Name prefix of the per-file databases; test/globalSetup.ts drops `<prefix><run id>_*` after the run. */
+export const TEST_DB_PREFIX = `t_${process.env.TEST_RUN_ID ?? 'x'}_`;
 export const TEST_PG_POOLER: 'direct' | 'transaction' = process.env.TEST_PG_POOLER === 'transaction' ? 'transaction' : 'direct';
 
 export interface TestDb {
@@ -41,19 +43,29 @@ export async function openTestDb(): Promise<TestDb> {
     // One DATABASE per test file (not only one schema): advisory locks are per database, and the store takes some with
     // fixed keys (outbox lane 'alarmops:outbox-claim'/'SMS', login domain, …). In one shared database a test that holds
     // the SMS lane lock (review-sql) made the claim of any other file fail with lock_timeout 55P03 (#322).
-    const name = `t_${randomBytes(6).toString('hex')}`;
-    const schema = name;
+    // The databases are dropped once, after every file has finished (test/globalSetup.ts): a DROP DATABASE forces an
+    // immediate checkpoint, which would stall the files still running under the store's 4.5 s / 3 s limits.
+    // TEST_PG_POOLER=transaction: a transaction-mode pooler routes by the one database in the URL and cannot CREATE
+    // DATABASE, so there the files share the URL's database and only the schema is per file (and dropped at close).
+    const perDb = TEST_PG_POOLER !== 'transaction';
+    const schema = `t_${randomBytes(6).toString('hex')}`;
     const base = new URL(TEST_DATABASE_URL);
-    const own = new URL(TEST_DATABASE_URL);
-    own.pathname = `/${name}`;
-    const url = own.toString();
-    const root = new pg.Client({ connectionString: base.toString() });
-    await root.connect();
-    try { await root.query(`CREATE DATABASE "${name}"`); } finally { await root.end(); }
+    let url = base.toString();
+    if (perDb) {
+      const own = new URL(TEST_DATABASE_URL);
+      own.pathname = `/${TEST_DB_PREFIX}${schema.slice(2)}`;
+      url = own.toString();
+      const root = new pg.Client({ connectionString: base.toString() });
+      await root.connect();
+      try { await root.query(`CREATE DATABASE "${decodeURIComponent(own.pathname.slice(1))}"`); } finally { await root.end(); }
+    }
     const admin = new pg.Client({ connectionString: url });
     await admin.connect();
     try {
-      await admin.query('CREATE EXTENSION IF NOT EXISTS "citext" WITH SCHEMA public');
+      // citext lives in `public` of the database; without a database per file two files may race to create it.
+      for (let i = 0; ; i++) {
+        try { await admin.query('CREATE EXTENSION IF NOT EXISTS "citext" WITH SCHEMA public'); break; } catch (e) { if (i >= 5) throw e; await new Promise((r) => setTimeout(r, 100 * (i + 1))); }
+      }
       await admin.query(`CREATE SCHEMA "${schema}"`);
       await admin.query(`SET search_path = "${schema}", public`);
       for (const m of ALL_MIGRATIONS) await admin.query(m);
@@ -68,18 +80,25 @@ export async function openTestDb(): Promise<TestDb> {
       client, label: 'sql:postgres', concurrent: true, url,
       // Housekeeping, not the code under test: runs on its own connection, outside the store's production limits
       // (statement_timeout 4.5 s, lock_timeout 3 s, which a TRUNCATE of every table in a loaded CI database can exceed;
-      // the lock waits of the tables add up inside one statement). Its own, generous limits still turn a leaked lock
-      // into an error instead of a hang.
+      // the lock waits of the tables add up inside one statement). Its own, generous limits (SET LOCAL: no startup
+      // options, so it also works through a transaction pooler) still turn a leaked lock into an error, not a hang.
       reset: async () => {
-        const a = new pg.Client({ connectionString: url, options: '-c statement_timeout=60000 -c lock_timeout=30000' });
+        const a = new pg.Client({ connectionString: url });
         await a.connect();
-        try { await a.query(`TRUNCATE ${tables} RESTART IDENTITY CASCADE`); } finally { await a.end(); }
+        try {
+          await a.query('BEGIN');
+          await a.query(`SET LOCAL statement_timeout = '60s'`);
+          await a.query(`SET LOCAL lock_timeout = '30s'`);
+          await a.query(`TRUNCATE ${tables} RESTART IDENTITY CASCADE`);
+          await a.query('COMMIT');
+        } finally { await a.end(); }
       },
       close: async () => {
         await client.close?.();
-        const a = new pg.Client({ connectionString: base.toString() });
+        if (perDb) return; // the database goes with the run (globalSetup teardown)
+        const a = new pg.Client({ connectionString: url });
         await a.connect();
-        try { await a.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); } finally { await a.end(); }
+        try { await a.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); } finally { await a.end(); }
       },
     };
   }
