@@ -413,24 +413,22 @@ http://localhost:3107/auth/dev-login?as=admin
 
 틱은 DB가 1분마다 콘솔의 `POST /api/internal/tick`을 부르는 것이다. 이게 돌아야 에스컬레이션과 발송 대기열이 움직인다.
 
-1. Supabase에서 확장 `pg_cron`과 `pg_net`이 켜져 있는지 확인한다. 꺼져 있으면 확장(Extensions) 설정을 찾아 켠다.
+1. 확장 `pg_cron`·`pg_net`은 3번 스크립트가 켠다. 다만 Git Bash에서 `psql --version`이 나와야 한다. 안 나오면 `docs/SETUP-WINDOWS.md` 1-1을 따른다.
 2. Supabase Vault에 `tick_secret`을 저장한다. (Vercel이 아니라 **Supabase** 대시보드다. 왼쪽 **Integrations** → **Vault** → **Secrets** 탭 → **Add new secret**. 11/19 실제 화면 확인)
    - 이름: 정확히 `tick_secret`
    - 값: 3-3에서 만든 `TICK_SECRET`과 **같은 값**
-3. SQL Editor에서 `docs/API-CONTRACT.md` §5의 `cron.schedule('alarmops-tick', ...)`을 실행한다. 아래가 그 SQL이다. `<console-host>` 한 곳만 바꾼다.
-   ```sql
-   -- Supabase (D-23). 비밀은 Vault에 두고 SQL에 평문으로 쓰지 않는다. 호출 타임아웃은 60초 이상(§5 "예산").
-   select cron.schedule('alarmops-tick', '* * * * *', $$
-     select net.http_post(
-       url     := 'https://<console-host>/api/internal/tick',
-       headers := jsonb_build_object('content-type', 'application/json',
-                    'authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'tick_secret')),
-       body    := jsonb_build_object('scheduledAt', to_char(date_trunc('minute', now()) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:00"Z"')),
-       timeout_milliseconds := 60000);
-   $$);
+3. 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
+   ```bash
+   psql "<접속 주소>" -v console_host=<프로젝트>.vercel.app -f db/sql/tick-cron.sql
    ```
-   - 값: URL은 배포 주소. `<console-host>`를 `<프로젝트>.vercel.app`처럼 `https://` 없이 호스트만 넣는다.
-   - 비밀 값은 SQL에 쓰지 않는다. SQL은 Vault에서 읽는다.
+   - 확인: 마지막에 `alarmops-tick | * * * * *`가 **1행**만 나온다. 다시 실행해도 1행이다.
+   - 실패하면 아무것도 바뀌지 않는다(한 트랜잭션). 메시지에 `tick_secret`이 있으면 2번을, `not a bare host`면 호스트를 다시 본다.
+   - 다른 사용자가 만든 `alarmops-tick`은 스크립트가 못 볼 수 있다. Supabase의 **Integrations** → **Cron**에서 `alarmops-tick`이 1개인지 눈으로 확인한다.
+   - 비밀 값은 SQL에 쓰지 않는다. 명령은 Vault에서 읽는다.
+   - 되돌리기(확장은 그대로 둔다):
+     ```sql
+     select cron.unschedule('alarmops-tick');
+     ```
 4. 2분 기다린 뒤 SQL Editor에서 틱이 돌았는지 본다.
    ```sql
    select name, "lastFinishedAt", "lastStatus" from "TickHeartbeat" order by name;
@@ -480,7 +478,9 @@ http://localhost:3107/auth/dev-login?as=admin
 | 모든 주소가 503 | `CONSOLE_ORIGIN`이 없거나 `https://…` 모양이 아니다 |
 | 실행 요약에 `Rollback FAILED` 또는 `no previous production deployment` (자동 되돌리기 실패) | production은 아직 새(고장난) 배포다. Vercel 대시보드 → 프로젝트 → Deployments → 마지막 정상 production 배포 → `⋮` → Promote. 그 뒤 `curl -s -o /dev/null -w "%{http_code}" https://<콘솔>/login`이 `200`인지 본다. 원인을 고쳐 다시 배포한다 |
 | 실행 요약에 "restored deployment ALSO fails" | 이전 배포도 고장이다(환경변수·`TICK_SECRET` 등 Vercel 설정). 설정을 고치고 `deploy-console`을 Run workflow로 다시 실행한다 |
-| `TickHeartbeat`가 안 바뀜 | Vault의 `tick_secret`과 Vercel의 `TICK_SECRET`이 다르거나(401), SQL의 `<console-host>`를 안 바꿨다. 두 값을 맞추고 3-5를 다시 본다 |
+| `TickHeartbeat`가 안 바뀜, `net._http_response`의 `status_code`가 401 | Vault의 `tick_secret`과 Vercel의 `TICK_SECRET`이 다르다. 두 값을 맞춘다(스크립트는 다시 안 해도 된다). `alarmops-tick`이 다른 소유자 것이라는 메시지면 그 사용자로 `cron.unschedule`한 뒤 다시 실행한다 |
+| `schema "cron" does not exist`, `extension "pg_cron" is not available` | 예전 SQL Editor 방식으로 실행했다. 3-5의 3번 스크립트를 실행한다. not available이면 허브에 알린다 |
+| `console_host … not a bare host` | `-v console_host=호스트`를 빠뜨렸거나 `<console-host>`·`https://`를 넣었다. 호스트만 넣어 다시 실행한다 |
 | `lastStatus`가 `ERROR` | 허브에 그 행의 `name`과 시각을 알린다. 값(비밀)은 보내지 않는다 |
 
 ### 배경 (읽지 않아도 된다)
