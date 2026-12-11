@@ -1,0 +1,73 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AlarmOps preflight role (#314): a read-only GitHub OIDC role for the preflight workflow (environment preflight).
+  A person uploads this template once in the CloudFormation console (stack name alarmops-preflight, CAPABILITY_NAMED_IAM, see
+  docs/GO-LIVE.md 4-7). It is NOT under infra/aws/ on purpose: a change there wakes deploy-central. The role name is outside
+  AlarmOpsCentral-* / alarmops-central-*, so the central deploy roles (iam:CreateRole / UpdateRole on those prefixes only)
+  cannot change it. Four read actions, no managed policy, no secret value, no write.
+
+Parameters:
+  GitHubOidcProviderArn:
+    Type: String
+    AllowedPattern: '^arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/token\.actions\.githubusercontent\.com$'
+    Description: The existing GitHub OIDC provider (the one central-bootstrap.yaml created or was given; its output GitHubOidcProviderArn).
+  GitHubRepo:
+    Type: String
+    Default: hkjs96@75015048/alarmops@1451138684
+    AllowedPattern: '^[A-Za-z0-9._-]+(@[0-9]+)?/[A-Za-z0-9._-]+(@[0-9]+)?$'
+    Description: The sub format GitHub sends (owner@ownerId/repo@repoId), the same value as central-bootstrap.yaml. The trust policy accepts only repo:<this>:environment:preflight.
+  AlarmTopicName:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9_-]{1,256}$'
+    Description: Name of the SNS topic, the last part of the ALARM_TOPIC_ARN variable. No default on purpose; the role may list subscriptions of this topic only.
+  MonitorDbSecretName:
+    Type: String
+    Default: alarmops/central/monitor-database-url
+    AllowedPattern: '^alarmops/central/[A-Za-z0-9/_+=.@-]{1,170}$'
+    Description: Same as the central.yaml parameter. The role may DescribeSecret (existence and stages, never the value) on this secret only.
+
+Resources:
+  PreflightRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AlarmOpsPreflight-Read
+      Description: Read-only GitHub OIDC role for the preflight workflow (environment preflight).
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Federated: !Ref GitHubOidcProviderArn
+            Action: "sts:AssumeRoleWithWebIdentity"
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepo}:environment:preflight"
+      Policies:
+        - PolicyName: preflight-read
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: WatcherAlarm
+                Effect: Allow
+                Action: "cloudwatch:DescribeAlarms"
+                Resource: !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:alarmops-monitor-watcher-errors"
+              - Sid: DbSecretExists
+                Effect: Allow
+                Action: "secretsmanager:DescribeSecret"
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${MonitorDbSecretName}-??????"
+              - Sid: AlarmTopicSubscriptions
+                Effect: Allow
+                Action: "sns:ListSubscriptionsByTopic"
+                Resource: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlarmTopicName}"
+              # ListEmailIdentities has no resource-level permission.
+              - Sid: SesIdentityList
+                Effect: Allow
+                Action: "ses:ListEmailIdentities"
+                Resource: "*"
+
+Outputs:
+  PreflightRoleArn:
+    Description: GitHub variable PREFLIGHT_ROLE_ARN (environment preflight).
+    Value: !GetAtt PreflightRole.Arn
