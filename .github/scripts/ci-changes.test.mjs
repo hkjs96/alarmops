@@ -255,7 +255,7 @@ test('docs and root files read by tests turn on the jobs that run those tests', 
   assert.deepEqual(on(run(['docs/SETUP-SUPABASE.md'])), ['test']);          // db/scripts/demo-data.test.mjs (npm test)
   assert.deepEqual(on(run(['docs/GO-LIVE.md'])), ['infra', 'test']);        // infra tests + demo-data.test.mjs
   assert.deepEqual(on(run(['docs/decisions/DECISIONS.md'])), ['infra']);    // test_replica_check.py, test_pr_risk.py
-  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['engine']);          // test_periodic_sync_repo_checks.py
+  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['db', 'engine', 'test']); // test_periodic_sync_repo_checks.py, db/scripts/test-tick-cron.mjs (test:db)
   assert.deepEqual(on(run(['CLAUDE.md'])), ['infra']);                      // test_pr_risk.py
   assert.deepEqual(on(run(['.gitignore'])), ['infra']);                     // test_rehearsal_harness.py
 });
