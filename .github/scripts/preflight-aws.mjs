@@ -38,7 +38,7 @@ export async function runAwsPreflight({ env, runner }) {
   };
 
   if (env.CREDS_OUTCOME !== 'success') {
-    for (const id of IDS) add(id, false, 'AWS 자격 얻기 실패(역할 가정) → GO-LIVE 4-7의 1·2');
+    for (const id of IDS) add(id, false, 'AWS 자격 얻기 실패(역할 가정) → GO-LIVE 4-7 준비');
   } else {
     let account = null;
     try {

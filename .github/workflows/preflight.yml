@@ -59,7 +59,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 20
-          cache: npm
+          # No npm cache here: this job holds DEV_DATABASE_URL, so it never restores code from a shared cache.
       # The connection strings are given only to the next step and to the check step (like prod-db.yml), never to the job or to npm ci.
       - name: Check the connection strings and hide them in the log
         id: mask

@@ -480,7 +480,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | 모든 주소가 503 | `CONSOLE_ORIGIN`이 없거나 `https://…` 모양이 아니다 |
 | 실행 요약에 `Rollback FAILED` 또는 `no previous production deployment` (자동 되돌리기 실패) | production은 아직 새(고장난) 배포다. Vercel 대시보드 → 프로젝트 → Deployments → 마지막 정상 production 배포 → `⋮` → Promote. 그 뒤 `curl -s -o /dev/null -w "%{http_code}" https://<콘솔>/login`이 `200`인지 본다. 원인을 고쳐 다시 배포한다 |
 | 실행 요약에 "restored deployment ALSO fails" | 이전 배포도 고장이다(환경변수·`TICK_SECRET` 등 Vercel 설정). 설정을 고치고 `deploy-console`을 Run workflow로 다시 실행한다 |
-| `TickHeartbeat`가 안 바뀜 | Vault의 `tick_secret`과 Vercel의 `TICK_SECRET`이 다르거나(401), SQL의 `<console-host>`를 안 바꿨다. 두 값을 맞추고 3-5를 다시 본다 먼저 `preflight`(4-7)를 실행하면 확장·cron·401·Vault를 한 번에 본다 |
+| `TickHeartbeat`가 안 바뀜 | Vault의 `tick_secret`과 Vercel의 `TICK_SECRET`이 다르거나(401), SQL의 `<console-host>`를 안 바꿨다. 두 값을 맞추고 3-5를 다시 본다. 먼저 `preflight`(4-7)를 실행하면 확장·cron·401·Vault를 한 번에 본다 |
 | `lastStatus`가 `ERROR` | 허브에 그 행의 `name`과 시각을 알린다. 값(비밀)은 보내지 않는다 |
 
 ### 배경 (읽지 않아도 된다)
@@ -827,9 +827,9 @@ http://localhost:3107/auth/dev-login?as=admin
 
 **한 번만 준비**
 
-1. CloudFormation 콘솔(서울)에서 `infra/preflight/preflight-role.yaml`을 올려 스택 `alarmops-preflight`를 만든다(4-1과 같은 방식, `CAPABILITY_NAMED_IAM`). 파라미터는 `GitHubOidcProviderArn`(4-1의 공급자 ARN), `GitHubRepo`(4-1과 같은 값), `AlarmTopicName`이다. `AlarmTopicName`에는 `ALARM_TOPIC_ARN` 맨 끝 이름(`arn:…:계정:` 뒤)을 넣는다(5-2의 1에서 정한 주제 이름과 같아야 한다).
+1. CloudFormation 콘솔(서울)에서 `infra/preflight/preflight-role.yaml`을 올려 스택 `alarmops-preflight`를 만든다(4-1과 같은 방식, `CAPABILITY_NAMED_IAM`). 파라미터는 `GitHubOidcProviderArn`(4-1의 공급자 ARN), `GitHubRepo`(4-1과 같은 값), `AlarmTopicName`이다. `AlarmTopicName`에는 `ALARM_TOPIC_ARN` 맨 끝 이름(`arn:…:계정:` 뒤)을 넣는다(5-2의 1에서 정한 주제 이름과 같아야 한다). `MonitorDbSecretName`은 기본값(`alarmops/central/monitor-database-url`)을 그대로 둔다. 4-3에서 감시자 DB 비밀 이름을 바꿨을 때만 같은 이름을 넣는다(다르면 `secret` 행이 NG).
 2. 출력 `PreflightRoleArn`을 복사한다.
-3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다.
+3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 빠뜨리지 않는다(확인: Environments → `preflight`에 `main`만 보인다). 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다.
 
 이 역할은 읽기 4개(경보 조회, 비밀 존재 조회, SNS 구독 조회, SES 신원 목록)만 있고, 비밀 값 읽기와 쓰기는 없다. 배포 역할과 별개이고, 배포 역할은 이 역할을 바꿀 수 없다.
 
@@ -849,7 +849,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | `sns`만 NG이고 AlarmTopicName 안내가 있다 | 스택의 `AlarmTopicName`이 `ALARM_TOPIC_ARN`의 이름과 다르다. 스택 파라미터를 고친다 |
 
 - heartbeat는 `lastStatus=ERROR`도 NG로 본다. 그래서 `/health`는 OK인데 preflight는 NG일 수 있다. 이때는 preflight가 맞다고 보고 3단계 막혔을 때 표를 따른다.
-- 이 점검은 값을 고치지 않는다. 고치는 일은 각 절(3-4, 3-5, 4-2, 4-4, 5-2)에서 한다.
+- 이 점검은 값을 고치지 않는다. 고치는 일은 각 절(3-5, 4-2, 4-3, 4-4, 5-2)에서 한다.
 - 지우려면 스택 `alarmops-preflight`와 환경 `preflight`를 지운다. 다른 리소스에는 영향이 없다.
 
 ### 참고: 필요할 때만 하는 것

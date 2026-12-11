@@ -95,11 +95,11 @@ export function judgeHeartbeat(job, rows) {
 export function judgeCronJob(rows) {
   const id = 'cron.job';
   const jobs = rows ?? [];
-  if (jobs.length === 0) return ng(id, 'alarmops-tick 작업 없음 → 3-4(cron 등록)');
-  if (jobs.length > 1) return ng(id, `alarmops-tick 작업이 ${jobs.length}개(1개여야 함) → 3-4`);
+  if (jobs.length === 0) return ng(id, 'alarmops-tick 작업 없음 → 3-5(cron 등록)');
+  if (jobs.length > 1) return ng(id, `alarmops-tick 작업이 ${jobs.length}개(1개여야 함) → 3-5`);
   const j = jobs[0];
-  if (j.active !== true) return ng(id, '작업이 꺼져 있음(active=false) → 3-4');
-  if (typeof j.command !== 'string' || j.command.includes('<console-host>')) return ng(id, '명령에 <console-host> 자리표시자가 남아 있음 → 3-4');
+  if (j.active !== true) return ng(id, '작업이 꺼져 있음(active=false) → 3-5');
+  if (typeof j.command !== 'string' || j.command.includes('<console-host>')) return ng(id, '명령에 <console-host> 자리표시자가 남아 있음 → 3-5');
   return ok(id, '작업 1개, 켜짐, 자리표시자 없음');
 }
 
@@ -117,7 +117,7 @@ export function judgeVault(rows) {
   const id = 'vault.tick_secret';
   const n = Number((rows ?? [])[0]?.count);
   if (n === 1) return ok(id, 'tick_secret 이름 1개(값은 읽지 않음)');
-  return ng(id, `Vault에 tick_secret ${Number.isFinite(n) ? n : '?'}개(1개여야 함) → 3-3`);
+  return ng(id, `Vault에 tick_secret ${Number.isFinite(n) ? n : '?'}개(1개여야 함) → 3-5`);
 }
 
 export function renderSummary(items) {
@@ -187,6 +187,8 @@ async function main() {
   const connect = async () => {
     if (!url) throw new Error('no connection string');
     const client = new pg.Client({ connectionString: stripSslParams(url), ssl: { rejectUnauthorized: true, ca: CA }, connectionTimeoutMillis: 10000 });
+    // A dropped connection emits 'error' on the client; swallow it so Node never prints its message (which may name the host).
+    client.on('error', () => {});
     await client.connect();
     return client;
   };
