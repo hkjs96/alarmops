@@ -265,3 +265,26 @@ test('docs that no test reads still run nothing', () => {
   assert.deepEqual(on(o), []);
   assert.equal(o.docs_only, 'true');
 });
+
+// The preflight-db tests read packages/core sources as text, so a change there must run the infra job (which runs them).
+test('packages/core/src/tick.ts alone turns on infra', () => {
+  assert.ok(on(run(['packages/core/src/tick.ts'])).includes('infra'));
+});
+
+test('packages/core/src/dbTls.ts alone turns on infra', () => {
+  assert.ok(on(run(['packages/core/src/dbTls.ts'])).includes('infra'));
+});
+
+test('every packages/ path read by a .github/scripts/*.test.mjs turns on infra', () => {
+  const dir = fileURLToPath(new URL('./', import.meta.url));
+  const self = fileURLToPath(import.meta.url);
+  const found = [];
+  for (const n of readdirSync(dir).filter((x) => x.endsWith('.test.mjs'))) {
+    const f = join(dir, n);
+    if (f === self) continue;
+    for (const m of readFileSync(f, 'utf8').matchAll(/\bpackages\/[\w./-]+\.\w+/g)) found.push([n, m[0]]);
+  }
+  assert.ok(found.some(([, p]) => p === 'packages/core/src/tick.ts'), 'preflight-db.test.mjs reads tick.ts');
+  assert.ok(found.some(([, p]) => p === 'packages/core/src/dbTls.ts'), 'preflight-db.test.mjs reads dbTls.ts');
+  for (const [n, p] of found) assert.ok(on(run([p])).includes('infra'), `${p} (read by ${n}) must turn on infra`);
+});

@@ -6,6 +6,7 @@ name: ci
 #   changed path                                   jobs that run
 #   apps/**                                        test, e2e, e2e-live
 #   packages/** (not store-sql)                    test, e2e, e2e-live
+#   packages/core/src/tick.ts, dbTls.ts            test, e2e, e2e-live, infra (preflight drift tests)
 #   packages/store-sql/**                          test, e2e, e2e-live, db
 #   services/ingest/**                             test
 #   services/alarm-engine/**                       engine, infra (infra tests read its sources)
@@ -242,11 +243,11 @@ jobs:
           python-version: "3.12"
       - run: pip install "cfn-lint==1.60.1"
       - name: cfn-lint (customer stack, central bus, central SAM bundle, bootstrap, alerts)
-        run: cfn-lint infra/customer-stack/template.yaml infra/aws/central-bus.yaml infra/aws/central.yaml infra/aws/central-bootstrap.yaml infra/aws/central-alerts.yaml
+        run: cfn-lint infra/customer-stack/template.yaml infra/aws/central-bus.yaml infra/aws/central.yaml infra/aws/central-bootstrap.yaml infra/aws/central-alerts.yaml infra/preflight/preflight-role.yaml
       - name: Template structure tests (roles, trust, Deny rules)
         run: python -m unittest discover -s infra/test -v
       - name: Workflow script tests (console deploy environment check, bus allow list)
-        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs
+        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/preflight-*.test.mjs
 
   e2e:
     needs: changes

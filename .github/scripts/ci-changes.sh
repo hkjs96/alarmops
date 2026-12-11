@@ -103,6 +103,8 @@ while IFS= read -r -d '' f; do
     docs/*|.claude/worktrees/*|.env.example) ;;
     apps/*) set_flags test e2e e2e_live ;;
     packages/store-sql/*) set_flags test e2e e2e_live db ;;
+    # preflight-db.test.mjs reads these two sources as text (drift check), so a change must run the infra job too.
+    packages/core/src/tick.ts|packages/core/src/dbTls.ts) set_flags test e2e e2e_live infra ;;
     packages/*) set_flags test e2e e2e_live ;;
     services/ingest/*) set_flags test ;;
     services/alarm-engine/*) set_flags engine infra ;;

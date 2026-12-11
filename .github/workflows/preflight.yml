@@ -1,0 +1,119 @@
+name: preflight
+
+# Read-only check of the central setup, started by a person (workflow_dispatch, no inputs). Nothing is written anywhere.
+# Guide: docs/GO-LIVE.md 4-7. Three jobs, each in its own environment, each with only the secrets or the role it needs:
+#   vars  (environment central)   the four GitHub variables are set and well-formed; passes the topic NAME and a hash of the SES identity name on
+#   db    (environment dev)       pg_cron job, last cron response, Vault secret name (never the value), TickHeartbeat (one READ ONLY transaction, rolled back)
+#   aws   (environment preflight) role AlarmOpsPreflight-Read (infra/preflight/preflight-role.yaml): watcher alarm, DB secret exists, SNS subscription, SES identity
+# Each job writes a table (item | OK/NG | what to do) to the job summary and fails when any row is NG. Values (hosts, accounts,
+# addresses, passwords) are never printed. The jobs run only from main (environment rules also limit the branch).
+# Actions are pinned to the same commit SHAs as deploy-central.yml. Values reach scripts through env:, never inside run:.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: preflight
+  cancel-in-progress: false
+
+jobs:
+  vars:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: central
+    permissions:
+      contents: read
+    outputs:
+      topic_name: ${{ steps.check.outputs.topic_name }}
+      ses_identity_sha256: ${{ steps.check.outputs.ses_identity_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      - name: Check the central variables
+        id: check
+        env:
+          SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
+          SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
+          SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
+          ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
+        run: node .github/scripts/preflight-vars.mjs
+
+  db:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: dev
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+          # No npm cache here: this job holds DEV_DATABASE_URL, so it never restores code from a shared cache.
+      # The connection strings are given only to the next step and to the check step (like prod-db.yml), never to the job or to npm ci.
+      - name: Check the connection strings and hide them in the log
+        id: mask
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/mask-db-urls.mjs
+      - name: Say what is missing
+        if: ${{ failure() && steps.mask.outcome == 'failure' }}
+        run: |
+          {
+            echo '## preflight: DB'
+            echo
+            echo '| 항목 | 결과 | 조치 |'
+            echo '| --- | --- | --- |'
+            echo '| DB 연결 정보 | NG | DB 연결 정보 없음/형식 오류 → SETUP-SUPABASE (환경 dev의 DEV_DATABASE_URL, DEV_DIRECT_URL) |'
+          } >> "$GITHUB_STEP_SUMMARY"
+      # --ignore-scripts: no install script runs. No secret in this step.
+      - run: npm ci --ignore-scripts
+      - name: Check the database (read only)
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/preflight-db.mjs
+
+  aws:
+    needs: vars
+    # Runs even when vars failed (the table should show every row). A skipped or cancelled run does not.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: preflight
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      # A failed assume is a result, not a crash: the next step turns it into NG rows that say what to look at (GO-LIVE 4-7).
+      - name: Assume the read-only role
+        id: creds
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.PREFLIGHT_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          role-session-name: alarmops-preflight
+      - name: Check AWS (read only)
+        env:
+          CREDS_OUTCOME: ${{ steps.creds.outcome }}
+          TOPIC_NAME: ${{ needs.vars.outputs.topic_name }}
+          SES_IDENTITY_SHA256: ${{ needs.vars.outputs.ses_identity_sha256 }}
+        run: node .github/scripts/preflight-aws.mjs
