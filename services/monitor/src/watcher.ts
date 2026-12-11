@@ -135,7 +135,8 @@ export function buildBundleMessage(items: BundleItem[], target: Target): Outboun
   const first = labelOf(sorted[0]!.claim.name);
   const head = kind === 'recover' ? '복구' : kind === 'repeat' ? '계속' : '문제';
   const loud = kind !== 'recover' && sorted.some((i) => !DAILY_NAMES.has(i.claim.name));
-  const body = sorted.map((i) => `- ${labelOf(i.claim.name)}: ${kind === 'recover' ? '정상으로 돌아왔습니다' : (i.problem?.reason ?? '확인 필요')}`);
+  // The Slack adapter sends the text only (no title), so the first line carries the kind and count.
+  const body = [`${head} ${n}건`, ...sorted.map((i) => `- ${labelOf(i.claim.name)}: ${kind === 'recover' ? '정상으로 돌아왔습니다' : (i.problem?.reason ?? '확인 필요')}`)];
   if (loud) body.push(NOTE);
   const tagOf = (c: Claim) => `${c.name}:${c.openedAt.toISOString()}:${c.kind === 'recover' ? 'recovered' : c.repeat}`;
   const h = createHash('sha256').update(sorted.map((i) => tagOf(i.claim)).join('\n')).digest('hex').slice(0, 16);
