@@ -18,7 +18,7 @@
 - [1단계 — 결정](#1단계--결정-사람-먼저-다른-단계를-막는다)
 - [2단계 — GitHub·DB 기반](#2단계--githubdb-기반-사람-30분)
 - [3단계 — 콘솔 배포(Vercel)](#3단계--콘솔-배포vercel-사람--에이전트)
-- [4단계 — AWS 중앙 계정(서울)](#4단계--aws-중앙-계정서울-에이전트-템플릿--사람-배포)
+- [4단계 — AWS 중앙 계정(서울)](#4단계--aws-중앙-계정서울-에이전트-템플릿--사람-배포) · 막히면 먼저 [4-7 preflight](#4-7-사람-preflight-점검)
 - [5단계 — 알림 발송](#5단계--알림-발송-에이전트-1단계-결정-후)
 - [6단계 — 알람 자동 생성](#6단계--알람-자동-생성-에이전트)
 - [7단계 — 파일럿 고객 연결](#7단계--파일럿-고객-연결-사람)
@@ -480,7 +480,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | 모든 주소가 503 | `CONSOLE_ORIGIN`이 없거나 `https://…` 모양이 아니다 |
 | 실행 요약에 `Rollback FAILED` 또는 `no previous production deployment` (자동 되돌리기 실패) | production은 아직 새(고장난) 배포다. Vercel 대시보드 → 프로젝트 → Deployments → 마지막 정상 production 배포 → `⋮` → Promote. 그 뒤 `curl -s -o /dev/null -w "%{http_code}" https://<콘솔>/login`이 `200`인지 본다. 원인을 고쳐 다시 배포한다 |
 | 실행 요약에 "restored deployment ALSO fails" | 이전 배포도 고장이다(환경변수·`TICK_SECRET` 등 Vercel 설정). 설정을 고치고 `deploy-console`을 Run workflow로 다시 실행한다 |
-| `TickHeartbeat`가 안 바뀜 | Vault의 `tick_secret`과 Vercel의 `TICK_SECRET`이 다르거나(401), SQL의 `<console-host>`를 안 바꿨다. 두 값을 맞추고 3-5를 다시 본다 |
+| `TickHeartbeat`가 안 바뀜 | Vault의 `tick_secret`과 Vercel의 `TICK_SECRET`이 다르거나(401), SQL의 `<console-host>`를 안 바꿨다. 두 값을 맞추고 3-5를 다시 본다 먼저 `preflight`(4-7)를 실행하면 확장·cron·401·Vault를 한 번에 본다 |
 | `lastStatus`가 `ERROR` | 허브에 그 행의 `name`과 시각을 알린다. 값(비밀)은 보내지 않는다 |
 
 ### 배경 (읽지 않아도 된다)
@@ -821,6 +821,37 @@ http://localhost:3107/auth/dev-login?as=admin
 5. `bash infra/scripts/rehearsal/cleanup.sh --profile rehearsal-b --confirm-account 12자리 --run-id 이름 [--stack]`. B 계정을 계속 쓰면 여기서 멈춘다. 연결을 끊을 때만 사람이 `bus-allowlist remove`를 하고, 시험 고객사를 더 쓰지 않으면 콘솔 고객사 화면에서 **Terminate…**로 해지 체크리스트를 닫는다(`infra/customer-stack/OFFBOARDING.md`). 계정 하나만 비활성화하는 버튼은 없다(고객사 단위 Suspend/Terminate뿐).
 6. 결과를 허브에 알린다. 항목별로 "됐다/안 됐다/TIMEOUT/SKIP"과 오류 코드만 보낸다. 로그(`rehearsal-logs/`)는 올리지 않는다.
 
+### 4-7. [사람] preflight 점검
+
+막히면 먼저 preflight를 돌린다. 읽기만 하는 점검이라 아무것도 바꾸지 않는다. 변수(central), 개발 DB(pg_cron 작업·응답·Vault 이름·TickHeartbeat), AWS(감시자 경보·DB 비밀·SNS 구독·SES 신원)를 표 하나로 보여 준다. 값(주소·계정·호스트·비밀번호)은 표에 나오지 않는다.
+
+**한 번만 준비**
+
+1. CloudFormation 콘솔(서울)에서 `infra/preflight/preflight-role.yaml`을 올려 스택 `alarmops-preflight`를 만든다(4-1과 같은 방식, `CAPABILITY_NAMED_IAM`). 파라미터는 `GitHubOidcProviderArn`(4-1의 공급자 ARN), `GitHubRepo`(4-1과 같은 값), `AlarmTopicName`이다. `AlarmTopicName`에는 `ALARM_TOPIC_ARN` 맨 끝 이름(`arn:…:계정:` 뒤)을 넣는다(5-2의 1에서 정한 주제 이름과 같아야 한다).
+2. 출력 `PreflightRoleArn`을 복사한다.
+3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다.
+
+이 역할은 읽기 4개(경보 조회, 비밀 존재 조회, SNS 구독 조회, SES 신원 목록)만 있고, 비밀 값 읽기와 쓰기는 없다. 배포 역할과 별개이고, 배포 역할은 이 역할을 바꿀 수 없다.
+
+**실행**
+
+1. 웹: Actions → preflight → Run workflow → Branch `main` → 승인 요청이 `central`과 `dev`에서 오면 각각 승인한다(`preflight` 환경은 승인 없이 진행).
+2. 또는 Git Bash에서 `gh workflow run preflight.yml --repo hkjs96/alarmops --ref main` 다음 `gh run watch`.
+3. 실행 요약(Summary)에 표가 나온다. AWS 세션 이름은 `alarmops-preflight`이다(CloudTrail에서 이 이름으로 걸러 본다).
+
+**표 읽는 법**
+
+| 결과 | 뜻 |
+|---|---|
+| OK | 그 항목은 통과 |
+| NG | 같은 줄의 조치 절을 따른다. 고친 뒤 다시 실행한다 |
+| AWS 항목이 모두 NG | 역할을 못 가졌다. 위 준비의 1~3(스택 배포, 변수 `PREFLIGHT_ROLE_ARN`, 환경 `preflight`와 main 제한)을 본다 |
+| `sns`만 NG이고 AlarmTopicName 안내가 있다 | 스택의 `AlarmTopicName`이 `ALARM_TOPIC_ARN`의 이름과 다르다. 스택 파라미터를 고친다 |
+
+- heartbeat는 `lastStatus=ERROR`도 NG로 본다. 그래서 `/health`는 OK인데 preflight는 NG일 수 있다. 이때는 preflight가 맞다고 보고 3단계 막혔을 때 표를 따른다.
+- 이 점검은 값을 고치지 않는다. 고치는 일은 각 절(3-4, 3-5, 4-2, 4-4, 5-2)에서 한다.
+- 지우려면 스택 `alarmops-preflight`와 환경 `preflight`를 지운다. 다른 리소스에는 영향이 없다.
+
 ### 참고: 필요할 때만 하는 것
 
 - [ ] **DLQ 재처리(break-glass)**
@@ -838,6 +869,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 | 증상 | 원인과 할 일 |
 |---|---|
+| (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
 | `deploy-central` 작업이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 |
 | `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
 | `plan`: AWS 자격 증명 단계에서 실패 | 배포 역할의 신뢰 조건이 다르다. `sub`가 정확히 `repo:<GITHUB_REPO_SUBJECT>:environment:central`(불변 ID 형식)인지, 공급자의 대상이 `sts.amazonaws.com`인지 본다 |
@@ -983,6 +1015,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다.
    - 확인: SNS 구독 상태가 Confirmed. 주제 ARN이 `central` 환경의 `ALARM_TOPIC_ARN`에 있다(4-2 표). 없으면 넣고 `deploy-central`을 다시 실행한다.
+   - preflight 스택의 `AlarmTopicName`에는 이 주제의 이름(ARN 맨 끝)을 넣는다(4-7).
 2. **Slack 앱 만들기·설치.** 1-3에서 정한, 그 워크스페이스에 앱을 설치할 수 있는 사람이 한다. Slack 화면이 바뀌어도 결과가 같도록 manifest로 만든다(12/10 화면 기준).
    1. 브라우저에서 `https://api.slack.com/apps` → **Create New App** → "Create new app" 창의 **From scratch** 아래 **Paste a manifest** → **Continue**. 템플릿(AI agent·Starter app)은 고르지 않는다(명령·이벤트 권한이 붙는다).
    2. **YAML** 탭에서 내용을 지우고 아래를 붙여 넣는다. **Workspace**는 1-3에서 정한 곳(나중에 못 바꾼다) → **Next**.
@@ -1091,6 +1124,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 | 증상 | 원인과 할 일 |
 |---|---|
+| (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
 | 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 `central`의 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
 | 로그에 `monitor.store_dropped` (`code` 필드) | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. `code`로 가른다. `SELF_SIGNED_CERT_IN_CHAIN`·`DEPTH_ZERO_SELF_SIGNED_CERT`·`CERT_HAS_EXPIRED`·`UNABLE_TO_*`(TLS 인증서)면 허브에 알린다. 번들한 Supabase Root 2021 CA(2031-04-26까지 유효)와 서버 인증서가 맞지 않거나 만료된 것이라 CA 상수 교체 PR과 재배포가 필요하다. `ERR_TLS_CERT_ALTNAME_INVALID`면 비밀 주소의 호스트가 pooler 인증서 이름과 다르다. CA 교체가 아니라 5-2의 7번 5대로 호스트를 Connect 화면 값 그대로 다시 넣는다. `28xxx`(`28P01` 등)이면 비밀번호·사용자가 틀렸으니 5-2의 7번 4·5를 다시 한다. `ENOTFOUND`·`EAI_AGAIN`이면 호스트 이름이 틀렸거나 DNS 문제다. 5-2의 7번 5의 호스트를 확인한다. `08xxx`·`57Pxx`·`ECONN*`·`ETIMEDOUT`·`EPIPE`·`EHOSTUNREACH`·`ENETUNREACH`면 DB 상태(Supabase 일시 중지·재시작·네트워크)를 본다. `UNKNOWN`이면 오류 메시지만으로 연결 실패로 판정된 경우다(코드 없음). 허브에 로그 시각을 알린다. 비밀·DB 원인이면 고친 뒤 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
 | 직원이 Google로 로그인했는데 메일이 계속 미확인, 콘솔 로그에 `user.google_bind.sso_confirm_failed` | 첫 로그인 때 자동 메일 확인이 DB 오류로 건너뛰어졌다(로그인은 정상). 다시 시도되지 않으므로 Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인한다 |
