@@ -33,6 +33,8 @@ concurrency:
 # (environment dev) is set; without it the step only warns. It runs AFTER the migrations: when it fails the migrations are
 # already applied and the run is red only because of the tick (the summary says so). The console host in CONSOLE_ORIGIN is
 # not a secret; as a variable it is shown in the step header of the log, only the database values are masked.
+# tick-cron.sql runs in one transaction, so a failed registration leaves the cron job as it was. Deleting the variable
+# makes later runs skip the step; the job already registered stays. To stop the tick: select cron.unschedule('alarmops-tick');
 #
 # The two connection strings are given only to the steps that need them (the check and the Prisma commands), not to
 # the whole job: `npm ci` runs the install scripts of every dependency and has no use for them.
