@@ -38,7 +38,9 @@ describe('watcher: open, repeat, recover (API-CONTRACT 5.2)', () => {
     const out = await run();
     expect(out.opened).toBe(3);
     expect([...store.states].filter(([, v]) => v.state === 'PROBLEM').map(([k]) => k).sort()).toEqual(['escalation', 'group', 'reconcile']);
-    expect(all()).toHaveLength(6);
+    // #318 (D-44 보충): the three opened names go out as one bundle per recipient channel (Slack DM + e-mail), not 3 × 2.
+    expect(all()).toHaveLength(2);
+    for (const m of all()) for (const n of ['escalation', 'group', 'reconcile']) expect(m.text).toContain(n);
   });
 
   it('does not repeat before 30 minutes (29 min: nothing), repeats at 30 with repeat=1, then at 60 with repeat=2', async () => {
