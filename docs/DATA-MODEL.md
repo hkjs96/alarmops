@@ -867,7 +867,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 |---|---|
 | name | text PK. 감시 대상(`notify`, `escalation`, `group`, `reconcile` 등 하트비트 이름, 공휴일 데이터 만료는 `holiday-data`) |
 | state | enum `OK, PROBLEM` |
-| openedAt | timestamptz?. 이번 문제가 시작된 시각(DB `now()`). 발송 키 `monitor:{name}:{openedAt}:…`에 들어간다 |
+| openedAt | timestamptz?. 이번 문제가 시작된 시각(DB `now()`). 발송 키 `monitor:{name}:{openedAt}:…`(1건)에 들어간다. 같은 실행의 2건 이상 묶음은 `monitor:{kind}:{h}:…`(h는 이름·openedAt으로 만든 해시, #318) |
 | lastSentAt | timestamptz?. 마지막 발송 시각. 재알림 선점 `UPDATE … WHERE lastSentAt <= now() - 30분 RETURNING` |
 
 - customerId 없음(전역 표, §0 테넌트 예외). RLS 켬(D-40, `db/scripts/check-rls.mjs`). 쓰는 주체는 `alarmops_monitor`뿐(D-56 보충).
