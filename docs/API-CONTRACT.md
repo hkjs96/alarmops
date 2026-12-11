@@ -190,7 +190,7 @@ select cron.schedule('alarmops-tick', '* * * * *', $$
     timeout_milliseconds := 60000);
 $$);
 ```
-등록은 `db/sql/tick-cron.sql`(멱등, 다시 실행해도 1개)이 한다. 위 본문이 바뀌면 스크립트와 `db/scripts/test-tick-cron.mjs`가 함께 바뀐다.
+등록은 `db/sql/tick-cron.sql`(멱등, 다시 실행해도 1개)이 한다. 위 본문이 바뀌면 스크립트와 `db/scripts/test-tick-cron.mjs`가 함께 바뀐다. dev DB는 dev-db 워크플로가 마이그레이션 뒤 이 스크립트를 실행한다(`.github/scripts/register-tick.mjs`, GitHub 변수 `CONSOLE_ORIGIN`, environment `dev`).
 
 AWS 이전 때는 이 호출 1곳을 EventBridge Scheduler로 바꾼다(D-23).
 

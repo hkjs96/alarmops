@@ -104,6 +104,8 @@
 5. 저장한다.
    - 확인: 화면을 다시 열어 두 설정이 남아 있다.
 
+> **참고** 이 단계에서는 dev 환경 변수 `CONSOLE_ORIGIN`을 넣지 않는다. `docs/GO-LIVE.md` 3-5의 2번(Vault) 뒤 3번에서 넣는다. 일찍 넣으면 `db/prisma` 변경을 병합할 때마다 `dev-db`가 Vault에 `tick_secret`이 없다며 `tick was not registered`로 실패한다. 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다.
+
 ### 3·4번이 필수인 이유
 
 - dev-db 작업은 수동으로 시작할 때 **시작한 브랜치에 있는 워크플로 파일**로 돈다.
