@@ -127,6 +127,9 @@ describe('bundle: ordering', () => {
     const m = buildBundleMessage(items, target);
     expect(m.title.startsWith('[AlarmOps] 문제 6건: 틱 작업 group')).toBe(true);
     expect(lines(m).map((l) => l.split(':')[0])).toEqual(['- 틱 작업 group', '- 틱 작업 notify', '- 공휴일 데이터', '- 10시 요약 발송', '- 틱 작업 aa-x', '- 틱 작업 zz-x']);
+    // Each line carries its own problem's reason, not another item's.
+    const names = ['group', 'notify', 'holiday-data', 'digest-stale', 'aa-x', 'zz-x'];
+    lines(m).forEach((l, i) => expect(l.endsWith(`: 사유-${names[i]}`)).toBe(true));
   });
 
   it('runWatcher: extra problems returned in reverse still come out sorted after the heartbeat problem', async () => {
@@ -146,6 +149,10 @@ describe('bundle: keys', () => {
     expect(m1.idempotencyKey).toBe(m2.idempotencyKey);
     expect(buildBundleMessage([item('group'), item('reconcile')], target).idempotencyKey).not.toBe(m1.idempotencyKey);
     expect(buildBundleMessage([item('group'), item('notify', { openedAt: new Date(T0.getTime() + MIN) })], target).idempotencyKey).not.toBe(m1.idempotencyKey);
+    // The repeat number is part of the key: the senders skip a key they already sent, so a 60-min repeat must not reuse the 30-min one.
+    const r1 = buildBundleMessage([item('group', { kind: 'repeat', repeat: 1 }), item('notify', { kind: 'repeat', repeat: 1 })], target);
+    const r2 = buildBundleMessage([item('group', { kind: 'repeat', repeat: 2 }), item('notify', { kind: 'repeat', repeat: 2 })], target);
+    expect(r2.idempotencyKey).not.toBe(r1.idempotencyKey);
     expect(m1.incidentId).toBe('monitor:open');
     expect(m1.customerId).toBeNull();
     const rec = buildBundleMessage([item('group', { kind: 'recover' }), item('notify', { kind: 'recover' })], target);

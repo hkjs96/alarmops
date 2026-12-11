@@ -31,7 +31,7 @@ before the watcher in the same handler (the watcher judges digest-stale after it
 7. Bundles (#318): claims won in one run are grouped by kind (open, repeat, recover); each kind is ONE message per recipient. One item keeps the
    single format above. Two or more: title `[AlarmOps] 문제 N건: {first label} 외 N-1` (`계속 N건`, `복구 N건`), first text line `{문제|계속|복구} N건` (the Slack DM carries the text only, no title), then one `- {label}: {reason}` line per item
    (order: tick jobs, holiday-data, digest-stale, then by name), key `monitor:{kind}:{h}:{channel}:{targetId}` (h = first 16 hex of SHA-256 of the sorted
-   `name:openedAt:repeat|recovered` list), incidentId `monitor:{kind}`. All messages are built before any send; the claims of a bundle roll back together.
+   `name:openedAt:repeat|recovered` list), incidentId `monitor:{kind}`. Severity: recover SEV_3; open/repeat SEV_1 unless every item is `holiday-data`/`digest-stale` (then SEV_3). All messages are built before any send; the claims of a bundle roll back together.
 
 The adapters (`@alarmops/core/senders`) are called directly, no `NotificationJob`. Their `SentMessageLookup` is in memory for one
 invocation (`src/lookup.ts`): the DB claim, not the lookup, is what stops a duplicate across invocations.
