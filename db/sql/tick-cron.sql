@@ -10,12 +10,16 @@
 -- leaves exactly one `alarmops-tick` job of the running user. A job of that name owned by ANOTHER user is never touched:
 -- the run fails and says who owns it (pg_cron lets only that user or a superuser remove it).
 -- The tick secret is NOT in this file. The job command reads it from Supabase Vault (secret name tick_secret) every
--- minute. This file reads only the NAME of the secret, to fail early when it is missing (otherwise every tick gives 401).
+-- minute. This file reads only the NAME of the secret (from vault.secrets), to fail early when it is missing (otherwise
+-- every tick gives 401). It also checks that the view the job command reads is there and readable, without reading a row.
+-- Order of the Vault checks, each with its own message: vault.secrets exists, is readable, has the tick_secret row; then
+-- the view exists, is readable.
 --
 -- Undo (the extensions stay):  select cron.unschedule('alarmops-tick');
 --
 -- skip_extensions (-v skip_extensions=1) is for the CI test only (the CI Postgres has no pg_cron binary). It skips the
--- two `create extension` statements and nothing else. Do not use it in production.
+-- two `create extension` statements and nothing else. Only a true value (1, true, on, yes) skips; 0 or no value at all
+-- creates the extensions. Do not use it in production.
 \set ON_ERROR_STOP on
 \if :{?console_host}
 \else
@@ -36,7 +40,13 @@ begin
 end
 $check$;
 
+-- Not defined (the normal run) = create. The nested \if keeps psql from complaining about an undefined variable.
 \if :{?skip_extensions}
+  \if :skip_extensions
+  \else
+    create extension if not exists pg_cron;
+    create extension if not exists pg_net;
+  \endif
 \else
   create extension if not exists pg_cron;
   create extension if not exists pg_net;
@@ -58,15 +68,27 @@ declare
     timeout_milliseconds := 60000);
 $body$;
 begin
-  -- c. Vault: only the name column is read, never the secret.
+  -- c. Vault: only the name column is read, never the secret. 1. vault.secrets exists, 2. readable, 3. tick_secret row.
   begin
-    execute 'select exists (select 1 from vault.decrypted_secrets where name = ''tick_secret'')' into secret_present;
-  exception when undefined_table or invalid_schema_name or insufficient_privilege then
-    secret_present := false;
+    execute 'select exists (select 1 from vault.secrets where name = ''tick_secret'')' into secret_present;
+  exception
+    when undefined_table or invalid_schema_name then
+      raise exception 'tick-cron: vault.secrets does not exist. Check that this is the Supabase database of the console (user postgres.<project id>, database postgres) and that Vault is enabled (docs/GO-LIVE.md 3-5).';
+    when insufficient_privilege then
+      raise exception 'tick-cron: permission denied on vault.secrets. Run this as the Supabase user postgres.<project id> (docs/GO-LIVE.md 3-5).';
   end;
   if not secret_present then
     raise exception 'tick-cron: Vault secret "tick_secret" not found (Supabase Integrations > Vault > Secrets; docs/GO-LIVE.md 3-5 step 2). Without it every tick would answer 401.';
   end if;
+  -- 4. the view the job command reads exists, 5. it is readable. No row is returned, no column is named.
+  begin
+    perform 1 from vault.decrypted_secrets where false;
+  exception
+    when undefined_table or invalid_schema_name then
+      raise exception 'tick-cron: vault.decrypted_secrets does not exist. The job command could not read the tick secret (docs/GO-LIVE.md 3-5).';
+    when insufficient_privilege then
+      raise exception 'tick-cron: permission denied on vault.decrypted_secrets. The job command could not read the tick secret; run this as the Supabase user postgres.<project id> (docs/GO-LIVE.md 3-5).';
+  end;
 
   -- d. A job of the same name owned by another user: do not touch it.
   select username into other_owner from cron.job where jobname = 'alarmops-tick' and username <> current_user order by jobid limit 1;

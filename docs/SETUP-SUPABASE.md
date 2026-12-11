@@ -104,6 +104,8 @@
 5. 저장한다.
    - 확인: 화면을 다시 열어 두 설정이 남아 있다.
 
+> **참고** 이 단계에서는 dev 환경 변수 `CONSOLE_ORIGIN`을 넣지 않는다. `docs/GO-LIVE.md` 3-5의 2번(Vault) 뒤 3번에서 넣는다. 일찍 넣으면 `db/prisma` 변경을 병합할 때마다 `dev-db`가 Vault에 `tick_secret`이 없다며 `tick was not registered`로 실패한다. 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다.
+
 ### 3·4번이 필수인 이유
 
 - dev-db 작업은 수동으로 시작할 때 **시작한 브랜치에 있는 워크플로 파일**로 돈다.
@@ -225,6 +227,18 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 **빨간 X, "Apply migrations" 단계에서 실패**
 - 뜻: 마이그레이션 SQL이 실패했다. 실패한 지점 이후는 적용되지 않았다.
 - 할 일: 다시 실행하지 말고 로그의 해당 단계 내용을 허브에 전달
+
+**초록 체크인데 노란 경고 `Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not set`**
+- 뜻: 마이그레이션은 성공했다. 1분 틱 등록만 건너뛰었다(변수가 아직 없다).
+- 할 일: GO-LIVE 3-5의 2번(Vault)·3번(`CONSOLE_ORIGIN` 변수)을 한 뒤 다시 실행. 3-5 전이라면 그대로 둔다
+
+**초록 체크. 요약에 `tick registered`**
+- 뜻: 마이그레이션과 1분 틱 등록이 모두 성공했다.
+- 할 일: GO-LIVE 3-5의 4번으로 TickHeartbeat 확인
+
+**빨간 X, 마지막 단계(틱 등록)에서 `tick was not registered`, `CONSOLE_ORIGIN … is not https://<host>`, `DEV_DIRECT_URL … is missing` 또는 `psql was not found`**
+- 뜻: 마이그레이션은 이미 적용됐다. 틱 작업(cron)만 바뀌지 않았다. 위 "Apply migrations" 실패와 다르다.
+- 할 일: GO-LIVE "막혔을 때" 표의 해당 행을 따르고 고친 뒤 다시 실행해도 된다(다시 해도 틱은 1개만 남는다)
 
 **노란 경고(Annotations)에 포트나 `pgbouncer` 언급**
 - 뜻: 두 주소가 뒤바뀌었거나 꼬리표가 빠졌다.
