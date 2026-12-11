@@ -10,25 +10,29 @@
 //   The topic ARN is built from the sts account, ap-northeast-2 and TOPIC_NAME.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import * as pf from './preflight-aws.mjs';
 
+const IDENT = 'sender@leak-corp.example';
+const IDENT_SHA = createHash('sha256').update(IDENT).digest('hex');
 const ACCOUNT = '123456789012';
 const TOPIC = 'my-custom-alarms';
 const LEAKS = ['db.leakhost-7f3a.supabase.co', 'leak_db_user_9x', 'LeakPassw0rd!zz', 'leak.person@leak-corp.example', '987654321098'];
 const ALLOWED = ['sts get-caller-identity', 'cloudwatch describe-alarms', 'secretsmanager describe-secret', 'sns list-subscriptions-by-topic', 'sesv2 list-email-identities'];
 
-function fakeRunner({ fail = {}, account = ACCOUNT } = {}) {
+function fakeRunner({ fail = {}, account = ACCOUNT, over = {} } = {}) {
   const calls = [];
   const runner = async (service, command, args = []) => {
     const key = `${service} ${command}`;
     calls.push({ key, args });
     if (fail[key]) throw new Error(fail[key]);
+    if (key in over) return over[key];
     switch (key) {
       case 'sts get-caller-identity': return { Account: account, Arn: `arn:aws:sts::${account}:assumed-role/x/y`, UserId: 'AROAX' };
-      case 'cloudwatch describe-alarms': return { MetricAlarms: [] };
-      case 'secretsmanager describe-secret': return { Name: 'alarmops/x' };
-      case 'sns list-subscriptions-by-topic': return { Subscriptions: [] };
-      case 'sesv2 list-email-identities': return { EmailIdentities: [] };
+      case 'cloudwatch describe-alarms': return { MetricAlarms: [{ AlarmName: 'alarmops-monitor-watcher-errors', StateValue: 'OK' }] };
+      case 'secretsmanager describe-secret': return { Name: 'alarmops/x', VersionIdsToStages: { v1: ['AWSCURRENT'] } };
+      case 'sns list-subscriptions-by-topic': return { Subscriptions: [{ Protocol: 'email', SubscriptionArn: 'arn:aws:sns:ap-northeast-2:123456789012:t:abc' }] };
+      case 'sesv2 list-email-identities': return { EmailIdentities: [{ IdentityName: IDENT, VerificationStatus: 'SUCCESS', SendingEnabled: true }] };
       default: throw new Error(`unexpected call ${key}`);
     }
   };
@@ -41,7 +45,7 @@ async function run(env = {}, opts = {}) {
   const orig = process.stdout.write;
   process.stdout.write = (c) => { writes.push(String(c)); return true; };
   let res;
-  try { res = await pf.runAwsPreflight({ env: { CREDS_OUTCOME: 'success', TOPIC_NAME: TOPIC, ...env }, runner: f.runner }); } finally { process.stdout.write = orig; }
+  try { res = await pf.runAwsPreflight({ env: { CREDS_OUTCOME: 'success', TOPIC_NAME: TOPIC, SES_IDENTITY_SHA256: IDENT_SHA, ...env }, runner: f.runner }); } finally { process.stdout.write = orig; }
   return { ...res, calls: f.calls, stdout: writes.join(''), item: (id) => res.items.find((i) => i.id === id) };
 }
 
@@ -101,4 +105,53 @@ test('no host, DB user, password, mail address or account number in the summary 
   for (const r of outs) for (const leak of LEAKS) assert.ok(!text(r).includes(leak), `leaked ${leak}`);
   // the real account is not printed either, even when everything succeeds
   assert.ok(!text(await run()).includes(ACCOUNT));
+});
+
+const OK_ALARM = { MetricAlarms: [{ StateValue: 'OK' }] };
+const ng = async (id, over, env = {}) => {
+  const r = await run(env, { over });
+  assert.equal(r.item(id).ok, false, `${id}: ${r.item(id).detail}`);
+  assert.equal(r.exitCode, 1);
+};
+const ok = async (id, over, env = {}) => {
+  const r = await run(env, { over });
+  assert.equal(r.item(id).ok, true, `${id}: ${r.item(id).detail}`);
+};
+
+test('alarms: empty, ALARM and INSUFFICIENT_DATA are NG; OK is OK', async () => {
+  await ng('alarms', { 'cloudwatch describe-alarms': { MetricAlarms: [] } });
+  await ng('alarms', { 'cloudwatch describe-alarms': {} });
+  await ng('alarms', { 'cloudwatch describe-alarms': { MetricAlarms: [{ StateValue: 'ALARM' }] } });
+  await ng('alarms', { 'cloudwatch describe-alarms': { MetricAlarms: [{ StateValue: 'INSUFFICIENT_DATA' }] } });
+  await ok('alarms', { 'cloudwatch describe-alarms': OK_ALARM });
+});
+
+test('secret: no version info, no AWSCURRENT and DeletedDate are NG', async () => {
+  await ng('secret', { 'secretsmanager describe-secret': { Name: 'x' } });
+  await ng('secret', { 'secretsmanager describe-secret': { Name: 'x', VersionIdsToStages: {} } });
+  await ng('secret', { 'secretsmanager describe-secret': { Name: 'x', VersionIdsToStages: { v1: ['AWSPREVIOUS'] } } });
+  await ng('secret', { 'secretsmanager describe-secret': { Name: 'x', DeletedDate: 1, VersionIdsToStages: { v1: ['AWSCURRENT'] } } });
+  await ok('secret', { 'secretsmanager describe-secret': { Name: 'x', VersionIdsToStages: { v1: ['AWSCURRENT'] } } });
+});
+
+test('sns: zero subscriptions, only pending, non-email are NG; one confirmed email is OK', async () => {
+  const k = 'sns list-subscriptions-by-topic';
+  await ng('sns', { [k]: { Subscriptions: [] } });
+  await ng('sns', { [k]: {} });
+  await ng('sns', { [k]: { Subscriptions: [{ Protocol: 'email', SubscriptionArn: 'PendingConfirmation' }] } });
+  await ng('sns', { [k]: { Subscriptions: [{ Protocol: 'https', SubscriptionArn: 'arn:aws:sns:x:1:t:a' }] } });
+  await ok('sns', { [k]: { Subscriptions: [{ Protocol: 'email', SubscriptionArn: 'PendingConfirmation' }, { Protocol: 'email', SubscriptionArn: 'arn:aws:sns:x:1:t:a' }] } });
+});
+
+test('ses: matching hash verified and enabled is OK; mismatch, unverified, disabled, no hash, bad hash are NG', async () => {
+  const k = 'sesv2 list-email-identities';
+  const id = (o) => ({ [k]: { EmailIdentities: [{ IdentityName: IDENT, VerificationStatus: 'SUCCESS', SendingEnabled: true, ...o }] } });
+  await ok('ses', id({}));
+  await ng('ses', id({ IdentityName: 'other@leak-corp.example' }));
+  await ng('ses', { [k]: { EmailIdentities: [] } });
+  await ng('ses', id({ VerificationStatus: 'PENDING' }));
+  await ng('ses', id({ SendingEnabled: false }));
+  await ng('ses', id({}), { SES_IDENTITY_SHA256: '' });
+  await ng('ses', id({}), { SES_IDENTITY_SHA256: 'xyz' });
+  await ng('ses', id({}), { SES_IDENTITY_SHA256: createHash('sha256').update('different').digest('hex') });
 });

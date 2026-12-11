@@ -49,15 +49,17 @@ export async function runAwsPreflight({ env, runner }) {
 
     try {
       const r = await call('cloudwatch', 'describe-alarms', ['--alarm-names', ALARM_NAME]);
-      const bad = (r.MetricAlarms ?? []).filter((a) => a.StateValue !== 'OK');
-      if (bad.length) add('alarms', false, `감시자 경보 상태 ${String(bad[0].StateValue)} → GO-LIVE 4-3`);
-      else add('alarms', true, (r.MetricAlarms ?? []).length ? '감시자 경보 OK' : '조회 성공(경보 없음: 중앙 스택 배포 여부는 4-3에서 확인)');
+      const list = r.MetricAlarms ?? [];
+      const bad = list.find((x) => x.StateValue !== 'OK');
+      if (list.length === 0) add('alarms', false, '감시자 경보 없음(중앙 스택 미배포 또는 ResourcePrefix가 alarmops가 아님) → GO-LIVE 4-3');
+      else if (bad) add('alarms', false, `감시자 경보 상태 ${String(bad.StateValue)} → GO-LIVE 4-3`);
+      else add('alarms', true, '감시자 경보 OK');
     } catch (e) { add('alarms', false, denied(e) ? '경보 조회 권한·이름 확인 → GO-LIVE 4-3' : '경보 조회 실패 → GO-LIVE 4-3'); }
 
     try {
       const r = await call('secretsmanager', 'describe-secret', ['--secret-id', SECRET_NAME]);
       if (r.DeletedDate) add('secret', false, '비밀이 삭제 예약 상태 → GO-LIVE 4-4');
-      else if (r.VersionIdsToStages && !Object.values(r.VersionIdsToStages).some((s) => Array.isArray(s) && s.includes('AWSCURRENT'))) add('secret', false, 'AWSCURRENT 버전 없음(값 미입력) → GO-LIVE 4-4');
+      else if (!r.VersionIdsToStages || !Object.values(r.VersionIdsToStages).some((s) => Array.isArray(s) && s.includes('AWSCURRENT'))) add('secret', false, 'AWSCURRENT 버전 없음(값 미입력) → GO-LIVE 4-4');
       else add('secret', true, '비밀 있음(값은 읽지 않음)');
     } catch (e) { add('secret', false, /ResourceNotFound/i.test(String(e && e.message)) ? '비밀 없음 → GO-LIVE 4-4' : '비밀 조회 실패 → GO-LIVE 4-4'); }
 
@@ -68,15 +70,15 @@ export async function runAwsPreflight({ env, runner }) {
       try {
         const r = await call('sns', 'list-subscriptions-by-topic', ['--topic-arn', `arn:aws:sns:${REGION}:${account}:${topic}`]);
         const subs = r.Subscriptions ?? [];
-        if (subs.length && !subs.some((s) => s.Protocol === 'email' && s.SubscriptionArn !== 'PendingConfirmation')) add('sns', false, '이메일 구독이 확인(Confirm)되지 않음 → GO-LIVE 5-2의 1');
-        else add('sns', true, subs.length ? '확인된 이메일 구독 있음' : '조회 성공(구독 없음)');
+        if (!subs.some((x) => x.Protocol === 'email' && typeof x.SubscriptionArn === 'string' && x.SubscriptionArn !== 'PendingConfirmation' && x.SubscriptionArn !== 'Deleted')) add('sns', false, '확인된 이메일 구독 없음(없거나 Confirm 전) → GO-LIVE 5-2의 1');
+        else add('sns', true, '확인된 이메일 구독 있음');
       } catch (e) { add('sns', false, denied(e) ? `주제 조회 거부/없음 → ${TOPIC_HINT}` : `SNS 조회 실패 → ${TOPIC_HINT}`); }
     }
 
     try {
       const sha = env.SES_IDENTITY_SHA256;
       const r = await call('sesv2', 'list-email-identities', []);
-      if (sha === undefined || sha === '') add('ses', true, '조회 성공(신원 이름 해시 미전달)');
+      if (sha === undefined || sha === '') add('ses', false, '신원 이름 해시를 받지 못함 → GO-LIVE 4-7');
       else if (!SHA_RE.test(sha)) add('ses', false, '신원 해시 형식 오류 → GO-LIVE 5-2의 8');
       else {
         const hit = (r.EmailIdentities ?? []).find((i) => typeof i.IdentityName === 'string' && createHash('sha256').update(i.IdentityName).digest('hex') === sha);
