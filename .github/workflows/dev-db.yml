@@ -14,6 +14,7 @@ on:
     branches: [main]
     paths:
       - "db/prisma/**"
+      - "db/sql/tick-cron.sql"
 
 permissions:
   contents: read
@@ -27,6 +28,11 @@ concurrency:
 # Follow-up (security review of 2026-11-11, 권고 2): pin the actions below to full commit SHAs instead of major
 # tags, this workflow first because it is the one that reads secrets. The SHAs are to be copied from each action's
 # release page by a person (or by Dependabot); they are not guessed here.
+#
+# The last step registers the 1-minute tick (db/sql/tick-cron.sql, docs/GO-LIVE.md 3-5) when the GitHub variable CONSOLE_ORIGIN
+# (environment dev) is set; without it the step only warns. It runs AFTER the migrations: when it fails the migrations are
+# already applied and the run is red only because of the tick (the summary says so). The console host in CONSOLE_ORIGIN is
+# not a secret; as a variable it is shown in the step header of the log, only the database values are masked.
 #
 # The two connection strings are given only to the steps that need them (the check and the Prisma commands), not to
 # the whole job: `npm ci` runs the install scripts of every dependency and has no use for them.
@@ -101,3 +107,8 @@ jobs:
             echo "All migrations now in the dev database:"
             find db/prisma/migrations -mindepth 1 -maxdepth 1 -type d -printf '- %f\n' | sort
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Register the 1-minute tick (db/sql/tick-cron.sql)
+        env:
+          CONSOLE_ORIGIN: ${{ vars.CONSOLE_ORIGIN }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/register-tick.mjs
