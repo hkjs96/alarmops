@@ -2,7 +2,7 @@
  * A database for one test file.
  * - default: PGlite (Postgres as WASM, in-process, nothing to install);
  * - TEST_DATABASE_URL set: that server (CI: a postgres:16 service; later a Supabase branch). Every test file works in
- *   its own schema, created from the real migration and dropped at the end.
+ *   its own database and schema, created from the real migration and dropped at the end.
  * Either way the schema is every `db/prisma/migrations/<name>/migration.sql` in name order — what `prisma migrate deploy` applies.
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -24,6 +24,8 @@ export interface TestDb {
   label: 'sql:pglite' | 'sql:postgres';
   /** Real concurrent transactions (a server with a pool). */
   concurrent: boolean;
+  /** Connection string of this file's own database (server runs only; '' on PGlite). */
+  url: string;
   /** Empty every table, restart sequences. */
   reset(): Promise<void>;
   close(): Promise<void>;
@@ -36,14 +38,22 @@ async function tablesOf(client: SqlClient, schema: string): Promise<string> {
 
 export async function openTestDb(): Promise<TestDb> {
   if (TEST_DATABASE_URL) {
-    const schema = `t_${randomBytes(6).toString('hex')}`;
-    const admin = new pg.Client({ connectionString: TEST_DATABASE_URL });
+    // One DATABASE per test file (not only one schema): advisory locks are per database, and the store takes some with
+    // fixed keys (outbox lane 'alarmops:outbox-claim'/'SMS', login domain, …). In one shared database a test that holds
+    // the SMS lane lock (review-sql) made the claim of any other file fail with lock_timeout 55P03 (#322).
+    const name = `t_${randomBytes(6).toString('hex')}`;
+    const schema = name;
+    const base = new URL(TEST_DATABASE_URL);
+    const own = new URL(TEST_DATABASE_URL);
+    own.pathname = `/${name}`;
+    const url = own.toString();
+    const root = new pg.Client({ connectionString: base.toString() });
+    await root.connect();
+    try { await root.query(`CREATE DATABASE "${name}"`); } finally { await root.end(); }
+    const admin = new pg.Client({ connectionString: url });
     await admin.connect();
     try {
-      // citext lives in `public` for every schema of this database; two test files may race to create it.
-      for (let i = 0; ; i++) {
-        try { await admin.query('CREATE EXTENSION IF NOT EXISTS "citext" WITH SCHEMA public'); break; } catch (e) { if (i >= 5) throw e; await new Promise((r) => setTimeout(r, 100 * (i + 1))); }
-      }
+      await admin.query('CREATE EXTENSION IF NOT EXISTS "citext" WITH SCHEMA public');
       await admin.query(`CREATE SCHEMA "${schema}"`);
       await admin.query(`SET search_path = "${schema}", public`);
       for (const m of ALL_MIGRATIONS) await admin.query(m);
@@ -52,16 +62,24 @@ export async function openTestDb(): Promise<TestDb> {
     }
     // TEST_PG_POOLER=transaction runs every suite the way the store talks through a transaction-mode pooler:
     // no startup options, every single statement in its own short transaction (drivers/pg.ts).
-    const client = pgClient({ connectionString: TEST_DATABASE_URL, schema, max: 12, pooler: TEST_PG_POOLER });
+    const client = pgClient({ connectionString: url, schema, max: 12, pooler: TEST_PG_POOLER });
     const tables = await tablesOf(client, schema);
     return {
-      client, label: 'sql:postgres', concurrent: true,
-      reset: async () => { await client.query(`TRUNCATE ${tables} RESTART IDENTITY CASCADE`); },
+      client, label: 'sql:postgres', concurrent: true, url,
+      // Housekeeping, not the code under test: runs on its own connection, outside the store's production limits
+      // (statement_timeout 4.5 s, lock_timeout 3 s, which a TRUNCATE of every table in a loaded CI database can exceed;
+      // the lock waits of the tables add up inside one statement). Its own, generous limits still turn a leaked lock
+      // into an error instead of a hang.
+      reset: async () => {
+        const a = new pg.Client({ connectionString: url, options: '-c statement_timeout=60000 -c lock_timeout=30000' });
+        await a.connect();
+        try { await a.query(`TRUNCATE ${tables} RESTART IDENTITY CASCADE`); } finally { await a.end(); }
+      },
       close: async () => {
         await client.close?.();
-        const a = new pg.Client({ connectionString: TEST_DATABASE_URL });
+        const a = new pg.Client({ connectionString: base.toString() });
         await a.connect();
-        try { await a.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); } finally { await a.end(); }
+        try { await a.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); } finally { await a.end(); }
       },
     };
   }
@@ -72,7 +90,7 @@ export async function openTestDb(): Promise<TestDb> {
   const client = pgliteClient(db as never);
   const tables = await tablesOf(client, 'public');
   return {
-    client, label: 'sql:pglite', concurrent: false,
+    client, label: 'sql:pglite', concurrent: false, url: '',
     reset: async () => { await client.query(`TRUNCATE ${tables} RESTART IDENTITY CASCADE`); },
     close: async () => { await client.close?.(); },
   };
