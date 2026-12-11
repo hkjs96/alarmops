@@ -76,6 +76,13 @@ test('workflow, lockfile, tsconfig changes run everything', () => {
   }
 });
 
+test('register-tick.mjs runs infra and db; tick-cron-guards.test.mjs runs db; docs/API-CONTRACT.md runs engine, test and db', () => {
+  assert.deepEqual(on(run(['.github/scripts/register-tick.mjs'])), ['db', 'infra']);
+  assert.deepEqual(on(run(['.github/scripts/register-tick.test.mjs'])), ['db', 'infra']);
+  assert.ok(on(run(['db/scripts/tick-cron-guards.test.mjs'])).includes('db'));
+  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['db', 'engine', 'test']);
+});
+
 test('empty diff runs everything (fail-safe)', () => {
   assert.deepEqual(on(run([])), ALL);
 });
