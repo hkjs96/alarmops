@@ -23,6 +23,8 @@ const logFn = (level: string, msg: string, data?: Record<string, unknown>) => { 
 type Extra = (now: Date) => Promise<Problem[]>;
 const run = (extraProblems?: Extra) => runWatcher({ store, senders: s.bundle, log: logFn as never, ...(extraProblems ? { extraProblems } : {}) });
 const all = (): OutboundMessage[] => [...s.slack.sent, ...s.email.sent];
+// messages sent after this call, cut per channel (all() is Slack-then-email, not chronological)
+const mark = () => { const a = s.slack.sent.length, b = s.email.sent.length; return () => [...s.slack.sent.slice(a), ...s.email.sent.slice(b)]; };
 const outcome = async (extra?: Extra) => (await run(extra).then(() => null, (e: unknown) => e)) as (Error & { label?: string }) | null;
 const FOUR = ['group', 'reconcile', 'escalation', 'notify'];
 const stale = (names: string[]) => { store.rows = healthy().map((r) => (names.includes(r.name) ? hb(r.name, { finishedAgeMs: 600_000 }) : r)); };
@@ -83,8 +85,9 @@ describe('bundle: one message per recipient', () => {
     expect(all()).toHaveLength(2);
     stale(['escalation', 'notify']);
     store.advance(MIN);
+    const since = mark();
     await run();
-    const fresh = all().slice(2);
+    const fresh = since();
     expect(fresh).toHaveLength(4);
     const open = fresh.filter((m) => (m.purpose as string) === 'INITIAL');
     const rec = fresh.filter((m) => (m.purpose as string) === 'RESOLVED');
@@ -167,9 +170,11 @@ describe('bundle: repeat interval', () => {
     expect(all()).toHaveLength(2);
     logs.length = 0;
     store.advance(MIN);
+    const since = mark();
     await run();
-    const fresh = all().slice(2);
+    const fresh = since();
     expect(fresh).toHaveLength(2);
+    expect(fresh.map((m) => m.channel).sort()).toEqual(['EMAIL', 'SLACK_DM']);
     for (const m of fresh) { expect(m.title.startsWith('[AlarmOps] 계속 2건: ')).toBe(true); expect(m.purpose as string).toBe('RENOTIFY'); }
     expect(claimedLogs().map((l) => [l.kind, l.repeat])).toEqual([['repeat', 1], ['repeat', 1]]);
   });
@@ -183,9 +188,11 @@ describe('bundle: repeat interval', () => {
     await run(extra);
     expect(all()).toHaveLength(2);
     store.advance(24 * 60 * MIN - 30 * MIN);
+    const since = mark();
     await run(extra);
     expect(all()).toHaveLength(4);
-    expect(all().slice(2).every((m) => m.title.startsWith('[AlarmOps] 계속 2건: '))).toBe(true);
+    expect(since()).toHaveLength(2);
+    expect(since().every((m) => m.title.startsWith('[AlarmOps] 계속 2건: '))).toBe(true);
   });
 });
 
