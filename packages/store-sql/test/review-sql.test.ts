@@ -226,7 +226,7 @@ describe('R-3: every wait on the database has an upper bound', () => {
 
 describe('R-4: Supabase Data API roles get nothing', () => {
   server('server: with roles anon / authenticated present (as on Supabase), the migration’s block revokes what they hold and what later tables would get', async () => {
-    const admin = new pg.Client({ connectionString: TEST_DATABASE_URL });
+    const admin = new pg.Client({ connectionString: db.url });
     await admin.connect();
     try {
       const [{ schema }] = (await db.client.query(`SELECT current_schema() AS "schema"`)) as [{ schema: string }];
