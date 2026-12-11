@@ -35,6 +35,19 @@ winget install Python.Python.3.12 # 알람 엔진(Python Lambda) 이식용
 npm install -g @anthropic-ai/claude-code
 ```
 
+### 1-1. psql(PostgreSQL 클라이언트) 설치
+
+운영 DB 작업(`docs/SETUP-PROD-DB.md` 6-4, `docs/GO-LIVE.md` 3-5)에 `psql`이 필요하다.
+
+1. https://www.postgresql.org/download/windows/ 의 EDB 설치 프로그램을 받아 실행하고, 구성 요소에서 **Command Line Tools**만 고른다(서버·pgAdmin은 빼도 된다).
+2. Git Bash에서 PATH에 넣는다. `<버전>`은 설치된 폴더 이름이다.
+   ```bash
+   echo 'export PATH="$PATH:/c/Program Files/PostgreSQL/<버전>/bin"' >> ~/.bashrc
+   ```
+3. Git Bash 창을 새로 열고 `psql --version`이 버전을 출력하는지 본다.
+4. 비밀번호 프롬프트가 안 보이거나 멈추면 `winpty psql …`로 실행한다.
+5. 회사 정책으로 설치할 수 없으면 허브에 알린다.
+
 ## 2. 사내 프록시
 
 언제: TLS 검사 프록시가 있을 때. 회사 루트 인증서를 Node가 믿게 해야 한다.
