@@ -16,6 +16,8 @@ const NEW = ch({ id: "n1", slackChannelId: "C1NEWNEWNEW" });
 const LIVE = ch({ id: "l1", slackChannelId: "C2LIVELIVE1", enabled: true, verifiedAt: "2026-11-18T01:02:03Z" });
 const mount = (channels: MspChannel[], error: string | null = null) => render(<MspChannels channels={channels} error={error} />);
 const row = (id: string) => document.querySelector(`[data-testid="mc-row"][data-channel="${id}"]`) as HTMLElement;
+// The result line is always in the DOM (empty until the action returns), so wait for its text, not for the element.
+const testResult = (id: string, text: RegExp) => waitFor(() => { const r = within(row(id)).getByTestId("mc-test-result"); expect(r).toHaveTextContent(text); return r; });
 
 beforeEach(() => { Object.values(act).forEach((f) => f.mockReset()); });
 afterEach(cleanup);
@@ -102,8 +104,7 @@ describe("send a test message", () => {
     act.test.mockResolvedValue({ ok: true, data: { ok: true, verifiedAt: "2026-11-18T01:02:03Z" } });
     mount([NEW]);
     fireEvent.click(within(row("n1")).getByTestId("mc-test"));
-    const res = await within(row("n1")).findByTestId("mc-test-result");
-    expect(res).toHaveTextContent(/test message was sent/i);
+    const res = await testResult("n1", /test message was sent/i);
     expect(res).toHaveAttribute("role", "status");
     expect(act.refresh).toHaveBeenCalled();
   });
@@ -123,21 +124,20 @@ describe("send a test message", () => {
     act.test.mockResolvedValue({ ok: true, data: { ok: false, reason: "PROVIDER_REJECTED" } });
     mount([NEW]);
     fireEvent.click(within(row("n1")).getByTestId("mc-test"));
-    const res = await within(row("n1")).findByTestId("mc-test-result");
-    expect(res).toHaveTextContent(/refused/i);
+    const res = await testResult("n1", /refused/i);
     expect(res.textContent).not.toContain("PROVIDER_REJECTED");
   });
   it("429 shows the seconds to wait", async () => {
     act.test.mockResolvedValue({ ok: false, code: "RATE_LIMITED", message: "", requestId: "", details: { retryAfterSec: 37 } });
     mount([NEW]);
     fireEvent.click(within(row("n1")).getByTestId("mc-test"));
-    expect(await within(row("n1")).findByTestId("mc-test-result")).toHaveTextContent(/37 seconds/);
+    await testResult("n1", /37 seconds/);
   });
   it("503 NOT_CONFIGURED says Slack is not set up here", async () => {
     act.test.mockResolvedValue({ ok: false, code: "NOT_CONFIGURED", message: "", requestId: "" });
     mount([NEW]);
     fireEvent.click(within(row("n1")).getByTestId("mc-test"));
-    expect(await within(row("n1")).findByTestId("mc-test-result")).toHaveTextContent(/not set up/i);
+    await testResult("n1", /not set up/i);
   });
 });
 

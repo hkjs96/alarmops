@@ -198,7 +198,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    openssl rand -hex 24
    ```
    **확인:** 48자 영문·숫자가 세 줄 나온다. 첫째는 엔진용, 둘째는 수집용, 셋째는 감시자용으로 비밀번호 관리자에 저장한다(`alarmops_engine`, `alarmops_ingest`, `alarmops_monitor`). 셋은 서로 달라야 하고, 1단계의 `postgres` 비밀번호와도 달라야 한다.
-4. **어디서:** 회사 PC의 Git Bash에서 `psql`로 운영 DB에 접속한다(권장: 비밀번호가 SQL 문장이나 편집기 기록에 남지 않는다. `psql`은 비밀번호를 내 PC에서 해시해 보낸다). `psql --version`이 나오지 않으면 PostgreSQL 클라이언트를 설치하거나 아래 대체 방법을 쓴다.
+4. **어디서:** 회사 PC의 Git Bash에서 `psql`로 운영 DB에 접속한다(권장: 비밀번호가 SQL 문장이나 편집기 기록에 남지 않는다. `psql`은 비밀번호를 내 PC에서 해시해 보낸다). `psql --version`이 나오지 않으면 `docs/SETUP-WINDOWS.md` 1-1대로 PostgreSQL 클라이언트를 설치하거나 아래 대체 방법을 쓴다.
    **값:** 3단계의 `DIRECT_URL`에서 비밀번호를 뺀 주소로 접속하고(비밀번호는 물어볼 때 입력), 세 사용자의 비밀번호를 정한다. `\password`는 입력을 두 번 받고 화면에 보이지 않는다. 3번에서 만든 값을 붙여 넣는다.
    ```
    psql "postgresql://postgres.<프로젝트ID>@<Connect 화면의 호스트 그대로>:5432/postgres?sslmode=require"
