@@ -8,6 +8,10 @@
 //  - exactly one alarmops-tick row of the running user, schedule '* * * * *', also after 3 runs and after duplicates
 //  - a job owned by another user is never touched: the run fails with "owned by user", cron.job is unchanged
 //  - a bad console_host / missing Vault secret fails and changes nothing; no run ever prints the secret
+//  - the Vault stub has BOTH vault.secrets (name column, tick_secret row) and vault.decrypted_secrets, and the runner may
+//    SELECT from both. Each Vault failure (object missing, no privilege, no tick_secret row) gives its own message and
+//    none of the other four; cron.job stays as it was
+//  - skip_extensions is a switch for '1' only: '0' or 'abc' fails (no pg_cron here) and changes nothing
 //  - without skip_extensions on a Postgres without pg_cron the run fails and rolls back everything (one transaction)
 // The disposable database and the test roles are removed at the end, also when a test fails.
 import assert from 'node:assert/strict';
@@ -92,8 +96,8 @@ const ticks = async () => (await jobs()).filter((j) => j.jobname === JOB);
 
 async function reset({ secret = true } = {}) {
   await db.query('TRUNCATE cron.job RESTART IDENTITY');
-  await db.query('DELETE FROM vault.decrypted_secrets');
-  if (secret) await db.query(`INSERT INTO vault.decrypted_secrets (name, decrypted_secret) VALUES ('tick_secret', $1)`, [SECRET]);
+  await db.query('DELETE FROM vault.secrets');
+  if (secret) await db.query(`INSERT INTO vault.secrets (name, secret) VALUES ('tick_secret', $1)`, [SECRET]);
 }
 const insertJob = (username, command = 'select 1', schedule = '* * * * *') =>
   db.query(`INSERT INTO cron.job (jobname, schedule, command, username) VALUES ($1, $2, $3, $4)`, [JOB, schedule, command, username]);
@@ -137,7 +141,8 @@ BEGIN
 END $f$;
 CREATE FUNCTION net.http_post(url text, headers jsonb DEFAULT '{}', body jsonb DEFAULT '{}', timeout_milliseconds int DEFAULT 1000)
   RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint';
-CREATE TABLE vault.decrypted_secrets (id bigserial PRIMARY KEY, name text UNIQUE, decrypted_secret text);
+CREATE TABLE vault.secrets (id bigserial PRIMARY KEY, name text UNIQUE, secret text);
+CREATE VIEW vault.decrypted_secrets AS SELECT id, name, secret AS decrypted_secret FROM vault.secrets;
 `;
 
 before(async () => {
@@ -152,7 +157,7 @@ before(async () => {
   await db.query(`GRANT USAGE ON SCHEMA cron, net, vault TO "${ROLE}"`);
   await db.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON cron.job TO "${ROLE}"`);
   await db.query(`GRANT USAGE ON SEQUENCE cron.job_jobid_seq TO "${ROLE}"`);
-  await db.query(`GRANT SELECT ON vault.decrypted_secrets TO "${ROLE}"`);
+  await db.query(`GRANT SELECT ON vault.secrets, vault.decrypted_secrets TO "${ROLE}"`);
   await db.query(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA cron, net TO "${ROLE}"`);
 });
 
@@ -288,6 +293,108 @@ describe('db/sql/tick-cron.sql', () => {
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /tick_secret/);
     assert.deepEqual(await jobs(), before);
+  });
+
+  // ---- Vault checks: five distinct messages, each alone ----
+  const VAULT_MSG = {
+    secretsMissing: 'tick-cron: vault.secrets does not exist',
+    secretsDenied: 'tick-cron: permission denied on vault.secrets',
+    noRow: 'Vault secret "tick_secret" not found',
+    decryptedMissing: 'tick-cron: vault.decrypted_secrets does not exist',
+    decryptedDenied: 'tick-cron: permission denied on vault.decrypted_secrets',
+  };
+  // Puts the Vault stub back to its full state (also after a failed test).
+  async function restoreVault() {
+    await db.query(`DO $$ BEGIN
+      IF to_regnamespace('vault') IS NULL AND to_regnamespace('vault_x') IS NOT NULL THEN ALTER SCHEMA vault_x RENAME TO vault; END IF;
+      IF to_regclass('vault.secrets') IS NULL AND to_regclass('vault.secrets_x') IS NOT NULL THEN ALTER TABLE vault.secrets_x RENAME TO secrets; END IF;
+      IF to_regclass('vault.decrypted_secrets') IS NULL AND to_regclass('vault.decrypted_secrets_x') IS NOT NULL THEN ALTER VIEW vault.decrypted_secrets_x RENAME TO decrypted_secrets; END IF;
+    END $$`);
+    await db.query(`GRANT USAGE ON SCHEMA vault TO "${ROLE}"`);
+    await db.query(`GRANT SELECT ON vault.secrets, vault.decrypted_secrets TO "${ROLE}"`);
+  }
+  // Runs the file with the Vault broken by breakIt; expects a failure with exactly one of the five messages and no change to cron.job.
+  async function vaultCase(expectedKey, breakIt, { secret = true } = {}) {
+    await restoreVault();
+    await reset({ secret });
+    await insertJob(ROLE, 'select 1', '*/5 * * * *');
+    const before = await jobs();
+    try {
+      await breakIt();
+      const r = runFile(ok());
+      assert.notEqual(r.status, 0, 'the run must fail');
+      for (const [key, phrase] of Object.entries(VAULT_MSG)) {
+        if (key === expectedKey) assert.ok(r.stderr.includes(phrase), `stderr lacks "${phrase}": ${r.stderr}`);
+        else assert.ok(!r.stderr.includes(phrase), `stderr has "${phrase}" but only "${VAULT_MSG[expectedKey]}" is expected: ${r.stderr}`);
+      }
+      assert.deepEqual(await jobs(), before);
+    } finally {
+      await restoreVault();
+    }
+  }
+
+  test('stub has vault.secrets (name column, tick_secret row) and vault.decrypted_secrets, both SELECTable by the runner; a normal run exits 0 with the contract command', async () => {
+    await restoreVault();
+    await reset();
+    const { rows } = await db.query(
+      `SELECT has_table_privilege($1, 'vault.secrets', 'SELECT') AS a, has_table_privilege($1, 'vault.decrypted_secrets', 'SELECT') AS b,
+              (SELECT count(*)::int FROM vault.secrets WHERE name = 'tick_secret') AS n`, [ROLE]);
+    assert.deepEqual(rows[0], { a: true, b: true, n: 1 });
+    const r = runFile(ok());
+    assert.equal(r.status, 0, r.stderr);
+    const t = await ticks();
+    assert.equal(t.length, 1);
+    assert.equal(t[0].command, expectedCommand(TEST_HOST));
+  });
+
+  test('vault.secrets renamed: fails with "vault.secrets does not exist" only, cron.job unchanged', async () => {
+    await vaultCase('secretsMissing', () => db.query('ALTER TABLE vault.secrets RENAME TO secrets_x'));
+  });
+
+  test('no vault schema: fails with "vault.secrets does not exist" only, cron.job unchanged', async () => {
+    await vaultCase('secretsMissing', () => db.query('ALTER SCHEMA vault RENAME TO vault_x'));
+  });
+
+  test('SELECT on vault.secrets revoked: fails with "permission denied on vault.secrets" only, cron.job unchanged', async () => {
+    await vaultCase('secretsDenied', () => db.query(`REVOKE SELECT ON vault.secrets FROM "${ROLE}"`));
+  });
+
+  test('USAGE on schema vault revoked: fails with "permission denied on vault.secrets" only, cron.job unchanged', async () => {
+    await vaultCase('secretsDenied', () => db.query(`REVOKE USAGE ON SCHEMA vault FROM "${ROLE}"`));
+  });
+
+  test('vault.secrets readable but no tick_secret row: fails with "Vault secret \"tick_secret\" not found" only, cron.job unchanged', async () => {
+    await vaultCase('noRow', async () => {}, { secret: false });
+  });
+
+  test('tick_secret row present, vault.decrypted_secrets renamed: fails with "vault.decrypted_secrets does not exist" only, cron.job unchanged', async () => {
+    await vaultCase('decryptedMissing', () => db.query('ALTER VIEW vault.decrypted_secrets RENAME TO decrypted_secrets_x'));
+  });
+
+  test('tick_secret row present, SELECT on vault.decrypted_secrets revoked: fails with "permission denied on vault.decrypted_secrets" only, cron.job unchanged', async () => {
+    await vaultCase('decryptedDenied', () => db.query(`REVOKE SELECT ON vault.decrypted_secrets FROM "${ROLE}"`));
+  });
+
+  for (const value of ['0', 'abc']) {
+    test(`skip_extensions=${value} on a Postgres without pg_cron: fails, cron.job and pg_extension unchanged`, async () => {
+      await restoreVault();
+      await reset();
+      await insertJob(ROLE, 'select 1', '*/5 * * * *');
+      const jobsBefore = await jobs();
+      const extBefore = await extensions();
+      const r = runFile({ console_host: TEST_HOST, skip_extensions: value });
+      assert.notEqual(r.status, 0);
+      assert.deepEqual(await jobs(), jobsBefore);
+      assert.deepEqual(await extensions(), extBefore);
+    });
+  }
+
+  test('skip_extensions=1 still succeeds', async () => {
+    await restoreVault();
+    await reset();
+    const r = runFile({ console_host: TEST_HOST, skip_extensions: '1' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal((await ticks()).length, 1);
   });
 
   test('without skip_extensions on a Postgres without pg_cron: fails and rolls back cron.job and pg_extension', async () => {
