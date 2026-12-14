@@ -760,6 +760,84 @@ export function apiContract(make: MakeApiFixture): void {
       expect((await w.fx.audits()).filter((a) => a.targetType === 'CustomerOffboarding')).toHaveLength(3);
     });
 
+    // #328b / D-68: step 4 (ACCOUNTS_DISABLED) marked DONE by a person also disables the customer's accounts (the engine's bus sweep then removes them).
+    describe('offboarding step 4 (ACCOUNTS_DISABLED) Mark done disables the accounts (D-68)', () => {
+      const markStep = (key: string, who: AuthContext | null = USERS.minjae) => w.call(who, 'PATCH', '/customers/cus_mirae/offboarding', { body: { key, state: 'DONE', detail: 'checked' } });
+      const accountIds = async (cid: string): Promise<string[]> => (body(await w.call(USERS.minjae, 'GET', `/customers/${cid}/accounts`)).items as any[]).map((a) => a.id);
+      const disabledOf = async (ids: string[]): Promise<boolean[]> => Promise.all(ids.map(async (id) => (await w.fx.accountState(id))!.disabled));
+      const stepAudits = () => w.fx.audits().then((a) => a.filter((x) => x.action === 'customer.offboarding.step_done'));
+      /** mirae with a second account, then TERMINATED. Returns mirae's account ids and hanbit's. */
+      const terminatedWithTwoAccounts = async () => {
+        await open();
+        expect((await w.call(USERS.minjae, 'POST', '/customers/cus_mirae/accounts', { body: { awsAccountId: '444444444444' } })).status).toBe(201);
+        const mirae = await accountIds('cus_mirae');
+        const hanbit = await accountIds('cus_hanbit');
+        expect(mirae.length).toBeGreaterThanOrEqual(2);
+        expect(hanbit.length).toBeGreaterThanOrEqual(1);
+        expect(await disabledOf([...mirae, ...hanbit])).toEqual([...mirae, ...hanbit].map(() => false));
+        expect((await patch(USERS.minjae, 'TERMINATED', { confirmName: await nameOf() })).status).toBe(200);
+        return { mirae, hanbit };
+      };
+
+      it('marking ACCOUNTS_DISABLED DONE disables every account of that customer only, and the audit after.accountsDisabled is the number changed', async () => {
+        const { mirae, hanbit } = await terminatedWithTwoAccounts();
+        expect((await markStep('ACCOUNTS_DISABLED')).status).toBe(200);
+        expect(await disabledOf(mirae)).toEqual(mirae.map(() => true));
+        expect(await disabledOf(hanbit)).toEqual(hanbit.map(() => false));
+        const audits = (await stepAudits()).filter((a) => a.targetId === 'ACCOUNTS_DISABLED');
+        expect(audits).toHaveLength(1);
+        expect(audits[0]!.customerId).toBe('cus_mirae');
+        expect((audits[0]!.after as any).accountsDisabled).toBe(mirae.length);
+      });
+
+      it('an account that was already disabled is not counted; a second mark (ALREADY_DONE) writes nothing and adds no audit row', async () => {
+        await open();
+        expect((await w.call(USERS.minjae, 'POST', '/customers/cus_mirae/accounts', { body: { awsAccountId: '444444444444' } })).status).toBe(201);
+        const mirae = await accountIds('cus_mirae');
+        expect(mirae.length).toBeGreaterThanOrEqual(2);
+        // one account is disabled through the API while the customer is still ACTIVE (DELETE ?disable=true, 202)
+        expect((await w.call(USERS.minjae, 'DELETE', `/accounts/${mirae[0]}`, { query: { disable: 'true' } })).status).toBe(202);
+        expect(await disabledOf(mirae)).toEqual(mirae.map((_, i) => i === 0));
+        expect((await patch(USERS.minjae, 'TERMINATED', { confirmName: await nameOf() })).status).toBe(200);
+        expect((await markStep('ACCOUNTS_DISABLED')).status).toBe(200);
+        expect((((await stepAudits()).find((a) => a.targetId === 'ACCOUNTS_DISABLED'))!.after as any).accountsDisabled).toBe(mirae.length - 1);
+        expect(await disabledOf(mirae)).toEqual(mirae.map(() => true));
+        const before = await w.fx.audits();
+        expect((await markStep('ACCOUNTS_DISABLED')).status).toBe(200);
+        expect(await w.fx.audits()).toHaveLength(before.length);
+      });
+
+      it('the other step keys do not touch the accounts', async () => {
+        const { mirae } = await terminatedWithTwoAccounts();
+        for (const key of ['CUSTOMER_STACK_REMOVED', 'BUS_ALLOWLIST_REMOVED']) {
+          expect((await markStep(key)).status).toBe(200);
+          expect(await disabledOf(mirae), key).toEqual(mirae.map(() => false));
+        }
+        const audits = await stepAudits();
+        for (const a of audits) expect((a.after as any)?.accountsDisabled, `${a.targetId}`).toBeUndefined();
+      });
+
+      it('a customer with no account at all: Mark done works and records accountsDisabled 0', async () => {
+        await open();
+        const made = await w.call(USERS.minjae, 'POST', '/customers', { body: { name: 'Daon Bank', loginDomains: ['daon.example'] } });
+        expect(made.status).toBe(201);
+        const cid = body(made).id as string;
+        expect(await accountIds(cid)).toEqual([]);
+        expect((await patch(USERS.minjae, 'TERMINATED', { confirmName: 'Daon Bank' }, 0, cid)).status).toBe(200);
+        const r = await w.call(USERS.minjae, 'PATCH', `/customers/${cid}/offboarding`, { body: { key: 'ACCOUNTS_DISABLED', state: 'DONE' } });
+        expect(r.status).toBe(200);
+        const a = (await stepAudits()).find((x) => x.customerId === cid && x.targetId === 'ACCOUNTS_DISABLED')!;
+        expect((a.after as any).accountsDisabled).toBe(0);
+      });
+
+      it('403 for OPERATOR and 404 for the portal change nothing (no account is disabled)', async () => {
+        const { mirae } = await terminatedWithTwoAccounts();
+        expect((await markStep('ACCOUNTS_DISABLED', USERS.haeun)).status).toBe(403);
+        expect((await markStep('ACCOUNTS_DISABLED', USERS.yuna)).status).toBe(404);
+        expect(await disabledOf(mirae)).toEqual(mirae.map(() => false));
+      });
+    });
+
     it('offboarding GET shows the residual events (count, lastEventAt) from OffboardResidual', async () => {
       await open();
       await patch(USERS.minjae, 'TERMINATED', { confirmName: await nameOf() });

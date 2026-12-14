@@ -34,6 +34,10 @@ export interface StoreFixture<R extends TickRepository = TickRepository> {
   setCustomerStatus(customerId: string, status: 'ACTIVE' | 'SUSPENDED' | 'TERMINATED'): Promise<void>;
   /** D-43: an event that arrived after TERMINATED (OffboardResidual row). */
   addResidual(customerId: string, sourceKey: string, count: number, lastAt: Date): Promise<void>;
+  /** D-68 (#328b): the bus allow-list columns of one CloudAccount, as the engine's add / sweep leaves them (the API never writes them). Only the keys given change. */
+  setBus(accountId: string, patch: { busAllowedAt?: Date | null; busRemovedAt?: Date | null }): Promise<void>;
+  /** D-68 (#328b): what is stored for one account (null when there is no such row). Read back without the API so a test sees a write the API did not report. */
+  accountState(accountId: string): Promise<{ disabled: boolean; busAllowedAt: Date | null; busRemovedAt: Date | null } | null>;
   addWindow(w: MaintenanceWindow): Promise<void>;
   revokeWindow(id: string, at: Date): Promise<void>;
   putJob(j: NotificationJob): Promise<void>;
@@ -98,6 +102,11 @@ export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture
       // MemoryApiStore keeps them; the tick store alone has no offboarding.
       const m = (store as unknown as { residuals: Map<string, Array<{ sourceKey: string; lastAt: Date; count: number }>> }).residuals;
       m.set(customerId, [...(m.get(customerId) ?? []), { sourceKey, lastAt, count }]);
+    },
+    async setBus(accountId, patch) { Object.assign(store.accounts.get(accountId)!, patch); },
+    async accountState(accountId) {
+      const a = store.accounts.get(accountId) as unknown as Record<string, any> | undefined;
+      return a ? { disabled: !!a.disabled, busAllowedAt: a.busAllowedAt ?? null, busRemovedAt: a.busRemovedAt ?? null } : null;
     },
     async addWindow(w) { store.windows.push({ ...w }); },
     async revokeWindow(id, at) { store.windows.find((w) => w.id === id)!.revokedAt = at; },
