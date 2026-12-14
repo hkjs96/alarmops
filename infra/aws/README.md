@@ -4,30 +4,27 @@
 
 배포는 사람이 시작하는 GitHub Actions(OIDC)로만 한다. 에이전트는 배포 명령을 실행하지 않는다. 이 폴더의 템플릿은 `cfn-lint`와 `infra/test`(구조 테스트)로 오프라인 검증한다.
 
-## 중앙 이벤트 버스와 허용 목록 (B1, D-07, D-43)
+## 중앙 이벤트 버스와 허용 목록 (B1, D-07, D-43, D-68)
 
-`central-bus.yaml`: 이벤트 버스 `alarmops-central`과 버스 리소스 정책. 정책의 Principal은 파라미터 `AllowedAccountIds`(쉼표로 구분한 12자리 계정 ID)이며, 비어 있으면 정책이 만들어지지 않아 고객 계정은 아무도 넣지 못한다. 고객 연결 스택의 `CentralEventBusArn` 파라미터에는 이 스택의 출력 `CentralBusArn`을 준다.
+`central-bus.yaml`: 이벤트 버스 `alarmops-central`만 만든다. 허용 목록은 이 스택에 없다. 허용한 계정 하나가 버스 리소스 정책의 문장 하나 `acct-<12자리>`이고, 스택 밖에서 관리한다(스택을 갱신해도 CloudFormation은 자기 문장 `AllowListedCustomerAccounts`만 지운다). 고객 연결 스택의 `CentralEventBusArn` 파라미터에는 이 스택의 출력 `CentralBusArn`을 준다.
 
-### 목록을 어디에 두는가 — 결정: CloudFormation 스택 파라미터, 변경은 워크플로 한 곳
+### 목록을 어디에 두는가 — 결정(D-68): 버스 정책 문장, 쓰는 곳은 전용 함수 하나(비상은 워크플로)
 
-| 선택지 | 판단 |
-|---|---|
-| 저장소에 파일로 체크인 | 고객 계정 ID와 고객의 대응이 저장소 기록에 남고, 해지 때 기록에서 지워지지 않는다. 반려 |
-| DB 내보내기를 배포 때 읽기 | Actions에 운영 DB 자격증명이 필요하다. D-40·보안 방침과 충돌. 반려 |
-| SSM 파라미터 목록 | 정책으로 바꾸는 단계가 하나 더 생기고, 목록과 실제 정책이 어긋날 수 있다. 반려 |
-| **스택 파라미터** | 목록이 곧 정책이라 어긋날 수 없고, 스택 이력(CloudTrail)이 변경 기록이 된다. 채택 |
-
-DB가 연결 정보의 원본이고(`CloudAccount`), 버스의 목록은 그 사본이다. 사본을 바꾸는 일은 `.github/workflows/bus-allowlist.yml` 하나만 한다. 계정 하나를 `add`/`remove`로 바꾸며(전체 덮어쓰기 없음), 현재 값을 스택에서 읽어 `.github/scripts/bus-allowlist.mjs`로 새 목록을 계산하고(멱등: 없는 계정 제거도 성공), 이전 템플릿을 그대로 쓰는 `update-stack`으로 이 파라미터만 바꾼다. 끝나면 `describe-event-bus`로 정책에 계정이 없는지(제거) 또는 있는지(추가) 확인한다.
+- 정상 경로: 콘솔 백엔드가 "연결 확인"에서 고객 Reader 역할을 ExternalId로 맡을 수 있음을 확인한 뒤 전용 함수 `<ResourcePrefix>-bus-allowlist`(`central-bootstrap.yaml`, 전용 역할 `AlarmOpsBusAllowlist`)를 호출한다. 함수는 그 계정의 문장 하나만 쓰고 정책의 다른 문장은 바꾸지 않는다. 계약은 `docs/API-CONTRACT.md` "중앙 버스 허용 목록 함수" 절.
+- 함수가 맡을 수 있는 고객 역할은 `AlarmOps-Reader`뿐이고, 고객 스택의 Reader 신뢰에 이 전용 역할이 들어 있어야 한다(고객 스택 갱신 필요, `docs/GO-LIVE.md` 7-3).
+- 함수와 그 역할·로그 그룹은 배포 역할이 바꿀 수 없다(`DenyBusAllowlistAnchor`, `deploy-role-policy.md` 3b·3-3). 갱신은 사람이 `alarmops-central-bootstrap` 스택으로 한다.
+- 비상 경로: `.github/workflows/bus-allowlist.yml`을 사람이 실행한다. `add`/`remove`는 한 계정의 문장 하나를 읽기·수정·쓰기로 바꾸고(`.github/scripts/bus-policy.mjs`, 멱등), `migrate`는 옛 스택 파라미터 `AllowedAccountIds`의 계정을 `acct-*` 문장으로 한 번에 옮긴다. 끝나면 `describe-event-bus`로 확인한다. 스택 `update-stack`은 쓰지 않는다.
+- 버스 정책 크기 한도 때문에 계정이 약 25~30곳을 넘으면 `PUT_FAILED`가 날 수 있다(실측 전). 고객 20곳 전에 다시 본다.
 
 ### 연결 때 (add)
 
-고객이 스택을 만들기 전에 사람이 `bus-allowlist`를 `action=add`로 실행한다. 허용 전에 보낸 이벤트는 버스가 거절하고 고객 쪽 규칙은 실패로 재시도하다 버린다(평소 알람 상태 변화는 허용 뒤 다음 변화부터 들어온다).
+고객이 스택을 설치한 **뒤**, 콘솔의 연결 확인이 성공하면 함수가 계정을 허용한다. 설치부터 연결 확인 성공까지는 이벤트가 버스에서 거절되고 고객 쪽 규칙은 재시도하다 버린다. 평소 알람 상태 변화는 허용 뒤 다음 변화부터 들어오므로 설치 직후 알람 상태를 한 번 바꿔 수신을 확인한다(GO-LIVE 7-4). 함수가 막히면 사람이 `bus-allowlist`를 `action=add`로 실행한다.
 
 ### 해지 때 (remove, D-43 단계 `BUS_ALLOWLIST_REMOVED`)
 
 1. 콘솔에서 고객이 `TERMINATED`가 되고 `ALARMS_DELETED`, `CUSTOMER_STACK_REMOVED`, `ACCOUNTS_DISABLED`가 끝난다.
-2. 사람이 Actions에서 `bus-allowlist`를 실행한다. `action=remove`, `account_id`(계정마다 한 번), `reference`=offboardingId, `confirm`=계정 ID 다시 입력. `central-bus` 환경의 승인자가 승인해야 돈다.
-3. 워크플로가 성공하면(정책에서 계정이 사라진 것을 확인) 사람이 콘솔 체크리스트의 `BUS_ALLOWLIST_REMOVED`를 완료로 표시한다. 자동 표시는 하지 않는다. 이 단계는 `MANUAL`이다.
+2. 비활성화·해지·삭제 때 백엔드가 함수로 문장을 뺀다(재확인 없음). 함수가 막히면 사람이 Actions에서 `bus-allowlist`를 실행한다. `action=remove`, `account_id`(계정마다 한 번), `reference`=offboardingId, `confirm`=계정 ID 다시 입력. `central-bus` 환경의 승인자가 승인해야 돈다.
+3. 성공하면(정책에서 계정이 사라진 것을 확인. 옛 CloudFormation 문장에 남아 있으면 실패) 사람이 콘솔 체크리스트의 `BUS_ALLOWLIST_REMOVED`를 완료로 표시한다. 자동 표시는 하지 않는다. 이 단계는 `MANUAL`이다.
 4. 그 뒤에도 해당 계정에서 이벤트가 오면 목록에서 빠진 것이므로 버스가 거절한다(백엔드에는 닿지 않음). 이미 허용된 상태에서 온 이벤트는 D-43대로 "정리 필요"로 처리된다.
 
 필요한 GitHub 설정(사람이 한 번): `central-bus` 환경(브랜치 `main`만, 필수 승인자 본인, Prevent self-review 끔), 그 환경의 변수 `CENTRAL_BUS_DEPLOY_ROLE_ARN`(OIDC로 맡는 별도 역할 `AlarmOpsDeployBus`; `central` 배포 역할과 다르다). 스택 이름은 `alarmops-central-bus`로 가정한다. 버스 이름은 스택 출력 `BusName`에서 읽는다(하드코딩 없음; 출력이 없는 옛 스택이면 워크플로가 멈추므로 먼저 현재 템플릿으로 갱신).
