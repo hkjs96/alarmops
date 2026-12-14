@@ -764,7 +764,7 @@ MSP 공용 Slack 채널(`NotificationChannel`의 `customerId` NULL, `scopeType`�
 | `action` | `add` 또는 `remove` |
 | `accountId` | `^[0-9]{12}$`(전체 일치, 전각 숫자·줄바꿈 거부) |
 | `cloudAccountId` | `^[A-Za-z0-9_-]{1,64}$`(로그 상관용 콘솔 계정 id) |
-| `reason` | `add`는 `CHECK_CONNECTION`만. `remove`는 `DISABLED`·`TERMINATED`·`PURGED` |
+| `reason` | `add`는 `CHECK_CONNECTION`만. `remove`는 `DISABLED`·`TERMINATED`·`PURGED`. **`remove`는 해지 체크리스트 ④(계정 비활성화, `ACCOUNTS_DISABLED`)를 처리할 때만 보낸다**(D-68: 해지 `TERMINATED` 상태로 바뀌는 순간에는 빼지 않는다). 사유는 그때 고객의 상태이며, 해지 고객이면 `TERMINATED`, 일시중지 등으로 계정만 비활성화하면 `DISABLED`, 완전 삭제면 `PURGED`다. 고객 상태 전이 코드에서 직접 호출하지 않는다(D-43: 정리 누락은 남은 이벤트로 드러난다) |
 | `externalId` | `add`만, 필수, `^[A-Za-z0-9+=,.@:/_-]{16,128}$`. `remove`에 있으면 `INVALID_REQUEST` |
 
 중앙 계정 자신과 `DENY_ACCOUNT_IDS`(부트스트랩 파라미터 `BusAllowlistDenyAccountIds`)에 있는 계정은 `add`·`remove` 모두 `DENIED_ACCOUNT`로 거부한다.

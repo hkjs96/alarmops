@@ -1206,7 +1206,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 어디서: 본인(문서·메일 확인). 이 단계에서는 AWS를 건드리지 않는다.
 
-허용 목록은 설치 **전에** 넣지 않는다(D-68). 고객이 스택을 만들고 연결 확인이 통과하면 중앙 함수가 계정을 넣는다(7-4). 설치~연결 확인 성공 사이의 이벤트는 버스가 거절한다(누락 창).
+허용 목록은 설치 **전에** 넣지 않는다(D-68). 고객이 스택을 만들고 연결 확인이 통과하면 중앙 함수가 계정을 넣는다(7-4). 단 자동 추가(#328)가 병합되기 전이거나 파일럿 1곳은 수동이다(D-68 적용 시점): 연결 확인 뒤 사람이 Actions → **bus-allowlist** `action=add`로 넣는다(7-4의 5번). 설치~연결 확인 성공 사이의 이벤트는 버스가 거절한다(누락 창).
 
 1. 고객 동의서(또는 메일 승인)가 있는지 본다.
 2. 고객에게 보낼 스택 파라미터에 AlarmWriter·TagWriter·Remediator가 7-1에서 고른 것과 같은지 본다. Remediator는 끈다.
@@ -1258,6 +1258,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    aws events describe-event-bus --name alarmops-central --profile dev --query Policy --output text
    ```
    출력에 `acct-<12자리>` 문장이 보이고, `bus-policy` 알림 메일 1통이 왔는지 본다. 없으면 실패 코드로 조치한다.
+   **#328 병합 전이거나 파일럿 계정이면 문장이 없는 것이 정상이다**(연결 확인이 함수를 부르지 않는다). 이 경우 Actions → **bus-allowlist** → `action=add`, 계정 12자리, 고객사 ExternalId로 수동 추가한 뒤 위 명령을 다시 실행해 `acct-<12자리>`를 확인한다.
 
    | 연결 확인 실패 코드 | 뜻과 조치 |
    |---|---|
