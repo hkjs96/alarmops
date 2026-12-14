@@ -5,7 +5,8 @@ Description: >-
   alert-events and alarm-commands queues (each with a DLQ, SSE), the alarm-engine Lambda, the central role that
   customer stacks trust, the Vercel OIDC role (D-49), the central-bus rule that delivers CloudTrail tag events to
   alarm-commands, and the DB connection secrets (values are put by a person). The event bus itself is
-  central-bus.yaml (deployed first; its allow list is changed only by the bus-allowlist workflow).
+  central-bus.yaml (deployed first; it holds only the bus. The statements acct-<id> of the allow list are written by the
+  bus allow list function of central-bootstrap.yaml, which the engine may invoke, and by the manual bus-allowlist workflow).
 
 # Expected build output (made by a later backend packaging step; nothing is built from this folder). Paths are
 # relative to this template. A missing folder makes `sam deploy` fail, and deploy-central.yml checks them first.
@@ -684,6 +685,12 @@ Resources:
                 Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !Sub "${EngineLogGroup.Arn}:*"
+              # D-68: the one right to the bus allow list. The function itself (central-bootstrap.yaml) edits the bus policy;
+              # this role gets no events: right and cannot assume the function's role (AlarmOpsBusAllowlist is not AlarmOps-*).
+              - Sid: InvokeBusAllowlist
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-bus-allowlist"
 
   # Second central identity, only for approved remediations (customer RemediatorCallerRoleArn). Reachable only from
   # CentralRole; carries no queue, secret or discovery rights. Customers' AlarmOps-Remediator still requires ExternalId.
@@ -817,6 +824,8 @@ Resources:
           REMEDIATOR_CALLER_ROLE_ARN: !If [RemediationEnabled, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-RemediatorCaller", !Ref "AWS::NoValue"]
           # #123: the engine sends the fan-out children and deferred copies back to its own queue.
           COMMANDS_QUEUE_URL: !Ref CommandsQueue
+          # D-68 (#328): name of the bus allow list function; not read before the connection-check code uses it.
+          BUS_ALLOWLIST_FUNCTION: !Sub "${ResourcePrefix}-bus-allowlist"
           ENGINE_TIMEOUT_SECONDS: !Ref EngineTimeoutSeconds   # the engine derives its dead-run window from this
           SYNC_FANOUT_SPREAD_SECONDS: !Ref SyncFanoutSpreadSeconds
           SYNC_BUSY_MAX_DEFERRALS: !Ref SyncBusyMaxDeferrals

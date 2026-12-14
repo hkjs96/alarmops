@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   AlarmOps central bootstrap stack (D-58): the permissions boundary policy and the two GitHub OIDC deploy roles
   (AlarmOpsDeployCentral, AlarmOpsDeployBus) and their customer managed policies (AlarmOpsDeployCentral-Cfn/-Iam/-Services,
-  AlarmOpsDeployBus) that the deploy-central and bus-allowlist workflows use. A person uploads this
+  AlarmOpsDeployBus) that the deploy-central and bus-allowlist workflows use, and the bus allow list function
+  (D-68: role AlarmOpsBusAllowlist, its managed policy, log group and the function <ResourcePrefix>-bus-allowlist). A person uploads this
   template once in the CloudFormation console (stack name alarmops-central-bootstrap, CAPABILITY_NAMED_IAM). The deploy roles
   cannot create themselves, so no pipeline deploys this stack. Moving the central account means uploading this one template
   in the new account. Policy bodies must stay the same as the JSON in infra/aws/deploy-role-policy.md
@@ -10,9 +11,13 @@ Description: >-
 
 # Everything a person used to click together lives here: both OIDC providers, the SAM artifact bucket, the boundary policy
 # and the two deploy roles. Each provider and the bucket is created unless its existing ARN or name is passed in.
-# Not in this stack on purpose: the central-bus stack (bus-allowlist runs UpdateStack on it) and the CloudTrail alert rules.
-# Nothing in the deploy roles' policies matches this stack's name, role names or the OIDC provider, so the deploy roles
-# cannot change this stack (deploy-role-policy.md, section 5).
+# Not in this stack on purpose: the central-bus stack (it holds only the bus; the allow list statements acct-<id> are
+# written by the bus allow list function below and by the manual bus-allowlist workflow) and the CloudTrail alert rules.
+# Nothing in the deploy roles' policies matches this stack's name, the OIDC provider or the role AlarmOpsBusAllowlist, so
+# the deploy roles cannot change this stack or that role. The function and its log group are named <ResourcePrefix>-*, which
+# the Services policy allows, so the unconditional Deny DenyBusAllowlistAnchor (Iam policy) protects the role, its managed
+# policy, the function and the log group by exact ARN (deploy-role-policy.md, sections 3b, 3-3 and 5). The function lives here
+# and not in central.yaml because deploy-central would otherwise be the one that can change the code that edits the bus policy.
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -23,6 +28,9 @@ Metadata:
       - Label:
           default: Names the deploy policies refer to (keep the defaults unless central.yaml and central-bus.yaml use other names)
         Parameters: [CentralStackName, BusStackName, BusName, ResourcePrefix, PermissionsBoundaryName]
+      - Label:
+          default: Bus allow list function
+        Parameters: [BusAllowlistDenyAccountIds]
 
 Parameters:
   GitHubOidcProviderArn:
@@ -88,6 +96,13 @@ Parameters:
     Default: AlarmOpsCentral-RoleBoundary
     AllowedPattern: '^[A-Za-z0-9+=,.@_-]{1,128}$'
     Description: Name of the boundary policy. Must equal central.yaml parameter PermissionsBoundaryName.
+  BusAllowlistDenyAccountIds:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[0-9]{12}(,[0-9]{12})*$'
+    Description: >-
+      Comma-separated 12-digit account ids that the bus allow list function must never add (in addition to this central
+      account, which is always refused). Empty = only the central account is refused.
 
 Rules:
   # The deploy roles may change stack/<CentralStackName>/* and stack/<BusStackName>/*. If one of them were this stack's name
@@ -230,6 +245,10 @@ Resources:
             Effect: "Allow"
             Action: "ses:SendEmail"
             Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+          - Sid: "InvokeBusAllowlist"
+            Effect: "Allow"
+            Action: "lambda:InvokeFunction"
+            Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-bus-allowlist"
 
   # Customer managed policies of the deploy-central role (ISMS-P audit: version history, review one by one; one policy
   # cannot hold the 8,000+ characters, the limit is 6,144 without whitespace). Cfn = orchestration, Iam = roles, boundary
@@ -429,6 +448,19 @@ Resources:
               - "sqs:PurgeQueue"
               - "sqs:StartMessageMoveTask"
             Resource: "*"
+          - Sid: "DenyBusAllowlistAnchor"
+            Effect: "Deny"
+            Action:
+              - "iam:*"
+              - "lambda:*"
+              - "logs:*"
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsBusAllowlist"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/AlarmOpsBusAllowlist"
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-bus-allowlist"
+              - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-bus-allowlist:*"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-bus-allowlist"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-bus-allowlist:*"
 
   DeployCentralServicesPolicy:
     Metadata:
@@ -641,6 +673,171 @@ Resources:
       ManagedPolicyArns:
         - !Ref DeployBusPolicy
 
+  # The bus allow list function (D-68, #327). Everything it needs sits here and nowhere else: the deploy roles cannot
+  # change any of it (DenyBusAllowlistAnchor), and no pipeline deploys this stack, so a code change needs a person
+  # (SSO, console) to update this stack. The statements acct-<id> in the bus policy are the only thing it writes.
+  # Same JSON as deploy-role-policy.md section 3-3. Managed policy, not inline: ISMS-P audits the version history.
+  BusAllowlistPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: AlarmOpsBusAllowlist
+      Description: Bus policy edits on the central bus, AssumeRole of the customer Reader with an ExternalId, own log group.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: "EventsThisBus"
+            Effect: "Allow"
+            Action:
+              - "events:DescribeEventBus"
+              - "events:PutPermission"
+              - "events:RemovePermission"
+            Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/${BusName}"
+          - Sid: "AssumeCustomerReader"
+            Effect: "Allow"
+            Action: "sts:AssumeRole"
+            Resource: !Sub "arn:${AWS::Partition}:iam::*:role/AlarmOps-Reader"
+            Condition:
+              "Null":
+                "sts:ExternalId": "false"
+          - Sid: "OwnLogs"
+            Effect: "Allow"
+            Action:
+              - "logs:CreateLogStream"
+              - "logs:PutLogEvents"
+            Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-bus-allowlist:*"
+
+  # Named AlarmOpsBusAllowlist on purpose: not AlarmOpsCentral-* or <CentralStackName>-*, so the deploy role's IAM Allow
+  # statements do not reach it, and not AlarmOps-*, so the engine's AssumeCustomerRoles does not reach it. Customer Reader
+  # roles trust this exact ARN (D-07). Retained: deleting and recreating the role changes its id and cuts every customer trust.
+  BusAllowlistRole:
+    Type: AWS::IAM::Role
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RoleName: AlarmOpsBusAllowlist
+      Path: /
+      Description: Execution role of the bus allow list function (central account only; customers trust it for the connection check).
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Service: "lambda.amazonaws.com"
+            Action: "sts:AssumeRole"
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+      ManagedPolicyArns:
+        - !Ref BusAllowlistPolicy
+
+  BusAllowlistLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-bus-allowlist"
+      RetentionInDays: 365
+
+  # Code.ZipFile is inline (4,096 characters at most; infra/test checks it) so that no S3 object or build step can differ
+  # from what this template shows. It builds every ARN with ':'.join (no literal ARN prefix, partition from PARTITION).
+  BusAllowlistFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-bus-allowlist"
+      Description: Adds or removes the statement acct-<id> of one customer account in the central bus policy (D-68).
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt BusAllowlistRole.Arn
+      Timeout: 20
+      MemorySize: 128
+      ReservedConcurrentExecutions: 1
+      LoggingConfig:
+        LogGroup: !Ref BusAllowlistLogGroup
+      Environment:
+        Variables:
+          BUS_NAME: !Ref BusName
+          PARTITION: !Ref AWS::Partition
+          CENTRAL_ACCOUNT_ID: !Ref AWS::AccountId
+          DENY_ACCOUNT_IDS: !Ref BusAllowlistDenyAccountIds
+      Code:
+        ZipFile: |
+          import json,os,re
+          K={'schemaVersion','action','accountId','cloudAccountId','reason','externalId'}
+          R={'add':('CHECK_CONNECTION',),'remove':('DISABLED','TERMINATED','PURGED')}
+          class S(Exception):
+              def __init__(s,r,c,e=None):s.r,s.c,s.e=r,c,e
+          def X(c,r='refused',e=None):raise S(r,c,e)
+          def arn(*a):return ':'.join(['arn',*a])
+          def Z(v,n):return v if isinstance(v,str) and re.fullmatch(n,v) else None
+          def cd(e):
+              r=getattr(e,'response',None) or {}
+              return re.sub('[^A-Za-z0-9_.]','',str(r.get('Error',{}).get('Code') or type(e).__name__))[:64]
+          def get(v,b):
+              r=v.describe_event_bus(Name=b);p=json.loads(r.get('Policy') or '{}');s=p.get('Statement',[])
+              return r['Arn'],p,[s] if isinstance(s,dict) else s
+          def sel(s,i,eq=1):return[t for t in s if (t.get('Sid')==i)==eq]
+          def after(v,b,i,rest,want):
+              try:s=get(v,b)[2]
+              except Exception as x:X('VERIFY_FAILED','error',x)
+              if sel(s,i)!=want or sel(s,i,0)!=rest:X('VERIFY_FAILED','error')
+              return s
+          def still(s,a):
+              for t in s:
+                  p=t.get('Principal');p=p.get('AWS') if isinstance(p,dict) else p
+                  for v in [p] if isinstance(p,str) else p or []:
+                      if t.get('Effect')=='Allow' and isinstance(v,str) and (v==a or v.split(':')[4:5]==[a]):return 1
+          def run(e,f):
+              if not(isinstance(e,dict) and type(e.get('schemaVersion')) is int and e['schemaVersion']==1 and set(e)<=K):X('INVALID_REQUEST')
+              a=e.get('action')
+              if a not in('add','remove'):X('INVALID_REQUEST')
+              f['action']=a
+              for k,n,c in(('accountId','[0-9]{12}','INVALID_ACCOUNT'),('cloudAccountId','[A-Za-z0-9_-]{1,64}','INVALID_REQUEST')):
+                  if not Z(e.get(k),n):X(c)
+                  f[k]=e[k]
+              if e.get('reason') not in R[a]:X('INVALID_REASON')
+              f['reason']=e['reason']
+              x=e.get('externalId')
+              if a=='add' and not Z(x,'[A-Za-z0-9+=,.@:/_-]{16,128}'):X('INVALID_EXTERNAL_ID')
+              if a=='remove' and 'externalId' in e:X('INVALID_REQUEST')
+              b,p,me=(os.environ.get(k) for k in('BUS_NAME','PARTITION','CENTRAL_ACCOUNT_ID'))
+              if not(b and p and me):X('CONFIG','error')
+              m=f['accountId']
+              if m==me or m in os.environ.get('DENY_ACCOUNT_IDS','').split(','):X('DENIED_ACCOUNT')
+              import boto3
+              sts,v=boto3.client('sts'),boto3.client('events');i='acct-'+m
+              if a=='add':
+                  try:u=sts.assume_role(RoleArn=arn(p,'iam','',m,'role/AlarmOps-Reader'),RoleSessionName='alarmops-bus-allowlist',ExternalId=x,DurationSeconds=900)
+                  except Exception as z:X('ASSUME_ROLE_FAILED','refused',z)
+                  try:q=u['AssumedRoleUser']['Arn'].split(':');ok=len(q)>5 and q[0]=='arn' and q[4]==m
+                  except Exception:ok=0
+                  if not ok:X('ACCOUNT_MISMATCH')
+              try:ba,pol,s=get(v,b)
+              except Exception as z:X('DESCRIBE_FAILED','error',z)
+              rest=sel(s,i,0);r='absent'
+              if a=='add':
+                  w=[{'Sid':i,'Effect':'Allow','Principal':{'AWS':arn(p,'iam','',m,'root')},'Action':'events:PutEvents','Resource':ba,'Condition':{'StringLike':{'events:source':['aws.*']},'StringEquals':{'events:detail-type':['CloudWatch Alarm State Change','AWS API Call via CloudTrail']}}}]
+                  if sel(s,i)==w:return'already'
+                  try:v.put_permission(EventBusName=b,Policy=json.dumps({'Version':'2012-10-17',**pol,'Statement':rest+w}))
+                  except Exception as z:X('PUT_FAILED','error',z)
+                  after(v,b,i,rest,w);return'added'
+              if len(rest)<len(s):
+                  try:v.remove_permission(EventBusName=b,StatementId=i);r='removed'
+                  except Exception as z:
+                      if cd(z)!='ResourceNotFoundException':X('REMOVE_FAILED','error',z)
+                  s=after(v,b,i,rest,[])
+              if still(s,m):X('STILL_ALLOWED','error')
+              return r
+          def handler(event,context):
+              f={};w=None
+              try:r,c=run(event,f),'OK'
+              except S as s:r,c=s.r,s.c;w=s.e and cd(s.e)
+              except Exception as e:r,c,w='error','INTERNAL',type(e).__name__
+              try:print(json.dumps({'event':'bus.allow_added' if r in('added','already') else 'bus.allow_removed' if r in('removed','absent') else 'bus.allow_refused',**f,'result':r,'code':c,'aws':w}))
+              except Exception:pass
+              return{'ok':r in('added','already','removed','absent'),'result':r,'code':c}
+
 Outputs:
   GitHubOidcProviderArn:
     Description: GitHub OIDC provider used by both deploy roles (created here or the one passed in).
@@ -660,3 +857,9 @@ Outputs:
   PermissionsBoundaryArn:
     Description: Boundary ARN. Must be the iam:PermissionsBoundary value in the deploy policy.
     Value: !Ref RoleBoundaryPolicy
+  BusAllowlistFunctionName:
+    Description: Name of the bus allow list function (central.yaml gets it through ResourcePrefix; the console backend invokes it).
+    Value: !Ref BusAllowlistFunction
+  BusAllowlistRoleArn:
+    Description: Role that every customer Reader trusts for the connection check (derived from CentralRoleArn in the customer stack).
+    Value: !GetAtt BusAllowlistRole.Arn

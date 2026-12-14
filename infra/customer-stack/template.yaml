@@ -2,7 +2,9 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   AlarmOps customer connection stack (D-07). One stack, five roles: Reader and EventForwarder are required;
   AlarmWriter, TagWriter and Remediator are optional (parameters, default off). Every role the central account
-  assumes requires the ExternalId and trusts one specific central role ARN (never the account root).
+  assumes requires the ExternalId and trusts one specific central role ARN (never the account root). Reader additionally
+  trusts the central bus allow list role AlarmOpsBusAllowlist (same account as CentralRoleArn) so that the connection check
+  can prove the account owner installed the stack before the central bus accepts its events (D-68).
   Delete this stack to disconnect (see OFFBOARDING.md).
 
 Metadata:
@@ -100,7 +102,15 @@ Resources:
         Version: "2012-10-17"
         Statement:
           - Effect: Allow
-            Principal: { AWS: !Ref CentralRoleArn }
+            # Two exact roles, no account root: the engine, and the bus allow list function's role in the same central
+            # account (its ARN is derived from CentralRoleArn, field 5 = account id). IAM refuses a trust ARN of a role
+            # that does not exist, so the central bootstrap stack has to be updated before this stack (docs/GO-LIVE.md 7-3).
+            Principal:
+              AWS:
+                - !Ref CentralRoleArn
+                - !Sub
+                  - "arn:${AWS::Partition}:iam::${CentralAccountId}:role/AlarmOpsBusAllowlist"
+                  - CentralAccountId: !Select [4, !Split [":", !Ref CentralRoleArn]]
             Action: sts:AssumeRole
             Condition:
               StringEquals: { "sts:ExternalId": !Ref ExternalId }
