@@ -8,7 +8,7 @@ export const KST = (day: string, hhmm: string): Date => new Date(`${day}T${hhmm}
 
 export const CHANNEL: DigestChannel = { id: 'chan-1', slackChannelId: 'C0MSPDIGEST' };
 
-export function emptyData(): DigestData { return { suspended: [], terminatedResiduals: [] }; }
+export function emptyData(): DigestData { return { suspended: [], terminatedResiduals: [], offboardingOverdue: [] }; } // 바뀜(완화 아님): input field offboardingOverdue added (#328b)
 export function someData(): DigestData {
   return {
     suspended: [
@@ -16,6 +16,7 @@ export function someData(): DigestData {
       { customerId: 'cust-b', customerName: 'Beta Ltd', incidents: 1, firstAt: new Date('2026-12-02T05:00:00Z'), lastAt: new Date('2026-12-02T05:00:00Z') },
     ],
     terminatedResiduals: [{ customerId: 'cust-c', customerName: 'Gamma Inc', sources: 2, lastEventAt: new Date('2026-12-02T07:00:00Z'), totalEvents: 17 }],
+    offboardingOverdue: [], // 바뀜(완화 아님): input field added (#328b)
   };
 }
 
