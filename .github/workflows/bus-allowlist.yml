@@ -106,9 +106,12 @@ jobs:
           BUS_ARN=$(aws events describe-event-bus --name "$BUS_NAME" --query Arn --output text)
           # the partition is the second field of the bus ARN
           PARTITION=$(echo "$BUS_ARN" | cut -d: -f2)
-          aws events describe-event-bus --name "$BUS_NAME" --query Policy --output text > "$RUNNER_TEMP/policy-before.json" || true
+          # A failed read must stop the run (no `|| true`): the write replaces the whole policy, so an empty read taken for an
+          # empty bus would drop every other statement. The CLI prints the text None when the bus has no policy; bus-policy.mjs
+          # accepts only that as "no policy" and stops on an empty file.
+          aws events describe-event-bus --name "$BUS_NAME" --query Policy --output text > "$RUNNER_TEMP/policy-before.json"
           OLD_LIST=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
-            --query "Stacks[0].Parameters[?ParameterKey=='AllowedAccountIds'].ParameterValue | [0]" --output text || true)
+            --query "Stacks[0].Parameters[?ParameterKey=='AllowedAccountIds'].ParameterValue | [0]" --output text)
           [ "$OLD_LIST" = "None" ] && OLD_LIST=""
           {
             echo "bus_name=$BUS_NAME"
@@ -136,6 +139,12 @@ jobs:
           ACCOUNT_ID: ${{ inputs.account_id }}
           BUS_NAME: ${{ steps.bus.outputs.bus_name }}
         run: |
+          # The allow list function (console backend) changes the same policy and the two are not serialized. Read it once
+          # more right before the write and stop if it is no longer the policy the change was computed from. The window that
+          # is left is the few seconds between this read and the put; do not run connection checks while this workflow runs
+          # (docs/GO-LIVE.md 7-4).
+          aws events describe-event-bus --name "$BUS_NAME" --query Policy --output text > "$RUNNER_TEMP/policy-recheck.json"
+          MODE=check-unchanged POLICY_FILE="$RUNNER_TEMP/policy-recheck.json" BEFORE_FILE="$RUNNER_TEMP/policy-before.json" node .github/scripts/bus-policy.mjs
           # add and migrate write the whole policy (read, change the target statements only, write back);
           # remove drops the one statement. Neither touches the old AllowListedCustomerAccounts statement.
           if [ "$ACTION" = "remove" ]; then
@@ -152,9 +161,11 @@ jobs:
           BUS_NAME: ${{ steps.bus.outputs.bus_name }}
           OLD_LIST: ${{ steps.bus.outputs.old_list }}
         run: |
-          aws events describe-event-bus --name "$BUS_NAME" --query Policy --output text > "$RUNNER_TEMP/policy-now.json" || true
+          # no `|| true`: a failed read is a failed run, never an empty policy
+          aws events describe-event-bus --name "$BUS_NAME" --query Policy --output text > "$RUNNER_TEMP/policy-now.json"
           case "$ACTION" in add) MODE=check-add ;; remove) MODE=check-remove ;; *) MODE=check-migrate ;; esac
-          MODE=$MODE POLICY_FILE="$RUNNER_TEMP/policy-now.json" node .github/scripts/bus-policy.mjs
+          # WRITTEN_FILE: every statement the run kept (all but the targets) must still be in the policy now
+          MODE=$MODE POLICY_FILE="$RUNNER_TEMP/policy-now.json" WRITTEN_FILE="$RUNNER_TEMP/policy-after.json" node .github/scripts/bus-policy.mjs
       - name: Summary
         env:
           ACTION: ${{ inputs.action }}

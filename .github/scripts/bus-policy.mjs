@@ -2,7 +2,8 @@
 // plus a small CLI that the workflow calls. Only the statement `acct-<id>` is ever added, replaced or dropped; every other
 // statement (also the old CloudFormation one) is carried over unchanged, and that is checked before anything is written.
 //
-//   MODE=upsert|remove|migrate|check-add|check-remove|check-migrate POLICY_FILE=<current policy json or empty file> OUT_FILE=<where to write>
+//   MODE=upsert|remove|migrate|check-add|check-remove|check-migrate|check-unchanged POLICY_FILE=<policy text read by describe-event-bus; `None` = no policy, empty = failed read = error>
+//   OUT_FILE=<where to write> BEFORE_FILE=<check-unchanged: the policy the change was computed from> WRITTEN_FILE=<check-*: the policy that was written>
 //   ACCOUNT_ID=<id> PARTITION=<partition> BUS_ARN=<bus arn> OLD_LIST=<comma list, migrate only> node .github/scripts/bus-policy.mjs
 //
 // Example account values in docs and comments are written as <12 digits>; real ids never go into the repository.
@@ -110,10 +111,34 @@ export function checkInputs({ action, accountId, confirm }) {
   if (accountId !== confirm) throw new Error('the confirmation does not match the account id');
 }
 
+/**
+ * Reads the policy file the workflow filled with `describe-event-bus --query Policy --output text`.
+ * Only the text `None` (the CLI's output when the bus has no policy) means "no policy". An empty or missing file means the
+ * read failed or produced nothing, and is an error: treating it as an empty bus would make the next write drop every other
+ * statement of the bus.
+ */
+export function parsePolicyText(text) {
+  const t = (text ?? '').trim();
+  if (!t) throw new Error('the bus policy read returned nothing (a failed describe-event-bus): nothing was written, run it again');
+  if (t === 'None') return null;
+  return JSON.parse(t);
+}
+
 function readPolicy(file) {
-  const text = file ? readFileSync(file, 'utf8').trim() : '';
-  if (!text || text === 'None' || text === 'null') return null;
-  return JSON.parse(text);
+  if (!file) throw new Error('POLICY_FILE is not set');
+  return parsePolicyText(readFileSync(file, 'utf8'));
+}
+
+/** Every statement of `written` outside the target ones is still in `now`, unchanged (statements added meanwhile are allowed). */
+export function writtenPreserved(written, now, sids) {
+  const skip = new Set(sids);
+  const have = statementsOf(now);
+  return statementsOf(written).filter((s) => !skip.has(s.Sid)).every((s) => have.some((h) => isDeepStrictEqual(h, s)));
+}
+
+/** The policy must be the same as the one the run computed its change from (checked right before the write). */
+export function sameStatements(a, b) {
+  return isDeepStrictEqual(statementsOf(a), statementsOf(b));
 }
 
 const acctCount = (p) => statementsOf(p).filter((s) => String(s.Sid).startsWith(SID_PREFIX)).length;
@@ -122,9 +147,24 @@ function main(env) {
   const ctx = { partition: env.PARTITION, busArn: env.BUS_ARN };
   const before = readPolicy(env.POLICY_FILE);
   const mode = env.MODE;
+  if (mode === 'check-unchanged') {
+    // run right before the write: a function call or another run that changed the policy since the read makes the write unsafe
+    if (!sameStatements(before, readPolicy(env.BEFORE_FILE))) {
+      throw new Error('the bus policy changed since it was read (the allow list function or another run wrote it): nothing was written, run it again');
+    }
+    return;
+  }
+  const written = ['check-add', 'check-remove', 'check-migrate'].includes(mode) && env.WRITTEN_FILE ? readPolicy(env.WRITTEN_FILE) : undefined;
+  const checkWritten = (sids) => {
+    // the write replaces the whole policy: what the run wrote besides its targets must still be there
+    if (written !== undefined && !writtenPreserved(written, before, sids)) {
+      throw new Error('a statement that the write kept is missing from the bus policy now: another writer changed it during the run; compare with CloudTrail and run it again');
+    }
+  };
   if (mode === 'check-add') {
     // the bus policy as it is now must already hold exactly the canonical statement of the account
     if (upsert(before, env.ACCOUNT_ID, ctx).changed) throw new Error('the statement of the account is missing or differs from the canonical one');
+    checkWritten([`${SID_PREFIX}${env.ACCOUNT_ID}`]);
     console.error(`bus policy: acct-${env.ACCOUNT_ID} is present, ${acctCount(before)} account statement(s)`);
     return;
   }
@@ -133,6 +173,7 @@ function main(env) {
     if (legacyAccounts(before).includes(env.ACCOUNT_ID)) {
       throw new Error('the account is still named by the old CloudFormation statement AllowListedCustomerAccounts: finish H3 and H4 of the migration first (docs/GO-LIVE.md 7-4)');
     }
+    checkWritten([`${SID_PREFIX}${env.ACCOUNT_ID}`]);
     console.error(`bus policy: account removed, ${acctCount(before)} account statement(s) left`);
     return;
   }
@@ -151,11 +192,12 @@ function main(env) {
     console.error(`legacy ${old.length} / migrated ${old.length - r.missing.length} / missing ${r.missing.length}`);
     if (mode === 'check-migrate') {
       if (r.changed || r.missing.length) throw new Error('the bus policy lacks acct-* statements for some old accounts');
+      checkWritten(sids);
       return;
     }
     if (r.missing.length) throw new Error('some old accounts have no acct-* statement after the migration');
   } else {
-    throw new Error('MODE must be upsert, remove, migrate, check-add, check-remove or check-migrate');
+    throw new Error('MODE must be upsert, remove, migrate, check-add, check-remove, check-migrate or check-unchanged');
   }
   if (!othersUnchanged(before, r.policy, sids)) throw new Error('a statement other than the target ones would change');
   if (env.OUT_FILE) writeFileSync(env.OUT_FILE, JSON.stringify(r.policy));

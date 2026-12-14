@@ -1268,6 +1268,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    | `CONFIG`·`INTERNAL` | 부트스트랩 스택의 함수 환경변수·코드 문제다. 허브에 알린다 |
 
    **비상 수동 add**: 함수 경로가 막혔을 때만. Actions → `bus-allowlist`, `action=add`, `account_id`·`confirm`에 계정 ID 12자리를 같게 넣고 `central-bus` 환경 승인을 누른다. 끝나면 이 절의 5번처럼 `acct-<12자리>`를 확인한다.
+   **수동 `bus-allowlist`가 도는 동안(add·remove·migrate)에는 콘솔에서 연결 확인·해지 처리를 하지 않는다.** 함수와 이 워크플로는 같은 버스 정책을 읽고 통째로 쓰며 서로 직렬화되지 않는다. 워크플로는 쓰기 직전에 정책을 다시 읽어 달라졌으면 아무것도 쓰지 않고 멈추고, 쓴 뒤에는 남긴 문장이 그대로인지 확인한다. 그래도 쓰기 직전 몇 초는 남으므로 실행 중에는 함수 호출을 만들지 않는다. 읽기 실패(`describe-event-bus` 오류)는 빈 정책으로 보지 않고 실행을 실패시킨다(아무것도 쓰지 않음).
 6. **알람 상태 한 번 바꿔 수신 확인**: 허용 목록에 들어간 뒤 고객 계정의 알람 하나를 상태 변경시키고(7-6의 5번처럼) 콘솔에 이벤트가 들어오는지 본다. 설치~연결 확인 성공 사이에 놓친 이벤트가 있을 수 있어 이 확인이 필요하다.
 7. EventForwarder가 `WAITING FOR THE FIRST EVENT`면 고객 계정에서 `Monitoring` 태그가 없는(감시 중이 아닌) 시험 리소스(예: 새 SQS 큐)에 `Monitoring=off` 태그를 붙인다. 이미 `Monitoring=on`인 리소스에 붙이면 알람은 남지만 확인 필요(Needs review)로 바뀌므로 쓰지 않는다. 고객 스택은 `Monitoring`·`Threshold_*` 키가 든 태그 변경과 알람 상태 변경만 중앙으로 보내므로, 다른 키(`Team=…`)로는 이벤트가 오지 않는다. `off`는 알람을 만들지 않는다. 2~5분 뒤 화면을 새로고침하면 First event에 시각이 찍힌다.
 
@@ -1337,6 +1338,8 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 연결 확인이 `ASSUME_ROLE_FAILED` | 고객 스택이 없거나 Reader 신뢰에 전용 역할 `AlarmOpsBusAllowlist`가 없다(옛 템플릿) 또는 ExternalId가 다르다. 이미 설치한 계정은 7-3의 1회 갱신을 하고(중앙 부트스트랩 갱신이 먼저), 그 전에는 수동 `bus-allowlist`(`action=add`). 중앙 부트스트랩을 아직 갱신하지 않았으면 고객 스택 갱신이 `Invalid principal`로 실패한다 |
 | 해지 처리가 `STILL_ALLOWED`, 또는 수동 `bus-allowlist` `action=remove`가 `H3·H4 먼저`로 실패 | 옛 CloudFormation 문장(`AllowListedCustomerAccounts`)이 그 계정을 아직 principal로 갖는다. `migrate`(H3)와 버스 스택 갱신(H4)을 마친 뒤 다시 한다. `MIGRATE-CENTRAL.md` |
 | `bus-allowlist`: `The stack has no BusName output` | 버스 스택이 옛 템플릿이다. 지금의 `infra/aws/central-bus.yaml`로 먼저 갱신한다 |
+| `bus-allowlist`: `the bus policy changed since it was read` 또는 `a statement that the write kept is missing` | 함수나 다른 실행이 같은 시간에 버스 정책을 바꿨다. 앞의 것은 아무것도 쓰지 않았다. 뒤의 것은 `describe-event-bus`로 `acct-*` 문장 수를 확인하고(필요하면 CloudTrail `PutPermission`), 빠진 계정은 다시 `add`한다. 실행 중에는 콘솔 연결 확인을 하지 않는다 |
+| `bus-allowlist`: `the bus policy read returned nothing` | `describe-event-bus` 호출이 실패했다(권한·쓰로틀링). 아무것도 쓰지 않았다. 원인을 고친 뒤 다시 실행한다 |
 | 고객 스택 생성 실패: `ExternalId` | 16자 미만이거나 비어 있다. 7-1에서 발급된 값을 그대로 넣는다 |
 | 고객 스택 생성 실패: `CentralEventBusArn` | 버스 ARN 형식이 아니다(`arn:<파티션>:events:<리전>:<12자리 계정>:event-bus/<이름>`, 파티션은 `aws`·`aws-cn`·`aws-us-gov`). 출력 `CentralBusArn`을 그대로 넣는다 |
 | 연결 확인에서 `Trust policy rejects our role — check ExternalId` | 고객이 넣은 `ExternalId`나 `CentralRoleArn`이 다르다. 고객이 스택 파라미터를 고친다 |
