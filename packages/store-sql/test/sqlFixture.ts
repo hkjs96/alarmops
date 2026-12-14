@@ -202,6 +202,10 @@ export async function sqlFixture(db: TestDb, seed: MemoryTickStore, opts: { mspR
     async addResidual(customerId, sourceKey, count, lastAt) {
       await q(`INSERT INTO "OffboardResidual"("customerId", "sourceKey", "firstAt", "lastAt", "count") VALUES ($1, $2, $3::timestamptz, $3::timestamptz, $4)`, [customerId, sourceKey, lastAt.toISOString(), count]);
     },
+    async patchOffboarding(customerId, patch) {
+      if (patch.startedAt) await q(`UPDATE "CustomerOffboarding" SET "startedAt" = $2::timestamptz WHERE "customerId" = $1`, [customerId, patch.startedAt.toISOString()]);
+      if ('completedAt' in patch) await q(`UPDATE "CustomerOffboarding" SET "completedAt" = $2::timestamptz WHERE "customerId" = $1`, [customerId, patch.completedAt ? patch.completedAt.toISOString() : null]);
+    },
     async setBus(accountId, patch) {
       for (const [k, v] of Object.entries(patch)) await q(`UPDATE "CloudAccount" SET "${k}" = $2::timestamptz WHERE "id" = $1`, [accountId, v ? v.toISOString() : null]);
     },

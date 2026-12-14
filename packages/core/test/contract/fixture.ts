@@ -38,6 +38,8 @@ export interface StoreFixture<R extends TickRepository = TickRepository> {
   setBus(accountId: string, patch: { busAllowedAt?: Date | null; busRemovedAt?: Date | null }): Promise<void>;
   /** D-68 (#328b): what is stored for one account (null when there is no such row). Read back without the API so a test sees a write the API did not report. */
   accountState(accountId: string): Promise<{ disabled: boolean; busAllowedAt: Date | null; busRemovedAt: Date | null } | null>;
+  /** D-68 (#328b): move an offboarding's startedAt / completedAt (the API only ever stamps "now"); steps stay as they are. */
+  patchOffboarding(customerId: string, patch: { startedAt?: Date; completedAt?: Date | null }): Promise<void>;
   addWindow(w: MaintenanceWindow): Promise<void>;
   revokeWindow(id: string, at: Date): Promise<void>;
   putJob(j: NotificationJob): Promise<void>;
@@ -107,6 +109,10 @@ export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture
     async accountState(accountId) {
       const a = store.accounts.get(accountId) as unknown as Record<string, any> | undefined;
       return a ? { disabled: !!a.disabled, busAllowedAt: a.busAllowedAt ?? null, busRemovedAt: a.busRemovedAt ?? null } : null;
+    },
+    async patchOffboarding(customerId, patch) {
+      const m = (store as unknown as { offboardings: Map<string, { startedAt: Date; completedAt: Date | null }> }).offboardings;
+      Object.assign(m.get(customerId)!, patch);
     },
     async addWindow(w) { store.windows.push({ ...w }); },
     async revokeWindow(id, at) { store.windows.find((w) => w.id === id)!.revokedAt = at; },
