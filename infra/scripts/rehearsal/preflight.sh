@@ -58,9 +58,9 @@ fi
 
 rh_say ""
 rh_say "## 사람 관문 체크리스트 (모두 y 여야 install 로 간다)"
-for item in "7-1 콘솔에 이 계정을 등록했다(AlarmWriter 켬)" "7-4 연결 확인이 OK 였다"; do
+for item in "7-1 콘솔에 이 계정을 등록했다(AlarmWriter 켬)" "콘솔이 발급한 ExternalId 를 REHEARSAL_EXTERNAL_ID 에 넣을 준비가 됐다(계정 ID 아님)"; do
   if rh_ask "$item"; then rh_say "- [x] $item"; else rh_say "- [ ] 미확인: $item"; fi
 done
 
 if [ "$fail" -ne 0 ]; then rh_say "preflight 실패"; exit 1; fi
-rh_say "preflight 통과(기술 점검). 위 체크리스트의 미확인 항목은 사람이 끝낸 뒤 install 한다."
+rh_say "preflight 통과(기술 점검). 위 체크리스트의 미확인 항목은 사람이 끝낸 뒤 install 한다. 7-4 연결 확인은 install 뒤에 한다."

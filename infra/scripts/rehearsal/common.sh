@@ -129,6 +129,10 @@ rh_env_check() {
       rh_die "환경변수 $v 가 설정되어 있다. 에이전트 세션이나 상시 자격증명에서는 실행하지 않는다. 사람이 별도 터미널에서 --profile 로만 실행한다." 2
     fi
   done
+  # 계정 ID(12자리 숫자)를 ExternalId 자리에 넣으면 가리기(rh_mask)가 계정 ID까지 가려 "계정 식별 결과가 이상하다"로 끝난다(12/14 리허설).
+  if [[ "$RH_EID" =~ ^[0-9]{12}$ ]]; then
+    rh_die "REHEARSAL_EXTERNAL_ID 에 12자리 숫자(계정 ID로 보인다)가 들어갔다. 콘솔이 발급한 ExternalId(16자 이상)를 넣는다." 2
+  fi
 }
 
 # 인자 파싱. 스크립트가 RH_ALLOWED 에 허용 플래그를 적는다.
