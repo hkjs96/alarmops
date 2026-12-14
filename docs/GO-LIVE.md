@@ -576,7 +576,7 @@ http://localhost:3107/auth/dev-login?as=admin
    3. 파라미터
       - `GitHubOidcProviderArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`: 이 계정에 이미 있으면(예: PoC 계정에서 손으로 만들어 둔 것) ARN이나 이름을 넣는다. 비워 두면 스택이 새로 만든다. 새 계정은 비워 둔다.
       - `VercelTeamSlug`: Vercel 공급자를 새로 만들 때 필수
-      - 나머지는 기본값. `BusAllowlistDenyAccountIds`(D-68)도 비워 둔다: 중앙 계정은 항상 허용 목록 추가가 거부되고, 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다
+      - 나머지는 기본값. `BusAllowlistDenyAccountIds`(D-68)도 비워 둔다: 중앙 계정은 항상 허용 목록 추가·제거가 거부되고(`DENIED_ACCOUNT`), 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다. 거부 목록 계정을 빼려면 수동 `bus-allowlist` `action=remove`를 쓴다
    4. 마지막 화면의 **IAM 승인 체크**(`CAPABILITY_NAMED_IAM`)를 켜고 생성. 종료 방지를 켠다.
    5. 출력에서 `DeployCentralRoleArn`, `DeployBusRoleArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`을 확인한다(4-2의 스크립트가 읽어 변수로 넣는다).
    - 확인: 상태 `CREATE_COMPLETE`.

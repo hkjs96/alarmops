@@ -1336,7 +1336,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
    - `VercelTeamSlug`: Vercel 팀 슬러그(소문자·숫자·하이픈, 1~63자). 새 공급자의 대상(aud)이 `https://vercel.com/<슬러그>`가 된다.
    - `SamArtifactBucketName`: 버킷이 이미 있으면 그 이름을, 없으면 비운다(스택이 `alarmops-central-artifacts-<계정 ID>`를 만든다).
    - `GitHubRepo`: 기본 `hkjs96@75015048/alarmops@1451138684`(GitHub가 보내는 sub 형식 그대로, 불변 ID 포함).
-   - `BusAllowlistDenyAccountIds`(D-68): 비워 둔다. 중앙 계정은 항상 버스 허용 목록 추가가 거부되고, 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다.
+   - `BusAllowlistDenyAccountIds`(D-68): 비워 둔다. 중앙 계정은 항상 버스 허용 목록 추가·제거가 거부되고(`DENIED_ACCOUNT`), 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다. 거부 목록 계정을 빼려면 수동 `bus-allowlist` `action=remove`를 쓴다.
    - `CentralStackName`·`BusStackName`·`BusName`·`ResourcePrefix`·`PermissionsBoundaryName`: 기본값. `central.yaml`·`central-bus.yaml`에서 이름을 바꾼 경우에만 같이 바꾼다.
 5. 스택 옵션: **종료 방지(Termination protection)를 켠다.** 실수로 지우는 것을 막는다.
 6. 검토 화면 맨 아래 **IAM 승인 체크**(위 `CAPABILITY_NAMED_IAM`)를 켜고 **스택 생성**.
