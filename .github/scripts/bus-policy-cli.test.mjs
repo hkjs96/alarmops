@@ -83,6 +83,16 @@ test('check-remove with a failed (empty) read is an error, not a false success',
   assert.notEqual(run({ MODE: 'check-remove', POLICY_FILE: put('gone.json', wrap()), WRITTEN_FILE: written, ACCOUNT_ID: A }).code, 0);
 });
 
+test('check-remove fails when the old CloudFormation statement still names the account', () => {
+  const written = put('w3.json', wrap(st(B)));
+  const old = (...ids) => ({ Sid: 'AllowListedCustomerAccounts', Effect: 'Allow', Principal: { AWS: ids.map((i) => `arn:aws:iam::${i}:root`) }, Action: 'events:PutEvents', Resource: ctx.busArn });
+  const r = run({ MODE: 'check-remove', POLICY_FILE: put('legacy-left.json', wrap(old(A), st(B))), WRITTEN_FILE: written, ACCOUNT_ID: A });
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /AllowListedCustomerAccounts/);
+  // the old statement without the account does not block
+  assert.equal(run({ MODE: 'check-remove', POLICY_FILE: put('legacy-other.json', wrap(old(C), st(B))), WRITTEN_FILE: written, ACCOUNT_ID: A }).code, 0);
+});
+
 test('writtenPreserved and sameStatements', () => {
   assert.equal(policy.writtenPreserved(wrap(st(A), st(B)), wrap(st(B)), [`acct-${A}`]), true);
   assert.equal(policy.writtenPreserved(wrap(st(A), st(B)), wrap(st(A)), [`acct-${A}`]), false);
