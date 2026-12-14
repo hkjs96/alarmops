@@ -166,6 +166,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 - [ ] 1단계 5번: PITR이 켜져 있다(고객 데이터를 넣기 전에는 필수는 아니지만, 이 시점에 켜 두는 것을 권한다).
 - [ ] 실행할 `main`이 CI(`ci / db` 포함)를 통과한 커밋이다.
 - [ ] **이미 데이터가 있는 DB에 0010(감시자·요약 표)을 올리기 전**: SQL Editor에서 `SELECT count(*) FROM "NotificationChannel" WHERE "customerId" IS NULL;`을 실행해 `0`인지 본다. 0이 아니면 **실행하지 말고** 허브에 알린다(0010이 "고객이 없으면 범위도 없다"는 CHECK를 거는데, 범위가 있는 기존 행이 있으면 마이그레이션이 실패한다). 새 프로젝트(테이블 0개)에서는 건너뛴다.
+- [ ] **이미 데이터가 있는 DB에 0012(버스 허용 목록 상태, D-68)를 올리기 전**: 0012는 해지 체크리스트 ④(`ACCOUNTS_DISABLED`)가 DONE인 고객의 클라우드 계정을 `disabled=true`로 바꾼다(되돌리지 않는다. ④를 끝낸 계정이라 맞는 값이다). 적용 뒤 엔진의 정기 동기화가 이 계정들을 버스 허용 목록에서 빼려 한다(함수가 연결된 뒤에만, #327). 대상 수를 먼저 본다: SQL Editor에서 `SELECT count(*) FROM "CloudAccount" a JOIN "CustomerOffboarding" o ON o."customerId" = a."customerId" WHERE a.disabled = false AND o.steps->'ACCOUNTS_DISABLED'->>'state' = 'DONE';`. 숫자를 기록해 두고, 적용 뒤 같은 질의가 `0`인지 본다. 대상이 예상과 다르면(④를 끝내지 않았다고 알고 있는 고객이 있으면) **실행하지 말고** 허브에 알린다. 새 프로젝트에서는 건너뛴다.
 
 1. **어디서:** 저장소 **Actions** 탭 왼쪽 목록의 **prod-db** > **Run workflow**.
    **값:** 브랜치 `main`, 입력칸에 `migrate-production` 을 정확히 적고 **Run workflow**.
@@ -229,6 +230,15 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 6. **어디서:** 마이그레이션이 새 테이블이나 열을 더한 뒤.
    **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다. `roles.sql`이 바뀐 PR(권한 추가든 축소든, 감시자 포함)이 머지되면 2번을 다시 하고 5번으로 확인한다. 다시 해도 안전하다: 파일이 먼저 `REVOKE`로 지운 뒤 `GRANT`로 다시 주기 때문에 같은 결과가 된다.
    **확인:** 새 테이블은 이 세 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.
+   **순서:** 마이그레이션과 `roles.sql`이 함께 바뀐 PR(예: 0012, #328)은 **마이그레이션이 먼저**다. `prod-db`(5단계)가 성공해 새 열이 생긴 뒤에 2번을 다시 한다. 순서가 반대면 2번이 `column "busAllowedAt" of relation "CloudAccount" does not exist`처럼 실패한다(DB는 그대로다. 마이그레이션 뒤 다시 실행하면 된다). 개발 DB도 같은 순서다(`dev-db` 뒤).
+   **0012 뒤 확인:** 열 단위 권한은 5번 질의에 안 잡히므로 따로 본다.
+   ```sql
+   select has_column_privilege('alarmops_engine', 'public."CloudAccount"', 'busAllowedAt', 'UPDATE') as bus_update,
+          has_column_privilege('alarmops_engine', 'public."AuditLog"', 'action', 'INSERT') as audit_insert,
+          has_table_privilege('alarmops_engine', 'public."AuditLog"', 'SELECT') as audit_select,
+          has_column_privilege('alarmops_engine', 'public."CloudAccount"', 'disabled', 'UPDATE') as disabled_update;
+   ```
+   **확인:** `bus_update = t`, `audit_insert = t`, `audit_select = f`, `disabled_update = f`. 앞의 둘이 `f`면 2번을 다시 실행한다. 뒤의 둘이 `t`면 멈추고 허브에 알린다(권한이 넓다).
 
 > **주의** `rolbypassrls = t`가 안 되면(CREATE ROLE이 `BYPASSRLS`를 거부하는 경우) 멈추고 허브에 알린다. 이 사용자는 그 속성 없이는 모든 조회가 0행이다. 대안은 허브와 정한다.
 
@@ -311,6 +321,9 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 노란 경고에 포트나 `pgbouncer` | 두 주소가 뒤바뀌었거나 꼬리표가 빠졌다 | 3단계 |
 | 6단계 2번에서 `permission denied to create role` 또는 `BYPASSRLS` 관련 오류 | SQL Editor의 사용자가 `postgres`가 아니거나 호스트가 거부했다 | 사용자를 `postgres`로 확인. 그래도 안 되면 멈추고 허브에 알린다 |
 | 6단계 2번에서 `relation "…" does not exist` | 5단계가 끝나지 않았다 | 5단계 결과 확인 |
+| 6단계 2번에서 `column "…" of relation "…" does not exist` | 새 열을 더하는 마이그레이션(예: 0012)이 아직 적용되지 않았다. DB는 바뀌지 않았다 | `prod-db`(개발은 `dev-db`)를 먼저 끝내고 2번을 다시 한다(6단계 6번 순서) |
+| 엔진 로그에 `bus.record_failed`와 `permission denied`(42501) | 0012 뒤 `roles.sql`을 다시 실행하지 않았다. 버스 허용 목록 상태 기록만 실패하고 연결 확인 결과·동기화는 그대로다 | 6단계 2번을 다시 하고 6번의 0012 뒤 확인 질의로 본다 |
+| 엔진 로그의 `permission denied for table "AuditLog"`이고 `roles.sql`은 최신 | 엔진 코드가 `AuditLog` INSERT에 `RETURNING`을 썼다(엔진에는 읽기 권한이 없다) | 허브에 알린다(코드 결함). `GRANT SELECT`로 고치지 않는다 |
 | Lambda 로그의 `permission denied for table …`(42501) | 그 사용자의 권한 목록에 없는 테이블·열을 코드가 쓴다 | 허브에 알린다(`roles.sql`·`test-roles.mjs`와 코드를 함께 고친다). 임의로 `GRANT`하지 않는다 |
 | 수집·엔진 로그에 오류 없이 조회가 0건 | 사용자의 `BYPASSRLS`가 꺼졌다 | 6단계 5번으로 확인하고 `roles.sql`을 다시 실행 |
 | `password authentication failed for user "alarmops_…"` | 6단계 4번을 안 했거나, 주소의 비밀번호가 다르다 | 6단계 4번, 7단계 1·2번 |
