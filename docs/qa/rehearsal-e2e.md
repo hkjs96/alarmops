@@ -37,7 +37,7 @@
 | # | 단계 | 하는 일 (근거) | PASS 기준 | 증거 |
 |---|---|---|---|---|
 | 1 | 태그 → 알람 | 시험 계정의 리소스 하나에 `Monitoring=on`을 붙인다(7-6의 1~3) | 시험 계정 CloudWatch에 `ManagedBy=AlarmOps` 알람이 생김. 걸린 시간 기록 | 알람 목록 스크린샷, `/aws/lambda/alarmops-alarm-engine` 로그의 처리 줄 시각 |
-| 2 | 알람 → 인시던트 | 그 알람의 임계값을 낮춰 ALARM으로 만든다(7-6의 5) | 1~2분 안에 콘솔 Incidents에 고객 이름이 붙은 인시던트가 열림 | 인시던트 화면, `alarmops-ingest-eventbridge`·`alarmops-alert-consumer` 로그 키 |
+| 2 | 알람 → 인시던트 | 그 알람의 임계값을 낮춰 ALARM으로 만든다(7-6의 5). SQS 큐면 메시지 1건을 넣고 `ApproximateNumberOfMessagesVisible` 알람의 임계값을 `1000`에서 `0`으로 낮춘다. SEV-5 기본은 5분 × 5중 3이라 ALARM까지 약 15분 걸린다(12/14). 이메일만 다시 볼 때는 `aws cloudwatch set-alarm-state --state-value ALARM`으로 바로 울린다 | 1~2분 안에 콘솔 Incidents에 고객 이름이 붙은 인시던트가 열림 | 인시던트 화면, `alarmops-ingest-eventbridge`·`alarmops-alert-consumer` 로그 키 |
 | 3 | 호출 | 아무도 Ack하지 않고 둔다 | 호출 순서대로 Slack DM과 이메일이 옴. 문자·전화는 #10 전이라 제외 | Slack DM·메일 수신 시각, 인시던트 타임라인 |
 | 4 | Ack → 해결 | 콘솔에서 Acknowledge한다. 임계값을 되돌리고 Resolve… 한다(7-6의 7~9) | Ack 뒤 다음 단계 호출이 없음. 타임라인에 Ack한 사람·시각이 남음. Active 탭에서 사라짐 | 타임라인 스크린샷 |
 | 5 | 감시자 | 틱을 멈추고, 알림을 받은 뒤 다시 켠다(5-3의 2번 "감시자 시험") | 4~5분 뒤 `[SEV_1] … 문제 N건: 틱 작업 group 외 N-1` 메일(틱 전체를 멈추면 group·reconcile·escalation·notify 4건이 1통)과 Slack DM이 옴. 다시 켜고 1~2분 뒤 `[SEV_3] … 복구 N건` 메일이 옴. `lastFinishedAt`이 다시 바뀜 | 메일 제목·시각, `/aws/lambda/alarmops-monitor-watcher` 로그 키 |
