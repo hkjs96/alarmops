@@ -239,6 +239,9 @@ export function onboardingContract(make: MakeApiFixture): void {
     it('DELETE removes an account nothing was created for; one with resources is 409 IN_USE', async () => {
       await open({ resources: ['222222222222'] });
       const fresh = body(await w.call(admin, 'POST', '/customers/cus_mirae/accounts', { body: newAcc() }));
+      // D-68 (#328b): changed, not loosened. A delete now also needs the bus allow list entry to be gone (busRemovedAt), which the engine sets.
+      expect((await w.call(admin, 'DELETE', `/accounts/${fresh.id}`)).status).toBe(409);
+      await w.fx.setBus(fresh.id, { busRemovedAt: T0 });
       expect((await w.call(admin, 'DELETE', `/accounts/${fresh.id}`)).status).toBe(200);
       expect((await w.call(admin, 'DELETE', `/accounts/${fresh.id}`)).status).toBe(404);
       const used = (await accounts('cus_hanbit'))[0];
@@ -246,6 +249,91 @@ export function onboardingContract(make: MakeApiFixture): void {
       expect([r.status, body(r).error.code]).toEqual([409, 'IN_USE']);
       expect(await accounts('cus_hanbit')).toHaveLength(1);
       expect((await w.fx.audits()).filter((a) => a.action === 'account.delete')).toHaveLength(1);
+    });
+
+    // D-68 (#328b): an account that may be on the bus allow list is not deleted; it is disabled first and the engine's sweep takes it off the list.
+    describe('DELETE /accounts/{id} and the bus allow list (D-68)', () => {
+      const del = (id: string, who: AuthContext | null = admin, disable = false) => w.call(who, 'DELETE', `/accounts/${id}`, disable ? { query: { disable: 'true' } } : {});
+      const created = async (aws = '555555555555'): Promise<string> => {
+        const r = await w.call(admin, 'POST', '/customers/cus_mirae/accounts', { body: newAcc({ awsAccountId: aws }) });
+        expect(r.status).toBe(201);
+        return body(r).id as string;
+      };
+      const auditCount = async (action?: string) => (await w.fx.audits()).filter((a) => !action || a.action === action).length;
+
+      it('409 BUS_ALLOWLIST_PENDING when busAllowedAt and busRemovedAt are both NULL, and when only busAllowedAt is set; nothing changes', async () => {
+        await open();
+        const id = await created();
+        for (const state of [{}, { busAllowedAt: T0 }] as const) {
+          await w.fx.setBus(id, { busAllowedAt: null, busRemovedAt: null, ...state });
+          const audits = await auditCount();
+          const listBefore = JSON.stringify(await accounts());
+          const r = await del(id);
+          expect([r.status, body(r).error.code], JSON.stringify(state)).toEqual([409, 'BUS_ALLOWLIST_PENDING']);
+          expect(await w.fx.accountState(id), JSON.stringify(state)).toMatchObject({ disabled: false });
+          expect(JSON.stringify(await accounts())).toBe(listBefore);
+          expect(await auditCount()).toBe(audits);
+        }
+      });
+
+      it('DELETE ?disable=true: 202 { id, disabled: true, busAllowlist: REMOVE_PENDING }, disabled in the store, one account.disable audit row, the account is not deleted; the same request again is 202 and adds no audit row', async () => {
+        await open();
+        const id = await created();
+        const r = await del(id, admin, true);
+        expect(r.status).toBe(202);
+        expect(body(r)).toEqual({ id, disabled: true, busAllowlist: 'REMOVE_PENDING' });
+        expect((await w.fx.accountState(id))!.disabled).toBe(true);
+        expect((await accounts()).map((a) => a.id)).toContain(id);
+        expect(await auditCount('account.disable')).toBe(1);
+        expect(await auditCount('account.delete')).toBe(0);
+        const again = await del(id, admin, true);
+        expect([again.status, body(again)]).toEqual([202, { id, disabled: true, busAllowlist: 'REMOVE_PENDING' }]);
+        expect(await auditCount('account.disable')).toBe(1);
+      });
+
+      it('after the engine removed the entry (markBusRemoved) DELETE is 200 with one account.delete audit row, and the next DELETE is 404', async () => {
+        await open();
+        const id = await created();
+        expect((await del(id, admin, true)).status).toBe(202);
+        expect((await del(id)).status).toBe(409); // disabled, but still on the list
+        await w.fx.setBus(id, { busAllowedAt: T0 }); // the engine added it, then...
+        await w.fx.setBus(id, { busRemovedAt: new Date(T0.getTime() + 60_000) }); // ...its sweep removed it
+        const r = await del(id);
+        expect(r.status).toBe(200);
+        expect(await auditCount('account.delete')).toBe(1);
+        expect(await w.fx.accountState(id)).toBeNull();
+        expect((await del(id)).status).toBe(404);
+        expect(await auditCount('account.delete')).toBe(1);
+      });
+
+      it('IN_USE and CUSTOMER_TERMINATED are decided before the bus state', async () => {
+        await open({ resources: ['222222222222'] });
+        const used = (await accounts('cus_hanbit'))[0];
+        const r = await del(used.id); // bus columns NULL: IN_USE, not BUS_ALLOWLIST_PENDING
+        expect([r.status, body(r).error.code]).toEqual([409, 'IN_USE']);
+        const id = (await accounts())[0].id;
+        await w.fx.setCustomerStatus('cus_mirae', 'TERMINATED');
+        const t = await del(id); // bus columns NULL: CUSTOMER_TERMINATED, not BUS_ALLOWLIST_PENDING
+        expect([t.status, body(t).error.code]).toEqual([409, 'CUSTOMER_TERMINATED']);
+        const td = await del(id, admin, true);
+        expect([td.status, body(td).error.code]).toEqual([409, 'CUSTOMER_TERMINATED']);
+        expect((await w.fx.accountState(id))!.disabled).toBe(false);
+      });
+
+      it("another customer's account is 404 for a narrowed ADMIN (delete and disable), the portal gets 404, OPERATOR 403; nothing is written", async () => {
+        await open();
+        const id = await created();
+        await w.fx.setBus(id, { busRemovedAt: T0 });
+        const audits = await auditCount();
+        for (const disable of [false, true]) {
+          expect((await del(id, HANBIT_ADMIN, disable)).status, `hanbit admin disable=${disable}`).toBe(404);
+          expect((await del(id, USERS.yuna, disable)).status, `portal disable=${disable}`).toBe(404);
+          expect((await del(id, USERS.haeun, disable)).status, `operator disable=${disable}`).toBe(403);
+          expect((await del(id, null, disable)).status, `no session disable=${disable}`).toBe(401);
+        }
+        expect(await w.fx.accountState(id)).toMatchObject({ disabled: false });
+        expect(await auditCount()).toBe(audits);
+      });
     });
 
     it('check: publishes CHECK_CONNECTION for this account and customer, 202 { commandId }, audited; each click is a new command', async () => {
