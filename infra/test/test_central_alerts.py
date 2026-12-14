@@ -153,18 +153,21 @@ def doc_pattern_4_2(index: int) -> dict:
     return blocks[0][index]
 
 
-DOC_IAM_DIRECT, DOC_SVC_DIRECT, DOC_IAM_DENIED, DOC_SVC_DENIED, DOC_DEPLOY, DOC_IAM_TRUST = range(6)
+# range(6)->range(8): json blocks 6 and 7 are the bus policy / bus function rules (#327). Changed, not relaxed: new contract.
+DOC_IAM_DIRECT, DOC_SVC_DIRECT, DOC_IAM_DENIED, DOC_SVC_DENIED, DOC_DEPLOY, DOC_IAM_TRUST, DOC_BUS_POLICY, DOC_BUS_FUNCTION = range(8)
 
 CFN_IP, EXTERNAL_IP = "cloudformation.amazonaws.com", "203.0.113.7"
 
 
 def matches(pattern, event) -> bool:
-    """Minimal EventBridge matcher: list = any element matches; dict leaf rules {prefix}, {exists}; nested dicts recurse;
+    """Minimal EventBridge matcher: list = any element matches; dict leaf rules {prefix}, {suffix}, {exists}; nested dicts recurse;
     an array-valued event field matches if any of its values matches."""
     def leaf(rule, val):
         if isinstance(rule, dict):
             if "prefix" in rule:
                 return isinstance(val, str) and val.startswith(rule["prefix"])
+            if "suffix" in rule:  # added for #327 (bus allow list function rule); existing rules unchanged
+                return isinstance(val, str) and val.endswith(rule["suffix"])
             if "exists" in rule:
                 return (val is not _MISSING) == bool(rule["exists"])
             if "anything-but" in rule:
@@ -209,7 +212,8 @@ def protected_samples() -> dict[str, list[str]]:
     """Concrete resource ARNs per service that stand for rule/AlarmOpsGuard-*, topic AlarmOpsGuard-alerts, stack/<STACK_NAME>/*."""
     out: dict[str, list[str]] = {"events": [], "sns": [], "cloudformation": []}
     for region in ("ap-northeast-2", "us-east-1"):
-        for rule in ("iam-change", "iam-denied", "iam-trust", "service-change", "service-denied", "deploy"):
+        # changed, not relaxed (#327): the two new rules are protected too
+        for rule in ("iam-change", "iam-denied", "iam-trust", "service-change", "service-denied", "deploy", "bus-policy", "bus-function"):
             out["events"].append(f"arn:{PARTITION}:events:{region}:{ACCOUNT}:rule/{GUARD_PREFIX}-{rule}")
         out["sns"].append(f"arn:{PARTITION}:sns:{region}:{ACCOUNT}:{TOPIC_NAME}")
         out["cloudformation"].append(f"arn:{PARTITION}:cloudformation:{region}:{ACCOUNT}:stack/{STACK_NAME}/11111111-2222-3333-4444-555555555555")
@@ -402,6 +406,9 @@ class CentralAlerts(unittest.TestCase):
             ("ap-northeast-2", "ServiceDeniedRule", DOC_SVC_DENIED),
             ("ap-northeast-2", "DeployRule", DOC_DEPLOY),
             ("us-east-1", "IamTrustRule", DOC_IAM_TRUST),
+            # added (#327): two new rows; the six rows above are unchanged
+            ("ap-northeast-2", "BusPolicyRule", DOC_BUS_POLICY),
+            ("ap-northeast-2", "BusFunctionRule", DOC_BUS_FUNCTION),
         ):
             with self.subTest(rule=rid):
                 self.assertEqual(self.pat(region, rid), doc_pattern_4_2(idx))
@@ -647,10 +654,12 @@ class CentralAlerts(unittest.TestCase):
     # -- which resources exist in which region
 
     def test_region_selects_the_rules(self):
+        # changed, not relaxed (#327): non-us-east-1 regions gain exactly BusPolicyRule + BusFunctionRule; set equality kept
+        bus = {"BusPolicyRule": "bus-policy", "BusFunctionRule": "bus-function"}
         for region, expected in (
             ("us-east-1", {"IamChangeRule": "iam-change", "IamDeniedRule": "iam-denied", "IamTrustRule": "iam-trust"}),
-            ("ap-northeast-2", {"ServiceChangeRule": "service-change", "ServiceDeniedRule": "service-denied", "DeployRule": "deploy"}),
-            ("eu-west-1", {"ServiceChangeRule": "service-change", "ServiceDeniedRule": "service-denied", "DeployRule": "deploy"}),
+            ("ap-northeast-2", {"ServiceChangeRule": "service-change", "ServiceDeniedRule": "service-denied", "DeployRule": "deploy", **bus}),
+            ("eu-west-1", {"ServiceChangeRule": "service-change", "ServiceDeniedRule": "service-denied", "DeployRule": "deploy", **bus}),
         ):
             r = self.render(region)
             rules = self.rules(region)

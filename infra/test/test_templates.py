@@ -70,7 +70,14 @@ class CustomerStack(unittest.TestCase):
         for role in ASSUMED_BY_CENTRAL:
             (st,) = RES[role]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
             want = "RemediatorCallerRoleArn" if role == "RemediatorRole" else "CentralRoleArn"
-            self.assertEqual(st["Principal"], {"AWS": {"Ref": want}}, role)
+            if role == "ReaderRole":
+                # changed, not relaxed (#327, D-07 revised 12/14): Reader trusts exactly two principals, the engine role and the
+                # dedicated AlarmOpsBusAllowlist role in the same account as CentralRoleArn; compared as an exact value.
+                bus_role = {"Fn::Sub": ["arn:${AWS::Partition}:iam::${CentralAccountId}:role/AlarmOpsBusAllowlist",
+                                        {"CentralAccountId": {"Fn::Select": [4, {"Fn::Split": [":", {"Ref": "CentralRoleArn"}]}]}}]}
+                self.assertEqual(st["Principal"], {"AWS": [{"Ref": "CentralRoleArn"}, bus_role]}, role)
+            else:
+                self.assertEqual(st["Principal"], {"AWS": {"Ref": want}}, role)
             self.assertEqual(st["Action"], "sts:AssumeRole")
             self.assertEqual(st["Condition"], {"StringEquals": {"sts:ExternalId": {"Ref": "ExternalId"}}}, role)
 
@@ -186,13 +193,17 @@ class CustomerStack(unittest.TestCase):
 
 class CentralBus(unittest.TestCase):
     def test_policy_principals_come_from_allow_list_and_default_is_empty(self):
+        # changed, not relaxed (#327, D-68): the allow list moved out of CloudFormation. The template has no AllowedAccountIds
+        # parameter and no policy resource; the Condition values (source aws.*, two detail-types) and "no * principal" are asserted
+        # on the per-account statement fixture instead (bus_statement_acct.json), with the same values.
         B = _load(ROOT / "aws" / "central-bus.yaml")
-        self.assertEqual(B["Parameters"]["AllowedAccountIds"]["Default"], "")
-        p = B["Resources"]["CustomerPutEventsPolicy"]
-        self.assertEqual(p["Condition"], "HasAllowedAccounts")
-        st = p["Properties"]["Statement"]
+        self.assertNotIn("AllowedAccountIds", B.get("Parameters", {}))
+        self.assertNotIn("CustomerPutEventsPolicy", B["Resources"])
+        self.assertEqual([k for k, v in B["Resources"].items() if v["Type"] == "AWS::Events::EventBusPolicy"], [])
+        st = json.loads((Path(__file__).parent / "fixtures" / "bus_statement_acct.json").read_text(encoding="utf-8"))
+        st = st.get("Statement", st)
+        st = st[0] if isinstance(st, list) else st
         self.assertEqual(st["Action"], "events:PutEvents")
-        self.assertEqual(st["Principal"], {"AWS": {"Fn::Split": [",", {"Ref": "AllowedAccountIds"}]}})
         self.assertNotIn("*", str(st["Principal"]))
         cond = st["Condition"]
         self.assertEqual(cond["StringLike"], {"events:source": ["aws.*"]})
@@ -295,11 +306,17 @@ class CentralTemplate(unittest.TestCase):
         (deny,) = [s for s in sts if s["Effect"] == "Deny"]
         self.assertEqual(deny["Resource"], {"Fn::Sub": "arn:${AWS::Partition}:iam::*:role/AlarmOps-Remediator"})
         # no other rights than sts, the queue, its secret and its logs
+        # changed, not relaxed (#327, D-68): the allowed service prefixes gain "lambda", but only as the single action
+        # lambda:InvokeFunction on the exact bus allow list function ARN (asserted below); no wildcard anywhere.
         for s in sts:
             if s["Effect"] == "Allow":
                 for a in as_list(s["Action"]):
-                    self.assertIn(a.split(":")[0], ("sts", "sqs", "secretsmanager", "logs"), a)
+                    self.assertIn(a.split(":")[0], ("sts", "sqs", "secretsmanager", "logs", "lambda"), a)
                     self.assertNotIn("*", a)
+        lam = [s for s in sts if s["Effect"] == "Allow" and any(a.startswith("lambda:") for a in as_list(s["Action"]))]
+        self.assertEqual(len(lam), 1)
+        self.assertEqual(lam[0]["Action"], "lambda:InvokeFunction")
+        self.assertEqual(lam[0]["Resource"], {"Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-bus-allowlist"})
 
     def test_central_role_trust_is_lambda_service_and_session_one_hour(self):
         for role in ("CentralRole", "RemediatorCallerRole", "VercelConsoleRole"):
