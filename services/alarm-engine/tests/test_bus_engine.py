@@ -499,7 +499,9 @@ def test_a_fan_out_that_ends_in_an_exception_does_not_run_the_sweep(world, fn):
     reads = []
     real = repo.list_bus_remove_targets
     repo.list_bus_remove_targets = lambda *a, **k: (reads.append(1), real(*a, **k))[1]
-    repo.disabled_accounts.add("acc_1")
+    repo.disabled_accounts.add("acc_1")                 # the sweep target
+    other = make_account(id="acc_2")                    # still active, so the fan-out really calls send_batch
+    repo.accounts[other.id] = other
     with pytest.raises(RuntimeError):
         dispatch(eng, tick(), sender=Sender(fail=True))
     assert reads == [] and fn.calls == []
