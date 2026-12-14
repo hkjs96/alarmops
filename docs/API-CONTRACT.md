@@ -288,7 +288,7 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 | type | payload | 엔진 동작 | 필요한 역할 | 근거 |
 |---|---|---|---|---|
 | `SYNC_ACCOUNT` | `{ mode: "DAILY"|"TAG_RECONCILE"|"ON_DEMAND", deferrals?: int }` | 발견 → 고아 정리 → 동기화, AlarmSyncRun 기록 | Reader (+AlarmWriter 있으면 쓰기) | alarm-sync §6 |
-| `SYNC_ALL_ACCOUNTS` | `{ mode: "DAILY"|"TAG_RECONCILE" }` | **주기 동기화 팬아웃(#123).** 시스템 명령이라 `customerId`는 `"system"`이고 `cloudAccountId`는 없다. 엔진은 대상 계정마다 `SYNC_ACCOUNT` 하나를 이 큐에 다시 넣을 뿐 직접 동기화하지 않는다. 결과 `status: OK` | — (DB 읽기, SQS 송신) | D-43 |
+| `SYNC_ALL_ACCOUNTS` | `{ mode: "DAILY"|"TAG_RECONCILE" }` | **주기 동기화 팬아웃(#123).** 시스템 명령이라 `customerId`는 `"system"`이고 `cloudAccountId`는 없다. 엔진은 대상 계정마다 `SYNC_ACCOUNT` 하나를 이 큐에 다시 넣을 뿐 직접 동기화하지 않는다. 팬아웃이 끝난 뒤에만 **버스 허용 목록 remove sweep**을 돈다(D-68, 아래 단락). 결과 `status: OK`, `children`(결과 모양은 sweep 때문에 바뀌지 않는다) | — (DB 읽기, SQS 송신) | D-43 |
 | `SYNC_RESOURCE` | `{ resourceId }` | 리소스 하나 동기화 | Reader, AlarmWriter | §5 |
 | `APPLY_THRESHOLD` | `{ managedAlarmId, threshold?, evalM?, evalN?, off?, thresholdChangeId }` | 같은 이름 알람 제자리 `PutMetricAlarm`, 콘솔 값을 알람에 저장 | AlarmWriter | D-08 |
 | `APPLY_CUSTOMER_DEFAULT` | `{ resourceType, metricKey }` | 영향 리소스 재해석·제자리 수정 | AlarmWriter | D-19 |
@@ -297,7 +297,7 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 | `STOP_MONITORING` | `{ resourceId, deleteAlarms: true }` | 사람이 확인 필요 리소스를 해제할 때만 알람 삭제 | AlarmWriter | D-16 |
 | `CHECK_ALARM_LIVENESS` | `{ incidentId, fingerprints[] }` | DescribeAlarms로 deleted/not_firing/firing/unknown 분류 후 DB 반영 | Reader | grouping I-6 |
 | `EXECUTE_REMEDIATION` | `{ remediationRequestId }` | 상태 APPROVED 재확인 후 실행 | Remediator | D-15 |
-| `CHECK_CONNECTION` | `{}` | 역할별 AssumeRole(ExternalId) 점검 | 각 역할 | D-07, P4-1 |
+| `CHECK_CONNECTION` | `{}` | 역할별 AssumeRole(ExternalId) 점검. 끝난 뒤 **버스 허용 목록 add**를 시도한다(D-68, 아래 단락). 결과 `{status:'OK', roles}`는 add의 성공·실패와 상관없이 바뀌지 않는다 | 각 역할 | D-07, P4-1 |
 | `OFFBOARD_ACCOUNT` | `{ offboardingId }` (+ 최상위 `cloudAccountId` 필수) | **구현됨.** 고객이 `TERMINATED`가 아니면 `REFUSED`. 계정 리전 + us-east-1에서 목록(ARN 계정·리전, `ManagedBy=AlarmOps` 태그) → 삭제 직전 배치마다 다시 읽어 확인 → `DeleteAlarms`. 결과는 `CustomerOffboarding.steps.ALARMS_DELETED`에 계정별로 합쳐 기록(전부 OK=DONE, 하나라도 `CAPABILITY_DISABLED`·`FAILED`=MANUAL, 사람이 DONE으로 표시한 것은 덮지 않음). 실패는 기록 후 재시도. 해지 고객의 계정만 건드린다. 해지 고객 계정의 `ManagedBy=AlarmOps` 알람만 삭제(다른 알람은 건드리지 않음). 삭제 전 계정·리전·태그를 다시 확인. 결과는 계정별 `deleted`·`failed`·`CAPABILITY_DISABLED` | AlarmWriter | D-43 |
 
 - **SQS 메시지 형식 (콘솔 발행기 `SqsCommandPublisher`, `packages/api`).** `MessageBody` = 위 JSON 한 개(UTF-8, 256KiB 미만, `schemaVersion: 1`·`commandId`·`type`·`customerId` 필수, `OFFBOARD_ACCOUNT` 등 계정 명령은 `cloudAccountId`도 필수). 메시지 속성은 쓰지 않는다. 명령 하나가 `SendMessage` 한 번이라 실패가 계정 하나로 귀속되고, `PATCH /customers/{id}/status`의 `commandsFailed`로 이어진다. 오류 문구(큐 URL 포함 가능)는 응답·로그에 싣지 않는다. 계약 고정 예: `services/alarm-engine/tests/fixtures/offboard-account.command.json`(TS `packages/api/test/fixtures/`와 동일 사본, 양쪽 테스트가 같은 모양을 확인).
@@ -315,12 +315,20 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 - **`deferrals`는 선택 payload.** 정수(0 이상)만 받는다. 옛 엔진은 모르는 키라 무시하고 그대로 처리한다(되돌리기 안전).
 - **최대 반영 지연.** `Monitoring=on`이 붙었는데 리소스 행이 없고 이벤트가 디바운스로 무시된 경우, 다음 정시 `TAG_RECONCILE`까지 60분 + 팬아웃 분산 최대 15분(900초) + 바쁨 미룸 최대 25분(5×300초) + 큐 대기·실행 시간 = 기본값으로 약 100분 + 실행 시간. 최근 실행 스킵은 없다: 앞선 런의 mode·끝난 상태(SUCCEEDED·PARTIAL·FAILED)는 보지 않고 RUNNING(stale 아님)만 본다.
 - **환경변수.** `COMMANDS_QUEUE_URL`(송신 큐, 템플릿 `!Ref`, 코드에 하드코딩하지 않음), `SYNC_FANOUT_SPREAD_SECONDS`, `SYNC_BUSY_MAX_DEFERRALS`, `SYNC_BUSY_DEFER_SECONDS`. **인프라 의존:** 기본 버스 규칙 2개·전용 DLQ·큐 정책·엔진 송신 권한·`EngineBatchSize`(infra 이슈), 배포 역할의 기본 버스 `rule/<prefix>-sync-*` 권한(bootstrap, 사람이 스택 업데이트). 배포 순서는 엔진 → bootstrap → 규칙.
+- **버스 허용 목록 add·remove(D-68, #328 1부).** 엔진 환경변수 `BUS_ALLOWLIST_FUNCTION`(전용 함수 이름 또는 ARN)이 비었거나 없으면 add·sweep 모두 로그 `bus.allow_skipped`만 남기고 DB·감사를 쓰지 않는다. 함수 요청은 `{schemaVersion:1, action, accountId, cloudAccountId, reason}`이고 `externalId`는 add 요청에만 실린다(로그·감사·DB에는 없다). 호출은 boto3 Config(connect 2초, read 8초, `total_max_attempts=1`)로 한 번뿐이고 동기 `RequestResponse`다. 정규화: add 성공 = `ok:true`+`added|already`, remove 성공 = `ok:true`+`removed|absent`, `FunctionError` → `FUNCTION_ERROR`, `refused|error` → 함수가 준 `code`(`^[A-Z][A-Z_]{0,39}$`가 아니면 `BAD_RESPONSE`), 깨진 응답·4KiB 초과 → `BAD_RESPONSE`, 타임아웃 → `INVOKE_TIMEOUT`, 그 밖 → `INVOKE_FAILED`(예외 메시지는 쓰지 않는다).
+  - **시간 규칙.** `remaining_ms`가 주어지면 `remaining_ms() >= 10000 + margin_ms`일 때만 함수를 부른다(10000 = connect 2초 + read 8초, `margin_ms` = `ALARMOPS_TIME_MARGIN_MS` 기본 30000). 모자라면 부르지 않고 `bus.allow_deferred`만 남긴다. `remaining_ms`가 없으면(None) 시간 검사 없이 부른다(`handle_batch`의 기존 의미와 같다).
+  - **add(`CHECK_CONNECTION`).** 기존 `update_account_status` 뒤에 시도한다. DB에서 다시 읽어 모두 만족할 때만 부른다: 이번 확인의 reader가 `OK`, 고객 `ACTIVE` 또는 `SUSPENDED`(`TERMINATED`면 안 함), `disabled=false`, `connectionPurgedAt IS NULL`, 아직 허용 상태가 아님(허용 상태 = `busAllowedAt IS NOT NULL AND busRemovedAt IS NULL`). 성공하면 `busAllowedAt=clock_timestamp()`, 나머지 4열 NULL, 감사 `account.bus_allow_added`. 실패하면 매번 `busLastFailedAt`·`busLastCode`를 쓰고 로그 `bus.allow_failed`, 감사 `account.bus_allow_failed`는 `busFailAuditedAt`이 NULL이거나 24시간 이상 지났을 때만 1행(조건부 UPDATE가 1행일 때). 재시도는 다음 `CHECK_CONNECTION`이다.
+  - **remove sweep(`SYNC_ALL_ACCOUNTS`).** `_fan_out`이 끝난 뒤(팬아웃이 예외로 끝나면 돌지 않는다). 대상 = `(disabled OR connectionPurgedAt IS NOT NULL) AND busRemovedAt IS NULL`이고 `TERMINATED` 고객의 `disabled=false` 계정은 뺀다. 정렬 `busLastFailedAt NULLS FIRST, id`, 한 번에 최대 10개. `reason`은 `connectionPurgedAt`이 있으면 `PURGED`, 아니면 `DISABLED`. 호출 직전 `t1=clock_timestamp()`를 잡고, 성공(`removed|absent`) 기록은 `WHERE busAllowedAt IS NULL OR busAllowedAt < t1`일 때만 한다(그 사이 새 add가 있었으면 0행, `bus.allow_deferred`, 다음 sweep이 다시 한다). 성공하면 `busRemovedAt`, 실패 3열 NULL, 감사 `account.bus_allow_removed`. 실패는 add와 같은 규칙(`account.bus_allow_failed` 24시간 억제). 시간이 모자라면 남은 계정은 다음 실행으로 미루고 `bus.allow_deferred` 한 번. sweep 전체가 예외로 끝나도 로그 `bus.sweep_failed`뿐이고 팬아웃 결과·`batchItemFailures`는 바뀌지 않는다.
+  - **기록은 격리된다.** 어디서 예외가 나도(함수·DB·감사) `CHECK_CONNECTION`의 반환값과 `update_account_status` 결과, 팬아웃 결과는 그대로다. 로그 `bus.record_failed`. 기록 UPDATE가 0행이면(그 사이 계정 삭제) `code=ACCOUNT_GONE`.
+  - **로그 키** `bus.allow_added`, `bus.allow_removed`, `bus.allow_failed`, `bus.allow_skipped`, `bus.allow_deferred`, `bus.record_failed`, `bus.sweep_failed`. 필드는 `cloudAccountId`, `action`, `reason`, `result`, `code`뿐이다.
+  - **1부 범위.** ④ 완료 때 계정 비활성화, ⑤ 자동 DONE, 계정 삭제 409는 2부(#328b)다. 1부의 sweep 대상은 0012 백필로 `disabled=true`가 된 계정과 보관 정리로 `disabled`·`connectionPurgedAt`이 채워진 계정이다.
 
 ## 7. 알람 엔진 ↔ DB 계약 (B10)
 
 | 테이블 | 엔진 | 콘솔 | 비고 |
 |---|---|---|---|
-| CloudAccount | 읽기, `*Status`·`lastCheckedAt` 쓰기 | CRUD | |
+| CloudAccount | 읽기, `*Status`·`lastCheckedAt`·버스 허용 목록 5열(`busAllowedAt`·`busRemovedAt`·`busLastFailedAt`·`busLastCode`·`busFailAuditedAt`) 쓰기 | CRUD | D-68. `disabled`·`externalId`·역할 ARN·`connectionPurgedAt`은 쓰지 않음 |
+| AuditLog | `account.bus_allow_*` INSERT만(9열, RETURNING 없음). 읽기·수정·삭제 없음 | 기록·읽기(기존 그대로) | D-68, SETUP-PROD-DB |
 | CustomerOffboarding | `steps.ALARMS_DELETED`·`completedAt`만 쓰기(행 잠금) | 생성·읽기 | D-43 |
 | Resource | 쓰기(upsert, 상태 전이) | 읽기 | 발견 실패 시 지우지 않음(4-9) |
 | ManagedAlarm | 쓰기 | 읽기 | 버전 조건 |

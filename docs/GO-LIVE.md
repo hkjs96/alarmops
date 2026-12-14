@@ -693,6 +693,8 @@ http://localhost:3107/auth/dev-login?as=admin
 
 > **참고** 화면별 순서는 `docs/SETUP-PROD-DB.md` 6~7단계
 
+> **주의** 마이그레이션과 `db/sql/roles.sql`이 함께 바뀐 경우(예: 0012, #328)는 개발 DB에 마이그레이션(`dev-db`)이 먼저 적용된 뒤 `roles.sql`을 다시 실행한다. 반대 순서면 `column … does not exist`로 실패한다. 확인 질의는 `docs/SETUP-PROD-DB.md` 6단계 6번.
+
 > **참고 (11/24 실제로 해 본 순서)** 비밀 값 한 줄은 이렇게 만든다.
 > 1. Supabase 프로젝트 맨 위 **Connect** → **Session pooler** 주소를 메모장에 복사한다.
 > 2. `postgres.` → `alarmops_engine.`(수집은 `alarmops_ingest.`), `[YOUR-PASSWORD]` → 그 사용자 비밀번호(대괄호까지 지움), 끝에 `?sslmode=require`.

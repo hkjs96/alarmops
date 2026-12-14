@@ -33,16 +33,21 @@ const MONITOR = 'alarmops_monitor'; // D-56 12/3 addendum (#39): the D-44 watche
 
 // Tables with ANY privilege, per role. Keep in step with db/sql/roles.sql.
 const EXPECTED = {
-  [ENGINE]: ['AlarmSyncRun', 'CloudAccount', 'Customer', 'CustomerOffboarding', 'ManagedAlarm', 'RemediationPolicy', 'RemediationRequest', 'Resource', 'ThresholdChange', 'ThresholdDefault'],
+  [ENGINE]: ['AlarmSyncRun', 'AuditLog', 'CloudAccount', 'Customer', 'CustomerOffboarding', 'ManagedAlarm', 'RemediationPolicy', 'RemediationRequest', 'Resource', 'ThresholdChange', 'ThresholdDefault'],
   [INGEST]: ['Alert', 'AlertGroup', 'CloudAccount', 'Customer', 'IngestRejection', 'IntegrationSource', 'MaintenanceWindow', 'OffboardResidual', 'RawEvent', 'SeverityMapping', 'SuppressionPolicy'],
 };
+
+// D-68 / #328: the five columns of CloudAccount the engine writes for the bus allow list, and the nine of AuditLog it may INSERT.
+// Not among them (so denied): AuditLog before, requestId, ip, userAgent; no SELECT, UPDATE, DELETE on AuditLog at all.
+const BUS_COLUMNS = ['busAllowedAt', 'busRemovedAt', 'busLastFailedAt', 'busFailAuditedAt', 'busLastCode'];
+const AUDIT_INSERT_COLUMNS = ['id', 'at', 'customerId', 'actorType', 'actorId', 'action', 'targetType', 'targetId', 'after'];
 
 // Exact column-level privileges per role: table -> { select | insert | update: 'all' or [columns] }. 'all' = every column.
 // Keep in step with db/sql/roles.sql; the test compares them with has_column_privilege for EVERY column of EVERY table.
 const ALL = 'all';
 const SPEC = {
   [ENGINE]: {
-    Customer: { select: ALL }, CloudAccount: { select: ALL, update: ['readerStatus', 'alarmWriterStatus', 'tagWriterStatus', 'remediatorStatus', 'lastCheckedAt', 'updatedAt', 'firstEventAt', 'lastEventAt'] },
+    Customer: { select: ALL }, CloudAccount: { select: ALL, update: ['readerStatus', 'alarmWriterStatus', 'tagWriterStatus', 'remediatorStatus', 'lastCheckedAt', 'updatedAt', 'firstEventAt', 'lastEventAt', ...BUS_COLUMNS] },
     Resource: { select: ALL, insert: ALL, update: ['resourceArn', 'name', 'tags', 'monitoringTag', 'monitoringState', 'needsReviewSince', 'needsReviewReason', 'monitoringTagSetBy', 'lastSeenAt', 'discoveryRunId', 'updatedAt'] },
     ManagedAlarm: { select: ALL, insert: ALL, update: ['alarmName', 'alarmArn', 'region', 'severity', 'severityManual', 'threshold', 'thresholdSource', 'consoleThreshold', 'evalM', 'evalN', 'evalSource', 'comparison', 'statistic', 'period', 'treatMissingData', 'driftStatus', 'driftDetail', 'lastSyncedAt', 'version'] },
     ThresholdDefault: { select: ALL }, ThresholdChange: { select: ALL, update: ['applyStatus', 'error'] },
@@ -50,6 +55,7 @@ const SPEC = {
     RemediationPolicy: { select: ALL },
     RemediationRequest: { select: ALL, insert: ['id', 'customerId', 'cloudAccountId', 'resourceId', 'trigger', 'action', 'status', 'requestedAt', 'expiresAt'], update: ['status', 'result', 'version', 'executedAt'] },
     CustomerOffboarding: { select: ALL, update: ['steps', 'completedAt'] },
+    AuditLog: { insert: AUDIT_INSERT_COLUMNS },
   },
   [INGEST]: {
     Customer: { select: ['id', 'status'] }, CloudAccount: { select: ['id', 'customerId', 'awsAccountId', 'firstEventAt', 'lastEventAt'], update: ['firstEventAt', 'lastEventAt'] },
@@ -77,7 +83,7 @@ function asRole(role) {
 
 async function cleanup() {
   await owner.query('RESET ROLE').catch(() => {});
-  for (const t of ['RawEvent', 'Alert', 'AlertGroup', 'RemediationRequest', 'ManagedAlarm', 'AlarmSyncRun', 'ThresholdChange', 'Resource', 'CustomerOffboarding', 'OffboardResidual', 'IngestRejection', 'IntegrationSource', 'CloudAccount']) {
+  for (const t of ['RawEvent', 'Alert', 'AlertGroup', 'RemediationRequest', 'ManagedAlarm', 'AlarmSyncRun', 'ThresholdChange', 'Resource', 'CustomerOffboarding', 'OffboardResidual', 'IngestRejection', 'IntegrationSource', 'AuditLog', 'CloudAccount']) {
     await owner.query(`DELETE FROM "${t}" WHERE "customerId" = $1`, [ID]).catch(() => {});
   }
   await owner.query('DELETE FROM "IngestRejection" WHERE "id" LIKE $1', [ID + '%']).catch(() => {});
@@ -596,4 +602,111 @@ test('schema (#39): MSP channel row has no scope; a customer row must have one; 
   await assert.rejects(ins(null, 'CUSTOMER', ID, ID + 'C2'), (e) => e.code === '23514', 'MSP row with a scope');
   await assert.rejects(ins(ID, null, null, ID + 'C3'), (e) => e.code === '23514', 'customer row without a scope');
   await ins(ID, 'CUSTOMER', ID, ID + 'C4');
+});
+
+// ------------------------------------------------------------------------------------------------ #328 / D-68
+// The statements below are the ones pg_repository.py runs for the bus allow list (record_bus_allowed, record_bus_failed,
+// record_bus_removed, list_bus_remove_targets), with the same SET / column lists: a column privilege is decided by exactly those.
+// The engine cannot SELECT AuditLog and cannot RETURNING, so the 24 h audit suppression is a conditional UPDATE of
+// CloudAccount.busFailAuditedAt (1 row = this call owns the audit row) followed by the INSERT.
+const BUS = {
+  allowed: `UPDATE "CloudAccount" SET "busAllowedAt" = now(), "busRemovedAt" = NULL, "busLastFailedAt" = NULL, "busLastCode" = NULL, "busFailAuditedAt" = NULL, "updatedAt" = now()
+             WHERE id = $1 AND "customerId" = $2`,
+  failed: `UPDATE "CloudAccount" SET "busLastFailedAt" = now(), "busLastCode" = $3, "updatedAt" = now() WHERE id = $1 AND "customerId" = $2`,
+  auditSlot: `UPDATE "CloudAccount" SET "busFailAuditedAt" = now() WHERE id = $1 AND "customerId" = $2
+                AND ("busFailAuditedAt" IS NULL OR "busFailAuditedAt" < now() - interval '24 hours')`,
+  audit: `INSERT INTO "AuditLog" ("id", "at", "customerId", "actorType", "actorId", "action", "targetType", "targetId", "after")
+          VALUES ($1, now(), $2, 'SYSTEM'::"AuditActorType", 'alarm-engine', $3, 'CloudAccount', $4, $5::jsonb)`,
+  removed: `UPDATE "CloudAccount" SET "busRemovedAt" = now(), "updatedAt" = now() WHERE id = $1 AND "customerId" = $2
+              AND ("busAllowedAt" IS NULL OR "busAllowedAt" < $3::timestamptz)`,
+  targets: `SELECT a.* FROM "CloudAccount" a JOIN "Customer" c ON c.id = a."customerId"
+             WHERE (a.disabled OR a."connectionPurgedAt" IS NOT NULL) AND a."busRemovedAt" IS NULL AND NOT (c.status = 'TERMINATED' AND NOT a.disabled)
+               AND a."customerId" = $1
+             ORDER BY a."busLastFailedAt" ASC NULLS FIRST, a.id LIMIT 10`,
+};
+
+test('(a) engine: the bus allow-list statements (1)-(9) run with the expected row counts', async () => {
+  const q = (text, params = []) => engine.query(text, params);
+  const hours = (h) => new Date(Date.now() + h * 3600e3).toISOString();
+  const bus = async () => (await owner.query(`SELECT "busAllowedAt", "busRemovedAt", "busLastFailedAt", "busLastCode", "busFailAuditedAt" FROM "CloudAccount" WHERE id = $1`, [ID])).rows[0];
+  // (1) add succeeded
+  assert.equal((await q(BUS.allowed, [ID, ID])).rowCount, 1);
+  const a = await bus();
+  assert.ok(a.busAllowedAt);
+  assert.deepEqual([a.busRemovedAt, a.busLastFailedAt, a.busLastCode, a.busFailAuditedAt], [null, null, null, null]);
+  // (2) a failure is written every time
+  assert.equal((await q(BUS.failed, [ID, ID, 'ASSUME_ROLE_FAILED'])).rowCount, 1);
+  assert.equal((await q(BUS.failed, [ID, ID, 'DENIED_ACCOUNT'])).rowCount, 1);
+  assert.equal((await bus()).busLastCode, 'DENIED_ACCOUNT');
+  // (3)(4) the audit slot: the first call gets it (1 row), the next within 24 h does not (0 rows)
+  assert.equal((await q(BUS.auditSlot, [ID, ID])).rowCount, 1);
+  assert.equal((await q(BUS.auditSlot, [ID, ID])).rowCount, 0);
+  // (5) the audit row: 9 columns, no RETURNING
+  const ins = await q(BUS.audit, [ID + 'aud1', ID, 'account.bus_allow_failed', ID, JSON.stringify({ code: 'DENIED_ACCOUNT', action: 'add' })]);
+  assert.equal(ins.rowCount, 1);
+  const row = (await owner.query(`SELECT * FROM "AuditLog" WHERE id = $1`, [ID + 'aud1'])).rows[0];
+  assert.deepEqual([row.customerId, row.actorType, row.targetType, row.targetId, row.before, row.requestId, row.ip, row.userAgent], [ID, 'SYSTEM', 'CloudAccount', ID, null, null, null, null]);
+  assert.ok(!JSON.stringify(row.after).includes('secret-external-id'));
+  // after 25 h the slot is free again
+  await owner.query(`UPDATE "CloudAccount" SET "busFailAuditedAt" = now() - interval '25 hours' WHERE id = $1`, [ID]);
+  assert.equal((await q(BUS.auditSlot, [ID, ID])).rowCount, 1);
+  // (6) a remove that started before the last add is superseded: 0 rows
+  assert.equal((await q(BUS.allowed, [ID, ID])).rowCount, 1);
+  assert.equal((await q(BUS.removed, [ID, ID, hours(-1)])).rowCount, 0);
+  assert.equal((await bus()).busRemovedAt, null);
+  // (7) one that started after it is recorded: 1 row
+  assert.equal((await q(BUS.removed, [ID, ID, hours(1)])).rowCount, 1);
+  assert.ok((await bus()).busRemovedAt);
+  // ... and so is one for an account that was never added (busAllowedAt NULL)
+  await owner.query(`UPDATE "CloudAccount" SET "busAllowedAt" = NULL, "busRemovedAt" = NULL WHERE id = $1`, [ID]);
+  assert.equal((await q(BUS.removed, [ID, ID, hours(0)])).rowCount, 1);
+  // (8) the audit row of the removal
+  assert.equal((await q(BUS.audit, [ID + 'aud2', ID, 'account.bus_allow_removed', ID, JSON.stringify({ reason: 'DISABLED' })])).rowCount, 1);
+  // another customer's id reaches no row
+  assert.equal((await q(BUS.allowed, [ID, ID + 'other'])).rowCount, 0);
+  assert.equal((await q(BUS.failed, [ID, ID + 'other', 'X_CODE'])).rowCount, 0);
+  assert.equal((await q(BUS.removed, [ID, ID + 'other', hours(1)])).rowCount, 0);
+  // (9) the sweep's target list: a disabled, not yet removed account is in it; one that was removed is not
+  await owner.query(`UPDATE "CloudAccount" SET disabled = true, "busRemovedAt" = NULL WHERE id = $1`, [ID]);
+  assert.deepEqual((await q(BUS.targets, [ID])).rows.map((r) => r.id), [ID]);
+  await owner.query(`UPDATE "CloudAccount" SET "busRemovedAt" = now() WHERE id = $1`, [ID]);
+  assert.equal((await q(BUS.targets, [ID])).rowCount, 0);
+  await owner.query(`UPDATE "CloudAccount" SET disabled = false WHERE id = $1`, [ID]);
+});
+
+test('(b) engine: AuditLog is INSERT-only on nine columns; the bus columns are the only new CloudAccount columns it can write', async () => {
+  const insert = (cols, vals, returning = '') => engine.query(`INSERT INTO "AuditLog" (${cols}) VALUES (${vals})${returning}`);
+  const base = `"id", "customerId", "actorType", "action"`;
+  const baseVals = `'${ID}x', '${ID}', 'SYSTEM'::"AuditActorType", 'a'`;
+  await denied(engine.query('SELECT 1 FROM "AuditLog" LIMIT 1'), 'engine SELECT AuditLog');
+  await denied(engine.query('SELECT id FROM "AuditLog" WHERE false'), 'engine SELECT AuditLog.id');
+  await denied(engine.query(`UPDATE "AuditLog" SET "action" = 'x' WHERE false`), 'engine UPDATE AuditLog');
+  await denied(engine.query(`UPDATE "AuditLog" SET "after" = '{}' WHERE false`), 'engine UPDATE AuditLog.after');
+  await denied(engine.query('DELETE FROM "AuditLog" WHERE false'), 'engine DELETE AuditLog');
+  await denied(engine.query('TRUNCATE "AuditLog"'), 'engine TRUNCATE AuditLog');
+  await denied(insert(`${base}, "before"`, `${baseVals}, '{}'::jsonb`), 'engine INSERT AuditLog.before');
+  await denied(insert(`${base}, "requestId"`, `${baseVals}, 'r'`), 'engine INSERT AuditLog.requestId');
+  await denied(insert(`${base}, "ip"`, `${baseVals}, '1.2.3.4'`), 'engine INSERT AuditLog.ip');
+  await denied(insert(`${base}, "userAgent"`, `${baseVals}, 'ua'`), 'engine INSERT AuditLog.userAgent');
+  await denied(insert(base, baseVals, ' RETURNING id'), 'engine INSERT AuditLog ... RETURNING id');
+  await denied(insert(base, baseVals, ' RETURNING *'), 'engine INSERT AuditLog ... RETURNING *');
+  assert.equal((await owner.query(`SELECT count(*)::int AS n FROM "AuditLog" WHERE id = $1`, [ID + 'x'])).rows[0].n, 0, 'a refused INSERT leaves no row');
+  await denied(engine.query(`UPDATE "CloudAccount" SET "disabled" = true WHERE false`), 'engine CloudAccount.disabled');
+  await denied(engine.query(`UPDATE "CloudAccount" SET "externalId" = 'x' WHERE false`), 'engine CloudAccount.externalId');
+  await denied(engine.query(`UPDATE "CloudAccount" SET "connectionPurgedAt" = now() WHERE false`), 'engine CloudAccount.connectionPurgedAt');
+  for (const c of BUS_COLUMNS) await engine.query(`UPDATE "CloudAccount" SET "${c}" = "${c}" WHERE false`);
+  // the other two services have nothing on AuditLog either
+  await denied(ingest.query('SELECT 1 FROM "AuditLog" LIMIT 1'), 'ingest SELECT AuditLog');
+  await denied(ingest.query(`INSERT INTO "AuditLog" (${base}) VALUES (${baseVals})`), 'ingest INSERT AuditLog');
+  await denied(monitor.query(`INSERT INTO "AuditLog" (${base}) VALUES (${baseVals})`), 'monitor INSERT AuditLog');
+});
+
+test('SETUP-PROD-DB step 5: role_table_grants counts the tables with a table-level grant: engine 10, ingest 9, monitor 2', async () => {
+  // Column-level grants (CloudAccount and Customer for ingest, AuditLog.INSERT for the engine) are not in role_table_grants.
+  const { rows } = await owner.query(
+    `SELECT grantee, count(DISTINCT table_name)::int AS tables FROM information_schema.role_table_grants
+      WHERE grantee IN ('alarmops_engine', 'alarmops_ingest', 'alarmops_monitor') AND table_schema = 'public' GROUP BY grantee ORDER BY grantee`);
+  assert.deepEqual(rows.map((r) => [r.grantee, r.tables]), [[ENGINE, 10], [INGEST, 9], [MONITOR, 2]]);
+  assert.ok(EXPECTED[ENGINE].includes('AuditLog'), 'the engine table list names AuditLog');
+  assert.equal(EXPECTED[ENGINE].length, 11);
 });

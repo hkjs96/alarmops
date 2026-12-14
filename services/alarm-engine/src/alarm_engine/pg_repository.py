@@ -18,6 +18,10 @@ from psycopg.types.json import Jsonb
 
 from alarm_engine.aws import CloudAccount
 from alarm_engine.repository import (
+    BUS_AUDIT_ACTOR,
+    BUS_AUDIT_FAIL_WINDOW,
+    BUS_SWEEP_LIMIT,
+    BusAddState,
     ManagedAlarmRow,
     OffboardingRow,
     RemediationPolicyRow,
@@ -95,6 +99,9 @@ class PgRepository:
             alarm_writer_role_arn=r["alarmWriterRoleArn"], alarm_writer_enabled=r["alarmWriterEnabled"],
             tag_writer_role_arn=r["tagWriterRoleArn"], tag_writer_enabled=r["tagWriterEnabled"],
             remediator_role_arn=r["remediatorRoleArn"], remediator_enabled=r["remediatorEnabled"],
+            bus_allowed_at=r.get("busAllowedAt"), bus_removed_at=r.get("busRemovedAt"),
+            bus_last_failed_at=r.get("busLastFailedAt"), bus_last_code=r.get("busLastCode"),
+            bus_fail_audited_at=r.get("busFailAuditedAt"),
         )
 
     def find_active_account_by_aws_id(self, aws_account_id: str) -> CloudAccount | None:
@@ -393,3 +400,81 @@ class PgRepository:
                              "completedAt" = CASE WHEN %s AND "completedAt" IS NULL THEN now() ELSE "completedAt" END
                            WHERE id = %s AND "customerId" = %s''', Jsonb(steps), done, offboarding_id, customer_id)
         return str(steps["ALARMS_DELETED"]["state"])
+
+    # central bus allow list (D-68). Roles: alarmops_engine has UPDATE on the five bus columns and INSERT (nine columns, no
+    # SELECT) on AuditLog, so an audit INSERT never uses RETURNING and the audit id is made here.
+    def bus_add_state(self, customer_id: str, cloud_account_id: str) -> BusAddState | None:
+        r = self._one('''SELECT c.status AS status, a.disabled AS disabled,
+                                 (a."connectionPurgedAt" IS NOT NULL) AS purged,
+                                 a."busAllowedAt" AS allowed_at, a."busRemovedAt" AS removed_at
+                          FROM "CloudAccount" a JOIN "Customer" c ON c.id = a."customerId"
+                          WHERE a.id = %s AND a."customerId" = %s''', cloud_account_id, customer_id)
+        if r is None:
+            return None
+        return BusAddState(str(r["status"]), bool(r["disabled"]), bool(r["purged"]), r["allowed_at"], r["removed_at"])
+
+    def bus_clock(self) -> datetime:
+        r = self._one("SELECT clock_timestamp() AS t1")
+        assert r is not None
+        return r["t1"]  # type: ignore[no-any-return]
+
+    def _bus_audit(self, customer_id: str, cloud_account_id: str, action: str, after: dict) -> None:
+        # nine columns, no RETURNING (the engine cannot SELECT AuditLog)
+        self._exec('''INSERT INTO "AuditLog" ("id", "at", "customerId", "actorType", "actorId", "action", "targetType",
+                         "targetId", "after")
+                       VALUES (%s, now(), %s, 'SYSTEM'::"AuditActorType", %s, %s, 'CloudAccount', %s, %s)''',
+                   f"aud_{uuid.uuid4().hex}", customer_id, BUS_AUDIT_ACTOR, action, cloud_account_id, Jsonb(after))
+
+    def record_bus_allowed(self, customer_id: str, cloud_account_id: str, result: str = "added",
+                           audit: bool = False) -> bool:
+        with self.conn.transaction():
+            n = self._exec('''UPDATE "CloudAccount" SET "busAllowedAt" = clock_timestamp(), "busRemovedAt" = NULL,
+                               "busLastCode" = NULL, "busLastFailedAt" = NULL, "busFailAuditedAt" = NULL,
+                               "updatedAt" = now()
+                             WHERE id = %s AND "customerId" = %s''', cloud_account_id, customer_id)
+            if n != 1:
+                return False
+            if audit:
+                self._bus_audit(customer_id, cloud_account_id, "account.bus_allow_added",
+                                {"result": result, "reason": "CHECK_CONNECTION", "cloudAccountId": cloud_account_id})
+        return True
+
+    def record_bus_failed(self, customer_id: str, cloud_account_id: str, code: str, action: str) -> bool:
+        with self.conn.transaction():
+            n = self._exec('''UPDATE "CloudAccount" SET "busLastFailedAt" = clock_timestamp(), "busLastCode" = %s,
+                               "updatedAt" = now()
+                             WHERE id = %s AND "customerId" = %s''', code, cloud_account_id, customer_id)
+            if n != 1:
+                return False
+            # one audit row per 24 hours: the call whose conditional UPDATE changes the row owns the audit row
+            slot = self._one('''UPDATE "CloudAccount" SET "busFailAuditedAt" = clock_timestamp()
+                               WHERE id = %s AND "customerId" = %s
+                                 AND ("busFailAuditedAt" IS NULL OR "busFailAuditedAt" <= clock_timestamp() - %s)
+                               RETURNING id''', cloud_account_id, customer_id, BUS_AUDIT_FAIL_WINDOW)
+            if slot is not None:
+                self._bus_audit(customer_id, cloud_account_id, "account.bus_allow_failed",
+                                {"action": action, "code": code, "cloudAccountId": cloud_account_id})
+        return True
+
+    def record_bus_removed(self, customer_id: str, cloud_account_id: str, started_at: datetime, reason: str,
+                           result: str = "removed") -> bool:
+        with self.conn.transaction():
+            n = self._exec('''UPDATE "CloudAccount" SET "busRemovedAt" = clock_timestamp(), "busLastCode" = NULL,
+                               "busLastFailedAt" = NULL, "busFailAuditedAt" = NULL, "updatedAt" = now()
+                             WHERE id = %s AND "customerId" = %s
+                               AND ("busAllowedAt" IS NULL OR "busAllowedAt" < %s)''',
+                           cloud_account_id, customer_id, started_at)
+            if n != 1:
+                return False
+            self._bus_audit(customer_id, cloud_account_id, "account.bus_allow_removed",
+                            {"result": result, "reason": reason, "cloudAccountId": cloud_account_id})
+        return True
+
+    def list_bus_remove_targets(self, limit: int = BUS_SWEEP_LIMIT) -> list[tuple[CloudAccount, str]]:
+        """Not scoped by customer on purpose: the sweep is a system job over every customer's accounts (D-68); each
+        account is then handled with its own customer id."""
+        rows = self._all('''SELECT a.* FROM "CloudAccount" a JOIN "Customer" c ON c.id = a."customerId"
+                            WHERE (a.disabled OR a."connectionPurgedAt" IS NOT NULL) AND a."busRemovedAt" IS NULL
+                              AND NOT (c.status = 'TERMINATED' AND NOT a.disabled)
+                            ORDER BY a."busLastFailedAt" ASC NULLS FIRST, a.id LIMIT %s''', limit)
+        return [(self._account(r), "PURGED" if r["connectionPurgedAt"] is not None else "DISABLED") for r in rows]

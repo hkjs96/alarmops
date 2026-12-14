@@ -57,11 +57,17 @@ END $$;
 -- Reads the whole row (`SELECT *`) of the tables below. Writes only what the contract says it writes.
 GRANT SELECT ON "Customer", "CloudAccount", "Resource", "ManagedAlarm", "ThresholdDefault", "ThresholdChange",
                 "AlarmSyncRun", "RemediationPolicy", "RemediationRequest", "CustomerOffboarding" TO alarmops_engine;
--- CloudAccount: role status, last check and first/last event time only (never roleArn / externalId / enabled flags: the
--- console owns those). firstEventAt / lastEventAt: record_account_event (CloudTrail tag events, #154).
+-- CloudAccount: role status, last check, first/last event time and the five bus allow-list columns (D-68) only (never
+-- roleArn / externalId / disabled / connectionPurgedAt / enabled flags: the console owns those). firstEventAt / lastEventAt:
+-- record_account_event (CloudTrail tag events, #154). bus*: record_bus_allowed / record_bus_failed / record_bus_removed.
 GRANT UPDATE ("readerStatus", "alarmWriterStatus", "tagWriterStatus", "remediatorStatus", "lastCheckedAt", "updatedAt",
-              "firstEventAt", "lastEventAt")
+              "firstEventAt", "lastEventAt", "busAllowedAt", "busRemovedAt", "busLastFailedAt", "busLastCode", "busFailAuditedAt")
   ON "CloudAccount" TO alarmops_engine;
+-- AuditLog: INSERT of nine columns only (account.bus_allow_* rows, D-68). No SELECT / UPDATE / DELETE, so the engine cannot read
+-- or change an existing row and its INSERT must not use RETURNING (that needs SELECT: 42501). The id is made by the engine.
+-- `action` is free text: the database cannot limit it.
+GRANT INSERT ("id", "at", "customerId", "actorType", "actorId", "action", "targetType", "targetId", "after")
+  ON "AuditLog" TO alarmops_engine;
 -- Resource and ManagedAlarm: upsert (INSERT ... ON CONFLICT DO UPDATE). ManagedAlarm rows are also removed.
 -- Insert is table-wide (a new row is the engine's own). UPDATE is limited to the SET list of the upsert, so id, customerId
 -- and cloudAccountId of an existing row cannot be rewritten.
