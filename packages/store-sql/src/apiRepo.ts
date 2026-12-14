@@ -1809,7 +1809,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       return 'OK' as const;
     });
   }
-  async deleteAccount(customerId: string, accountId: string, audit: AuditTemplate, disable: AuditTemplate | null = null) {
+  async deleteAccount(customerId: string, accountId: string, audit: AuditTemplate, disable: AuditTemplate | null = null, busGuard = true) {
     return this.sql.transaction(async (tx) => {
       const [cus] = await tx.query(`SELECT "status" FROM "Customer" WHERE "id" = $1 FOR SHARE`, [customerId]);
       const [acc] = await tx.query(`SELECT "disabled", "busRemovedAt" FROM "CloudAccount" WHERE "id" = $1 AND "customerId" = $2 FOR UPDATE`, [accountId, customerId]);
@@ -1817,7 +1817,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       if (cus.status === 'TERMINATED') return 'CUSTOMER_TERMINATED' as const;
       const [used] = await tx.query(`SELECT (EXISTS (SELECT 1 FROM "Resource" WHERE "cloudAccountId" = $1) OR EXISTS (SELECT 1 FROM "ManagedAlarm" WHERE "cloudAccountId" = $1)) AS "used"`, [accountId]);
       if (used?.used) return 'IN_USE' as const;
-      if (acc.busRemovedAt == null) { // D-68: still on (or never taken off) the bus allow list; decided under the row lock above
+      if (busGuard && acc.busRemovedAt == null) { // D-68: still on (or never taken off) the bus allow list; decided under the row lock above
         if (!disable) return 'BUS_ALLOWLIST_PENDING' as const;
         if (!acc.disabled) {
           await tx.query(`UPDATE "CloudAccount" SET "disabled" = true, "updatedAt" = ${this.sql.now()} WHERE "id" = $1 AND "customerId" = $2`, [accountId, customerId]);

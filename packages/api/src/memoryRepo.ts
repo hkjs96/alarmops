@@ -551,12 +551,12 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     this.audits.push({ ...audit, customerId, targetId: accountId });
     return 'OK';
   }
-  async deleteAccount(customerId: string, accountId: string, audit: AuditTemplate, disable: AuditTemplate | null = null) {
+  async deleteAccount(customerId: string, accountId: string, audit: AuditTemplate, disable: AuditTemplate | null = null, busGuard = true) {
     const org = this.accounts.get(accountId);
     if (!org || org.customerId !== customerId) return 'NOT_FOUND' as const;
     if ((this.customers.get(customerId)?.status ?? 'ACTIVE') === 'TERMINATED') return 'CUSTOMER_TERMINATED' as const;
     if (this.accountsWithResources.has(accountId)) return 'IN_USE' as const;
-    if (!org.busRemovedAt) { // D-68: still on (or never taken off) the bus allow list
+    if (busGuard && !org.busRemovedAt) { // D-68: still on (or never taken off) the bus allow list
       if (!disable) return 'BUS_ALLOWLIST_PENDING' as const;
       if (!org.disabled) {
         org.disabled = true;

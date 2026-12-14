@@ -290,8 +290,8 @@ export function retentionContract(make: MakeApiFixture): void {
       await terminate();
       await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(13) });
       expect(overdueIds(await digest())).toEqual([]);
-      await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(14, 60_000) }); // a minute inside the 14th day
-      expect(overdueIds(await digest())).toEqual(['cus_mirae']);
+      await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(14, 60_000) }); // a minute short of 14 days: the contract says "14 days or more"
+      expect(overdueIds(await digest())).toEqual([]);
       await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(14) }); // exactly 14 days: included
       const d = await digest();
       expect(overdueIds(d)).toEqual(['cus_mirae']);

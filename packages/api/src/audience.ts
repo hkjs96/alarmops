@@ -24,6 +24,12 @@ export interface ApiConfig {
    * the masked text (300). Optional in the type so existing callers keep compiling; absent = false.
    */
   storeProviderText?: boolean;
+  /**
+   * D-68 BUS_ALLOWLIST_GUARD (default false when read from the environment by `loadApiConfig`). false -> DELETE /accounts/{id}
+   * does not wait for `busRemovedAt` (the engine's remove sweep is not deployed, so nothing would ever fill it). true -> the
+   * `busRemovedAt IS NULL` guard (409 BUS_ALLOWLIST_PENDING, ?disable=true 202) applies. Absent in a hand-built config = true.
+   */
+  busAllowlistGuard?: boolean;
 }
 export const DEFAULT_API_CONFIG: ApiConfig = { portalShowsStaffNames: PORTAL_SHOWS_STAFF_NAMES, storeProviderText: STORE_PROVIDER_TEXT };
 
@@ -34,11 +40,11 @@ export const DEFAULT_API_CONFIG: ApiConfig = { portalShowsStaffNames: PORTAL_SHO
  */
 export function loadApiConfig(env: Record<string, unknown> = {}): { config: ApiConfig; warnings: string[] } {
   const { flags, warnings } = loadPolicyFlags(env);
-  return { config: { portalShowsStaffNames: flags.portalShowsStaffNames, storeProviderText: flags.storeProviderText }, warnings };
+  return { config: { portalShowsStaffNames: flags.portalShowsStaffNames, storeProviderText: flags.storeProviderText, busAllowlistGuard: env.BUS_ALLOWLIST_GUARD === 'true' }, warnings };
 }
 /** Whatever was handed to createApi → a config whose flags are real booleans; only `true` switches a name on. */
-export const strictApiConfig = (c: { portalShowsStaffNames?: unknown; storeProviderText?: unknown } | undefined): ApiConfig =>
-  ({ portalShowsStaffNames: allowOnlyIfTrue(c?.portalShowsStaffNames), storeProviderText: allowOnlyIfTrue(c?.storeProviderText) });
+export const strictApiConfig = (c: { portalShowsStaffNames?: unknown; storeProviderText?: unknown; busAllowlistGuard?: unknown } | undefined): ApiConfig =>
+  ({ portalShowsStaffNames: allowOnlyIfTrue(c?.portalShowsStaffNames), storeProviderText: allowOnlyIfTrue(c?.storeProviderText), busAllowlistGuard: c?.busAllowlistGuard !== false });
 
 export interface UserInfo { name: string; kind: 'INTERNAL' | 'CUSTOMER'; customerId: string | null }
 

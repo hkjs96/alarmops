@@ -655,9 +655,10 @@ export interface ApiRepository {
    * D-68: decided under the CloudAccount row lock, in this order: NOT_FOUND, CUSTOMER_TERMINATED, IN_USE, then an account whose
    * `busRemovedAt` is NULL is not deleted: 'BUS_ALLOWLIST_PENDING' (nothing written) or, with `disable` (the `account.disable` audit
    * template of `?disable=true`), `disabled=true` + that audit row in the same transaction -> 'DISABLED_PENDING' (no write when
-   * it was disabled already). Only a removed account is deleted ('OK').
+   * it was disabled already). Only a removed account is deleted ('OK'). `busGuard=false` (default true; BUS_ALLOWLIST_GUARD off
+   * while the engine's remove sweep is not deployed) skips that `busRemovedAt` step: the account is deleted as before.
    */
-  deleteAccount(customerId: string, accountId: string, audit: AuditTemplate, disable?: AuditTemplate | null): Promise<'OK' | 'NOT_FOUND' | 'IN_USE' | 'CUSTOMER_TERMINATED' | 'BUS_ALLOWLIST_PENDING' | 'DISABLED_PENDING'>;
+  deleteAccount(customerId: string, accountId: string, audit: AuditTemplate, disable?: AuditTemplate | null, busGuard?: boolean): Promise<'OK' | 'NOT_FOUND' | 'IN_USE' | 'CUSTOMER_TERMINATED' | 'BUS_ALLOWLIST_PENDING' | 'DISABLED_PENDING'>;
 
   // ── onboarding: contacts and verification (D-29, D-37) ──
   /** `Customer.portalGrants` (`contacts`, `silences`, `channels`): what a portal user of this customer may write. */

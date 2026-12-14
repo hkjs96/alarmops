@@ -306,6 +306,18 @@ export function onboardingContract(make: MakeApiFixture): void {
         expect(await auditCount('account.delete')).toBe(1);
       });
 
+      it('guard off (BUS_ALLOWLIST_GUARD unset: the engine remove sweep is not deployed): an account with busRemovedAt NULL is deleted as before, one account.delete audit row; IN_USE still holds', async () => {
+        await open({ resources: ['222222222222'] });
+        const id = await created();
+        const audit = (await w.fx.audits()).length;
+        const r = await w.fx.repo.deleteAccount('cus_mirae', id, { at: T0, actorType: 'USER', actorId: 'usr_minjae', action: 'account.delete', targetType: 'CloudAccount', before: null, after: null }, null, false);
+        expect(r).toBe('OK');
+        expect(await w.fx.accountState(id)).toBeNull();
+        expect((await w.fx.audits()).length).toBe(audit + 1);
+        const used = (await accounts('cus_hanbit'))[0];
+        expect(await w.fx.repo.deleteAccount('cus_hanbit', used.id, { at: T0, actorType: 'USER', actorId: 'usr_minjae', action: 'account.delete', targetType: 'CloudAccount', before: null, after: null }, null, false)).toBe('IN_USE');
+      });
+
       it('IN_USE and CUSTOMER_TERMINATED are decided before the bus state', async () => {
         await open({ resources: ['222222222222'] });
         const used = (await accounts('cus_hanbit'))[0];

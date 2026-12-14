@@ -244,7 +244,7 @@ export async function deleteAccount(req: ApiRequest, deps: Deps, accountId: stri
     at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'account.delete', targetType: 'CloudAccount', before: { awsAccountId: account.awsAccountId, alias: account.alias }, after: null, requestId: req.requestId,
   }, disable ? {
     at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'account.disable', targetType: 'CloudAccount', before: null, after: { reason: 'BUS_ALLOWLIST_PENDING' }, requestId: req.requestId,
-  } : null);
+  } : null, deps.config.busAllowlistGuard !== false);
   if (r === 'NOT_FOUND') throw notFound();
   if (r === 'IN_USE') throw new ApiError(409, 'IN_USE', 'Alarms or resources were already created for this account. Terminate the customer to offboard it, or keep the account.');
   if (r === 'CUSTOMER_TERMINATED') throw new ApiError(409, 'CUSTOMER_TERMINATED', 'A terminated customer cannot change accounts.');
