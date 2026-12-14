@@ -297,12 +297,12 @@
 
 ## 7. 이미 쓰는 중앙을 새 허용 목록 방식으로 옮긴다 (D-68, 한 번)
 
-옛 `AllowedAccountIds` 스택 파라미터로 허용한 계정을 문장 `acct-<12자리>`로 옮긴다. 아래 순서를 지킨다(사람, SSO·MFA, 서울). 이 PR이 main에 병합된 뒤 H2가 끝나기 전에는 고객 스택을 설치·갱신하지 않는다(역할이 없어 `Invalid principal`로 실패한다).
+옛 `AllowedAccountIds` 스택 파라미터로 허용한 계정을 문장 `acct-<12자리>`로 옮긴다. 아래 순서를 지킨다(사람, SSO·MFA, 서울). 순서는 **병합(deploy-central 자동 배포) → H1 → H2 → H3 → H4 → H5**다. main 병합 때 deploy-central이 엔진에 `BUS_ALLOWLIST_FUNCTION`을 설정하지만, 함수와 경계의 호출 권한은 H2 뒤에 생긴다. 그 사이 엔진의 함수 호출은 실패로 기록되고 수동 `bus-allowlist`로 넣는다. H2가 끝나기 전에는 고객 스택을 설치·갱신하지 않는다(역할이 없어 `Invalid principal`로 실패한다).
 
 | 단계 | 하는 일 | 확인 |
 |---|---|---|
 | H1 | 서울 `alarmops-central-alerts`를 main 템플릿으로 갱신 | 구독이 Confirmed, 새 규칙 `AlarmOpsGuard-bus-policy`·`AlarmOpsGuard-bus-function`이 보인다. H2 전에 한다 |
 | H2 | `alarmops-central-bootstrap`을 main 템플릿으로 갱신(`CAPABILITY_NAMED_IAM`) | 출력 `BusAllowlistFunctionName`. `bus-function` 알림 메일(CreateFunction)이 온다 |
 | H3 | Actions `bus-allowlist` `action=migrate`(`account_id`·`confirm` 비움) | 요약 `legacy N / migrated N / missing 0`, `bus-policy` 알림 메일 |
-| H4 | `alarmops-central-bus`를 새 `central-bus.yaml`로 갱신한 뒤 `migrate`를 다시 실행 | `legacy 0`, `acct-*` 개수가 H3과 같다 |
+| H4 | 사람이 SSO로 CloudFormation 콘솔에서(GO-LIVE 4-1과 같은 경로) `alarmops-central-bus`를 새 `central-bus.yaml`로 갱신(`Replace existing template`, 파라미터 `AllowedAccountIds`는 사라진다)한 뒤 `migrate`를 다시 실행 | `legacy 0`, `acct-*` 개수가 H3과 같다 |
 | H5 | 이미 설치한 계정의 고객 스택을 1회 갱신(Reader 신뢰에 `AlarmOpsBusAllowlist`가 들어간다) | 콘솔 연결 확인 성공. 그 전에는 수동 `bus-allowlist add`를 쓴다 |

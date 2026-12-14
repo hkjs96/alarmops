@@ -1226,7 +1226,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
 }
 ```
 
-**버스 함수 규칙 (서울, `AlarmOpsGuard-bus-function`, 블록 7).** 함수 `<ResourcePrefix>-bus-allowlist`의 코드·설정·권한·동시성 변경을 누가 어떤 경로로 해도 알린다. 함수 이름은 `requestParameters.functionName`의 접미사(`-bus-allowlist`)로 고른다(요청이 ARN 형태로 올 수도 있다). 부트스트랩 스택을 사람이 갱신하면(H2) `CreateFunction`·`UpdateFunctionCode` 메일이 온다. 함수 호출(`Invoke`)은 데이터 이벤트라 이 규칙으로는 알 수 없다. 호출은 함수 로그의 키 `bus.allow_added`·`bus.allow_removed`·`bus.allow_refused`로 본다.
+**버스 함수 규칙 (서울, `AlarmOpsGuard-bus-function`, 블록 7).** 함수 `<ResourcePrefix>-bus-allowlist`의 코드·설정·권한·동시성 변경을 누가 어떤 경로로 해도 알린다. 함수 이름은 `requestParameters.functionName`의 접미사(`-bus-allowlist`)로 고른다(요청이 ARN 형태로 올 수도 있다). 부트스트랩 스택을 사람이 갱신하면(H2, `MIGRATE-CENTRAL.md` 7절) `CreateFunction`·`UpdateFunctionCode` 메일이 온다. 함수 호출(`Invoke`)은 데이터 이벤트라 이 규칙으로는 알 수 없다. 호출은 함수 로그의 키 `bus.allow_added`·`bus.allow_removed`·`bus.allow_refused`로 본다.
 
 ```json
 {
@@ -1328,7 +1328,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
 ### 5-2. 콘솔 클릭 순서
 
 1. CloudFormation → 스택 → **스택 생성** → 새 리소스 사용(표준).
-2. 템플릿 지정: **템플릿 파일 업로드** → 저장소의 `infra/aws/central-bootstrap.yaml`(약 27KB).
+2. 템플릿 지정: **템플릿 파일 업로드** → 저장소의 `infra/aws/central-bootstrap.yaml`(약 43KB).
 3. 스택 이름: 정확히 `alarmops-central-bootstrap`.
 4. 파라미터. 대부분 기본값 그대로 둔다.
    - `GitHubOidcProviderArn`: 이 계정에 `token.actions.githubusercontent.com` 공급자가 **이미 있으면** IAM → 자격 증명 공급자에서 ARN을 복사해 붙인다. 없으면 비워 둔다(스택이 만든다). 공급자는 계정에 하나뿐이라 있는데 비워 두면 생성이 실패하고 스택이 롤백된다(피해는 없다).
@@ -1336,6 +1336,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
    - `VercelTeamSlug`: Vercel 팀 슬러그(소문자·숫자·하이픈, 1~63자). 새 공급자의 대상(aud)이 `https://vercel.com/<슬러그>`가 된다.
    - `SamArtifactBucketName`: 버킷이 이미 있으면 그 이름을, 없으면 비운다(스택이 `alarmops-central-artifacts-<계정 ID>`를 만든다).
    - `GitHubRepo`: 기본 `hkjs96@75015048/alarmops@1451138684`(GitHub가 보내는 sub 형식 그대로, 불변 ID 포함).
+   - `BusAllowlistDenyAccountIds`(D-68): 비워 둔다. 중앙 계정은 항상 버스 허용 목록 추가가 거부되고, 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다.
    - `CentralStackName`·`BusStackName`·`BusName`·`ResourcePrefix`·`PermissionsBoundaryName`: 기본값. `central.yaml`·`central-bus.yaml`에서 이름을 바꾼 경우에만 같이 바꾼다.
 5. 스택 옵션: **종료 방지(Termination protection)를 켠다.** 실수로 지우는 것을 막는다.
 6. 검토 화면 맨 아래 **IAM 승인 체크**(위 `CAPABILITY_NAMED_IAM`)를 켜고 **스택 생성**.
@@ -1345,6 +1346,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
    - `VercelOidcProviderArn` → `central` 변수 `VERCEL_OIDC_PROVIDER_ARN`
    - `SamArtifactBucketName` → `central` 변수 `SAM_ARTIFACT_BUCKET`
    - `PermissionsBoundaryArn`, `GitHubOidcProviderArn`: 확인용
+   - `BusAllowlistFunctionName`, `BusAllowlistRoleArn`(D-68): 확인용. 전용 역할의 신뢰 정책은 이 스택(사람 SSO)이 만들고 배포 역할은 바꾸지 못한다(`DenyBusAllowlistAnchor`). 그래서 4장의 임시 권한 절차가 필요 없다
 8. Vercel 대시보드에서 OIDC 발급자 모드가 **Global**인지 본다(GO-LIVE 4-1의 5번). 이것만은 AWS 밖이라 손으로 한다.
 9. 변수는 복사하지 않고 5-4의 스크립트가 출력에서 읽어 넣게 해도 된다.
 

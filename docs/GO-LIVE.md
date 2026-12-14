@@ -576,7 +576,7 @@ http://localhost:3107/auth/dev-login?as=admin
    3. 파라미터
       - `GitHubOidcProviderArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`: 이 계정에 이미 있으면(예: PoC 계정에서 손으로 만들어 둔 것) ARN이나 이름을 넣는다. 비워 두면 스택이 새로 만든다. 새 계정은 비워 둔다.
       - `VercelTeamSlug`: Vercel 공급자를 새로 만들 때 필수
-      - 나머지는 기본값
+      - 나머지는 기본값. `BusAllowlistDenyAccountIds`(D-68)도 비워 둔다: 중앙 계정은 항상 허용 목록 추가가 거부되고, 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다
    4. 마지막 화면의 **IAM 승인 체크**(`CAPABILITY_NAMED_IAM`)를 켜고 생성. 종료 방지를 켠다.
    5. 출력에서 `DeployCentralRoleArn`, `DeployBusRoleArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`을 확인한다(4-2의 스크립트가 읽어 변수로 넣는다).
    - 확인: 상태 `CREATE_COMPLETE`.
@@ -742,7 +742,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 스크립트는 `infra/scripts/rehearsal/`에 있다. 사람이 시험 계정(B·C)에서만 실행한다(중앙 계정은 제외). 에이전트는 실행하지 않는다. 자세한 순서는 그 폴더의 `README.md`를 본다.
 
-1. 시험 계정을 콘솔에 등록한다(7-1, AlarmWriter 켬). 허용 목록은 설치 전에 넣지 않는다(D-68: 연결 확인이 통과하면 들어간다). 그리고 `accounts.local.json`을 만든다(저장소에 올리지 않는다).
+1. **먼저** 중앙 부트스트랩이 D-68 템플릿으로 갱신돼 있어야 한다(`infra/aws/MIGRATE-CENTRAL.md` 7절 H2). 아니면 install이 `Invalid principal`로 실패한다(Reader 신뢰가 중앙 전용 역할 `AlarmOpsBusAllowlist`를 가리킨다). 시험 계정을 콘솔에 등록한다(7-1, AlarmWriter 켬). 허용 목록은 설치 전에 넣지 않는다(D-68: 연결 확인이 통과하면 들어간다). 그리고 `accounts.local.json`을 만든다(저장소에 올리지 않는다).
 2. `bash infra/scripts/rehearsal/preflight.sh --profile rehearsal-b` (읽기만 한다)
 3. `REHEARSAL_EXTERNAL_ID=... bash infra/scripts/rehearsal/install.sh --profile rehearsal-b --confirm-account 12자리` (스택 `alarmops-customer`, `EnableAlarmWriter=true`). 끝나면 아직 콘솔 연결 확인을 누르지 않는다(허용 목록에 없는 상태를 먼저 본다).
 4. `bash infra/scripts/rehearsal/verify.sh --profile rehearsal-b --confirm-account 12자리 --run-id 이름`. 스크립트가 멈추면 안내대로 사람이 한다.
@@ -1198,7 +1198,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
   - 시험 알림이 도착한다.
   - CloudTrail 관리 이벤트 추적이 있다(리전마다 관리 이벤트를 기록하는 추적).
   - 실측: 시험 알림 후 실제 배포 1회를 하고 각 리전에서 규칙 메일 수신 확인(eventName·eventID 포함).
-  - 서울 스택에 새 규칙 2개가 있다(D-68): `AlarmOpsGuard-bus-policy`(버스 정책 변경)와 `AlarmOpsGuard-bus-function`(버스 허용 목록 함수 변경). 중앙 부트스트랩 갱신(H2)보다 먼저 이 스택을 갱신한다.
+  - 서울 스택에 새 규칙 2개가 있다(D-68): `AlarmOpsGuard-bus-policy`(버스 정책 변경)와 `AlarmOpsGuard-bus-function`(버스 허용 목록 함수 변경). 중앙 부트스트랩 갱신(H2)보다 먼저 이 스택을 갱신한다(H1~H5 순서는 `infra/aws/MIGRATE-CENTRAL.md` 7절).
   - 수동 `bus-allowlist` 1회는 `service-change`와 `bus-policy` 메일 2통이다. 함수가 넣고 빼면 `bus-policy` 메일 1통이다.
   - 알림 소음 개선(직접 호출·거부 규칙 분리, 서울 배포 규칙 추가) 후에는 두 리전 스택을 새 템플릿으로 업데이트(사람). 업데이트 뒤 정상 배포 1회에 `AlarmOpsGuard-deploy` 메일 1통만 오는지 확인한다.
 
@@ -1232,7 +1232,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    | `EnableRemediator` | `false` 그대로 | 파일럿에서는 켜지 않는다 |
    | `RemediatorCallerRoleArn` | 비워 둔다 | `EnableRemediator`가 `true`일 때만 필요 |
 
-- **이미 설치한 계정(리허설 C, 파일럿)은 스택을 1회 갱신한다**(D-07 개정, H5). Reader 신뢰에 중앙 전용 역할 `AlarmOpsBusAllowlist`가 더해진다. 새 템플릿으로 `Replace existing template`, 파라미터는 이전 값 그대로. 중앙 부트스트랩 스택 갱신(H2)이 **먼저** 끝나 있어야 한다(IAM은 없는 역할 ARN을 신뢰 정책에 넣는 것을 거부한다). 갱신 전까지는 수동 `bus-allowlist`(`action=add`)를 쓴다.
+- **이미 설치한 계정(리허설 C, 파일럿)은 스택을 1회 갱신한다**(D-07 개정, H5). Reader 신뢰에 중앙 전용 역할 `AlarmOpsBusAllowlist`가 더해진다. 새 템플릿으로 `Replace existing template`, 파라미터는 이전 값 그대로. 중앙 부트스트랩 스택 갱신(H2)이 **먼저** 끝나 있어야 한다(IAM은 없는 역할 ARN을 신뢰 정책에 넣는 것을 거부한다). 갱신 전까지는 수동 `bus-allowlist`(`action=add`)를 쓴다. H1~H5 순서는 `infra/aws/MIGRATE-CENTRAL.md` 7절.
 - 고객이 경계(`PermissionsBoundaryArn`)를 쓰면 연결 점검(Reader·이벤트 전달)을 돌려 AccessDenied가 없는지 확인한다.
 - **고객에게 함께 안내할 것(D-63)**:
   - (a) 이름이 `[`로 시작하는 알람은 AlarmOps/MSP용으로 예약된다. 고객이 그런 이름으로 알람을 직접 만들지 않아야 하며, 그런 이름의 알람은 AlarmOps가 설정을 덮어쓸 수 있다(AlarmWriter를 켠 경우).
@@ -1339,7 +1339,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | `bus-allowlist`: `the confirmation does not match the account id` | `confirm`에 넣은 값이 `account_id`와 다르다. 아무것도 바뀌지 않았다. 다시 실행한다 |
 | `bus-allowlist`: 자격 증명 단계에서 실패 | `central-bus` 환경 변수 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 없거나, 역할 신뢰의 `sub`가 `environment:central-bus`가 아니다. 4-2 |
 | 연결 확인이 `ASSUME_ROLE_FAILED` | 고객 스택이 없거나 Reader 신뢰에 전용 역할 `AlarmOpsBusAllowlist`가 없다(옛 템플릿) 또는 ExternalId가 다르다. 이미 설치한 계정은 7-3의 1회 갱신을 하고(중앙 부트스트랩 갱신이 먼저), 그 전에는 수동 `bus-allowlist`(`action=add`). 중앙 부트스트랩을 아직 갱신하지 않았으면 고객 스택 갱신이 `Invalid principal`로 실패한다 |
-| 해지 처리가 `STILL_ALLOWED`, 또는 수동 `bus-allowlist` `action=remove`가 `H3·H4 먼저`로 실패 | 옛 CloudFormation 문장(`AllowListedCustomerAccounts`)이 그 계정을 아직 principal로 갖는다. `migrate`(H3)와 버스 스택 갱신(H4)을 마친 뒤 다시 한다. `MIGRATE-CENTRAL.md` |
+| 해지 처리가 `STILL_ALLOWED`, 또는 수동 `bus-allowlist` `action=remove`가 `H3·H4 먼저`로 실패 | 옛 CloudFormation 문장(`AllowListedCustomerAccounts`)이 그 계정을 아직 principal로 갖는다. `migrate`(H3)와 버스 스택 갱신(H4)을 마친 뒤 다시 한다. `infra/aws/MIGRATE-CENTRAL.md` 7절 |
 | `bus-allowlist`: `The stack has no BusName output` | 버스 스택이 옛 템플릿이다. 지금의 `infra/aws/central-bus.yaml`로 먼저 갱신한다 |
 | `bus-allowlist`: `the bus policy changed since it was read` 또는 `a statement that the write kept is missing` | 함수나 다른 실행이 같은 시간에 버스 정책을 바꿨다. 앞의 것은 아무것도 쓰지 않았다. 뒤의 것은 `describe-event-bus`로 `acct-*` 문장 수를 확인하고(필요하면 CloudTrail `PutPermission`), 빠진 계정은 다시 `add`한다. 실행 중에는 콘솔 연결 확인을 하지 않는다 |
 | `bus-allowlist`: `the bus policy read returned nothing` | `describe-event-bus` 호출이 실패했다(권한·쓰로틀링). 아무것도 쓰지 않았다. 원인을 고친 뒤 다시 실행한다 |
