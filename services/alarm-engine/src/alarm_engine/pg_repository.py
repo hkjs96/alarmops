@@ -28,6 +28,7 @@ from alarm_engine.repository import (
     RemediationRequestRow,
     ResourceRow,
     ThresholdChangeRow,
+    merge_bus_removed,
     merge_offboard_result,
 )
 from alarm_engine.thresholds import LayerValues
@@ -478,3 +479,29 @@ class PgRepository:
                               AND NOT (c.status = 'TERMINATED' AND NOT a.disabled)
                             ORDER BY a."busLastFailedAt" ASC NULLS FIRST, a.id LIMIT %s''', limit)
         return [(self._account(r), "PURGED" if r["connectionPurgedAt"] is not None else "DISABLED") for r in rows]
+
+    # step 5 (D-68). The statements are the engine's role contract: db/scripts/test-roles.mjs runs copies of them (10)-(12).
+    def list_open_offboardings(self) -> list[tuple[str, str]]:
+        rows = self._all('''SELECT o.id, o."customerId", o.steps, o."completedAt" FROM "CustomerOffboarding" o
+                            JOIN "Customer" c ON c.id = o."customerId"
+                            WHERE c.status = 'TERMINATED' AND o."completedAt" IS NULL ORDER BY o."customerId", o.id''')
+        return [(r["customerId"], r["id"]) for r in rows]
+
+    def recompute_bus_removed(self, customer_id: str, offboarding_id: str) -> bool:
+        from datetime import UTC, datetime
+        with self.conn.transaction():
+            r = self._one('''SELECT steps, "completedAt" FROM "CustomerOffboarding" WHERE id = %s AND "customerId" = %s FOR UPDATE''',
+                          offboarding_id, customer_id)
+            if r is None:
+                return False
+            rows = self._all('''SELECT id, "busRemovedAt", "busLastFailedAt" FROM "CloudAccount" WHERE "customerId" = %s ORDER BY id''',
+                             customer_id)
+            res = merge_bus_removed(dict(r["steps"] or {}),
+                                    [(a["id"], a["busRemovedAt"], a["busLastFailedAt"]) for a in rows], datetime.now(UTC))
+            if res is None:
+                return False
+            steps, done = res
+            self._exec('''UPDATE "CustomerOffboarding" SET steps = %s::jsonb,
+                             "completedAt" = CASE WHEN %s::boolean AND "completedAt" IS NULL THEN now() ELSE "completedAt" END
+                           WHERE id = %s AND "customerId" = %s''', Jsonb(steps), done, offboarding_id, customer_id)
+        return True

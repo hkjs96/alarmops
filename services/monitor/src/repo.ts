@@ -13,7 +13,9 @@
  * - Claims are single statements: the row lock inside the statement makes overlapping invocations take turns, and the
  *   loser re-checks the WHERE on the winner's committed row (READ COMMITTED), so it updates nothing.
  */
+import { OFFBOARD_DISABLE_OVERDUE_DAYS } from '@alarmops/core';
 import type { DigestData, Leave, Override, Rotation } from '@alarmops/core';
+import type { Logger } from './watcher.js';
 import type { DigestChannel, DigestKind, DigestRowCounts, DigestStaff, DigestStore } from './digest.js';
 import type { Claim, HeartbeatRow, MonitorStore, StaffContact, StaffWorld } from './types.js';
 
@@ -73,6 +75,11 @@ GROUP BY "customerId"`,
   digestResiduals: `SELECT "customerId", (count(*) FILTER (WHERE "lastAt" >= $1::timestamptz AND "lastAt" < $2::timestamptz))::int AS sources,
   max("lastAt") FILTER (WHERE "lastAt" >= $1::timestamptz AND "lastAt" < $2::timestamptz) AS "lastEventAt", COALESCE(sum("count"), 0)::int AS total
 FROM "OffboardResidual" GROUP BY "customerId" HAVING count(*) FILTER (WHERE "lastAt" >= $1::timestamptz AND "lastAt" < $2::timestamptz) > 0`,
+  // D-68 step 4 overdue. Four columns only (grants: customerId, startedAt, completedAt, steps); of steps just ACCOUNTS_DISABLED.state is taken out.
+  // $1 = the window end; the 14 days are OFFBOARD_DISABLE_OVERDUE_DAYS (core), passed as $2.
+  digestOverdue: `SELECT "customerId", "startedAt" FROM "CustomerOffboarding"
+WHERE "completedAt" IS NULL AND COALESCE("steps"->'ACCOUNTS_DISABLED'->>'state', '') <> 'DONE' AND "startedAt" <= $1::timestamptz - make_interval(days => $2::int)
+ORDER BY "startedAt", "customerId"`,
   digestCustomerNames: `SELECT "id", "name" FROM "Customer" WHERE "id" = ANY($1::text[])`,
   // The MSP-wide channel (customerId IS NULL), read twice: when deciding who to claim for and right before sending.
   digestChannels: `SELECT "id", "slackChannelId" FROM "NotificationChannel"
@@ -97,7 +104,7 @@ type Row = Record<string, unknown>;
 const date = (v: unknown): Date | null => (v instanceof Date ? v : null);
 
 export class PgMonitorStore implements MonitorStore, DigestStore {
-  constructor(private readonly db: Queryable) {}
+  constructor(private readonly db: Queryable, private readonly log: Logger = () => undefined) {}
 
   private async rows(sql: string, values: unknown[] = []): Promise<Row[]> {
     return (await this.db.query(sql, values)).rows as Row[];
@@ -196,13 +203,20 @@ export class PgMonitorStore implements MonitorStore, DigestStore {
   // ------------------------------------------------------------------ D-46 digest
 
   async digestData(from: Date, to: Date): Promise<DigestData> {
+    // The overdue list must not take the digest down: before roles.sql is run again (42501) or on any error it is empty and logged (no driver text).
+    const overdueRows = this.rows(SQL.digestOverdue, [to, OFFBOARD_DISABLE_OVERDUE_DAYS]).catch((): Row[] | null => {
+      this.log('error', 'digest.overdue_failed', {});
+      return null;
+    });
     const [sus, res] = await Promise.all([this.rows(SQL.digestSuspended, [from, to]), this.rows(SQL.digestResiduals, [from, to])]);
-    const ids = [...new Set([...sus, ...res].map((r) => String(r.customerId)))];
+    const over = (await overdueRows) ?? [];
+    const ids = [...new Set([...sus, ...res, ...over].map((r) => String(r.customerId)))];
     const names = new Map<string, string>();
     if (ids.length) for (const r of await this.rows(SQL.digestCustomerNames, [ids])) names.set(String(r.id), String(r.name));
     return {
       suspended: sus.map((r) => ({ customerId: String(r.customerId), customerName: names.get(String(r.customerId)) ?? '', incidents: Number(r.n), firstAt: date(r.firstAt)!, lastAt: date(r.lastAt)! })),
       terminatedResiduals: res.map((r) => ({ customerId: String(r.customerId), customerName: names.get(String(r.customerId)) ?? '', sources: Number(r.sources), lastEventAt: date(r.lastEventAt)!, totalEvents: Number(r.total) })),
+      offboardingOverdue: over.map((r) => ({ customerId: String(r.customerId), customerName: names.get(String(r.customerId)) ?? '', startedAt: date(r.startedAt)! })),
     };
   }
 

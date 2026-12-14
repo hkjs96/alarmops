@@ -45,7 +45,7 @@ export function monitorPool(url: string, opts: DbConnOptions): pg.Pool {
 }
 
 export function defaultMakeStore(url: string, opts: DbConnOptions): MonitorStore {
-  return new PgMonitorStore(monitorPool(url, opts));
+  return new PgMonitorStore(monitorPool(url, opts), jsonLog);
 }
 
 const TLS_CODES = ['SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID'];

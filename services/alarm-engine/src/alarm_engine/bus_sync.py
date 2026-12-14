@@ -64,23 +64,49 @@ def add_after_check(repo: Repository, customer_id: str, account_id: str, roles: 
 
 def sweep(repo: Repository, remaining_ms: Callable[[], int] | None = None, margin_ms: int = DEFAULT_MARGIN_MS,
           limit: int = BUS_SWEEP_LIMIT) -> None:
-    """SYNC_ALL_ACCOUNTS, after the fan-out: remove the disabled / purged accounts (at most `limit` per run)."""
+    """SYNC_ALL_ACCOUNTS, after the fan-out: remove the disabled / purged accounts (at most `limit` per run), then
+    recompute step 5 of the open offboardings (also when there was no target, the time ran out or a target raised)."""
+    function, why = None, None
     try:
         function, why = bus_allowlist.function_from_env()
         if function is None:
             _log(logging.INFO, "bus.allow_skipped", action="remove", reason=why)
             return
-        targets = repo.list_bus_remove_targets(limit)
-        for i, (account, reason) in enumerate(targets):
-            if not _enough_time(remaining_ms, margin_ms):
-                _log(logging.INFO, "bus.allow_deferred", action="remove", reason="TIME", result=f"{len(targets) - i}_left")
-                return
-            try:
-                _remove_one(repo, function, account.customer_id, account, reason)
-            except Exception:  # noqa: BLE001 - one account never stops the others
-                _log(logging.ERROR, "bus.record_failed", cloudAccountId=account.id, action="remove", code="RECORD_ERROR")
+        _remove_targets(repo, function, remaining_ms, margin_ms, limit)
     except Exception:  # noqa: BLE001 - the sweep never changes the fan-out result
         _log(logging.ERROR, "bus.sweep_failed", action="remove")
+    try:
+        _recompute_step5(repo, remaining_ms, margin_ms)
+    except Exception:  # noqa: BLE001
+        _log(logging.ERROR, "bus.sweep_failed", action="offboard_refresh")
+
+
+def _remove_targets(repo: Repository, function: str, remaining_ms: Callable[[], int] | None, margin_ms: int,
+                    limit: int) -> None:
+    targets = repo.list_bus_remove_targets(limit)
+    for i, (account, reason) in enumerate(targets):
+        if not _enough_time(remaining_ms, margin_ms):
+            _log(logging.INFO, "bus.allow_deferred", action="remove", reason="TIME", result=f"{len(targets) - i}_left")
+            return
+        try:
+            _remove_one(repo, function, account.customer_id, account, reason)
+        except Exception:  # noqa: BLE001 - one account never stops the others
+            _log(logging.ERROR, "bus.record_failed", cloudAccountId=account.id, action="remove", code="RECORD_ERROR")
+
+
+def _recompute_step5(repo: Repository, remaining_ms: Callable[[], int] | None, margin_ms: int) -> None:
+    """No limit on the customers (a cap would starve the ones behind it); each one needs `margin_ms` left (no call is made,
+    so no BUS_CALL_BUDGET_MS), else the rest waits for the next sweep."""
+    open_ones = repo.list_open_offboardings()
+    for i, (customer_id, offboarding_id) in enumerate(open_ones):
+        if remaining_ms is not None and remaining_ms() < margin_ms:
+            _log(logging.INFO, "bus.allow_deferred", action="offboard_refresh", reason="TIME",
+                 result=f"{len(open_ones) - i}_left")
+            return
+        try:
+            repo.recompute_bus_removed(customer_id, offboarding_id)
+        except Exception:  # noqa: BLE001 - one customer never stops the others
+            _log(logging.ERROR, "bus.record_failed", action="offboard_refresh", code="OFFBOARD_REFRESH_ERROR")
 
 
 def _remove_one(repo: Repository, function: str, customer_id: str, account, reason: str) -> None:

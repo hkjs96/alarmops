@@ -23,7 +23,7 @@ export interface RotationPinRow { id: string; rotationId: string; contactId: str
 export interface OrgProject { id: string; customerId: string; name: string; slug: string }
 export interface OrgService { id: string; customerId: string; projectId: string; name: string; slug: string }
 /** `externalId`/`roleArns`/`disabled`/`purgedAt` (D-45): the connection data the retention job empties; the row itself stays. */
-export interface OrgAccount { awsAccountId: string; customerId: string; serviceId: string | null; externalId?: string | null; roleArns?: string[]; disabled?: boolean; purgedAt?: Date | null }
+export interface OrgAccount { awsAccountId: string; customerId: string; serviceId: string | null; externalId?: string | null; roleArns?: string[]; disabled?: boolean; purgedAt?: Date | null; /** D-68: the engine's bus allow-list columns (the API only reads them). */ busAllowedAt?: Date | null; busRemovedAt?: Date | null }
 export interface OrgSource { id: string; customerId: string; tokenHash: string | null; enabled: boolean }
 
 export class MemoryTickStore implements TickRepository, RetentionRepository {

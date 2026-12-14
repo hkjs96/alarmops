@@ -17,7 +17,7 @@
 import { randomBytes } from 'node:crypto';
 import { customerWide, requireAuth, requireRole, scopeOf, type AuthContext } from './auth.js';
 import { adminCustomer, type CommandPublisher } from './customerApi.js';
-import { rateLimited, withoutUndefined, ApiError, invalid, isRecord, notFound, ok, validation, type ApiRequest, type ApiResponse } from './http.js';
+import { q, rateLimited, withoutUndefined, ApiError, invalid, isRecord, notFound, ok, validation, type ApiRequest, type ApiResponse } from './http.js';
 import type { AccountPatch, ApiRepository, CloudAccountRecord, EnvironmentValue, NewAccount, RoleStatusValue } from './repo.js';
 import { RESERVED_SLUGS, slugProblem } from './slug.js';
 import { DEFAULT_PARTITION, type Partition } from './partition.js';
@@ -239,12 +239,17 @@ export async function patchAccount(req: ApiRequest, deps: Deps, accountId: strin
 
 export async function deleteAccount(req: ApiRequest, deps: Deps, accountId: string): Promise<ApiResponse> {
   const { auth, account } = await accountOf(req, deps, accountId, true);
+  const disable = q(req, 'disable') === 'true'; // D-68: take an account that is still on the bus allow list out of use; the engine's sweep removes it
   const r = await deps.repo.deleteAccount(account.customerId, account.id, {
     at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'account.delete', targetType: 'CloudAccount', before: { awsAccountId: account.awsAccountId, alias: account.alias }, after: null, requestId: req.requestId,
-  });
+  }, disable ? {
+    at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'account.disable', targetType: 'CloudAccount', before: null, after: { reason: 'BUS_ALLOWLIST_PENDING' }, requestId: req.requestId,
+  } : null);
   if (r === 'NOT_FOUND') throw notFound();
   if (r === 'IN_USE') throw new ApiError(409, 'IN_USE', 'Alarms or resources were already created for this account. Terminate the customer to offboard it, or keep the account.');
   if (r === 'CUSTOMER_TERMINATED') throw new ApiError(409, 'CUSTOMER_TERMINATED', 'A terminated customer cannot change accounts.');
+  if (r === 'BUS_ALLOWLIST_PENDING') throw new ApiError(409, 'BUS_ALLOWLIST_PENDING', 'This account may still be on the central bus allow list. Disable it first (DELETE with ?disable=true); once the engine has taken it off the list it can be deleted.');
+  if (r === 'DISABLED_PENDING') return ok({ id: account.id, disabled: true, busAllowlist: 'REMOVE_PENDING' }, {}, 202);
   return ok({ id: account.id, deleted: true });
 }
 
