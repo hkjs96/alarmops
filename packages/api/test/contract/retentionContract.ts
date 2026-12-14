@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { T0 } from '../../../core/test/world.js';
 import { USERS, body } from '../helpers.js';
 import { cworld, type CWorld, type MakeApiFixture } from './apiContract.js';
-import type { MemoryApiStore } from '../../src/index.js';
+import type { AuthContext, MemoryApiStore } from '../../src/index.js';
 
 const DAY = 86_400_000;
 const day = (n: number): Date => new Date(T0.getTime() + n * DAY);
@@ -281,7 +281,7 @@ export function retentionContract(make: MakeApiFixture): void {
     const NOW = new Date('2026-11-10T02:00:00Z');
     const TO = new Date('2026-11-10T01:00:00Z');
     const startedDaysBefore = (n: number, extraMs = 0): Date => new Date(TO.getTime() - n * DAY + extraMs);
-    const digest = async (who = USERS.viewer) => { w.sim.now = NOW; return body(await w.call(who, 'GET', '/digests/latest')); };
+    const digest = async (who: AuthContext = USERS.viewer as AuthContext) => { w.sim.now = NOW; return body(await w.call(who, 'GET', '/digests/latest')); };
     const overdueIds = (d: any): string[] => (d.offboardingOverdue as Array<{ customerId: string }>).map((r) => r.customerId).sort();
     const markStep4 = (cid = 'cus_mirae') => w.call(USERS.minjae, 'PATCH', `/customers/${cid}/offboarding`, { body: { key: 'ACCOUNTS_DISABLED', state: 'DONE', detail: 'checked' } });
 
