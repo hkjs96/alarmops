@@ -44,7 +44,8 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 테이블 | 권한 | 이유 |
 |---|---|---|
 | `Customer`, `ThresholdDefault`, `RemediationPolicy` | 읽기 | 고객 상태, 기본 임계값, 조치 정책을 읽는다 |
-| `CloudAccount` | 읽기, 일부 열만 쓰기 (`readerStatus`, `alarmWriterStatus`, `tagWriterStatus`, `remediatorStatus`, `lastCheckedAt`, `updatedAt`) | 역할 점검 결과만 기록한다. 역할 ARN·`externalId`는 못 바꾼다 |
+| `CloudAccount` | 읽기, 일부 열만 쓰기 (`readerStatus`, `alarmWriterStatus`, `tagWriterStatus`, `remediatorStatus`, `lastCheckedAt`, `updatedAt`, `firstEventAt`, `lastEventAt`, `busAllowedAt`, `busRemovedAt`, `busLastFailedAt`, `busLastCode`, `busFailAuditedAt`) | 역할 점검 결과, 이벤트 시각, 버스 허용 목록 add/remove 결과(D-68)만 기록한다. `disabled`·역할 ARN·`externalId`는 못 바꾼다 |
+| `AuditLog` | 지정 9개 열만 추가(`id`, `at`, `customerId`, `actorType`, `actorId`, `action`, `targetType`, `targetId`, `after`). 읽기·수정·삭제 없음 | `account.bus_allow_*` 감사. 기존 행을 읽거나 고칠 수 없다. `action` 값은 DB가 제한하지 못한다 |
 | `Resource`, `ManagedAlarm` | 읽기, 추가, 수정은 upsert가 바꾸는 열만 (`id`·`customerId`·`cloudAccountId` 등 식별 열은 못 바꾼다). `ManagedAlarm`은 삭제도 | 발견한 리소스와 만든 알람을 upsert한다. 알람 삭제는 동기화가 한다 |
 | `ThresholdChange` | 읽기, `applyStatus`·`error`만 수정 | 변경 이력은 추가만 되는 기록이다. 엔진은 적용 결과만 적는다 |
 | `AlarmSyncRun` | 읽기, 추가, 수정은 `status`·`heartbeatAt`·`counts`·`error`·`finishedAt`만 | 동기화 실행 기록 |
@@ -82,7 +83,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 
 `SlackMessage`에는 권한이 없다(감시자·요약의 Slack ts는 `DigestDelivery.slackTs`에 남긴다).
 
-세 사용자 모두 삭제 권한은 `ManagedAlarm`(엔진)뿐이다. 엔진·수집은 그 밖의 테이블을 읽지 못한다. 감시자는 위 표의 열만 읽는다. 코드가 읽지 않는 열은 권한도 없다(`services/monitor/test/grants.test.ts`의 "no excess grant" 시험이 어긋나면 실패한다).
+세 사용자 모두 삭제 권한은 `ManagedAlarm`(엔진)뿐이다. 엔진의 `AuditLog`는 추가만 된다(읽기·수정·삭제 없음, `INSERT ... RETURNING`도 못 쓴다). 엔진·수집은 그 밖의 테이블을 읽지 못한다. 감시자는 위 표의 열만 읽는다. 코드가 읽지 않는 열은 권한도 없다(`services/monitor/test/grants.test.ts`의 "no excess grant" 시험이 어긋나면 실패한다).
 
 ## 1. 운영 Supabase 프로젝트 만들기
 
@@ -224,7 +225,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    select r, has_schema_privilege(r, 'public', 'USAGE') as usage, has_schema_privilege(r, 'public', 'CREATE') as can_create
    from unnest(array['alarmops_engine', 'alarmops_ingest', 'alarmops_monitor']) as r;
    ```
-   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 2(`MonitorAlertState`, `DigestDelivery`. 나머지 테이블은 열 단위 권한만이라 이 질의에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
+   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 2(`MonitorAlertState`, `DigestDelivery`. 나머지 테이블은 열 단위 권한만이라 이 질의에 안 잡힌다. 엔진의 `AuditLog` INSERT도 열 단위 권한이라 이 질의에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
 6. **어디서:** 마이그레이션이 새 테이블이나 열을 더한 뒤.
    **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다. `roles.sql`이 바뀐 PR(권한 추가든 축소든, 감시자 포함)이 머지되면 2번을 다시 하고 5번으로 확인한다. 다시 해도 안전하다: 파일이 먼저 `REVOKE`로 지운 뒤 `GRANT`로 다시 주기 때문에 같은 결과가 된다.
    **확인:** 새 테이블은 이 세 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.
