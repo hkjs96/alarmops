@@ -183,6 +183,7 @@ AH의 `awsExternalId`, `ingestToken`은 각각 `CloudAccount.externalId`, `Integ
 | createdAt, updatedAt | | |
 
 - **bus 5열 기록 규칙(비대칭, 엔진만 쓴다).** add 성공은 조건 없이 `busAllowedAt=clock_timestamp()`, 나머지 4열 NULL. remove 성공은 `busRemovedAt=clock_timestamp()`, `busLastCode`·`busLastFailedAt`·`busFailAuditedAt` NULL이고 `busAllowedAt IS NULL OR busAllowedAt < t1`(t1 = remove 호출 직전)일 때만 쓴다. 실패는 매번 `busLastFailedAt`·`busLastCode`를 쓰고, 감사는 `busFailAuditedAt`이 NULL이거나 24시간 이상 지났을 때만 `busFailAuditedAt`을 갱신하면서 1행 남긴다. 5열은 모두 nullable이고 기본값이 없다.
+- **삭제는 `busRemovedAt` 기록 뒤에만 된다(D-68).** `busRemovedAt IS NULL`인 계정(수동 등록·기존 계정 포함)은 `DELETE /accounts/{id}`가 409 `BUS_ALLOWLIST_PENDING`이고, `?disable=true`로 `disabled=true`로 바꾸면 엔진 sweep이 remove한 뒤 삭제할 수 있다.
 - 마이그레이션 0012는 열을 추가하고, `steps.ACCOUNTS_DISABLED.state='DONE'`인 `CustomerOffboarding` 고객의 계정만 `disabled=true`로 한 번 바꾼다(되돌리지 않는다).
 
 - AlarmWriter가 없거나 꺼져 있으면 알람 엔진은 생성·동기화·고아 정리를 건너뛰고 읽기만 한다(alarm-sync 새 구현 4).
@@ -818,7 +819,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 | id, at | |
 | customerId? | |
 | actorType(`USER, CONTACT, SYSTEM, SLACK`), actorId | |
-| action | 예 `incident.ack`, `threshold.update`, `remediation.approve`, `integration.rotate_token`, `account.bus_allow_added`, `account.bus_allow_removed`, `account.bus_allow_failed`(엔진이 남긴다, actorType `SYSTEM`, 외부 ID 없음) |
+| action | 예 `incident.ack`, `threshold.update`, `remediation.approve`, `integration.rotate_token`, `account.disable`(콘솔, `DELETE /accounts/{id}?disable=true`), `account.bus_allow_added`, `account.bus_allow_removed`, `account.bus_allow_failed`(엔진이 남긴다, actorType `SYSTEM`, 외부 ID 없음) |
 | targetType, targetId | |
 | before, after | jsonb, 비밀값 제외 |
 | requestId, ip, userAgent | |
@@ -903,7 +904,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 | customerId | text UQ | |
 | startedByUserId | text | 해지한 ADMIN |
 | reason | text | |
-| steps | jsonb | `{ PAGING_STOPPED, ALARMS_DELETED, CUSTOMER_STACK_REMOVED, ACCOUNTS_DISABLED, BUS_ALLOWLIST_REMOVED }` → `{ state: DONE\|PENDING\|MANUAL, at?, byUserId?, detail? }`. `ALARMS_DELETED`는 `OFFBOARD_ACCOUNT` 결과로 채움(AlarmWriter 없으면 MANUAL) |
+| steps | jsonb | `{ PAGING_STOPPED, ALARMS_DELETED, CUSTOMER_STACK_REMOVED, ACCOUNTS_DISABLED, BUS_ALLOWLIST_REMOVED }` → `{ state: DONE\|PENDING\|MANUAL, at?, byUserId?, detail? }`. `ALARMS_DELETED`는 `OFFBOARD_ACCOUNT` 결과로 채움(AlarmWriter 없으면 MANUAL). `BUS_ALLOWLIST_REMOVED`는 엔진이 remove sweep 뒤에 자동 DONE으로 표시(모든 계정에 `busRemovedAt`, `PENDING`은 쓰지 않는다. 처음 MANUAL, 계정 0개면 MANUAL 유지, 이미 DONE이면 건드리지 않음). 실패 표시는 ④ `at` 이후의 `busLastFailedAt`만 센다(add 읽기와 ④ 사이 add 실패 오표시, ④ 전 remove 실패 과소 표시 경합이 있다). ④ `ACCOUNTS_DISABLED`를 사람이 표시하면 그 고객 계정이 모두 `disabled=true`가 된다 |
 | startedAt / completedAt | timestamptz | 모든 단계가 DONE이면 completedAt |
 
 ### OffboardResidual (D-43, 0004_inactive_customers)

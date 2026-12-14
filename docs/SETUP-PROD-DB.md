@@ -50,7 +50,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | `ThresholdChange` | 읽기, `applyStatus`·`error`만 수정 | 변경 이력은 추가만 되는 기록이다. 엔진은 적용 결과만 적는다 |
 | `AlarmSyncRun` | 읽기, 추가, 수정은 `status`·`heartbeatAt`·`counts`·`error`·`finishedAt`만 | 동기화 실행 기록 |
 | `RemediationRequest` | 읽기, 추가는 엔진이 쓰는 9개 열만(`decidedBy`·`decidedAt`·`decisionVia` 제외), `status`·`result`·`version`·`executedAt`만 수정 | 요청을 만들고 `EXECUTING`→`SUCCEEDED`/`FAILED`로 옮긴다. 승인 열은 못 쓴다: 승인은 사람이 Slack에서 하고 콘솔이 기록한다. 승인 열 없이 `APPROVED` 등으로 넣는 것은 테이블의 CHECK가 막는다. 남는 구멍(이미 사람이 결정한 행의 `status`를 `APPROVED`로 바꾸기)은 backend의 DB 트리거 후속 작업 대상이다 |
-| `CustomerOffboarding` | 읽기, `steps`·`completedAt`만 수정 | `ALARMS_DELETED` 단계만(D-43) |
+| `CustomerOffboarding` | 읽기, `steps`·`completedAt`만 수정 | `ALARMS_DELETED`(D-43)와 ⑤ 자동 DONE(D-68). `PENDING`은 쓰지 않는다 |
 
 ### `alarmops_ingest` (수집 Lambda 3개)
 
@@ -79,6 +79,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | `Customer` | `id`, `name` 열만 읽기 | 요약에 넣을 고객 이름 |
 | `Incident` | `customerId`, `triggeredAt`, `pagingSuppressed` 열만 읽기 | 정지 고객 인시던트 건수. **제목·AWS 계정 ID는 못 읽는다** |
 | `OffboardResidual` | `customerId`, `lastAt`, `count` 열만 읽기 | 해지 고객 잔여 이벤트. `sourceKey`는 못 읽는다 |
+| `CustomerOffboarding` | `customerId`, `startedAt`, `completedAt`, `steps` 열만 읽기 | ④ 지연 요약(D-68). `reason`·`startedByUserId`는 못 읽는다. `steps` 안의 키는 열 권한으로 좁힐 수 없어 SQL이 `ACCOUNTS_DISABLED.state`만 꺼낸다 |
 | `MonitorAlertState`, `DigestDelivery` | 읽기, 추가, 키가 아닌 열만 수정 | 감시 상태와 요약 발송 기록. 지우지 못한다(실패해도 행이 남아 최대 1회) |
 
 `SlackMessage`에는 권한이 없다(감시자·요약의 Slack ts는 `DigestDelivery.slackTs`에 남긴다).
@@ -226,11 +227,12 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    select r, has_schema_privilege(r, 'public', 'USAGE') as usage, has_schema_privilege(r, 'public', 'CREATE') as can_create
    from unnest(array['alarmops_engine', 'alarmops_ingest', 'alarmops_monitor']) as r;
    ```
-   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 2(`MonitorAlertState`, `DigestDelivery`. 나머지 테이블은 열 단위 권한만이라 이 질의에 안 잡힌다. 엔진의 `AuditLog` INSERT도 열 단위 권한이라 이 질의에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
+   **확인:** 마지막 질의에서 세 사용자 모두 `usage = t`, **`can_create = f`**(`public`에 테이블·함수를 만들 수 없다). `can_create`가 `t`면 멈추고 허브에 알린다. 첫 질의(역할 속성)는 세 사용자 모두 `rolcanlogin = t`, `rolsuper = f`, `rolbypassrls = t`, `rolconnlimit = 20`. 둘째 질의의 테이블 수는 엔진 10, 수집 9, 감시자 2(`MonitorAlertState`, `DigestDelivery`. 나머지 테이블은 열 단위 권한만이라 이 질의에 안 잡힌다. 감시자의 `CustomerOffboarding` SELECT도 열 단위라 안 잡힌다. 엔진의 `AuditLog` INSERT도 열 단위 권한이라 이 질의에 안 잡힌다). 정확한 목록은 CI의 `test-roles.mjs`가 고정한다.
 6. **어디서:** 마이그레이션이 새 테이블이나 열을 더한 뒤.
    **값:** 그 테이블을 엔진 또는 수집이 쓰면 `db/sql/roles.sql`(과 `db/scripts/test-roles.mjs`)에 먼저 반영하는 PR을 머지하고, 위 2번을 다시 한다. `roles.sql`이 바뀐 PR(권한 추가든 축소든, 감시자 포함)이 머지되면 2번을 다시 하고 5번으로 확인한다. 다시 해도 안전하다: 파일이 먼저 `REVOKE`로 지운 뒤 `GRANT`로 다시 주기 때문에 같은 결과가 된다.
    **확인:** 새 테이블은 이 세 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.
    **순서:** 마이그레이션과 `roles.sql`이 함께 바뀐 PR(예: 0012, #328)은 **마이그레이션이 먼저**다. `prod-db`(5단계)가 성공해 새 열이 생긴 뒤에 2번을 다시 한다. 순서가 반대면 2번이 `column "busAllowedAt" of relation "CloudAccount" does not exist`처럼 실패한다(DB는 그대로다. 마이그레이션 뒤 다시 실행하면 된다). 개발 DB도 같은 순서다(`dev-db` 뒤).
+   **#328 2부:** 마이그레이션 없음. 병합 뒤 2번을 다시 실행하고 5번으로 확인한다(감시자에 `CustomerOffboarding` 4열 읽기가 더해진다). 다시 실행하기 전에는 요약의 지연 목록만 비고(`digest.overdue_failed`) 기존 요약은 그대로 나간다.
    **0012 뒤 확인:** 열 단위 권한은 5번 질의에 안 잡히므로 따로 본다.
    ```sql
    select has_column_privilege('alarmops_engine', 'public."CloudAccount"', 'busAllowedAt', 'UPDATE') as bus_update,
@@ -238,7 +240,14 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
           has_table_privilege('alarmops_engine', 'public."AuditLog"', 'SELECT') as audit_select,
           has_column_privilege('alarmops_engine', 'public."CloudAccount"', 'disabled', 'UPDATE') as disabled_update;
    ```
-   **확인:** `bus_update = t`, `audit_insert = t`, `audit_select = f`, `disabled_update = f`. 앞의 둘이 `f`면 2번을 다시 실행한다. 뒤의 둘이 `t`면 멈추고 허브에 알린다(권한이 넓다).
+   **#328 2부 뒤 확인(감시자):**
+   ```sql
+   select has_column_privilege('alarmops_monitor', 'public."CustomerOffboarding"', 'steps', 'SELECT') as steps_select,
+          has_column_privilege('alarmops_monitor', 'public."CustomerOffboarding"', 'reason', 'SELECT') as reason_select;
+   ```
+   **확인:** `steps_select = t`, `reason_select = f`. 앞이 `f`면 2번을 다시 실행하고, 뒤가 `t`면 멈추고 허브에 알린다.
+
+   **확인(0012):** `bus_update = t`, `audit_insert = t`, `audit_select = f`, `disabled_update = f`. 앞의 둘이 `f`면 2번을 다시 실행한다. 뒤의 둘이 `t`면 멈추고 허브에 알린다(권한이 넓다).
 
 > **주의** `rolbypassrls = t`가 안 되면(CREATE ROLE이 `BYPASSRLS`를 거부하는 경우) 멈추고 허브에 알린다. 이 사용자는 그 속성 없이는 모든 조회가 0행이다. 대안은 허브와 정한다.
 
@@ -322,6 +331,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 6단계 2번에서 `permission denied to create role` 또는 `BYPASSRLS` 관련 오류 | SQL Editor의 사용자가 `postgres`가 아니거나 호스트가 거부했다 | 사용자를 `postgres`로 확인. 그래도 안 되면 멈추고 허브에 알린다 |
 | 6단계 2번에서 `relation "…" does not exist` | 5단계가 끝나지 않았다 | 5단계 결과 확인 |
 | 6단계 2번에서 `column "…" of relation "…" does not exist` | 새 열을 더하는 마이그레이션(예: 0012)이 아직 적용되지 않았다. DB는 바뀌지 않았다 | `prod-db`(개발은 `dev-db`)를 먼저 끝내고 2번을 다시 한다(6단계 6번 순서) |
+| 감시자 로그 `digest.overdue_failed`와 `permission denied`(42501) | #328 2부 뒤 `roles.sql`을 다시 실행하지 않았다. 요약의 ④ 지연 목록만 빈다 | 6단계 2번을 다시 하고 6번의 감시자 확인 질의로 본다 |
 | 엔진 로그에 `bus.record_failed`와 `permission denied`(42501) | 0012 뒤 `roles.sql`을 다시 실행하지 않았다. 버스 허용 목록 상태 기록만 실패하고 연결 확인 결과·동기화는 그대로다 | 6단계 2번을 다시 하고 6번의 0012 뒤 확인 질의로 본다 |
 | 엔진 로그의 `permission denied for table "AuditLog"`이고 `roles.sql`은 최신 | 엔진 코드가 `AuditLog` INSERT에 `RETURNING`을 썼다(엔진에는 읽기 권한이 없다) | 허브에 알린다(코드 결함). `GRANT SELECT`로 고치지 않는다 |
 | Lambda 로그의 `permission denied for table …`(42501) | 그 사용자의 권한 목록에 없는 테이블·열을 코드가 쓴다 | 허브에 알린다(`roles.sql`·`test-roles.mjs`와 코드를 함께 고친다). 임의로 `GRANT`하지 않는다 |
