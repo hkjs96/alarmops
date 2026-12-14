@@ -365,3 +365,93 @@ def test_record_account_event_updates_only_the_matching_row_and_respects_the_60s
     assert last < datetime.now(UTC) + timedelta(seconds=5)                     # the +3 days really was capped
     pg.record_account_event("cus_1", "acc_ev3", None)                          # wrong customer again; None means now()
     assert times("acc_ev3") == (None, None)
+
+
+# ── #328 / D-68: the bus allow-list state of a CloudAccount and the sweep target list ──────────────────────────────
+
+def _bus_customer(pg, cid: str, status: str = "ACTIVE") -> None:
+    pg._exec('''INSERT INTO "Customer" (id, name, slug, status, "updatedAt") VALUES (%s,%s,%s,%s::"CustomerStatus",now())
+                ON CONFLICT (id) DO NOTHING''', cid, cid, cid.replace("_", "-"), status)
+
+
+def _bus_audit(pg, account_id: str) -> list[dict]:
+    return pg._all('SELECT * FROM "AuditLog" WHERE "targetId" = %s ORDER BY "at", "id"', account_id)
+
+
+def test_bus_state_scenario_on_postgres_matches_the_in_memory_one(pg):
+    from bus_scenarios import FAILED, REMOVED, run_bus_state_scenario, run_never_allowed_remove
+    _bus_customer(pg, "cus_bt")
+    _acct(pg, "acc_bt_s1", "cus_bt", "610000000001")
+    _acct(pg, "acc_bt_s2", "cus_bt", "610000000002")
+
+    def actions(account_id):
+        return lambda: [r["action"] for r in _bus_audit(pg, account_id)]
+
+    def rewind(account_id):
+        def go(hours):
+            pg._exec('UPDATE "CloudAccount" SET "busFailAuditedAt" = now() - make_interval(hours => %s) WHERE id = %s',
+                     hours, account_id)
+        return go
+
+    run_bus_state_scenario(pg, "cus_bt", "acc_bt_s1", audit_actions=actions("acc_bt_s1"), rewind_fail_audit=rewind("acc_bt_s1"))
+    run_never_allowed_remove(pg, "cus_bt", "acc_bt_s2", audit_actions=actions("acc_bt_s2"))
+
+    # the stored columns, read without the repository
+    r = pg._one('SELECT * FROM "CloudAccount" WHERE id = %s', "acc_bt_s1")
+    assert r["busAllowedAt"] is not None and r["busRemovedAt"] is not None
+    assert r["busLastFailedAt"] is None and r["busLastCode"] is None and r["busFailAuditedAt"] is None
+    # the other account of the other customer was never touched
+    assert pg._one('SELECT "busAllowedAt" FROM "CloudAccount" WHERE id = %s', "acc_1")["busAllowedAt"] is None
+    assert {a["action"] for a in _bus_audit(pg, "acc_bt_s1")} == {FAILED, REMOVED}
+
+
+def test_bus_audit_rows_use_only_the_nine_columns_and_hold_no_external_id(pg):
+    _bus_customer(pg, "cus_bt")
+    _acct(pg, "acc_bt_a1", "cus_bt", "610000000011")
+    assert pg.record_bus_failed("cus_bt", "acc_bt_a1", "ASSUME_ROLE_FAILED", "add") is True
+    pg.record_bus_allowed("cus_bt", "acc_bt_a1")
+    assert pg.record_bus_removed("cus_bt", "acc_bt_a1", pg.get_account("acc_bt_a1").bus_allowed_at + timedelta(seconds=1),
+                                 "DISABLED") is True
+    rows = _bus_audit(pg, "acc_bt_a1")
+    assert sorted(r["action"] for r in rows) == ["account.bus_allow_failed", "account.bus_allow_removed"]
+    for r in rows:
+        assert (r["customerId"], r["actorType"], r["targetType"], r["targetId"]) == ("cus_bt", "SYSTEM", "CloudAccount", "acc_bt_a1")
+        assert r["at"] is not None
+        assert r["before"] is None and r["requestId"] is None and r["ip"] is None and r["userAgent"] is None
+        assert "externalId" not in str(r["after"]) and "ext-acc_bt_a1" not in str(r["after"])
+
+
+def test_bus_sweep_targets_are_the_ten_expected_ones_whatever_ran_before(pg):
+    from datetime import UTC, datetime
+    # Rows of other tests that are targets by the rule would take places in the list: close them first.
+    pg._exec('''UPDATE "CloudAccount" SET "busRemovedAt" = now()
+                WHERE id NOT LIKE %s AND (disabled OR "connectionPurgedAt" IS NOT NULL) AND "busRemovedAt" IS NULL''',
+             "acc\\_bs\\_%")
+    _bus_customer(pg, "cus_bs")
+    _bus_customer(pg, "cus_bs_t", "TERMINATED")
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+
+    def target(n: int, cus: str = "cus_bs", **cols) -> str:
+        aid = f"acc_bs_{n:02d}"
+        _acct(pg, aid, cus, f"{620000000000 + n}", **cols)
+        return aid
+
+    # 01-03 never failed (by id); 04-12 failed, the later the id the EARLIER the failure; 12 oldest, 04 newest.
+    target(1, disabled=True)
+    target(2, connectionPurgedAt=base)
+    target(3, "cus_bs_t", disabled=True)                       # terminated customer, but disabled: a target
+    for n in range(4, 13):
+        target(n, disabled=True, busLastFailedAt=base + timedelta(hours=13 - n))
+    # not targets
+    target(21, disabled=True, busRemovedAt=base)               # already removed
+    target(22)                                                 # active and connected
+    target(23, "cus_bs_t")                                     # terminated, still connected: waits for step 4
+    target(24, "cus_bs_t", connectionPurgedAt=base)            # terminated, purged, not disabled: excluded
+    expected = ["acc_bs_01", "acc_bs_02", "acc_bs_03", "acc_bs_12", "acc_bs_11", "acc_bs_10", "acc_bs_09", "acc_bs_08",
+                "acc_bs_07", "acc_bs_06"]
+    got = pg.list_bus_remove_targets(10)
+    assert [a.id for a, _reason in got] == expected
+    assert {a.id: reason for a, reason in got}["acc_bs_02"] == "PURGED"
+    assert {a.id: reason for a, reason in got}["acc_bs_01"] == "DISABLED"
+    assert {a.id: reason for a, reason in got}["acc_bs_03"] == "DISABLED"
+    assert [a.id for a, _r in pg.list_bus_remove_targets(3)] == expected[:3]

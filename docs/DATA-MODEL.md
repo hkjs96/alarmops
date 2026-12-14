@@ -175,7 +175,15 @@ AH의 `awsExternalId`, `ingestToken`은 각각 `CloudAccount.externalId`, `Integ
 | lastCheckedAt | timestamptz? | |
 | firstEventAt, lastEventAt | timestamptz? | 첫/마지막 수신(P4-1) |
 | stackVersion | text? | 고객 스택 버전(옛 버전이면 기능 제한 표시) |
+| busAllowedAt | timestamptz(3)? | 엔진이 중앙 버스 허용 목록에 add한 시각(D-68). 허용 상태 = `busAllowedAt IS NOT NULL AND busRemovedAt IS NULL` |
+| busRemovedAt | timestamptz(3)? | remove 성공(`removed`·`absent`) 시각. sweep 대상은 이 값이 NULL인 것 |
+| busLastFailedAt | timestamptz(3)? | 마지막 add·remove 실패 시각 |
+| busLastCode | varchar(40)? | 마지막 실패 코드(`^[A-Z][A-Z_]{0,39}$`) |
+| busFailAuditedAt | timestamptz(3)? | `account.bus_allow_failed` 감사의 24시간 중복 방지 전용. 함수·콘솔은 쓰지 않는다 |
 | createdAt, updatedAt | | |
+
+- **bus 5열 기록 규칙(비대칭, 엔진만 쓴다).** add 성공은 조건 없이 `busAllowedAt=clock_timestamp()`, 나머지 4열 NULL. remove 성공은 `busRemovedAt=clock_timestamp()`, `busLastCode`·`busLastFailedAt`·`busFailAuditedAt` NULL이고 `busAllowedAt IS NULL OR busAllowedAt < t1`(t1 = remove 호출 직전)일 때만 쓴다. 실패는 매번 `busLastFailedAt`·`busLastCode`를 쓰고, 감사는 `busFailAuditedAt`이 NULL이거나 24시간 이상 지났을 때만 `busFailAuditedAt`을 갱신하면서 1행 남긴다. 5열은 모두 nullable이고 기본값이 없다.
+- 마이그레이션 0012는 열을 추가하고, `steps.ACCOUNTS_DISABLED.state='DONE'`인 `CustomerOffboarding` 고객의 계정만 `disabled=true`로 한 번 바꾼다(되돌리지 않는다).
 
 - AlarmWriter가 없거나 꺼져 있으면 알람 엔진은 생성·동기화·고아 정리를 건너뛰고 읽기만 한다(alarm-sync 새 구현 4).
 
@@ -810,7 +818,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 | id, at | |
 | customerId? | |
 | actorType(`USER, CONTACT, SYSTEM, SLACK`), actorId | |
-| action | 예 `incident.ack`, `threshold.update`, `remediation.approve`, `integration.rotate_token` |
+| action | 예 `incident.ack`, `threshold.update`, `remediation.approve`, `integration.rotate_token`, `account.bus_allow_added`, `account.bus_allow_removed`, `account.bus_allow_failed`(엔진이 남긴다, actorType `SYSTEM`, 외부 ID 없음) |
 | targetType, targetId | |
 | before, after | jsonb, 비밀값 제외 |
 | requestId, ip, userAgent | |

@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from alarm_engine import events, offboard, remediation
+from alarm_engine import bus_sync, events, offboard, remediation
 from alarm_engine.aws import CapabilityDisabled
 from alarm_engine.engine import Engine, classify_liveness
 from alarm_engine.retry import safe_error  # noqa: F401 — shared log-safe formatter
@@ -28,6 +28,7 @@ COMMAND_TYPES = frozenset({
 })
 SYSTEM_CUSTOMER = "system"      # customerId of system commands (SYNC_ALL_ACCOUNTS only, API-CONTRACT 6)
 SCHEDULED_MODES = ("DAILY", "TAG_RECONCILE")
+DEFAULT_TIME_MARGIN_MS = 30_000
 
 
 class CommandSender(Protocol):
@@ -203,14 +204,17 @@ def _defer_or_skip(cmd: dict, p: dict, mode: str, sender: CommandSender | None) 
 
 
 def dispatch(engine: Engine, cmd: dict, liveness_sink: Callable[[str, str, dict], None] | None = None,
-             sender: CommandSender | None = None) -> dict:
+             sender: CommandSender | None = None, remaining_ms: Callable[[], int] | None = None,
+             margin_ms: int = DEFAULT_TIME_MARGIN_MS) -> dict:
     t, cus, p = cmd["type"], cmd["customerId"], cmd.get("payload") or {}
     _check_system_customer(t, cus)
     try:
         if t == "SYNC_ALL_ACCOUNTS":
             if p.get("mode") not in SCHEDULED_MODES:
                 raise InvalidCommand(f"bad mode {p.get('mode')}")
-            return _fan_out(engine, cmd, p["mode"], sender)
+            out = _fan_out(engine, cmd, p["mode"], sender)      # an exception here skips the sweep
+            bus_sync.sweep(engine.repo, remaining_ms, margin_ms)   # D-68: never raises, never changes `out`
+            return out
         if t == "SYNC_ACCOUNT":
             mode = p.get("mode", "ON_DEMAND")
             if mode not in ("DAILY", "TAG_RECONCILE", "ON_DEMAND"):
@@ -277,7 +281,7 @@ def dispatch(engine: Engine, cmd: dict, liveness_sink: Callable[[str, str, dict]
             ex = remediation.execute(engine.repo, engine.sessions, req.id, customer_id=cus)
             return {"status": ex.status, "reason": ex.reason}
         if t == "CHECK_CONNECTION":
-            return {"status": "OK", "roles": engine.check_connection(_account_of(engine, cmd))}
+            return {"status": "OK", "roles": engine.check_connection(_account_of(engine, cmd), remaining_ms, margin_ms)}
         if t == "OFFBOARD_ACCOUNT":
             # D-43: deletes only `ManagedBy=AlarmOps` alarms of a TERMINATED customer; every check is inside offboard.run
             return offboard.run(engine.repo, engine.sessions, cus, _account_of(engine, cmd), p["offboardingId"])
@@ -290,9 +294,6 @@ def dispatch(engine: Engine, cmd: dict, liveness_sink: Callable[[str, str, dict]
             raise   # a KeyError inside the destructive path is a bug: retry / DLQ, never silently dropped
         raise InvalidCommand(f"not found: {e}") from e
     raise InvalidCommand(t)
-
-
-DEFAULT_TIME_MARGIN_MS = 30_000
 
 
 def _debug_tb() -> bool:
@@ -348,7 +349,7 @@ def handle_batch(engine: Engine, event: dict, remaining_ms: Callable[[], int] | 
             logger.error("dropping invalid command %s: %s", rec.get("messageId"), e)   # poison: do not retry
             continue
         try:
-            out = dispatch(engine, cmd, sender=sender)
+            out = dispatch(engine, cmd, sender=sender, remaining_ms=remaining_ms, margin_ms=margin_ms)
             logger.info("command %s %s customer=%s → %s", cmd["commandId"], cmd["type"], cmd["customerId"],
                         out.get("status"))
         except SyncConfigRejected as e:    # engine misconfiguration: retry -> CommandsDlq -> alarm (not a silent drop)

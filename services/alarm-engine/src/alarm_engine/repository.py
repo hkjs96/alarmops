@@ -180,6 +180,27 @@ def merge_offboard_result(steps: dict[str, Any], account_ids: list[str], cloud_a
     return out, all((out.get(k) or {}).get("state") == "DONE" for k in OFFBOARD_STEP_KEYS)
 
 
+@dataclass(frozen=True)
+class BusAddState:
+    """What the add decision reads again from the DB (D-68): the customer's status and the account's flags."""
+    customer_status: str
+    disabled: bool
+    connection_purged: bool
+    bus_allowed_at: datetime | None
+    bus_removed_at: datetime | None
+
+    def add_wanted(self) -> bool:
+        """Customer ACTIVE or SUSPENDED (not TERMINATED), account not disabled, connection not purged, not allowed yet."""
+        allowed = self.bus_allowed_at is not None and self.bus_removed_at is None
+        return (self.customer_status in ("ACTIVE", "SUSPENDED") and not self.disabled and not self.connection_purged
+                and not allowed)
+
+
+BUS_AUDIT_ACTOR = "alarm-engine"
+BUS_AUDIT_FAIL_WINDOW = timedelta(hours=24)
+BUS_SWEEP_LIMIT = 10
+
+
 class Repository(Protocol):
     def get_account(self, cloud_account_id: str) -> CloudAccount: ...
     def find_active_account_by_aws_id(self, aws_account_id: str) -> CloudAccount | None: ...
@@ -217,6 +238,14 @@ class Repository(Protocol):
     def customer_account_ids(self, customer_id: str) -> list[str]: ...
     def record_offboard_result(self, customer_id: str, offboarding_id: str, cloud_account_id: str,
                               result: dict) -> str: ...
+    def bus_add_state(self, customer_id: str, cloud_account_id: str) -> BusAddState | None: ...
+    def bus_clock(self) -> datetime: ...
+    def record_bus_allowed(self, customer_id: str, cloud_account_id: str, result: str = "added",
+                           audit: bool = False) -> bool: ...
+    def record_bus_failed(self, customer_id: str, cloud_account_id: str, code: str, action: str) -> bool: ...
+    def record_bus_removed(self, customer_id: str, cloud_account_id: str, started_at: datetime, reason: str,
+                           result: str = "removed") -> bool: ...
+    def list_bus_remove_targets(self, limit: int = BUS_SWEEP_LIMIT) -> list[tuple[CloudAccount, str]]: ...
 
 
 def new_id(prefix: str) -> str:
@@ -243,6 +272,7 @@ class InMemoryRepository:
         self.customer_status: dict[str, str] = {}      # absent = ACTIVE
         self.disabled_accounts: set[str] = set()       # CloudAccount.disabled
         self.purged_accounts: set[str] = set()         # CloudAccount.connectionPurgedAt is set
+        self.audit: list[dict[str, Any]] = []          # AuditLog rows the engine inserted (keyed like the columns)
 
     # accounts
     def get_account(self, cloud_account_id: str) -> CloudAccount:
@@ -451,3 +481,73 @@ class InMemoryRepository:
         if done and o.completed_at is None:
             o.completed_at = now()
         return str(steps["ALARMS_DELETED"]["state"])
+
+    # central bus allow list (D-68): the same rules as PgRepository
+    def bus_add_state(self, customer_id: str, cloud_account_id: str) -> BusAddState | None:
+        a = self.accounts.get(cloud_account_id)
+        if a is None or a.customer_id != customer_id:
+            return None
+        return BusAddState(self.customer_status.get(customer_id, "ACTIVE"), a.id in self.disabled_accounts,
+                           a.id in self.purged_accounts, a.bus_allowed_at, a.bus_removed_at)
+
+    def bus_clock(self) -> datetime:
+        return now()
+
+    def _bus_audit(self, a: CloudAccount, action: str, after: dict[str, Any]) -> None:
+        self.audit.append({"id": new_id("aud"), "at": now(), "customerId": a.customer_id, "actorType": "SYSTEM",
+                           "actorId": BUS_AUDIT_ACTOR, "action": action, "targetType": "CloudAccount",
+                           "targetId": a.id, "after": after})
+
+    def _bus_account(self, customer_id: str, cloud_account_id: str) -> CloudAccount | None:
+        a = self.accounts.get(cloud_account_id)
+        return a if a is not None and a.customer_id == customer_id else None
+
+    def record_bus_allowed(self, customer_id: str, cloud_account_id: str, result: str = "added",
+                           audit: bool = False) -> bool:
+        """`audit=True` (what bus_sync passes) also writes `account.bus_allow_added`; the bare call records the columns only."""
+        a = self._bus_account(customer_id, cloud_account_id)
+        if a is None:
+            return False
+        a = replace(a, bus_allowed_at=now(), bus_removed_at=None, bus_last_code=None, bus_last_failed_at=None,
+                    bus_fail_audited_at=None)
+        self.accounts[a.id] = a
+        if audit:
+            self._bus_audit(a, "account.bus_allow_added",
+                            {"result": result, "reason": "CHECK_CONNECTION", "cloudAccountId": a.id})
+        return True
+
+    def record_bus_failed(self, customer_id: str, cloud_account_id: str, code: str, action: str) -> bool:
+        a = self._bus_account(customer_id, cloud_account_id)
+        if a is None:
+            return False
+        t = now()
+        audit = a.bus_fail_audited_at is None or a.bus_fail_audited_at <= t - BUS_AUDIT_FAIL_WINDOW
+        a = replace(a, bus_last_failed_at=t, bus_last_code=code,
+                    bus_fail_audited_at=t if audit else a.bus_fail_audited_at)
+        self.accounts[a.id] = a
+        if audit:
+            self._bus_audit(a, "account.bus_allow_failed", {"action": action, "code": code, "cloudAccountId": a.id})
+        return True
+
+    def record_bus_removed(self, customer_id: str, cloud_account_id: str, started_at: datetime, reason: str,
+                           result: str = "removed") -> bool:
+        a = self._bus_account(customer_id, cloud_account_id)
+        if a is None or (a.bus_allowed_at is not None and not a.bus_allowed_at < started_at):
+            return False
+        a = replace(a, bus_removed_at=now(), bus_last_code=None, bus_last_failed_at=None, bus_fail_audited_at=None)
+        self.accounts[a.id] = a
+        self._bus_audit(a, "account.bus_allow_removed", {"result": result, "reason": reason, "cloudAccountId": a.id})
+        return True
+
+    def list_bus_remove_targets(self, limit: int = BUS_SWEEP_LIMIT) -> list[tuple[CloudAccount, str]]:
+        """(disabled OR purged) AND not removed yet; a TERMINATED customer's account that is not disabled is left out (D-68)."""
+        out: list[CloudAccount] = []
+        for a in self.accounts.values():
+            disabled, purged = a.id in self.disabled_accounts, a.id in self.purged_accounts
+            if not (disabled or purged) or a.bus_removed_at is not None:
+                continue
+            if self.customer_status.get(a.customer_id, "ACTIVE") == "TERMINATED" and not disabled:
+                continue
+            out.append(a)
+        out.sort(key=lambda a: (a.bus_last_failed_at is not None, a.bus_last_failed_at or datetime.min.replace(tzinfo=UTC), a.id))
+        return [(a, "PURGED" if a.id in self.purged_accounts else "DISABLED") for a in out[:limit]]

@@ -759,6 +759,13 @@ model CloudAccount {
   lastCheckedAt         DateTime?    @db.Timestamptz(3)
   firstEventAt          DateTime?    @db.Timestamptz(3)
   lastEventAt           DateTime?    @db.Timestamptz(3)
+  /// D-68: state of the central bus allow list, written only by the alarm engine. Allowed = busAllowedAt set and busRemovedAt null.
+  busAllowedAt          DateTime?    @db.Timestamptz(3)
+  busRemovedAt          DateTime?    @db.Timestamptz(3)
+  busLastFailedAt       DateTime?    @db.Timestamptz(3)
+  busLastCode           String?      @db.VarChar(40)
+  /// Only prevents a second account.bus_allow_failed audit row within 24 hours.
+  busFailAuditedAt      DateTime?    @db.Timestamptz(3)
   stackVersion          String?
   createdAt             DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime     @updatedAt @db.Timestamptz(3)
