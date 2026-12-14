@@ -1258,7 +1258,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    aws events describe-event-bus --name alarmops-central --profile dev --query Policy --output text
    ```
    출력에 `acct-<12자리>` 문장이 보이고, `bus-policy` 알림 메일 1통이 왔는지 본다. 없으면 실패 코드로 조치한다.
-   **#328 병합 전이거나 파일럿 계정이면 문장이 없는 것이 정상이다**(연결 확인이 함수를 부르지 않는다). 이 경우 Actions → **bus-allowlist** → `action=add`, 계정 12자리, 고객사 ExternalId로 수동 추가한 뒤 위 명령을 다시 실행해 `acct-<12자리>`를 확인한다.
+   **#328 병합 전이거나 파일럿 계정이면 문장이 없는 것이 정상이다**(연결 확인이 함수를 부르지 않는다). 이 경우 Actions → **bus-allowlist** → `action=add`, `account_id`·`confirm`에 계정 ID 12자리를 같게 넣고 `central-bus` 환경 승인을 눌러 수동 추가한 뒤 위 명령을 다시 실행해 `acct-<12자리>`를 확인한다. `reference`에는 콘솔 연결 id만 넣는다(실행 요약에 그대로 남으므로 ExternalId 등 비밀값을 넣지 않는다).
 
    | 연결 확인 실패 코드 | 뜻과 조치 |
    |---|---|
