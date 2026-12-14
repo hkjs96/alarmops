@@ -747,3 +747,39 @@ MSP 공용 Slack 채널(`NotificationChannel`의 `customerId` NULL, `scopeType`�
 `ChannelView` = `{ id, scope: "MSP", kind: "SLACK_BOT", slackChannelId, enabled, verifiedAt: ISO \| null }`. 입력 검증: `slackChannelId`는 `^[CG][A-Z0-9]{8,14}$`(Slack 공개 채널 `C…`, 비공개 `G…`)이고 아니면 400 `VALIDATION_FAILED`. 모르는 키는 400. `kind`는 `SLACK_BOT`만(`SLACK_WEBHOOK`은 폐기, D-66). 감사 행은 `customerId` NULL, `targetType: "NotificationChannel"`, 채널 ID는 비밀이 아니라 `before`·`after`에 넣는다(봇 토큰은 어디에도 없다).
 
 **발송 목적지 통일(틱).** `tickRepo.slackDestinations`의 MSP 기본 목적지(`targetRef: 'msp-default'`이거나 고객 채널이 없을 때의 대체)는 이 MSP 행(`customerId` NULL, `SLACK_BOT`, `enabled`, `slackChannelId` 있음)을 읽는다. D-46 요약도 같은 행을 읽는다. **꺼진 채널은 틱·요약이 쓰지 않으므로(`enabled`만 보면 된다) 미확인 채널은 위 규칙으로 켤 수 없다.** **대체 없음(0011):** MSP 행이 하나도 없거나 전부 꺼져 있으면 MSP 목적지는 없다(발송 대상 없음). `MspOrg.defaultSlackChannelId`는 틱이 더 이상 읽지 않는다(파일럿 전 제거; 컬럼 자체는 읽는 곳이 없어졌으므로 후속 마이그레이션에서 삭제). **DB 가드(0011):** CHECK `NotificationChannel_msp_enabled_verified_chk` = `customerId IS NOT NULL OR NOT enabled OR verifiedAt IS NOT NULL`. MSP 행은 `verifiedAt` 없이는 켤 수 없고(API의 409 `NOT_VERIFIED`와 같은 규칙을 DB가 한 번 더 막는다), 고객 행에는 적용되지 않는다. 마이그레이션은 CHECK를 걸기 전에 같은 트랜잭션에서 켜져 있으나 미확인인 기존 MSP 행을 `enabled=false`로 바꾼다(삭제·`verifiedAt` 생성 없음; 운영자가 시험 발송 후 다시 켠다).
+
+## 13. 중앙 버스 허용 목록 함수 (#327·#328, D-68)
+
+중앙 계정의 Lambda 함수 `<ResourcePrefix>-bus-allowlist`(기본 `alarmops-bus-allowlist`, 정의는 `infra/aws/central-bootstrap.yaml`)가 중앙 버스 리소스 정책의 문장을 계정 하나당 하나씩 넣고 뺀다. 호출하는 쪽은 알람 엔진(#328)이고, 엔진은 환경변수 `BUS_ALLOWLIST_FUNCTION`(함수 이름)으로 부른다. 엔진 역할에는 이 함수 하나의 `lambda:InvokeFunction`만 있고 버스 정책 권한은 없다.
+
+**요청**(Lambda 동기 호출 페이로드, 알 수 없는 키는 거부):
+
+```json
+{ "schemaVersion": 1, "action": "add", "accountId": "<12자리>", "cloudAccountId": "<id>", "reason": "CHECK_CONNECTION", "externalId": "<ExternalId>" }
+```
+
+| 필드 | 규칙 |
+|---|---|
+| `schemaVersion` | 정수 `1` |
+| `action` | `add` 또는 `remove` |
+| `accountId` | `^[0-9]{12}$`(전체 일치, 전각 숫자·줄바꿈 거부) |
+| `cloudAccountId` | `^[A-Za-z0-9_-]{1,64}$`(로그 상관용 콘솔 계정 id) |
+| `reason` | `add`는 `CHECK_CONNECTION`만. `remove`는 `DISABLED`·`TERMINATED`·`PURGED` |
+| `externalId` | `add`만, 필수, `^[A-Za-z0-9+=,.@:/_-]{16,128}$`. `remove`에 있으면 `INVALID_REQUEST` |
+
+중앙 계정 자신과 `DENY_ACCOUNT_IDS`(부트스트랩 파라미터 `BusAllowlistDenyAccountIds`)에 있는 계정은 `add`·`remove` 모두 `DENIED_ACCOUNT`로 거부한다.
+
+**응답**: `{ "ok": boolean, "result": "added|already|removed|absent|refused|error", "code": string }`. 성공(`added`·`already`·`removed`·`absent`)은 `ok: true`, `code: "OK"`. `refused`·`error`는 `ok: false`다. 함수는 예외를 던지지 않는다. 처리하지 못한 예외는 `{ok:false, result:"error", code:"INTERNAL"}`.
+
+| result | code |
+|---|---|
+| `refused` (입력·확인 거부, 쓰기 없음) | `INVALID_REQUEST`, `INVALID_ACCOUNT`, `INVALID_REASON`, `INVALID_EXTERNAL_ID`, `DENIED_ACCOUNT`, `ASSUME_ROLE_FAILED`, `ACCOUNT_MISMATCH` |
+| `error` (AWS 호출·상태 이상) | `CONFIG`(필수 환경변수 `BUS_NAME`·`PARTITION`·`CENTRAL_ACCOUNT_ID` 누락), `DESCRIBE_FAILED`, `PUT_FAILED`, `VERIFY_FAILED`, `REMOVE_FAILED`, `STILL_ALLOWED`, `INTERNAL` |
+
+**add 흐름**: (1) 고객 `AlarmOps-Reader`를 `ExternalId`로 맡는다(세션 이름 `alarmops-bus-allowlist`, 900초). 실패하면 `ASSUME_ROLE_FAILED`. 응답의 `AssumedRoleUser.Arn` 계정이 `accountId`와 다르면 `ACCOUNT_MISMATCH`이고 받은 자격 증명은 쓰지 않는다. (2) 버스 정책을 읽는다(실패 `DESCRIBE_FAILED`). (3) 문장 `acct-<accountId>`가 정본과 같으면 `already`. (4) 그 Sid 문장만 바꾼 전체 정책을 `PutPermission`(`Policy`)으로 쓴다(실패 `PUT_FAILED`). (5) 다시 읽어 정본 문장이 있고 다른 문장이 쓰기 전과 같은지 확인한다(아니면 `VERIFY_FAILED`). 정본 문장은 `infra/test/fixtures/bus_statement_acct.json`에 고정한다: Principal은 그 계정 루트 ARN(파티션은 환경변수), Action `events:PutEvents`, Resource 이 버스 ARN, 조건은 `events:source`가 `aws.*`, `events:detail-type`이 `CloudWatch Alarm State Change`·`AWS API Call via CloudTrail`.
+
+**remove 흐름**(재확인 없음): 정책을 읽고(`DESCRIBE_FAILED`) 문장이 있으면 `RemovePermission`(`StatementId=acct-<accountId>`, 실패 `REMOVE_FAILED`, 이미 없으면 무시), 없으면 `absent`. 그 뒤 다시 읽어 옛 CloudFormation 문장(`AllowListedCustomerAccounts`)이 같은 계정을 아직 principal로 가지면 `STILL_ALLOWED`. 아니면 `removed`/`absent`.
+
+**로그**: 호출마다 JSON 한 줄. 키 `event`의 값은 `bus.allow_added`(added·already), `bus.allow_removed`(removed·absent), `bus.allow_refused`(refused·error) 셋 중 하나다. 필드: `action`, `accountId`, `cloudAccountId`, `reason`, `result`, `code`, `aws`(AWS 오류 코드 또는 예외 클래스 이름). **`externalId`, 예외 메시지 원문, 자격 증명은 로그·응답·세션 이름 어디에도 쓰지 않는다.**
+
+**`BUS_ALLOWLIST_FUNCTION`이 비었거나 함수가 없을 때**(부트스트랩 스택이 아직 갱신되지 않은 경우 포함): 호출은 실패하고 엔진은 그 연결 확인을 `error`로 처리해 수동 `bus-allowlist` 경로를 안내한다. 호출 성공 전까지 그 계정의 이벤트는 버스가 거부한다(누락 창, 설치~연결 확인 성공 사이).
