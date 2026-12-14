@@ -22,7 +22,7 @@ import type { AccountPatch, ApiRepository, CloudAccountRecord, EnvironmentValue,
 import { RESERVED_SLUGS, slugProblem } from './slug.js';
 import { DEFAULT_PARTITION, type Partition } from './partition.js';
 
-interface Deps { repo: ApiRepository; now: () => Date; commands?: CommandPublisher; partition?: Partition; log?: (level: 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void }
+interface Deps { repo: ApiRepository; now: () => Date; commands?: CommandPublisher; partition?: Partition; config?: { busAllowlistGuard?: boolean }; log?: (level: 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void }
 
 const ENVIRONMENTS: readonly EnvironmentValue[] = ['PRD', 'STG', 'DEV'];
 const REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d$/;
@@ -244,7 +244,7 @@ export async function deleteAccount(req: ApiRequest, deps: Deps, accountId: stri
     at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'account.delete', targetType: 'CloudAccount', before: { awsAccountId: account.awsAccountId, alias: account.alias }, after: null, requestId: req.requestId,
   }, disable ? {
     at: deps.now(), actorType: 'USER', actorId: auth.userId, action: 'account.disable', targetType: 'CloudAccount', before: null, after: { reason: 'BUS_ALLOWLIST_PENDING' }, requestId: req.requestId,
-  } : null, deps.config.busAllowlistGuard !== false);
+  } : null, deps.config?.busAllowlistGuard !== false);
   if (r === 'NOT_FOUND') throw notFound();
   if (r === 'IN_USE') throw new ApiError(409, 'IN_USE', 'Alarms or resources were already created for this account. Terminate the customer to offboard it, or keep the account.');
   if (r === 'CUSTOMER_TERMINATED') throw new ApiError(409, 'CUSTOMER_TERMINATED', 'A terminated customer cannot change accounts.');
