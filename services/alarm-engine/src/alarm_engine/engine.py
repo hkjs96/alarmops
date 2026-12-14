@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Protocol
 
-from alarm_engine import naming
+from alarm_engine import bus_sync, naming
 from alarm_engine import tags as T
 from alarm_engine.aws import (
     DEFAULT_ALARM_LIMIT,
@@ -579,7 +580,8 @@ class Engine:
         row.monitoring_tag_set_by = "CONSOLE"
         self.repo.upsert_resource(row)
 
-    def check_connection(self, account_id: str) -> dict[str, str]:
+    def check_connection(self, account_id: str, remaining_ms: Callable[[], int] | None = None,
+                         margin_ms: int = bus_sync.DEFAULT_MARGIN_MS) -> dict[str, str]:
         account = self.repo.get_account(account_id)
         out: dict[str, str] = {}
         for role in ("reader", "alarmWriter", "tagWriter", "remediator"):
@@ -591,6 +593,8 @@ class Engine:
             except Exception:  # noqa: BLE001
                 out[role] = "DENIED"
         self.repo.update_account_status(account_id, out)
+        # D-68: after the status is stored, try the bus allow-list add. It never raises and never changes `out`.
+        bus_sync.add_after_check(self.repo, account.customer_id, account_id, out, remaining_ms, margin_ms)
         return out
 
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal, Protocol
 
 from alarm_engine import naming
@@ -96,6 +97,12 @@ class CloudAccount:
     tag_writer_enabled: bool = False
     remediator_role_arn: str | None = None
     remediator_enabled: bool = False
+    # D-68: central bus allow-list state (written only by the engine, bus_sync). Allowed = allowed_at set and removed_at None.
+    bus_allowed_at: datetime | None = None
+    bus_removed_at: datetime | None = None
+    bus_last_failed_at: datetime | None = None
+    bus_last_code: str | None = None
+    bus_fail_audited_at: datetime | None = None
 
     def role_arn(self, role: Role) -> str:
         arn, enabled = {
