@@ -210,6 +210,38 @@ export function onboardingContract(make: MakeApiFixture): void {
       expect(w.commands.sent).toHaveLength(0);
     });
 
+    it('staff narrowed to one project or service of the SAME customer (ADMIN too) gets every account route as an unknown id, and nothing is written (#351)', async () => {
+      await open();
+      const accId = (await accounts())[0].id;
+      const narrowed = (sub: { projectId?: string; serviceId?: string }, role: AuthContext['role']): AuthContext => ({ userId: 'usr_narrow', name: 'Narrow', kind: 'INTERNAL', customerIds: ['cus_mirae'], role, subScopes: [{ customerId: 'cus_mirae', ...sub }] });
+      const snap = await w.snapshot();
+      for (const sub of [{ projectId: 'prj_core' }, { projectId: 'prj_data' }, { serviceId: 'svc_pay' }]) {
+        for (const role of ['ADMIN', 'OPERATOR', 'VIEWER'] as const) {
+          const who = narrowed(sub, role);
+          const label = `${JSON.stringify(sub)} ${role}`;
+          const calls = [
+            ['GET', `/accounts/${accId}/status`, '/accounts/acc_nope/status', undefined], ['PATCH', `/accounts/${accId}`, '/accounts/acc_nope', { alias: 'z' }],
+            ['DELETE', `/accounts/${accId}`, '/accounts/acc_nope', undefined], ['POST', `/accounts/${accId}/check`, '/accounts/acc_nope/check', undefined],
+          ] as const;
+          for (const [m, real, nope, b] of calls) {
+            const r = await w.call(who, m, real, { body: b, requestId: 'req_same' });
+            const miss = await w.call(who, m, nope, { body: b, requestId: 'req_same' });
+            expect([label, m, real, r.status]).toEqual([label, m, real, 404]);
+            expect(wire(r), `${label} ${m} ${real}`).toBe(wire(miss));
+          }
+          expect([label, 'list', (await w.call(who, 'GET', '/customers/cus_mirae/accounts')).status]).toEqual([label, 'list', 404]);
+          expect([label, 'create', (await w.call(who, 'POST', '/customers/cus_mirae/accounts', { body: newAcc() })).status]).toEqual([label, 'create', 404]);
+        }
+      }
+      expect(await w.snapshot()).toBe(snap);
+      expect(w.commands.sent).toHaveLength(0);
+      expect(await accounts()).toHaveLength(1);
+      // Control: the same user with the whole customer in scope (an entry without project/service) is let in.
+      const wide: AuthContext = { userId: 'usr_wide', kind: 'INTERNAL', customerIds: ['cus_mirae'], role: 'ADMIN', subScopes: [{ customerId: 'cus_mirae' }] };
+      expect((await w.call(wide, 'GET', `/accounts/${accId}/status`)).status).toBe(200);
+      expect((await w.call(wide, 'GET', '/customers/cus_mirae/accounts')).status).toBe(200);
+    });
+
     it('PATCH: toggles set or clear the derived ARN, alias/environment/regions change, unknown keys and an empty body are 400', async () => {
       await open();
       const id = (await accounts())[0].id;
