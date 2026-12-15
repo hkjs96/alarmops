@@ -245,7 +245,7 @@ SESSION_SECRET=<3)에서 나온 한 줄>
 
 #### 0) 먼저: 개발 DB에 새 마이그레이션이 적용됐는지
 
-`db/prisma/migrations`가 바뀐 PR이 main에 병합되면 `dev-db` 워크플로가 자동으로 시작되고 승인 없이 개발 DB에 적용된다(D-59 개정 12/15). 끝나기 전에는 새 테이블·칸이 개발 DB에 없어 콘솔이 500을 낸다.
+`db/prisma/migrations`가 바뀐 PR이 main에 병합되면 `dev-db` 워크플로가 자동으로 시작되고 승인 없이 개발 DB에 적용된다(D-59 개정 12/15). 끝나기 전에는 새 테이블·칸이 개발 DB에 없어 콘솔이 500을 낸다. `db/sql/roles.sql`도 함께 실행된다.
 
 1. GitHub 저장소 → **Actions** → 왼쪽 **dev-db**.
 2. 맨 위 실행이 끝났는지 본다. "Waiting"이면 `dev` 환경에 필수 승인자가 남아 있는 것이다. 이번 실행은 **Review deployments** → `dev` 체크 → **Approve and deploy**로 승인하고, `docs/SETUP-SUPABASE.md` 4단계 3번대로 승인자를 뺀다.
@@ -693,7 +693,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 > **참고** 화면별 순서는 `docs/SETUP-PROD-DB.md` 6~7단계
 
-> **주의** 마이그레이션과 `db/sql/roles.sql`이 함께 바뀐 경우(예: 0012, #328)는 개발 DB에 마이그레이션(`dev-db`)이 먼저 적용된 뒤 `roles.sql`을 다시 실행한다. 반대 순서면 `column … does not exist`로 실패한다. 확인 질의는 `docs/SETUP-PROD-DB.md` 6단계 6번.
+> **주의** 개발 DB는 `dev-db`가 마이그레이션 뒤 `roles.sql`을 자동으로 실행한다. 운영은 `docs/SETUP-PROD-DB.md` 6단계.
 
 > **참고 (11/24 실제로 해 본 순서)** 비밀 값 한 줄은 이렇게 만든다.
 > 1. Supabase 프로젝트 맨 위 **Connect** → **Session pooler** 주소를 메모장에 복사한다.
@@ -1056,9 +1056,9 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 6. **채널 등록·시험·켜기(한 번에).** 먼저 9번 표의 `SLACK_BOT_TOKEN_SECRET_ARN`을 Vercel에 넣고 콘솔을 다시 배포한다(SES 두 변수는 8번 인증 뒤에 넣어도 된다). 그 전에는 시험 발송이 "Slack is not set up on the server yet"으로 끝난다. 콘솔 Settings → Integrations의 "MSP Slack channels"에서 한 번에 끝낸다. 채널 정보 맨 아래의 Channel ID(`C`·`G`로 시작, 비밀이 아니다)를 **Add channel**에 넣는다(새 채널은 꺼진 채·미확인으로 생긴다). 그 행의 **Send test message**를 누르고 채널에 테스트 메시지가 온 것을 확인한 뒤(행에 "Verified at …"이 보인다) **Enable…**로 켠다. 시험 전에는 Enable을 누를 수 없고, 켜기 전에는 틱에 MSP 목적지가 없어 MSP 알림과 요약이 가지 않으므로 세 단계를 이어서 한다. 관리자(ADMIN, 전 고객 범위)만 볼 수 있다. 시험은 채널당 1분에 1번이라 두 번째는 기다리라는 안내가 나온다. 시험이 실패하면 화면 문구대로 채널 ID와 봇 초대(4번)를 확인한다. 봇을 초대하지 않았을 때도 "the channel ID is not valid"로 나온다(Slack이 두 경우를 같은 오류로 답한다). 채널 ID를 바꾸면 꺼지고 미확인으로 돌아가므로 다시 시험하고 켠다.
 7. **감시자 DB 비밀.** 감시자는 전용 DB 사용자 `alarmops_monitor`로 접속한다(`db/sql/roles.sql`, D-56 보충). 개발 DB(Supabase 개발 프로젝트)에서 이 사용자만 만들고 그 주소를 비밀에 넣는다.
    > **주의** `docs/SETUP-PROD-DB.md` 6·7단계를 그대로 따르지 않는다. 그 절차는 엔진·수집 사용자 비밀번호도 새로 정하고 세 비밀을 모두 다시 넣는다. 여기서 `alarmops_engine`·`alarmops_ingest` 비밀번호를 바꾸면 4-4에 넣은 엔진·수집 비밀이 맞지 않아 그 Lambda들이 접속에 실패한다. 아래는 감시자 몫만이다.
-   1. 개발 DB에 최신 마이그레이션이 적용됐는지 본다(2-3의 0번). 감시자 테이블(`MonitorAlertState`, `DigestDelivery`)이 없으면 다음 SQL이 실패한다.
-   2. Supabase **SQL Editor**(개발 프로젝트) → 새 쿼리에 `main`의 `db/sql/roles.sql` 내용 전체를 붙여 넣고 **Run**. 접속 사용자는 기본값(`postgres`)이다.
-      - 확인: `Success. No rows returned`. 다시 실행해도 안전하다. 이 파일에는 비밀번호가 없어서 엔진·수집 사용자의 비밀번호는 바뀌지 않는다.
+   1. 개발 DB의 최신 `dev-db` 실행이 초록인지 본다.
+   2. 그 요약 `### dev roles`에 `0 of N privileges differ`가 있는지 본다. 없으면 Run workflow(`confirm`=`migrate`)로 다시 실행한다. SQL Editor에 붙여 넣지 않는다.
+      - 확인: 요약에 `0 of N privileges differ`. 다시 실행해도 안전하다. 이 파일에는 비밀번호가 없어서 엔진·수집 사용자의 비밀번호는 바뀌지 않는다.
    3. 회사 PC의 Git Bash에서 감시자용 비밀번호를 하나 만든다: `openssl rand -hex 24`. 비밀번호 관리자에 `alarmops_monitor`(개발)로 저장한다.
    4. `psql`로 개발 DB에 소유자로 접속해 **감시자 비밀번호만** 정한다. `\password`는 입력을 두 번 받고 화면에 보이지 않는다.
       ```
@@ -1136,7 +1136,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 로그에 `monitor.not_configured`, `setting`이 `DATABASE_URL_SECRET_ARN` | 감시자 DB 비밀 값이 비어 있거나, 연결 문자열 모양이 아니거나, `sslmode=require`(또는 `verify-ca`·`verify-full`)가 없다. Lambda는 `sslmode`가 없는 주소를 거부한다. 5-2의 7번 5·6을 다시 한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
 | 로그에 `monitor.failed`, `error`가 `resource_not_found` | 감시자 DB 비밀에 값이 아직 한 번도 들어가지 않았다. 5-2의 7번 6 |
-| 로그에 `monitor.failed`, `error`가 그 밖의 라벨(`error` 등) | DB 접속·질의 실패 등 감시자 내부 오류. 연결 문자열이 `alarmops_monitor.<프로젝트ID>` 사용자·풀러 `:6543`인지, 비밀번호가 5-2의 7번 4에서 정한 것인지, `roles.sql`을 최신 마이그레이션 뒤에 실행했는지(5-2의 7번 1·2) 본다. 라벨만 있고 원인은 안 나온다. 허브에 로그 시각을 알린다 |
+| 로그에 `monitor.failed`, `error`가 그 밖의 라벨(`error` 등) | DB 접속·질의 실패 등 감시자 내부 오류. 연결 문자열이 `alarmops_monitor.<프로젝트ID>` 사용자·풀러 `:6543`인지, 비밀번호가 5-2의 7번 4에서 정한 것인지, 최신 `dev-db`의 roles 표에 다른 행이 없는지(5-2의 7번 1·2) 본다. 라벨만 있고 원인은 안 나온다. 허브에 로그 시각을 알린다 |
 | 로그에 `monitor.delivery_failed`, `label`이 `no_recipient`(앞 줄 `monitor.no_recipients`) | 감시할 문제가 열렸는데 받을 MSP 직원이 없다. 5-2의 나: 직원 연락처에 Slack user id나 이메일이 있고, MSP 공용 교대표의 당번이거나 Role Admin·Active 사용자에 연결돼 있어야 한다. 선점이 되돌려지므로 고칠 때까지 매분 난다 |
 | 로그에 `monitor.delivery_failed`, `label`이 `all_failed`(앞 줄 `monitor.send_failed`) | 받는 사람에게 보낸 것이 모두 실패했다. `monitor.send_failed`의 값으로 가른다. `channel` `SLACK_DM`·`code` `NOT_CONFIGURED`: 봇 토큰 비밀이 비었거나 토큰이 무효·폐기·스코프 부족이다(5-2의 2·3번). `SLACK_DM`·`INVALID_DESTINATION` 또는 `PROVIDER_REJECTED`: 연락처의 Slack user id가 틀렸다(`U`로 시작하는 member ID, 5-2의 나 2번). `EMAIL`·`PROVIDER_REJECTED`: SES sandbox에서 받는 주소가 인증되지 않았거나(5-2의 8번) 데모 주소다(5-2의 가). `EMAIL`·`NOT_CONFIGURED`: 보내는 신원·주소가 SES에서 인증되지 않았거나 `SES_IDENTITY_ARN`과 `SES_FROM_ADDRESS`가 서로 맞지 않는다(1-2, 5-2의 8번). 확실히 안 간 실패면 선점이 되돌려져 다음 분에 다시 보낸다 |
 | 로그에 `monitor.delivery_failed`, `label`이 `rollback_failed` | 선점을 되돌리는 DB 쓰기가 실패했다. 허브에 로그 시각을 알린다 |
