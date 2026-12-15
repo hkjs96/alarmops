@@ -245,10 +245,10 @@ SESSION_SECRET=<3)에서 나온 한 줄>
 
 #### 0) 먼저: 개발 DB에 새 마이그레이션이 적용됐는지
 
-`db/prisma/migrations`가 바뀐 PR이 main에 병합되면 `dev-db` 워크플로가 자동으로 시작되고 **승인을 기다린다**. 승인 전에는 새 테이블·칸이 개발 DB에 없어 콘솔이 500을 낸다.
+`db/prisma/migrations`가 바뀐 PR이 main에 병합되면 `dev-db` 워크플로가 자동으로 시작되고 승인 없이 개발 DB에 적용된다(D-59 개정 12/15). 끝나기 전에는 새 테이블·칸이 개발 DB에 없어 콘솔이 500을 낸다.
 
 1. GitHub 저장소 → **Actions** → 왼쪽 **dev-db**.
-2. 맨 위 실행이 "Waiting"이면 열어서 **Review deployments** → `dev` 체크 → **Approve and deploy**.
+2. 맨 위 실행이 끝났는지 본다. "Waiting"이면 `dev` 환경에 필수 승인자가 남아 있는 것이다. 이번 실행은 **Review deployments** → `dev` 체크 → **Approve and deploy**로 승인하고, `docs/SETUP-SUPABASE.md` 4단계 3번대로 승인자를 뺀다.
 3. 확인: 초록 체크. 로그에 적용된 마이그레이션 이름이 나온다. 교대표·대타 화면을 보려면 `dev-demo-data` 워크플로로 데모 데이터를 넣는다(`docs/SETUP-SUPABASE.md` 10단계). 확인은 콘솔 **Call order › Rotations**(`/call-order/rotations`).
 
 #### 1) 최신 코드 받기와 설치
@@ -319,7 +319,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 | 증상 | 원인과 할 일 |
 |---|---|
-| 500, 터미널에 `column "…" does not exist` | 0)의 `dev-db` 승인이 안 됐다 |
+| 500, 터미널에 `column "…" does not exist` | 0)의 `dev-db`가 아직 안 끝났거나 실패했다(승인 대기 포함) |
 | 500, 터미널에 `[api] unhandled … error: 'Error'` (`code=` 없음) | DB 연결을 기다리다 시간 초과. `DATABASE_POOL_MAX=10`을 붙였는지 본다. 그래도 나면 허브에 그 줄을 보낸다 |
 | 500, 터미널에 `ECONNREFUSED`나 timeout | DB에 붙지 못했다. `.env`의 `DATABASE_URL`을 다시 확인한다 |
 | 화면에 `NOT_CONFIGURED`(503) | `DATABASE_URL`이 비어 있다. 2-2를 다시 본다 |
@@ -417,7 +417,7 @@ http://localhost:3107/auth/dev-login?as=admin
 2. Supabase Vault에 `tick_secret`을 저장한다. (Vercel이 아니라 **Supabase** 대시보드다. 왼쪽 **Integrations** → **Vault** → **Secrets** 탭 → **Add new secret**. 11/19 실제 화면 확인)
    - 이름: 정확히 `tick_secret`
    - 값: 3-3에서 만든 `TICK_SECRET`과 **같은 값**
-3. **dev**: 2번 뒤 GitHub **Settings > Environments > dev > Variables**에 `CONSOLE_ORIGIN`=`https://<프로젝트>.vercel.app`(Vercel의 `CONSOLE_ORIGIN`과 같은 값. 끝에 `/`를 붙이지 않는다. 예: `https://alarmops.vercel.app`)을 넣고, `dev-db`를 Run workflow(`confirm`에 `migrate`)로 실행하고, 승인 요청이 오면 **Review deployments**에서 `dev`를 승인한다(`docs/SETUP-SUPABASE.md` 6단계). 요약에 `tick registered`가 나온다. 이 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다(경고). PR 병합으로 `dev-db`가 먼저 돌았으면 변수를 넣은 뒤 Run workflow로 한 번 더 실행한다. **운영·수동**: 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 아래 명령을 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
+3. **dev**: 2번 뒤 GitHub **Settings > Environments > dev > Variables**에 `CONSOLE_ORIGIN`=`https://<프로젝트>.vercel.app`(Vercel의 `CONSOLE_ORIGIN`과 같은 값. 끝에 `/`를 붙이지 않는다. 예: `https://alarmops.vercel.app`)을 넣고, `dev-db`를 Run workflow(`confirm`에 `migrate`)로 실행한다(`docs/SETUP-SUPABASE.md` 6단계, 승인 없음). 요약에 `tick registered`가 나온다. 이 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다(경고). PR 병합으로 `dev-db`가 먼저 돌았으면 변수를 넣은 뒤 Run workflow로 한 번 더 실행한다. **운영·수동**: 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 아래 명령을 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
    ```bash
    psql "<접속 주소>" -v console_host=<프로젝트>.vercel.app -f db/sql/tick-cron.sql
    ```
