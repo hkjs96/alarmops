@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { customerWide, requireAuth, requireRole, scopeOf, type AuthContext } from './auth.js';
 import { adminCustomer, type CommandPublisher } from './customerApi.js';
 import { q, rateLimited, withoutUndefined, ApiError, invalid, isRecord, notFound, ok, validation, type ApiRequest, type ApiResponse } from './http.js';
+import { busAllowlistStatus } from './busStatus.js';
 import type { AccountPatch, ApiRepository, CloudAccountRecord, EnvironmentValue, NewAccount, RoleStatusValue } from './repo.js';
 import { RESERVED_SLUGS, slugProblem } from './slug.js';
 import { DEFAULT_PARTITION, type Partition } from './partition.js';
@@ -123,6 +124,8 @@ const enabledOf = (a: CloudAccountRecord, k: RoleKey): boolean => (k === 'reader
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
+const busStatusOf = (a: CloudAccountRecord) => busAllowlistStatus(a);
+
 /** What an ADMIN sees of an account. The ExternalId is here (the customer puts it in the stack) and nowhere else. */
 function accountView(a: CloudAccountRecord) {
   return {
@@ -131,6 +134,7 @@ function accountView(a: CloudAccountRecord) {
     readerRoleArn: a.readerRoleArn, eventForwarderRoleArn: a.eventForwarderRoleArn, alarmWriterRoleArn: a.alarmWriterRoleArn, tagWriterRoleArn: a.tagWriterRoleArn, remediatorRoleArn: a.remediatorRoleArn,
     alarmWriterEnabled: a.alarmWriterEnabled, tagWriterEnabled: a.tagWriterEnabled, remediatorEnabled: a.remediatorEnabled,
     stackVersion: a.stackVersion, disabled: a.disabled, lastCheckedAt: iso(a.lastCheckedAt), createdAt: a.createdAt.toISOString(),
+    busAllowlistStatus: busStatusOf(a),
   };
 }
 
@@ -304,5 +308,6 @@ export async function getAccountStatus(req: ApiRequest, deps: Deps, accountId: s
   return ok({
     accountId: account.id, customerId: account.customerId, awsAccountId: account.awsAccountId, roles,
     lastCheckedAt: iso(account.lastCheckedAt), firstEventAt: iso(account.firstEventAt), lastEventAt: iso(account.lastEventAt), stackVersion: account.stackVersion, disabled: account.disabled,
+    busAllowlistStatus: busStatusOf(account),
   });
 }

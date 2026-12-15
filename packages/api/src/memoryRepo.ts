@@ -511,7 +511,8 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
       tagWriterStatus: 'UNKNOWN', remediatorStatus: 'UNKNOWN', lastCheckedAt: null, firstEventAt: null, lastEventAt: null, stackVersion: null, createdAt: new Date(0),
     };
     const org = this.accounts.get(a.awsAccountId);
-    return { id: a.awsAccountId, customerId: a.customerId, serviceId: a.serviceId, awsAccountId: a.awsAccountId, ...structuredClone(base), disabled: !!org?.disabled, connectionPurged: !!org?.purgedAt };
+    return { id: a.awsAccountId, customerId: a.customerId, serviceId: a.serviceId, awsAccountId: a.awsAccountId, ...structuredClone(base), disabled: !!org?.disabled, connectionPurged: !!org?.purgedAt,
+      busAllowedAt: org?.busAllowedAt ?? null, busRemovedAt: org?.busRemovedAt ?? null, busLastFailedAt: org?.busLastFailedAt ?? null, busLastCode: org?.busLastCode ?? null };
   }
   async listAccounts(customerId: string): Promise<CloudAccountRecord[]> {
     return [...this.accounts.values()].filter((a) => a.customerId === customerId).sort((x, y) => (x.awsAccountId < y.awsAccountId ? -1 : 1)).map((a) => this.accountRecord(a));
@@ -537,7 +538,7 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     if (!org || org.customerId !== customerId) return 'NOT_FOUND';
     if ((this.customers.get(customerId)?.status ?? 'ACTIVE') === 'TERMINATED' || org.purgedAt) return 'CUSTOMER_TERMINATED';
     if (patch.serviceId !== undefined && patch.serviceId !== null && this.services.get(patch.serviceId)?.customerId !== customerId) return 'NO_SUCH_SERVICE';
-    const meta = this.accountMeta.get(accountId) ?? (() => { const { id: _i, customerId: _c, serviceId: _s, awsAccountId: _a, disabled: _d, connectionPurged: _p, ...m } = this.accountRecord(org); return m as MemoryAccountMeta; })();
+    const meta = this.accountMeta.get(accountId) ?? (() => { const { id: _i, customerId: _c, serviceId: _s, awsAccountId: _a, disabled: _d, connectionPurged: _p, busAllowedAt: _b1, busRemovedAt: _b2, busLastFailedAt: _b3, busLastCode: _b4, ...m } = this.accountRecord(org); return m as MemoryAccountMeta; })();
     const { serviceId, ...rest } = patch;
     if (serviceId !== undefined) org.serviceId = serviceId;
     this.accountMeta.set(accountId, { ...meta, ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) } as MemoryAccountMeta);

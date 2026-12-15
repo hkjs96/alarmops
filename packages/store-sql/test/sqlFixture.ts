@@ -207,7 +207,11 @@ export async function sqlFixture(db: TestDb, seed: MemoryTickStore, opts: { mspR
       if ('completedAt' in patch) await q(`UPDATE "CustomerOffboarding" SET "completedAt" = $2::timestamptz WHERE "customerId" = $1`, [customerId, patch.completedAt ? patch.completedAt.toISOString() : null]);
     },
     async setBus(accountId, patch) {
-      for (const [k, v] of Object.entries(patch)) await q(`UPDATE "CloudAccount" SET "${k}" = $2::timestamptz WHERE "id" = $1`, [accountId, v ? v.toISOString() : null]);
+      for (const [k, v] of Object.entries(patch)) {
+        if (k === 'busLastCode') await q(`UPDATE "CloudAccount" SET "busLastCode" = $2 WHERE "id" = $1`, [accountId, v ?? null]);
+        else if (k === 'disabled') await q(`UPDATE "CloudAccount" SET "disabled" = $2 WHERE "id" = $1`, [accountId, v === true]);
+        else await q(`UPDATE "CloudAccount" SET "${k}" = $2::timestamptz WHERE "id" = $1`, [accountId, v instanceof Date ? v.toISOString() : null]);
+      }
     },
     async accountState(accountId) {
       const [r] = await q(`SELECT "disabled", "busAllowedAt", "busRemovedAt" FROM "CloudAccount" WHERE "id" = $1`, [accountId]);

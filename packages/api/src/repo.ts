@@ -344,6 +344,8 @@ export interface CloudAccountRecord {
   /** First / last event received for this account: the stored columns, else the RawEvent rows of this customer + account. */
   firstEventAt: Date | null; lastEventAt: Date | null;
   stackVersion: string | null; disabled: boolean; connectionPurged: boolean; createdAt: Date;
+  /** D-68 (#347): the engine's bus allow-list columns. Read only; the API never writes them (NewAccount / AccountPatch have none). */
+  busAllowedAt: Date | null; busRemovedAt: Date | null; busLastFailedAt: Date | null; busLastCode: string | null;
 }
 export interface NewAccount {
   awsAccountId: string; alias: string | null; environment: EnvironmentValue | null; regions: string[]; serviceId: string | null; externalId: string;

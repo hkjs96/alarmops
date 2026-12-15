@@ -16,6 +16,7 @@ import { userContactLinkContract } from '../../api/test/contract/userContactLink
 import { userContactLinkListContract } from '../../api/test/contract/userContactLinkListContract.js';
 import { inactiveLinkContract } from '../../api/test/contract/inactiveLinkContract.js';
 import { mspChannelContract } from '../../api/test/contract/mspChannelContract.js';
+import { busStatusContract } from '../../api/test/contract/busStatusContract.js';
 import { openTestDb, type TestDb } from './db.js';
 import { sqlFixture } from './sqlFixture.js';
 
@@ -40,4 +41,5 @@ describe(`api store contract: sql (${process.env.TEST_DATABASE_URL ? 'postgres' 
   userContactLinkListContract((seed) => sqlFixture(db, seed));
   inactiveLinkContract((seed) => sqlFixture(db, seed));
   mspChannelContract((seed) => sqlFixture(db, seed));
+  busStatusContract((seed) => sqlFixture(db, seed));
 });

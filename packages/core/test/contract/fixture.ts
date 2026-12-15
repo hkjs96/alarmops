@@ -35,7 +35,7 @@ export interface StoreFixture<R extends TickRepository = TickRepository> {
   /** D-43: an event that arrived after TERMINATED (OffboardResidual row). */
   addResidual(customerId: string, sourceKey: string, count: number, lastAt: Date): Promise<void>;
   /** D-68 (#328b): the bus allow-list columns of one CloudAccount, as the engine's add / sweep leaves them (the API never writes them). Only the keys given change. */
-  setBus(accountId: string, patch: { busAllowedAt?: Date | null; busRemovedAt?: Date | null }): Promise<void>;
+  setBus(accountId: string, patch: BusPatch): Promise<void>;
   /** D-68 (#328b): what is stored for one account (null when there is no such row). Read back without the API so a test sees a write the API did not report. */
   accountState(accountId: string): Promise<{ disabled: boolean; busAllowedAt: Date | null; busRemovedAt: Date | null } | null>;
   /** D-68 (#328b): move an offboarding's startedAt / completedAt (the API only ever stamps "now"); steps stay as they are. */
@@ -83,6 +83,9 @@ export interface StoreFixture<R extends TickRepository = TickRepository> {
   close(): Promise<void>;
 }
 
+/** Columns of CloudAccount the engine (bus_*) or the offboarding / retention job (disabled, connectionPurgedAt) writes; the API never does. Only the keys given change. */
+export interface BusPatch { busAllowedAt?: Date | null; busRemovedAt?: Date | null; busLastFailedAt?: Date | null; busLastCode?: string | null; disabled?: boolean; connectionPurgedAt?: Date | null }
+
 export type MakeFixture<R extends TickRepository = TickRepository> = (seed: MemoryTickStore) => Promise<StoreFixture<R>>;
 
 export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture<S> {
@@ -105,7 +108,10 @@ export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture
       const m = (store as unknown as { residuals: Map<string, Array<{ sourceKey: string; lastAt: Date; count: number }>> }).residuals;
       m.set(customerId, [...(m.get(customerId) ?? []), { sourceKey, lastAt, count }]);
     },
-    async setBus(accountId, patch) { Object.assign(store.accounts.get(accountId)!, patch); },
+    async setBus(accountId, patch) {
+      const { connectionPurgedAt, ...rest } = patch; // the memory account calls connectionPurgedAt `purgedAt`
+      Object.assign(store.accounts.get(accountId)!, rest, 'connectionPurgedAt' in patch ? { purgedAt: connectionPurgedAt } : {});
+    },
     async accountState(accountId) {
       const a = store.accounts.get(accountId) as unknown as Record<string, any> | undefined;
       return a ? { disabled: !!a.disabled, busAllowedAt: a.busAllowedAt ?? null, busRemovedAt: a.busRemovedAt ?? null } : null;

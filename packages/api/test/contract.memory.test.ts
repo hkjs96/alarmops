@@ -18,6 +18,7 @@ import { userContactLinkContract } from './contract/userContactLinkContract.js';
 import { userContactLinkListContract } from './contract/userContactLinkListContract.js';
 import { inactiveLinkContract } from './contract/inactiveLinkContract.js';
 import { mspChannelContract } from './contract/mspChannelContract.js';
+import { busStatusContract } from './contract/busStatusContract.js';
 
 describe('api store contract: memory', () => {
   apiContract(async (seed) => memoryFixture(seed as MemoryApiStore));
@@ -36,4 +37,5 @@ describe('api store contract: memory', () => {
   userContactLinkListContract(async (seed) => memoryFixture(seed as MemoryApiStore));
   inactiveLinkContract(async (seed) => memoryFixture(seed as MemoryApiStore));
   mspChannelContract(async (seed) => memoryFixture(seed as MemoryApiStore));
+  busStatusContract(async (seed) => memoryFixture(seed as MemoryApiStore));
 });
