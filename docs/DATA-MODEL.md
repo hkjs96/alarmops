@@ -183,6 +183,7 @@ AH의 `awsExternalId`, `ingestToken`은 각각 `CloudAccount.externalId`, `Integ
 | createdAt, updatedAt | | |
 
 - **bus 5열 기록 규칙(비대칭, 엔진만 쓴다).** add 성공은 조건 없이 `busAllowedAt=clock_timestamp()`, 나머지 4열 NULL. remove 성공은 `busRemovedAt=clock_timestamp()`, `busLastCode`·`busLastFailedAt`·`busFailAuditedAt` NULL이고 `busAllowedAt IS NULL OR busAllowedAt < t1`(t1 = remove 호출 직전)일 때만 쓴다. 실패는 매번 `busLastFailedAt`·`busLastCode`를 쓰고, 감사는 `busFailAuditedAt`이 NULL이거나 24시간 이상 지났을 때만 `busFailAuditedAt`을 갱신하면서 1행 남긴다. 5열은 모두 nullable이고 기본값이 없다.
+- API는 이 열을 읽기만 하고 응답의 `busAllowlistStatus`(`state`·`code`·`at`)로 요약한다(API-CONTRACT, #347). 수동 `bus-allowlist`는 DB에 반영되지 않으므로 이 요약은 정책의 실제 상태가 아니다.
 - **삭제는 `busRemovedAt` 기록 뒤에만 된다(D-68, API 환경변수 `BUS_ALLOWLIST_GUARD=true`일 때. 기본 꺼짐 = 기존처럼 삭제, 엔진 remove sweep 배포 전 영구 차단을 피함).** `busRemovedAt IS NULL`인 계정(수동 등록·기존 계정 포함)은 `DELETE /accounts/{id}`가 409 `BUS_ALLOWLIST_PENDING`이고, `?disable=true`로 `disabled=true`로 바꾸면 엔진 sweep이 remove한 뒤 삭제할 수 있다.
 - 마이그레이션 0012는 열을 추가하고, `steps.ACCOUNTS_DISABLED.state='DONE'`인 `CustomerOffboarding` 고객의 계정만 `disabled=true`로 한 번 바꾼다(되돌리지 않는다).
 
