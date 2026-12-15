@@ -48,7 +48,7 @@ export function createStatusStore(): StatusStore {
         id: "off_iruda", startedAt: "2026-11-06T02:30:00Z", completedAt: null, reason: "Contract ended on Nov 5.",
         steps: [
           { key: "PAGING_STOPPED", state: "DONE", at: "2026-11-06T02:30:00Z" },
-          { key: "ALARMS_DELETED", state: "MANUAL", detail: "CAPABILITY_DISABLED: 739104286651 (the account has no AlarmWriter role, so its alarms were not deleted)" },
+          { key: "ALARMS_DELETED", state: "MANUAL", detail: "CAPABILITY_DISABLED: 123456789602 (the account has no AlarmWriter role, so its alarms were not deleted)" },
           { key: "CUSTOMER_STACK_REMOVED", state: "MANUAL" },
           { key: "ACCOUNTS_DISABLED", state: "DONE", at: "2026-11-06T02:31:00Z" },
           { key: "BUS_ALLOWLIST_REMOVED", state: "MANUAL" },

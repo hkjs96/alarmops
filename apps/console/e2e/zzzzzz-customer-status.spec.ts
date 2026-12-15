@@ -263,7 +263,7 @@ test("kumho: step 4 is overdue and its Mark done confirmation says it disables a
 test("iruda: step 5 names its own accounts by their 12-digit number and the workflow fields", async ({ page }) => {
   await signIn(page, "/customers/iruda");
   const g = page.getByTestId("ob-guidance");
-  await expect(g).toContainText("739104286650, 739104286651");
+  await expect(g).toContainText("123456789601, 123456789602");
   await expect(g).not.toContainText("found no AWS account");
   await expect(g).toContainText("account_id");
   await expect(g).toContainText("reference");

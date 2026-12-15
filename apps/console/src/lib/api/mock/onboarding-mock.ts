@@ -92,17 +92,17 @@ function seededAccounts(): MockAccount[] {
   const at = "2026-11-10T03:00:00Z";
   return [
     // iruda (14-customer set): terminated, step 4 done (accounts disabled), the first sweep has not run: the records still say ALLOWED
-    mk("cus_iruda", "iruda_a", "739104286650", { disabled: true }),
-    mk("cus_iruda", "iruda_b", "739104286651", { disabled: true }),
+    mk("cus_iruda", "iruda_a", "123456789601", { disabled: true }),
+    mk("cus_iruda", "iruda_b", "123456789602", { disabled: true }),
     // kumho (14): step 4 not done yet, so the account is still active and still on the allow list
-    mk("cus_kumho", "kumho_a", "620418573904", {}),
+    mk("cus_kumho", "kumho_a", "123456789603", {}),
     // 34-customer set (MOCK_CUSTOMERS=34)
-    mk("cus_namu", "namu_a", "518820417733", { stackVersion: null, roleStatus: { reader: "OK", eventForwarder: "UNKNOWN" }, firstEventAt: null, lastEventAt: null, busAllowlistStatus: { state: "ADD_FAILED", code: "ASSUME_ROLE_FAILED", at } }),
-    mk("cus_onnuri", "onnuri_a", "518820417744", { busAllowlistStatus: { state: "ADD_FAILED", code: "PUT_FAILED", at } }),
-    mk("cus_pureun", "pureun_a", "518820417755", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
-    mk("cus_pureun", "pureun_b", "518820417756", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: "REMOVE_FAILED", at } }),
-    mk("cus_saebyeok", "saebyeok_a", "518820417766", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
-    mk("cus_saebyeok", "saebyeok_b", "518820417767", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: null, at } }),
+    mk("cus_namu", "namu_a", "123456789604", { stackVersion: null, roleStatus: { reader: "OK", eventForwarder: "UNKNOWN" }, firstEventAt: null, lastEventAt: null, busAllowlistStatus: { state: "ADD_FAILED", code: "ASSUME_ROLE_FAILED", at } }),
+    mk("cus_onnuri", "onnuri_a", "123456789605", { busAllowlistStatus: { state: "ADD_FAILED", code: "PUT_FAILED", at } }),
+    mk("cus_pureun", "pureun_a", "123456789606", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
+    mk("cus_pureun", "pureun_b", "123456789607", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: "REMOVE_FAILED", at } }),
+    mk("cus_saebyeok", "saebyeok_a", "123456789608", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
+    mk("cus_saebyeok", "saebyeok_b", "123456789609", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: null, at } }),
   ];
 }
 
