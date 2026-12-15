@@ -261,7 +261,7 @@
 | `SLACK_BOT_TOKEN_SECRET_ARN` | 중앙 배포 출력 `SlackBotTokenSecretArn`(ARN이다. 토큰이 아니다). 토큰은 Vercel에 넣지 않는다: 콘솔이 이 ARN의 비밀을 Secrets Manager에서 직접 읽는다(GO-LIVE 5-2). 없으면 Slack 발송은 `NOT_CONFIGURED`로 남는다 | Config | GO-LIVE 5-2 후 |
 | `SES_IDENTITY_ARN` | 중앙 스택 파라미터 `SesIdentityArn`과 같은 값. `SES_FROM_ADDRESS`와 둘 다 있어야 이메일이 켜진다 | Config | GO-LIVE 5-2 후 |
 | `SES_FROM_ADDRESS` | 중앙 스택 파라미터 `SesFromAddress`와 같은 값(IAM 조건이 이 주소로 고정돼 있다) | Config | GO-LIVE 5-2 후 |
-| `BUS_ALLOWLIST_GUARD` | `true`. 계정 삭제 전에 버스 허용 목록 제거(`busRemovedAt`)를 요구한다(D-68, 409 `BUS_ALLOWLIST_PENDING`). 엔진이 허용 목록 함수를 부를 수 있게 된 뒤에만 켠다: #327 병합과 `infra/aws/MIGRATE-CENTRAL.md` 7절 H2(부트스트랩 갱신)가 끝난 뒤. 먼저 켜면 계정 삭제가 영구히 막힌다. `true` 외의 값은 꺼짐이다 | Config | #327 H2 후 |
+| `BUS_ALLOWLIST_GUARD` | `true`. 계정 삭제 전에 버스 허용 목록 제거(`busRemovedAt`)를 요구한다(D-68, 409 `BUS_ALLOWLIST_PENDING`). 엔진이 허용 목록 함수를 부를 수 있게 된 뒤에만 켠다: #327(PR #341) 병합과 그 사람 단계 H2(중앙 부트스트랩 갱신, #341이 `infra/aws/MIGRATE-CENTRAL.md` 7절에 적는다)가 끝난 뒤. 먼저 켜면 계정 삭제가 영구히 막힌다. `true` 외의 값은 꺼짐이다 | Config | #327 H2 후 |
 | `AWS_PARTITION` | `aws`·`aws-cn`·`aws-us-gov`. 기본 `aws`이므로 상용 파티션이면 넣지 않는다. 넣지 않으면 큐 URL의 파티션을 쓴다. 세 값이 아니면(예: 대문자 `AWS`) 또는 큐 URL의 파티션과 다르면 콘솔이 시작하지 않는다(D-58). 넣을 때 Vercel이 예약 이름이라며 거부하면 넣지 말고 큐 URL만으로 파티션을 정한다(`.amazonaws.com.cn`→`aws-cn`, `us-gov-*`→`aws-us-gov`). | Config | 선택 |
 | `CENTRAL_ROLE_ARN` | 중앙 배포 출력 `CentralRoleArn`. 고객 연결 키트에 쓴다(`apps/console/README.md`) | Config | 4단계 후 |
 | `CENTRAL_EVENT_BUS_ARN` | 중앙 배포 출력 `CentralBusArn`. 고객 연결 키트에 쓴다 | Config | 4단계 후 |
