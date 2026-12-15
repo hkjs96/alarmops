@@ -339,7 +339,7 @@ test('dev-db.yml: workflow permissions are exactly contents: read; the job has n
   assert.equal(job.environment, 'dev');
 });
 
-test('dev-db.yml: triggers are workflow_dispatch (confirm input unchanged) and push to main on db/prisma/** and db/sql/tick-cron.sql', () => {
+test('dev-db.yml: triggers are workflow_dispatch (confirm input unchanged) and push to main on db/prisma/**, db/sql/roles.sql and db/sql/tick-cron.sql', () => {
   assert.deepEqual(Object.keys(dev.on).sort(), ['push', 'workflow_dispatch']);
   assert.deepEqual(Object.keys(dev.on.workflow_dispatch.inputs), ['confirm']);
   assert.deepEqual(dev.on.workflow_dispatch.inputs.confirm, {
@@ -348,7 +348,7 @@ test('dev-db.yml: triggers are workflow_dispatch (confirm input unchanged) and p
     type: 'string',
   });
   assert.deepEqual(dev.on.push.branches, ['main']);
-  assert.deepEqual([...dev.on.push.paths].sort(), ['db/prisma/**', 'db/sql/tick-cron.sql']);
+  assert.deepEqual([...dev.on.push.paths].sort(), ['db/prisma/**', 'db/sql/roles.sql', 'db/sql/tick-cron.sql']);
 });
 
 // ---- ci.yml and ci-changes ----
