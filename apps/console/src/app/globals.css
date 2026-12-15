@@ -577,7 +577,11 @@ div.co-refused { margin-top: 6px; }
 /* #355: .btn.sm is 26 px high; the Mark done button is a real action, so it is 44 px at every width */
 .btn.sm.off-mark { height: auto; min-height: 44px; }
 /* #355: the folded "Emergency / pilot / old-stack only" title is a 44 px target at every width */
-.ob-sum { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.ob-sum { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; list-style: none; }
+.ob-sum::-webkit-details-marker { display: none; }
+/* display:flex removes the browser's own marker: draw it as a letter so a folded title still says it opens (open and closed differ in shape) */
+.ob-sum::before { content: "\25B8"; flex: none; }
+details[open] > .ob-sum::before { content: "\25BE"; }
 .cust-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .cust-item { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--rule); background: var(--surface); }
 .cust-name { font-weight: 700; flex: 1 1 200px; min-width: 0; display: inline-flex; align-items: center; min-height: 44px; }

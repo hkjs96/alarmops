@@ -69,7 +69,7 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
   const lines: RoleLine[] = status || checking ? roleLines(status ?? blank) : [];
   
   const failing = lines.filter((l) => l.tone === "fail");
-  const bus = describeBusAllowlist(status?.busAllowlistStatus ?? account.busAllowlistStatus, { reader: status?.roles.find((r) => r.key === "reader")?.status });
+  const bus = describeBusAllowlist(status?.busAllowlistStatus ?? account.busAllowlistStatus, { reader: status?.roles?.find((r) => r.key === "reader")?.status });
 
   return (
     <div className="stack" data-testid="conn-panel" data-account={account.awsAccountId}>

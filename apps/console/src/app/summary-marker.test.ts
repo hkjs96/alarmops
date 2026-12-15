@@ -9,7 +9,7 @@ const rule = (sel: string) => new RegExp(`${sel.replace(/[.[\]()]/g, "\\$&")}\\s
 describe("summary.ob-sum marker", () => {
   it("is 44px high", () => { expect(rule(".ob-sum")).toMatch(/min-height:\s*44px/); });
   it("closed shows ▸ and open shows ▾ as text", () => {
-    expect(rule(".ob-sum::before")).toMatch(/content:\s*"▸"/);
-    expect(rule("details[open] > .ob-sum::before")).toMatch(/content:\s*"▾"/);
+    expect(rule(".ob-sum::before")).toMatch(/content:\s*"\\25B8"/);
+    expect(rule("details[open] > .ob-sum::before")).toMatch(/content:\s*"\\25BE"/);
   });
 });

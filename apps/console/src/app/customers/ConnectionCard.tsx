@@ -31,7 +31,7 @@ export async function ConnectionCard({ customerId, slug, name }: { customerId: s
               const c = connectionOf(status[a.id] ?? null);
               const s = status[a.id];
               // the Reader result of the same /status the card already loads: the same classification as the connection step
-              const bus = describeBusAllowlist(s?.busAllowlistStatus ?? a.busAllowlistStatus, { reader: s?.roles.find((r) => r.key === "reader")?.status });
+              const bus = describeBusAllowlist(s?.busAllowlistStatus ?? a.busAllowlistStatus, { reader: s?.roles?.find((r) => r.key === "reader")?.status });
               return (
                 <li key={a.id} className="ob-item" data-testid="conn-account" data-conn={c}>
                   <div className="row"><b className="mono">{groupDigits(a.awsAccountId)}</b>{a.alias ? <span>{a.alias}</span> : null}{a.environment ? <span className="mono sm">{a.environment}</span> : null}

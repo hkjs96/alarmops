@@ -34,8 +34,8 @@
 | `ADD_FAILED` | fail ● | Add failed + code별 7-4 표 문구. code 원문 대신 고정 목록 또는 `OTHER`만 다룬다 |
 | `REMOVE_PENDING` | wait ▲ | Removal pending, 다음 sweep이 다시 시도 |
 | `REMOVED` | off ─ | Removed from allow list + 시각 |
-- **스택 갱신 필요 분류:** `ADD_FAILED` + `ASSUME_ROLE_FAILED` + 같은 `/status`의 Reader `OK` → "Customer stack update needed"(GO-LIVE 7-3, 이미 설치한 계정은 1회 갱신. 갱신 전에는 비상 수동 add). Reader가 `OK`가 아니면 스택 없음·옛 템플릿·ExternalId 다름 문구. 고객 상세 Connection 카드도 같은 함수(`describeBusAllowlist`)에 같은 `/status`의 Reader 결과를 넘겨 같은 분류를 보인다: 계정 행 아래 `conn-stack-update` 노트(▲ + 글자 "Customer stack update needed" + 같은 안내). 카드가 이미 부르는 `/accounts/{id}/status`만 쓰고 API 계약은 바뀌지 않는다(#355).
-- **터치 영역(#355):** Copy·Check connection 등 마법사 버튼은 데스크톱에서도 44px 이상(`.ob-btn` 계열 min-height 44px). 접힌 "Emergency / pilot / old-stack only" 제목(`summary.ob-sum`)은 44px. 선택 역할은 행 전체가 `label`이라 행 어디를 눌러도 켜지고 끄며 행 높이는 44px 이상(체크박스 22px은 그대로).
+- **스택 갱신 필요 분류:** `ADD_FAILED` + `ASSUME_ROLE_FAILED` + 같은 `/status`의 Reader `OK` → "Customer stack update needed"(GO-LIVE 7-3, 이미 설치한 계정은 1회 갱신. 갱신 전에는 비상 수동 add). Reader가 `OK`가 아니면 스택 없음·옛 템플릿·ExternalId 다름 문구. 고객 상세 Connection 카드도 같은 함수(`describeBusAllowlist`)에 같은 `/status`의 Reader 결과를 넘겨 같은 분류를 보인다: 계정 행 아래 `conn-stack-update` 노트(▲ + 글자 "Customer stack update needed" + 같은 안내; 노트 제목과 본문이 같은 말을 되풀이하지 않도록 본문은 행동부터 시작). 같은 `/status`의 Reader가 `OK`이면 NONE 사유에서 "연결 확인 전"·"Reader check failed" 원인은 뺀다. `roles`가 없는 응답에서도 화면이 깨지지 않는다. 카드가 이미 부르는 `/accounts/{id}/status`만 쓰고 API 계약은 바뀌지 않는다(#355).
+- **터치 영역(#355):** Copy·Check connection 등 마법사 버튼은 데스크톱에서도 44px 이상(`.ob-btn` 계열 min-height 44px). 접힌 "Emergency / pilot / old-stack only" 제목(`summary.ob-sum`)은 44px이고, 펼침 표시를 글자로 직접 그린다(닫힘 ▸, 열림 ▾; `display:flex`가 브라우저 기본 마커를 없애므로 `::before`). 선택 역할은 행 전체가 `label`이라 행 어디를 눌러도 켜지고 끄며 행 높이는 44px 이상(체크박스 22px은 그대로).
 - **모의 데이터(`MOCK_CUSTOMERS=34`):** `taeyang`(ACTIVE, 계정 3개: REMOVED·REMOVE_PENDING·ALLOWED — 고객 상세 Connection 카드에 Removed from allow list·Removal pending 배지가 함께 보인다), `uri`(TERMINATED, 계정 0개, ⑤ MANUAL detail 없음). 계정 번호는 `1234567896xx`. 14 세트는 그대로.
 
 ## 역할 카드 (3단계)

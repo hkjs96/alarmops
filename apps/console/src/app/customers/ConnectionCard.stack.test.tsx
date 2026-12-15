@@ -11,7 +11,8 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const store = createStore({ customers: 34 });
 // per test: wrap the real mock so getAccountStatus can be changed (reject, or drop `roles`)
-let statusHook: ((real: (id: string) => Promise<any>, id: string) => Promise<any>) | null = null;
+type Real = ReturnType<typeof createMockApi>["getAccountStatus"];
+let statusHook: ((real: Real, id: string) => Promise<unknown>) | null = null;
 vi.mock("@/lib/api", () => ({
   isMock: () => true,
   nowMs: () => Date.parse("2026-11-10T00:00:00Z"),
@@ -66,7 +67,7 @@ describe("Connection card: stack update needed", () => {
     expect(note.match(/Customer stack update needed/g)).toHaveLength(1);
   });
   it.each(["DENIED", "MISSING"] as const)("Reader %s on namu: no conn-stack-update, the three causes are listed", async (reader) => {
-    statusHook = async (real, id) => { const s = await real(id); return { ...s, roles: s.roles.map((r: any) => (r.key === "reader" ? { ...r, status: reader } : r)) }; };
+    statusHook = async (real, id) => { const s = await real(id); return { ...s, roles: s.roles.map((r) => (r.key === "reader" ? { ...r, status: reader } : r)) }; };
     const html = await card("namu", "Namu Tech");
     expect(html).not.toContain('data-testid="conn-stack-update"');
     expect(text(html)).toMatch(/Either the stack is not installed/);
@@ -80,7 +81,7 @@ describe("Connection card: stack update needed", () => {
     expect(html).not.toContain('data-testid="conn-failed"');
   });
   it("a status without `roles` does not break the card and gives no stack-update note", async () => {
-    statusHook = async (real, id) => { const s = await real(id); const { roles: _r, ...rest } = s; return rest; };
+    statusHook = async (real, id) => { const s = await real(id); const rest: Record<string, unknown> = { ...s }; delete rest.roles; return rest; };
     const html = await card("namu", "Namu Tech");
     expect(html).toContain('data-testid="conn-account"');
     expect(html).not.toContain('data-testid="conn-stack-update"');
