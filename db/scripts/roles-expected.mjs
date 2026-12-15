@@ -1,6 +1,6 @@
 // The expected privileges of the three login roles of db/sql/roles.sql, in one place (#346).
 // Read by db/scripts/test-roles.mjs (CI db job, against a real database) and by .github/scripts/dev-roles.mjs (the dev-db
-// workflow asks the dev database the same questions after it ran roles.sql). Keep in step with db/sql/roles.sql.
+// workflow asks the dev database the questions of the test-roles.mjs attribute tests (flags, membership, schema, tables, columns) after it ran roles.sql). Keep in step with db/sql/roles.sql.
 // Pure ESM, no dependencies.
 
 export const ENGINE = 'alarmops_engine';

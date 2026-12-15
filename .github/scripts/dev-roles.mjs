@@ -58,6 +58,12 @@ export function buildChecks(expected = ROLES) {
     }
     add(role, '(role)', 'BYPASSRLS', true);
     add(role, '(role)', 'SUPERUSER', false);
+    // The roles are NOINHERIT and roles.sql does not remove memberships, so a role granted to one of them would not show in
+    // has_table_privilege but SET ROLE would still reach it. These rows are what test-roles.mjs asks too.
+    add(role, '(role)', 'CREATEROLE', false);
+    add(role, '(role)', 'REPLICATION', false);
+    add(role, '(role)', 'INHERIT', false);
+    add(role, '(role)', 'MEMBER OF ANY ROLE', false);
     add(role, 'schema public', 'USAGE', true);
     add(role, 'schema public', 'CREATE', false);
     add(role, '(other tables)', 'ANY', false);
@@ -86,7 +92,8 @@ export function buildCheckSql(checks, expected = ROLES) {
   for (const c of checks) {
     const role = c.role;
     const t = c.target;
-    if (t === '(role)') push('R', role, '', [], c.privilege, t);
+    if (t === '(role)' && c.privilege === 'MEMBER OF ANY ROLE') push('M', role, '', [], c.privilege, t);
+    else if (t === '(role)') push('R', role, '', [], c.privilege, t);
     else if (t === 'schema public') push('S', role, '', [], c.privilege, t);
     else if (t === '(other tables)') push('X', role, '', allowedTables[role], c.privilege, t);
     else {
@@ -114,7 +121,10 @@ SELECT role || '|' || target || '|' || priv || '|' || CASE WHEN
       WHEN 'O' THEN EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = tbl::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attname <> ALL (cols) AND has_column_privilege(role, a.attrelid, a.attnum, priv))
       WHEN 'N' THEN has_any_column_privilege(role, tbl::regclass, priv)
       WHEN 'D' THEN has_table_privilege(role, tbl::regclass, priv)
-      WHEN 'R' THEN COALESCE((SELECT CASE priv WHEN 'BYPASSRLS' THEN r.rolbypassrls WHEN 'SUPERUSER' THEN r.rolsuper END FROM pg_roles r WHERE r.rolname = c.role), false)
+      WHEN 'R' THEN COALESCE((SELECT CASE priv WHEN 'BYPASSRLS' THEN r.rolbypassrls WHEN 'SUPERUSER' THEN r.rolsuper
+        WHEN 'CREATEROLE' THEN r.rolcreaterole WHEN 'REPLICATION' THEN r.rolreplication WHEN 'INHERIT' THEN r.rolinherit END
+        FROM pg_roles r WHERE r.rolname = c.role), false)
+      WHEN 'M' THEN EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = c.role)
       WHEN 'S' THEN has_schema_privilege(role, 'public', priv)
       WHEN 'X' THEN EXISTS (SELECT 1 FROM pg_class k WHERE k.relnamespace = 'public'::regnamespace AND k.relkind IN ('r', 'p') AND k.relname <> ALL (cols)
         AND (has_any_column_privilege(role, k.oid, 'SELECT,INSERT,UPDATE,REFERENCES') OR has_table_privilege(role, k.oid, 'DELETE,TRUNCATE,TRIGGER')))

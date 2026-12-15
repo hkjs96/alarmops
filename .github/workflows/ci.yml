@@ -424,7 +424,7 @@ jobs:
           # migrated one) and creates one database per test file there (needs CREATEDB; the superuser has it), so
           # advisory locks of one file cannot block another. test/globalSetup.ts drops them after the run.
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-      - name: dev-roles.mjs against the real database (apply, then a revoked column must be caught)
+      - name: dev-roles.mjs against the real database (apply, then a revoked column and a role membership must be caught)
         # Own DIRECT_URL for this step only (sslmode=disable, like the one dev-db.yml hands to psql). The summary goes to a
         # temporary file so the grep below reads exactly what this run wrote. Any result other than the two expected ones fails.
         env:
@@ -447,3 +447,20 @@ jobs:
           fi
           grep -qF 'check only: 1 of' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no 'check only: 1 of'"; exit 1; }
           grep -qF 'alarmops_monitor | CustomerOffboarding.steps | SELECT | t | f' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no row for the revoked column"; exit 1; }
+          # A role membership is not seen by has_table_privilege (the roles are NOINHERIT) and roles.sql does not remove it:
+          # the check has to catch it by itself. Apply again first, so only the membership differs.
+          node .github/scripts/dev-roles.mjs
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'GRANT postgres TO alarmops_monitor'
+          : > "$GITHUB_STEP_SUMMARY"
+          set +e
+          node .github/scripts/dev-roles.mjs --check-only
+          code=$?
+          set -e
+          cat "$GITHUB_STEP_SUMMARY"
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE postgres FROM alarmops_monitor'
+          if [ "$code" -ne 1 ]; then
+            echo "::error::dev-roles.mjs --check-only exited $code after GRANT postgres, expected 1"
+            exit 1
+          fi
+          grep -qF 'check only: 1 of' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no 'check only: 1 of' for the membership"; exit 1; }
+          grep -qF 'alarmops_monitor | (role) | MEMBER OF ANY ROLE | f | t' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no row for the membership"; exit 1; }
