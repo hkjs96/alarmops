@@ -8,7 +8,7 @@ import { hasRole, roleReason, useShell } from "@/components/ShellContext";
 import { errorLine } from "@/lib/errors";
 import { kstDateTime } from "@/lib/format";
 import { callAction } from "@/lib/session-ended";
-import { disableOverdueDays, step5Guidance } from "@/lib/bus-status";
+import { disableOverdueDays, step5Guidance, type AccountNumbers } from "@/lib/bus-status";
 import { markOffboardingStep } from "./actions";
 
 const LABEL: Record<OffboardStepKey, string> = {
@@ -44,7 +44,7 @@ function humanDetail(d: string): string | null {
  * The offboarding checklist of a terminated customer (D-43, D-45). Five steps, each DONE / PENDING / MANUAL. An ADMIN
  * marks a MANUAL step done; ALARMS_DELETED needs a note of what was checked (the API refuses it without).
  */
-export function OffboardingCard({ customerId, customerName, off }: { customerId: string; customerName: string; off: Offboarding }) {
+export function OffboardingCard({ customerId, customerName, off, accounts }: { customerId: string; customerName: string; off: Offboarding; accounts?: AccountNumbers }) {
   const shell = useShell();
   const router = useRouter();
   const admin = hasRole(shell.user, "ADMIN");
@@ -64,7 +64,7 @@ export function OffboardingCard({ customerId, customerName, off }: { customerId:
   const overdueDays = disableOverdueDays(off, Date.now());
   const purge = new Date(Date.parse(off.startedAt) + 30 * DAY).toISOString();
 
-  const guidance = (s: OffboardStep) => step5Guidance(s);
+  const guidance = (s: OffboardStep) => step5Guidance(s, accounts);
 
   async function mark() {
     if (!ask || busy || !ready) return;

@@ -74,16 +74,31 @@ export function describeBusAllowlist(s: BusAllowlistStatus | null | undefined, c
 }
 
 export interface Step5Guidance { kind: "wait" | "act" | "manual-path" | "none"; text: string }
+/** this customer's accounts as the console knows them: the AlarmOps id (what the engine writes) and the 12-digit AWS number (what the workflow needs) */
+export type AccountNumbers = ReadonlyArray<{ id: string; awsAccountId: string }> | null | undefined;
+const numbers = (a: ReadonlyArray<{ awsAccountId: string }>) => a.map((x) => x.awsAccountId).join(", ");
+/** the part of the sentence that says which accounts; ids the engine writes are AlarmOps ids, never AWS numbers */
+function whichAccounts(all: AccountNumbers, ids: string[], cut: boolean): string {
+  if (!all) return `The engine named these AlarmOps account ids: ${ids.join(", ")}. They are not AWS account numbers, and the console could not load this customer's 12-digit account numbers: reload the page, or ask the hub / platform team.`;
+  if (all.length === 0) return `The engine named these AlarmOps account ids: ${ids.join(", ")}, but the console found no AWS account for this customer. Ask the hub / platform team.`;
+  const hit = ids.map((i) => all.find((a) => a.id === i));
+  if (!cut && hit.every((h) => h)) return `AWS account numbers that could not be removed: ${numbers(hit as { awsAccountId: string }[])}.`;
+  return `The engine's list of failed accounts is cut or does not match, so treat every account of this customer as failed. AWS account numbers of this customer: ${numbers(all)}.`;
+}
 /** What a person does at offboarding step 5, from what the engine wrote in `detail` (repository merge_bus_removed). */
-export function step5Guidance(step: OffboardStep): Step5Guidance {
+export function step5Guidance(step: OffboardStep, accounts?: AccountNumbers): Step5Guidance {
   if (step.state !== "MANUAL") return { kind: "none", text: "" };
   const d = (step.detail ?? "").trim();
   if (!d) {
-    return { kind: "manual-path", text: "The engine has not judged this step: the central function is not set (pilot or manual path), the customer has 0 accounts, or the first sweep has not run yet. Finish step 4 first. Then, for each account of this customer, run the manual bus-allowlist workflow with action=remove if needed, run describe-event-bus and check there is no acct- statement for this customer. Only then press Mark done." };
+    const list = accounts === undefined || accounts === null ? "The 12-digit account numbers could not be loaded here: reload the page." : accounts.length ? `AWS account numbers of this customer: ${numbers(accounts)}.` : "The console found no AWS account for this customer.";
+    return { kind: "manual-path", text: `The engine has not judged this step: the central function is not set (pilot or manual path), the customer has 0 accounts, or the first sweep has not run yet. Finish step 4 first. ${list} For each of those accounts, run the manual bus-allowlist workflow with action=remove if needed, run describe-event-bus and check there is no acct- statement for this customer. Only then press Mark done.` };
   }
   const failed = /BUS_REMOVE_FAILED:\s*(.*)$/.exec(d);
   if (failed) {
-    return { kind: "act", text: `The engine could not remove: ${failed[1]!.slice(0, 200)}. Emergency manual path: in GitHub Actions run bus-allowlist with action=remove for each of them, run describe-event-bus and check that no acct- statement for them is left, then press Mark done.` };
+    const tail = failed[1]!;
+    const cut = /(외\s*\d+\s*개|and \d+ more|\.\.\.)/.test(tail);
+    const ids = tail.replace(/(외\s*\d+\s*개|and \d+ more)/g, "").split(",").map((x) => x.replace(/\.\.\./g, "").trim()).filter((x) => /^[\w-]+$/.test(x));
+    return { kind: "act", text: `The engine could not remove all accounts. ${whichAccounts(accounts, ids, cut)} Emergency manual path: in GitHub Actions run bus-allowlist with action=remove for each of them (account_id is the 12-digit number), run describe-event-bus and check that no acct- statement for them is left, then press Mark done.` };
   }
   if (/^auto:\s*\d+\/\d+/.test(d)) {
     return { kind: "wait", text: "This is a normal waiting state. It becomes Done automatically when the engine has removed the accounts. If step 4 is not done yet, do step 4 first. Do not Mark done now: the engine does not change Done again once it is set." };
