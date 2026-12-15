@@ -1,8 +1,9 @@
 /** #355: the folded title keeps a visible open/closed letter (display:flex removes the browser's own marker), at 44px. */
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+const css = readFileSync(join(process.cwd(), "src/app/globals.css"), "utf8");
 const rule = (sel: string) => new RegExp(`${sel.replace(/[.[\]()]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
 
 describe("summary.ob-sum marker", () => {
