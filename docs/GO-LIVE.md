@@ -319,7 +319,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 | 증상 | 원인과 할 일 |
 |---|---|
-| 500, 터미널에 `column "…" does not exist` | 0)의 `dev-db`가 아직 안 끝났거나 실패했다(승인 대기 포함) |
+| 500, 터미널에 `column "…" does not exist` | 0)의 `dev-db`가 아직 안 끝났거나 실패했다(승인 대기 포함). 계정 화면·API가 `busAllowedAt` 등 bus 열이 없다고 500이면(#347 뒤) 콘솔이 쓰는 DB에 0012가 없는 것이다: 개발 DB는 `dev-db`, 운영 DB는 `prod-db`를 먼저 실행한다(`docs/SETUP-PROD-DB.md` 5단계 체크리스트) |
 | 500, 터미널에 `[api] unhandled … error: 'Error'` (`code=` 없음) | DB 연결을 기다리다 시간 초과. `DATABASE_POOL_MAX=10`을 붙였는지 본다. 그래도 나면 허브에 그 줄을 보낸다 |
 | 500, 터미널에 `ECONNREFUSED`나 timeout | DB에 붙지 못했다. `.env`의 `DATABASE_URL`을 다시 확인한다 |
 | 화면에 `NOT_CONFIGURED`(503) | `DATABASE_URL`이 비어 있다. 2-2를 다시 본다 |
@@ -1260,7 +1260,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    aws events describe-event-bus --name alarmops-central --profile dev --query Policy --output text
    ```
    출력에 `acct-<12자리>` 문장이 보이고, `bus-policy` 알림 메일 1통이 왔는지 본다. 없으면 실패 코드로 조치한다.
-   **#328 병합 전이거나 파일럿 계정이면 문장이 없는 것이 정상이다**(연결 확인이 함수를 부르지 않는다). 이 경우 Actions → **bus-allowlist** → `action=add`, `account_id`·`confirm`에 계정 ID 12자리를 같게 넣고 `central-bus` 환경 승인을 눌러 수동 추가한 뒤 위 명령을 다시 실행해 `acct-<12자리>`를 확인한다. `reference`에는 콘솔 연결 id만 넣는다(실행 요약에 그대로 남으므로 ExternalId 등 비밀값을 넣지 않는다).
+   **#328 병합 전이거나 파일럿 계정이면 문장이 없는 것이 정상이다**(연결 확인이 함수를 부르지 않는다). 이 경우 Actions → **bus-allowlist** → `action=add`, `account_id`·`confirm`에 계정 ID 12자리를 같게 넣고 `central-bus` 환경 승인을 눌러 수동 추가한 뒤 위 명령을 다시 실행해 `acct-<12자리>`를 확인한다. `reference`에는 콘솔 연결 id만 넣는다(실행 요약에 그대로 남으므로 ExternalId 등 비밀값을 넣지 않는다). 수동으로 넣은 계정은 콘솔·API의 허용 목록 상태(`busAllowlistStatus`)가 `NONE`이나 `ADD_FAILED`로 보일 수 있다(엔진 기록만 보기 때문, #347). 이때 실제 허용 여부는 위 `describe-event-bus` 결과로 판단한다.
 
    | 연결 확인 실패 코드 | 뜻과 조치 |
    |---|---|

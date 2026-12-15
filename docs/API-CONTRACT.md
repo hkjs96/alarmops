@@ -323,7 +323,6 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
   - **로그 키** `bus.allow_added`, `bus.allow_removed`, `bus.allow_failed`, `bus.allow_skipped`, `bus.allow_deferred`, `bus.record_failed`, `bus.sweep_failed`. 필드는 `cloudAccountId`, `action`, `reason`, `result`, `code`뿐이다.
   - **1부 범위.** ④ 완료 때 계정 비활성화, ⑤ 자동 DONE, 계정 삭제 409는 2부(#328b)다. 1부의 sweep 대상은 0012 백필로 `disabled=true`가 된 계정과 보관 정리로 `disabled`·`connectionPurgedAt`이 채워진 계정이다.
 
-
 - **버스 허용 목록 상태 요약 `busAllowlistStatus`(D-68, #347).** 계정 목록 items·POST 201·PATCH 200·`GET /accounts/{id}/status`에 `busAllowlistStatus: { state, code, at }`가 있다. 세 키는 항상 있고 값이 없으면 `null`이다(`at`은 ISO). API는 DB의 bus 열을 읽기만 한다(쓰기는 엔진, §7).
   - `state`는 5개이고 판정 순서는 이렇다. ① `disabled`이거나 `connectionPurgedAt`이 있으면: `busRemovedAt`이 있으면 `REMOVED`(`at`=`busRemovedAt`, `code` null), 없으면 `REMOVE_PENDING`(`busLastFailedAt`이 있으면 `code`와 `at`=`busLastFailedAt`, 없으면 둘 다 null; 이 실패가 disable 전 add 실패인지 remove 실패인지는 구분하지 않는다). ② 그 밖에 `busAllowedAt`이 있고 `busRemovedAt`이 NULL이면 `ALLOWED`(`at`=`busAllowedAt`, `code` null). ③ 그 밖에 `busLastFailedAt`이 있으면 `ADD_FAILED`(`code`, `at`=`busLastFailedAt`). ④ 그 밖에 `busRemovedAt`이 있으면 `REMOVED`(`at`=`busRemovedAt`; SQL로 다시 켠 계정이 여기이고 다음 연결 확인 때 다시 add된다). ⑤ 그 밖에는 `NONE`(`code`·`at` null).
   - 판정은 "add 성공은 실패열과 `busRemovedAt`을 비운다", "remove 기록은 `busAllowedAt`보다 늦을 때만 한다"는 엔진 규칙에만 기대고 시각을 비교하지 않는다(시계 오차 무관).
