@@ -1,0 +1,101 @@
+import { OFFBOARD_DISABLE_OVERDUE_DAYS } from "@alarmops/core";
+import type { BusAllowlistStatus, Offboarding, OffboardStep, RoleCheckStatus } from "@/lib/api/types";
+import type { RoleTone } from "@/lib/onboarding";
+
+/**
+ * Words for the bus allow-list state (API-CONTRACT "busAllowlistStatus", D-68; GO-LIVE 7-3 / 7-4) and for offboarding steps 4 and 5.
+ * The state is what the engine recorded, not the live bus policy: a hand-added (bus-allowlist workflow) account can look NONE or ADD_FAILED.
+ */
+export type Shape = "chk" | "dot" | "tri" | "dash";
+export interface BusDescription {
+  state: BusAllowlistStatus["state"] | "UNKNOWN"; label: string; tone: RoleTone; shape: Shape;
+  /** what the state means */ reason: string;
+  /** what the person does next */ hint: string;
+  needsStackUpdate: boolean;
+  /** the code when it is on the fixed list (never an arbitrary string) */ code: string | null;
+}
+
+const KNOWN = new Set([
+  "INVALID_REQUEST", "INVALID_ACCOUNT", "INVALID_REASON", "INVALID_EXTERNAL_ID", "DENIED_ACCOUNT", "ASSUME_ROLE_FAILED", "ACCOUNT_MISMATCH", "CONFIG",
+  "DESCRIBE_FAILED", "PUT_FAILED", "VERIFY_FAILED", "REMOVE_FAILED", "STILL_ALLOWED", "INTERNAL",
+  "FUNCTION_ERROR", "BAD_RESPONSE", "INVOKE_TIMEOUT", "INVOKE_FAILED", "ACCOUNT_GONE",
+]);
+const CHECK = "Run describe-event-bus and look for a statement named acct-<the 12 digit account id>.";
+const MANUAL_NOTE = `An account added by hand with the manual bus-allowlist workflow can still show this, because that path does not write the record. ${CHECK}`;
+const RETRY = "The next connection check tries again. Check connection again; if it keeps failing, tell the hub / platform team.";
+const CENTRAL = "This is a problem on the central side. Tell the hub / platform team. If it is urgent, use the emergency manual bus-allowlist workflow (action=add), then confirm with describe-event-bus.";
+
+function failure(code: string | null, reader: RoleCheckStatus | undefined): { reason: string; hint: string; needsStackUpdate: boolean } {
+  if (code === "ASSUME_ROLE_FAILED") {
+    if (reader === "OK") {
+      return {
+        reason: "The central function could not assume the customer's Reader role, although the Reader check just passed. The customer's stack is most likely an old template.",
+        hint: `Customer stack update needed: the customer updates the stack once (GO-LIVE 7-3, for accounts installed before the change). Until then, add the account with the emergency manual bus-allowlist workflow. ${MANUAL_NOTE}`,
+        needsStackUpdate: true,
+      };
+    }
+    return {
+      reason: "The central function could not assume the customer's Reader role. Either the stack is not installed, the stack is an old template, or the ExternalId differs.",
+      hint: `Check that the customer created the stack in ap-northeast-2, that it is the current template (an old template is the usual cause) and that the ExternalId matches the one in the kit (GO-LIVE 7-4). ${MANUAL_NOTE}`,
+      needsStackUpdate: false,
+    };
+  }
+  switch (code) {
+    case "ACCOUNT_MISMATCH": return { reason: "The Reader role that answered belongs to a different account than the one registered.", hint: "Check the account ID entered in step 1 of the wizard against the customer's AWS account number, then check the connection again.", needsStackUpdate: false };
+    case "DENIED_ACCOUNT": return { reason: "The account is the central account itself or is on the deny list, so it cannot be added.", hint: "Check the account ID. If it is right, tell the hub / platform team.", needsStackUpdate: false };
+    case "DESCRIBE_FAILED": case "PUT_FAILED": case "VERIFY_FAILED": return { reason: "The central function failed to read, change or verify the bus policy.", hint: CENTRAL, needsStackUpdate: false };
+    case "CONFIG": case "INTERNAL": return { reason: "The bootstrap stack's function is misconfigured or failed inside.", hint: "Tell the hub / platform team. The function setting or its code needs a look. Checking again will not fix it.", needsStackUpdate: false };
+    default: return { reason: "The last attempt to add this account failed.", hint: RETRY, needsStackUpdate: false };
+  }
+}
+
+export function describeBusAllowlist(s: BusAllowlistStatus | null | undefined, ctx?: { reader?: RoleCheckStatus }): BusDescription {
+  const base = { needsStackUpdate: false, code: null as string | null };
+  if (!s || typeof s !== "object" || typeof s.state !== "string") {
+    return { ...base, state: "UNKNOWN", label: "Unknown", tone: "off", shape: "dash", reason: "This server did not send the allow-list state.", hint: `The state may be out of date. ${CHECK}` };
+  }
+  const code = s.code === null || s.code === undefined ? null : KNOWN.has(s.code) ? s.code : "OTHER";
+  switch (s.state) {
+    case "ALLOWED": return { ...base, state: "ALLOWED", label: "On the bus allow list", tone: "ok", shape: "chk", reason: "The engine added this account to the central event bus allow list.", hint: "" };
+    case "NONE": return {
+      ...base, state: "NONE", label: "No allow-list record yet", tone: "wait", shape: "tri",
+      reason: "The engine has not recorded an add for this account. That can mean: the connection was not checked yet, the Reader check failed so no add was tried, the central function is not set (pilot or manual path), or the add was put off.",
+      hint: `This record alone does not tell what the bus policy says. Check connection after the customer's stack exists. ${MANUAL_NOTE}`,
+    };
+    case "ADD_FAILED": { const f = failure(code, ctx?.reader); return { ...f, state: "ADD_FAILED", label: "Add failed", tone: "fail", shape: "dot", code }; }
+    case "REMOVE_PENDING": return {
+      ...base, code, state: "REMOVE_PENDING", label: "Removal pending", tone: "wait", shape: "tri",
+      reason: code ? "The account is disabled and still waits to be removed from the allow list. The last attempt failed." : "The account is disabled and waits to be removed from the allow list.",
+      hint: code ? "The next sweep tries again. If it keeps failing, tell the hub / platform team." : "The engine removes it on its next sweep.",
+    };
+    case "REMOVED": return { ...base, state: "REMOVED", label: "Removed from allow list", tone: "off", shape: "dash", reason: "The engine removed this account from the central event bus allow list.", hint: "" };
+    default: return { ...base, state: "UNKNOWN", label: "Unknown", tone: "off", shape: "dash", reason: "This server sent a state the console does not know.", hint: `The state may be out of date. ${CHECK}` };
+  }
+}
+
+export interface Step5Guidance { kind: "wait" | "act" | "manual-path" | "none"; text: string }
+/** What a person does at offboarding step 5, from what the engine wrote in `detail` (repository merge_bus_removed). */
+export function step5Guidance(step: OffboardStep): Step5Guidance {
+  if (step.state !== "MANUAL") return { kind: "none", text: "" };
+  const d = (step.detail ?? "").trim();
+  if (!d) {
+    return { kind: "manual-path", text: "The engine has not judged this step: the central function is not set (pilot or manual path), the customer has 0 accounts, or the first sweep has not run yet. Finish step 4 first. Then, for each account of this customer, run the manual bus-allowlist workflow with action=remove if needed, run describe-event-bus and check there is no acct- statement for this customer. Only then press Mark done." };
+  }
+  const failed = /BUS_REMOVE_FAILED:\s*(.*)$/.exec(d);
+  if (failed) {
+    return { kind: "act", text: `The engine could not remove: ${failed[1]!.slice(0, 200)}. Emergency manual path: in GitHub Actions run bus-allowlist with action=remove for each of them, run describe-event-bus and check that no acct- statement for them is left, then press Mark done.` };
+  }
+  if (/^auto:\s*\d+\/\d+/.test(d)) {
+    return { kind: "wait", text: "This is a normal waiting state. It becomes Done automatically when the engine has removed the accounts. If step 4 is not done yet, do step 4 first. Do not Mark done now: the engine does not change Done again once it is set." };
+  }
+  return { kind: "none", text: "" };
+}
+
+const DAY = 86_400_000;
+/** whole days since the offboarding started when step 4 is overdue (same rule as the digest: core OFFBOARD_DISABLE_OVERDUE_DAYS, inclusive), else null */
+export function disableOverdueDays(off: Offboarding, now: Date | number): number | null {
+  if (off.completedAt) return null;
+  if (off.steps.some((s) => s.key === "ACCOUNTS_DISABLED" && s.state === "DONE")) return null;
+  const days = Math.floor(((typeof now === "number" ? now : now.getTime()) - Date.parse(off.startedAt)) / DAY);
+  return days >= OFFBOARD_DISABLE_OVERDUE_DAYS ? days : null;
+}

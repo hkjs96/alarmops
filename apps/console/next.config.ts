@@ -27,8 +27,11 @@ const config: NextConfig = {
   // specifiers (NodeNext style); webpack is told to try `.ts` for them.
   transpilePackages: ["@alarmops/design-system", "@alarmops/api", "@alarmops/core", "@alarmops/store-sql"],
   serverExternalPackages: ["pg", "@electric-sql/pglite"],
-  webpack(cfg) {
+  webpack(cfg, { isServer, webpack }) {
     cfg.resolve ??= {};
+    // A client component reads one constant from @alarmops/core (OFFBOARD_DISABLE_OVERDUE_DAYS). The core index also
+    // exports hash.ts, which imports node:crypto; the browser bundle gets an empty module for it (nothing there calls it).
+    if (!isServer) cfg.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:crypto$/, (r: { request: string }) => { r.request = "data:text/javascript,export const createHash = () => { throw new Error('node:crypto is not available in the browser'); };"; }));
     cfg.resolve.extensionAlias = { ...(cfg.resolve.extensionAlias ?? {}), ".js": [".ts", ".tsx", ".js"] };
     return cfg;
   },

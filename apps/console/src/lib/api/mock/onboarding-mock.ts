@@ -71,7 +71,7 @@ export function createOnboardingStore(): OnboardingStore {
     accounts: [{
       id: "acc_mirae_1", customerId: "cus_mirae", serviceId: null, awsAccountId: "481220935017", alias: "mirae-prod", environment: "PRD", regions: ["ap-northeast-2"],
       externalId: externalIdFor("481220935017", 0), alarmWriterEnabled: true, tagWriterEnabled: false, remediatorEnabled: false, stackVersion: "1.0.0", disabled: false,
-      lastCheckedAt: "2026-11-09T01:00:00Z", createdAt: "2026-10-01T00:00:00Z", readyAt: null, lastCommandAt: null,
+      lastCheckedAt: "2026-11-09T01:00:00Z", createdAt: "2026-10-01T00:00:00Z", busAllowlistStatus: { state: "ALLOWED", code: null, at: "2026-10-01T00:05:00Z" }, readyAt: null, lastCommandAt: null,
       roleStatus: { reader: "OK", eventForwarder: "OK", alarmWriter: "OK" }, firstEventAt: "2026-10-02T00:00:00Z", lastEventAt: "2026-11-09T00:55:00Z",
     }],
   };
@@ -284,7 +284,7 @@ export function createOnboardingApi(x: Ctx): OnboardingApi {
       const a: MockAccount = {
         id: `acc_${b.awsAccountId}`, customerId, serviceId, awsAccountId: b.awsAccountId, alias: b.alias?.trim() || null, environment: b.environment ?? null, regions: b.regions ?? ["ap-northeast-2"],
         externalId: externalIdFor(b.awsAccountId, s.accounts.length), alarmWriterEnabled: b.alarmWriterEnabled ?? false, tagWriterEnabled: b.tagWriterEnabled ?? false, remediatorEnabled: b.remediatorEnabled ?? false,
-        stackVersion: null, disabled: false, lastCheckedAt: null, createdAt: iso(), readyAt: null, lastCommandAt: null, roleStatus: {}, firstEventAt: null, lastEventAt: null,
+        stackVersion: null, disabled: false, lastCheckedAt: null, createdAt: iso(), busAllowlistStatus: { state: "NONE", code: null, at: null }, readyAt: null, lastCommandAt: null, roleStatus: {}, firstEventAt: null, lastEventAt: null,
       };
       s.accounts.push(a);
       return view(a);
@@ -318,6 +318,7 @@ export function createOnboardingApi(x: Ctx): OnboardingApi {
       const st: AccountStatus = {
         accountId: a.id, customerId: a.customerId, awsAccountId: a.awsAccountId, roles: ROLE_KEYS.map((k) => roleOf(a, k)),
         lastCheckedAt: a.lastCheckedAt, firstEventAt: a.firstEventAt, lastEventAt: a.lastEventAt, stackVersion: a.stackVersion, disabled: a.disabled,
+        busAllowlistStatus: structuredClone(a.busAllowlistStatus),
       };
       return st;
     },
