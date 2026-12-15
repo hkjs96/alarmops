@@ -737,9 +737,12 @@ test('SETUP-PROD-DB step 5: role_table_grants counts the tables with a table-lev
 // A copy is the only way to run it here (a column privilege is decided by exactly its column list); grants.test.ts covers the real one.
 const SQL = {
   digestOverdue: `SELECT "customerId", "startedAt" FROM "CustomerOffboarding"
-WHERE "completedAt" IS NULL AND COALESCE("steps"->'ACCOUNTS_DISABLED'->>'state', '') <> 'DONE' AND "startedAt" <= $1::timestamptz - interval '14 days'
+WHERE "completedAt" IS NULL AND COALESCE("steps"->'ACCOUNTS_DISABLED'->>'state', '') <> 'DONE' AND "startedAt" <= $1::timestamptz - make_interval(days => $2::int)
 ORDER BY "startedAt", "customerId"`,
 };
+// The day count is passed like the monitor passes OFFBOARD_DISABLE_OVERDUE_DAYS (packages/core/src/digest.ts); this script runs without
+// the workspace build, so the value is repeated here and the boundary assertions below pin it.
+const OVERDUE_DAYS = 14;
 
 test('monitor (#328b): CustomerOffboarding customerId, startedAt, completedAt, steps are readable; reason, startedByUserId, SELECT * and UPDATE are denied', async () => {
   const q = (text, params = []) => monitor.query(text, params);
@@ -766,12 +769,12 @@ test('monitor (#328b): SQL.digestOverdue as the monitor role returns the delayed
   const to = new Date().toISOString();
   const seed = (days, steps = '{}', completed = null) => owner.query(
     `UPDATE "CustomerOffboarding" SET "startedAt" = $1::timestamptz - make_interval(days => $2::int), steps = $3::jsonb, "completedAt" = $4 WHERE "customerId" = $5`, [to, days, steps, completed, ID]);
-  const ids = async () => (await q(SQL.digestOverdue, [to])).rows.map((x) => x.customerId);
+  const ids = async () => (await q(SQL.digestOverdue, [to, OVERDUE_DAYS])).rows.map((x) => x.customerId);
   try {
     await seed(13);
     assert.deepEqual(await ids(), [], 'the 13th day is not overdue');
     await seed(14);
-    const r = await q(SQL.digestOverdue, [to]);
+    const r = await q(SQL.digestOverdue, [to, OVERDUE_DAYS]);
     assert.deepEqual(r.rows.map((x) => x.customerId), [ID], 'the 14th day is overdue (the delayed row the test seeded)');
     assert.ok(r.rows[0].startedAt instanceof Date);
     await seed(40, JSON.stringify({ ACCOUNTS_DISABLED: { state: 'DONE', at: to } }));
