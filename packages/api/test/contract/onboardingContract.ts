@@ -240,6 +240,20 @@ export function onboardingContract(make: MakeApiFixture): void {
       const wide: AuthContext = { userId: 'usr_wide', kind: 'INTERNAL', customerIds: ['cus_mirae'], role: 'ADMIN', subScopes: [{ customerId: 'cus_mirae' }] };
       expect((await w.call(wide, 'GET', `/accounts/${accId}/status`)).status).toBe(200);
       expect((await w.call(wide, 'GET', '/customers/cus_mirae/accounts')).status).toBe(200);
+      // The narrowed user still sees the customer in the scope tree, so the 404 on list/create comes from the
+      // customer-wide check, not from the customer missing from the tree.
+      for (const sub of [{ projectId: 'prj_core' }, { serviceId: 'svc_pay' }]) {
+        const tree = body(await w.call(narrowed(sub, 'ADMIN'), 'GET', '/scope-tree')).customers as Array<{ id: string }>;
+        expect(tree.map((c) => c.id), JSON.stringify(sub)).toContain('cus_mirae');
+      }
+      // customerWide is "some entry covers the whole customer": a narrow entry plus a whole-customer entry is let in,
+      // two narrow entries are not.
+      const mixed: AuthContext = { ...wide, userId: 'usr_mixed', subScopes: [{ customerId: 'cus_mirae', projectId: 'prj_core' }, { customerId: 'cus_mirae' }] };
+      expect((await w.call(mixed, 'GET', `/accounts/${accId}/status`)).status).toBe(200);
+      expect((await w.call(mixed, 'GET', '/customers/cus_mirae/accounts')).status).toBe(200);
+      const twoNarrow: AuthContext = { ...wide, userId: 'usr_two', subScopes: [{ customerId: 'cus_mirae', projectId: 'prj_core' }, { customerId: 'cus_mirae', serviceId: 'svc_pay' }] };
+      expect((await w.call(twoNarrow, 'GET', `/accounts/${accId}/status`)).status).toBe(404);
+      expect((await w.call(twoNarrow, 'GET', '/customers/cus_mirae/accounts')).status).toBe(404);
     });
 
     it('PATCH: toggles set or clear the derived ARN, alias/environment/regions change, unknown keys and an empty body are 400', async () => {
