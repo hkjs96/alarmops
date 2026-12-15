@@ -26,7 +26,7 @@
 
 ## MSP가 확인하는 일
 
-콘솔의 해지 체크리스트(D-43)에서 `ALARMS_DELETED`, `CUSTOMER_STACK_REMOVED`, `ACCOUNTS_DISABLED`, `BUS_ALLOWLIST_REMOVED` 순으로 닫는다. ①~④는 사람이 근거를 보고 완료로 표시한다. **④ `ACCOUNTS_DISABLED`를 완료로 표시하면 그 고객의 계정이 모두 비활성(`disabled=true`)이 된다(#328, 되돌리는 버튼 없음).** ⑤ `BUS_ALLOWLIST_REMOVED`는 엔진이 정한다(아래 3번).
+콘솔의 해지 체크리스트(D-43)에서 `ALARMS_DELETED`, `CUSTOMER_STACK_REMOVED`, `ACCOUNTS_DISABLED`, `BUS_ALLOWLIST_REMOVED` 순으로 닫는다. `MANUAL`인 단계는 사람이 근거를 보고 완료로 표시한다(자동으로 정해지는 단계는 콘솔이 DONE으로 보인다). **④ `ACCOUNTS_DISABLED`를 완료로 표시하면 그 고객의 계정이 모두 비활성(`disabled=true`)이 된다(#328, 되돌리는 버튼 없음).** ⑤ `BUS_ALLOWLIST_REMOVED`는 엔진이 정한다(아래 3번).
 
 1. **연결 확인이 실패해야 한다.** 콘솔의 해당 계정에서 연결 확인(`CHECK_CONNECTION`)을 실행한다. 스택이 지워졌다면 모든 역할이 `DENIED`(역할이 없어 AssumeRole 거부)여야 한다. 하나라도 `OK`이면 아직 스택이 남아 있다. 고객에게 되묻는다. 해지 고객은 ACCOUNTS_DISABLED가 되어 연결 확인이 `CAPABILITY_DISABLED`/`MISSING`으로 끝나기도 한다. 둘 다 "연결이 끊겼다"는 뜻이며, 확인 시점이 비활성 처리 전이면 `DENIED`가 근거다.
 
