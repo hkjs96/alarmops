@@ -95,11 +95,11 @@ export function pickEmailRecipients(staff: DigestStaff, now: Date): DigestRecipi
   return out;
 }
 
-/** Counts per customer. No titles, no account or customer ids. Empty: the single line "해당 없음". */
+/** Counts per customer. No titles, no account or customer ids. Nothing at all (empty and no step 4 overdue): the single line "해당 없음". */
 export function digestText(businessDay: string, data: DigestData): string {
-  const d: Digest = buildDigest({ businessDay, digestAt: new Date(0), from: new Date(0), to: new Date(0) }, data);
+  const d: Digest = buildDigest({ businessDay, digestAt: new Date(0), from: new Date(0), to: (digestWindowFor(businessDay) ?? { to: digestInstant(businessDay) }).to }, data);
   const head = `[AlarmOps] ${businessDay} 업무일 요약`;
-  if (d.empty) return `${head}: 해당 없음`;
+  if (d.empty && d.offboardingOverdue.length === 0) return `${head}: 해당 없음`;
   const lines = [head];
   const section = (title: string, items: string[]): void => {
     if (!items.length) return;
@@ -108,6 +108,7 @@ export function digestText(businessDay: string, data: DigestData): string {
   };
   section(`정지 고객의 인시던트 (${d.totals.suspendedCustomers}곳, ${d.totals.suspendedIncidents}건)`, d.suspended.map((s) => `${s.customerName}: ${s.incidents}건`));
   section(`해지 고객의 잔여 이벤트 (${d.totals.residualCustomers}곳)`, d.terminatedResiduals.map((r) => `${r.customerName}: 연결 ${r.sources}개, 누적 ${r.totalEvents}건`));
+  section(`해지 체크리스트 ④ 지연 (${d.offboardingOverdue.length}곳)`, d.offboardingOverdue.map((o) => `${o.customerName}: 해지 ${o.days}일째`));
   return lines.join('\n');
 }
 

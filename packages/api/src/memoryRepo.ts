@@ -2,7 +2,7 @@
  * In-memory ApiRepository on top of the tick store, so the API and the tick see one world.
  * Scope is applied inside every read, the same way the SQL adapter must do it. Tests and local runs only.
  */
-import { MemoryTickStore, handoverOf, incidentMute, type DigestData, type PurgeLogEntry, type RetentionStage, parseSnapshot, type AuditInput, type Contact, type IncidentRow, type PagingConfig, type Severity } from '@alarmops/core';
+import { MemoryTickStore, handoverOf, incidentMute, OFFBOARD_DISABLE_OVERDUE_DAYS, type DigestData, type PurgeLogEntry, type RetentionStage, parseSnapshot, type AuditInput, type Contact, type IncidentRow, type PagingConfig, type Severity } from '@alarmops/core';
 import { inScope, nodeVisible, seesCustomer, type Role, type ScopeFilter } from './auth.js';
 import { emailDomain, normalizeEmail } from './usersApi.js';
 import { isFreeMail } from './onboardingApi.js';
@@ -411,7 +411,14 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
       if (!hit.length) continue;
       terminated.push({ customerId: cid, customerName: this.customers.get(cid)?.name ?? cid, sources: hit.length, lastEventAt: new Date(Math.max(...hit.map((r) => r.lastAt.getTime()))), totalEvents: rs.reduce((n, r) => n + r.count, 0) });
     }
-    return { suspended: [...by.values()], terminatedResiduals: terminated };
+    // D-68 step 4 overdue (whole customers only, like the residuals): not completed, step 4 not DONE, started 14+ days before the window end.
+    const overdue: DigestData['offboardingOverdue'] = [];
+    for (const [cid, o] of this.offboardings) {
+      if (!inScope(scope, { customerId: cid, projectId: null, serviceId: null })) continue;
+      if (o.completedAt || o.steps.ACCOUNTS_DISABLED?.state === 'DONE' || o.startedAt.getTime() > to.getTime() - OFFBOARD_DISABLE_OVERDUE_DAYS * 86_400_000) continue;
+      overdue.push({ customerId: cid, customerName: this.customers.get(cid)?.name ?? cid, startedAt: o.startedAt });
+    }
+    return { suspended: [...by.values()], terminatedResiduals: terminated, offboardingOverdue: overdue };
   }
   // ───────────── customer status / offboarding (D-43) ─────────────
   private statusVersionOf(customerId: string): number {
@@ -463,7 +470,11 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     if (key === 'ALARMS_DELETED' && st.state !== 'MANUAL') return 'NOT_ALLOWED';
     o.steps[key] = { ...st, state: 'DONE', at: at.toISOString(), byUserId: userId, ...(detail ? { detail } : {}) };
     if (OFFBOARD_STEP_KEYS.every((k) => o.steps[k].state === 'DONE') && !o.completedAt) o.completedAt = at;
-    this.audits.push(audit);
+    let accountsDisabled = 0;
+    if (key === 'ACCOUNTS_DISABLED') { // D-68: step 4 means the customer's accounts are off; the engine's sweep then removes them from the bus allow list
+      for (const a of this.accounts.values()) if (a.customerId === customerId && !a.disabled) { a.disabled = true; accountsDisabled += 1; }
+    }
+    this.audits.push(key === 'ACCOUNTS_DISABLED' ? { ...audit, after: { ...((audit.after as Record<string, unknown> | null) ?? {}), accountsDisabled } } : audit);
     return 'OK';
   }
   async cloudAccountIds(customerId: string): Promise<string[]> {
@@ -540,11 +551,19 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     this.audits.push({ ...audit, customerId, targetId: accountId });
     return 'OK';
   }
-  async deleteAccount(customerId: string, accountId: string, audit: AuditTemplate) {
+  async deleteAccount(customerId: string, accountId: string, audit: AuditTemplate, disable: AuditTemplate | null = null, busGuard = true) {
     const org = this.accounts.get(accountId);
     if (!org || org.customerId !== customerId) return 'NOT_FOUND' as const;
     if ((this.customers.get(customerId)?.status ?? 'ACTIVE') === 'TERMINATED') return 'CUSTOMER_TERMINATED' as const;
     if (this.accountsWithResources.has(accountId)) return 'IN_USE' as const;
+    if (busGuard && !org.busRemovedAt) { // D-68: still on (or never taken off) the bus allow list
+      if (!disable) return 'BUS_ALLOWLIST_PENDING' as const;
+      if (!org.disabled) {
+        org.disabled = true;
+        this.audits.push({ ...disable, customerId, targetId: accountId });
+      }
+      return 'DISABLED_PENDING' as const;
+    }
     this.accounts.delete(accountId);
     this.accountMeta.delete(accountId);
     this.audits.push({ ...audit, customerId, targetId: accountId });

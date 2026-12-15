@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { T0 } from '../../../core/test/world.js';
 import { USERS, body } from '../helpers.js';
 import { cworld, type CWorld, type MakeApiFixture } from './apiContract.js';
-import type { MemoryApiStore } from '../../src/index.js';
+import type { AuthContext, MemoryApiStore } from '../../src/index.js';
 
 const DAY = 86_400_000;
 const day = (n: number): Date => new Date(T0.getTime() + n * DAY);
@@ -272,6 +272,71 @@ export function retentionContract(make: MakeApiFixture): void {
       // The window moves on: the day after, the same events are not repeated.
       w.sim.now = new Date('2026-11-11T02:00:00Z');
       expect(body(await w.call(USERS.viewer, 'GET', '/digests/latest'))).toMatchObject({ businessDay: '2026-11-11', suspended: [], terminatedResiduals: [], empty: true });
+    });
+  });
+
+  // #328b / D-68: "해지 체크리스트 ④ 지연" — a terminated customer whose step 4 (ACCOUNTS_DISABLED) is still open 14 days after the offboarding started.
+  describe('digest: offboarding step 4 overdue (D-68)', () => {
+    // T0 is Monday 12:00 KST; at Tue 11:00 KST the latest window ends at (`to`) Tue 10:00 KST = 2026-11-10T01:00:00Z.
+    const NOW = new Date('2026-11-10T02:00:00Z');
+    const TO = new Date('2026-11-10T01:00:00Z');
+    const startedDaysBefore = (n: number, extraMs = 0): Date => new Date(TO.getTime() - n * DAY + extraMs);
+    const digest = async (who: AuthContext = USERS.viewer as AuthContext) => { w.sim.now = NOW; return body(await w.call(who, 'GET', '/digests/latest')); };
+    const overdueIds = (d: any): string[] => (d.offboardingOverdue as Array<{ customerId: string }>).map((r) => r.customerId).sort();
+    const markStep4 = (cid = 'cus_mirae') => w.call(USERS.minjae, 'PATCH', `/customers/${cid}/offboarding`, { body: { key: 'ACCOUNTS_DISABLED', state: 'DONE', detail: 'checked' } });
+
+    it('boundary: started 13 days before the window end is not overdue, 14 days is; a finished step 4 or a completedAt takes the customer out', async () => {
+      await open();
+      await terminate();
+      await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(13) });
+      expect(overdueIds(await digest())).toEqual([]);
+      await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(14, 60_000) }); // a minute short of 14 days: the contract says "14 days or more"
+      expect(overdueIds(await digest())).toEqual([]);
+      await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(14) }); // exactly 14 days: included
+      const d = await digest();
+      expect(overdueIds(d)).toEqual(['cus_mirae']);
+      expect(d.offboardingOverdue).toMatchObject([{ customerId: 'cus_mirae', customerName: 'Mirae Pay' }]);
+      expect(d.offboardingOverdue[0].startedAt).toBe(startedDaysBefore(14).toISOString());
+      await w.fx.patchOffboarding('cus_mirae', { completedAt: day(1) });
+      expect(overdueIds(await digest()), 'completedAt set').toEqual([]);
+      await w.fx.patchOffboarding('cus_mirae', { completedAt: null });
+      expect(overdueIds(await digest())).toEqual(['cus_mirae']);
+      expect((await markStep4()).status).toBe(200);
+      expect(overdueIds(await digest()), 'step 4 DONE').toEqual([]);
+    });
+
+    it('a customer that is not TERMINATED has no offboarding and is never overdue', async () => {
+      await open();
+      await w.fx.setCustomerStatus('cus_hanbit', 'SUSPENDED');
+      expect(overdueIds(await digest())).toEqual([]);
+    });
+
+    it('staff narrowed to some customers get no overdue row of the others (no name, no id)', async () => {
+      await open();
+      await terminate();
+      await terminate('cus_hanbit', 'Hanbit Retail');
+      await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(20) });
+      await w.fx.patchOffboarding('cus_hanbit', { startedAt: startedDaysBefore(20) });
+      expect(overdueIds(await digest())).toEqual(['cus_hanbit', 'cus_mirae']);
+      const onlyHanbit = await digest({ ...USERS.haeun, customerIds: ['cus_hanbit'] });
+      expect(overdueIds(onlyHanbit)).toEqual(['cus_hanbit']);
+      expect(JSON.stringify(onlyHanbit)).not.toMatch(/Mirae|cus_mirae/);
+      const onlyMirae = await digest({ ...USERS.haeun, customerIds: ['cus_mirae'] });
+      expect(overdueIds(onlyMirae)).toEqual(['cus_mirae']);
+      expect(JSON.stringify(onlyMirae)).not.toMatch(/Hanbit|cus_hanbit/);
+      expect(overdueIds(await digest({ ...USERS.haeun, customerIds: [] }))).toEqual([]);
+    });
+
+    it('a day with only an overdue offboarding stays empty:true with zero totals, and still lists the customer', async () => {
+      await open();
+      await terminate();
+      await w.fx.patchOffboarding('cus_mirae', { startedAt: startedDaysBefore(30) });
+      const d = await digest();
+      expect(d.empty).toBe(true);
+      expect(d.totals).toEqual({ suspendedIncidents: 0, suspendedCustomers: 0, residualCustomers: 0 });
+      expect(d.suspended).toEqual([]);
+      expect(d.terminatedResiduals).toEqual([]);
+      expect(overdueIds(d)).toEqual(['cus_mirae']);
     });
   });
 

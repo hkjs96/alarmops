@@ -450,7 +450,7 @@ test('(b) engine cannot approve its own remediation, nor rewrite the identity of
 // ------------------------------------------------------------------------------------------ alarmops_monitor (#39)
 // Source: the D-44 watcher and the D-46 10:00 digest. Column lists are the contract (D-56 12/3 addendum): no phone,
 // no externalId, no token hashes, no incident titles / account ids, nothing on SlackMessage.
-const MONITOR_TABLES = ['Contact', 'Customer', 'DigestDelivery', 'Incident', 'Leave', 'MonitorAlertState', 'NotificationChannel', 'OffboardResidual', 'Override', 'Rotation', 'RotationMember', 'RotationPin', 'TickHeartbeat', 'User'];
+const MONITOR_TABLES = ['Contact', 'Customer', 'CustomerOffboarding', 'DigestDelivery', 'Incident', 'Leave', 'MonitorAlertState', 'NotificationChannel', 'OffboardResidual', 'Override', 'Rotation', 'RotationMember', 'RotationPin', 'TickHeartbeat', 'User'];
 const MONITOR_SPEC = {
   TickHeartbeat: { select: ['name', 'lastStatus', 'consecutiveFailures', 'lastFinishedAt', 'lastStartedAt'] },
   NotificationChannel: { select: ['id', 'customerId', 'kind', 'slackChannelId', 'enabled'] },
@@ -462,6 +462,8 @@ const MONITOR_SPEC = {
   Leave: { select: ['contactId', 'replacementId', 'startDate', 'endDate', 'cancelledAt'] },
   Override: { select: ['id', 'rotationId', 'contactId', 'startAt', 'endAt', 'kind', 'status', 'fromContactId', 'expiresAt', 'pairId'] },
   Customer: { select: ['id', 'name'] },
+  // #328b: the digest's "해지 체크리스트 ④ 지연" section. Four columns; NOT reason, NOT startedByUserId (a person's id).
+  CustomerOffboarding: { select: ['customerId', 'startedAt', 'completedAt', 'steps'] },
   Incident: { select: ['customerId', 'triggeredAt', 'pagingSuppressed'] },
   OffboardResidual: { select: ['customerId', 'lastAt', 'count'] },
   MonitorAlertState: { select: ALL, insert: ALL, update: ['state', 'openedAt', 'lastSentAt'] },
@@ -610,18 +612,18 @@ test('schema (#39): MSP channel row has no scope; a customer row must have one; 
 // The engine cannot SELECT AuditLog and cannot RETURNING, so the 24 h audit suppression is a conditional UPDATE of
 // CloudAccount.busFailAuditedAt (1 row = this call owns the audit row) followed by the INSERT.
 const BUS = {
-  allowed: `UPDATE "CloudAccount" SET "busAllowedAt" = now(), "busRemovedAt" = NULL, "busLastFailedAt" = NULL, "busLastCode" = NULL, "busFailAuditedAt" = NULL, "updatedAt" = now()
+  allowed: `UPDATE "CloudAccount" SET "busAllowedAt" = clock_timestamp(), "busRemovedAt" = NULL, "busLastFailedAt" = NULL, "busLastCode" = NULL, "busFailAuditedAt" = NULL, "updatedAt" = now()
              WHERE id = $1 AND "customerId" = $2`,
-  failed: `UPDATE "CloudAccount" SET "busLastFailedAt" = now(), "busLastCode" = $3, "updatedAt" = now() WHERE id = $1 AND "customerId" = $2`,
-  auditSlot: `UPDATE "CloudAccount" SET "busFailAuditedAt" = now() WHERE id = $1 AND "customerId" = $2
-                AND ("busFailAuditedAt" IS NULL OR "busFailAuditedAt" < now() - interval '24 hours')`,
+  failed: `UPDATE "CloudAccount" SET "busLastFailedAt" = clock_timestamp(), "busLastCode" = $3, "updatedAt" = now() WHERE id = $1 AND "customerId" = $2`,
+  auditSlot: `UPDATE "CloudAccount" SET "busFailAuditedAt" = clock_timestamp() WHERE id = $1 AND "customerId" = $2
+                AND ("busFailAuditedAt" IS NULL OR "busFailAuditedAt" <= clock_timestamp() - interval '24 hours') RETURNING id`,
   audit: `INSERT INTO "AuditLog" ("id", "at", "customerId", "actorType", "actorId", "action", "targetType", "targetId", "after")
           VALUES ($1, now(), $2, 'SYSTEM'::"AuditActorType", 'alarm-engine', $3, 'CloudAccount', $4, $5::jsonb)`,
-  removed: `UPDATE "CloudAccount" SET "busRemovedAt" = now(), "updatedAt" = now() WHERE id = $1 AND "customerId" = $2
+  removed: `UPDATE "CloudAccount" SET "busRemovedAt" = clock_timestamp(), "busLastCode" = NULL, "busLastFailedAt" = NULL, "busFailAuditedAt" = NULL, "updatedAt" = now()
+             WHERE id = $1 AND "customerId" = $2
               AND ("busAllowedAt" IS NULL OR "busAllowedAt" < $3::timestamptz)`,
   targets: `SELECT a.* FROM "CloudAccount" a JOIN "Customer" c ON c.id = a."customerId"
              WHERE (a.disabled OR a."connectionPurgedAt" IS NOT NULL) AND a."busRemovedAt" IS NULL AND NOT (c.status = 'TERMINATED' AND NOT a.disabled)
-               AND a."customerId" = $1
              ORDER BY a."busLastFailedAt" ASC NULLS FIRST, a.id LIMIT 10`,
 };
 
@@ -639,8 +641,12 @@ test('(a) engine: the bus allow-list statements (1)-(9) run with the expected ro
   assert.equal((await q(BUS.failed, [ID, ID, 'DENIED_ACCOUNT'])).rowCount, 1);
   assert.equal((await bus()).busLastCode, 'DENIED_ACCOUNT');
   // (3)(4) the audit slot: the first call gets it (1 row), the next within 24 h does not (0 rows)
-  assert.equal((await q(BUS.auditSlot, [ID, ID])).rowCount, 1);
-  assert.equal((await q(BUS.auditSlot, [ID, ID])).rowCount, 0);
+  const slot1 = await q(BUS.auditSlot, [ID, ID]);
+  assert.equal(slot1.rowCount, 1);
+  assert.deepEqual(slot1.rows, [{ id: ID }], 'RETURNING id: the call that owns the slot gets the id back');
+  const slot2 = await q(BUS.auditSlot, [ID, ID]);
+  assert.equal(slot2.rowCount, 0);
+  assert.deepEqual(slot2.rows, []);
   // (5) the audit row: 9 columns, no RETURNING
   const ins = await q(BUS.audit, [ID + 'aud1', ID, 'account.bus_allow_failed', ID, JSON.stringify({ code: 'DENIED_ACCOUNT', action: 'add' })]);
   assert.equal(ins.rowCount, 1);
@@ -650,13 +656,20 @@ test('(a) engine: the bus allow-list statements (1)-(9) run with the expected ro
   // after 25 h the slot is free again
   await owner.query(`UPDATE "CloudAccount" SET "busFailAuditedAt" = now() - interval '25 hours' WHERE id = $1`, [ID]);
   assert.equal((await q(BUS.auditSlot, [ID, ID])).rowCount, 1);
+  assert.equal((await q(BUS.auditSlot, [ID, ID])).rowCount, 0, 'and the slot is taken again right after');
   // (6) a remove that started before the last add is superseded: 0 rows
   assert.equal((await q(BUS.allowed, [ID, ID])).rowCount, 1);
   assert.equal((await q(BUS.removed, [ID, ID, hours(-1)])).rowCount, 0);
   assert.equal((await bus()).busRemovedAt, null);
-  // (7) one that started after it is recorded: 1 row
+  // (7) one that started after it is recorded: 1 row, and the three failure columns are cleared with it
+  assert.equal((await q(BUS.failed, [ID, ID, 'POLICY_UPDATE_FAILED'])).rowCount, 1);
+  assert.equal((await q(BUS.auditSlot, [ID, ID])).rowCount, 1);
+  const failedState = await bus();
+  assert.ok(failedState.busLastFailedAt && failedState.busLastCode && failedState.busFailAuditedAt, 'the failure columns are set before the remove');
   assert.equal((await q(BUS.removed, [ID, ID, hours(1)])).rowCount, 1);
-  assert.ok((await bus()).busRemovedAt);
+  const removedState = await bus();
+  assert.ok(removedState.busRemovedAt);
+  assert.deepEqual([removedState.busLastCode, removedState.busLastFailedAt, removedState.busFailAuditedAt], [null, null, null], 'removed clears busLastCode, busLastFailedAt, busFailAuditedAt');
   // ... and so is one for an account that was never added (busAllowedAt NULL)
   await owner.query(`UPDATE "CloudAccount" SET "busAllowedAt" = NULL, "busRemovedAt" = NULL WHERE id = $1`, [ID]);
   assert.equal((await q(BUS.removed, [ID, ID, hours(0)])).rowCount, 1);
@@ -668,9 +681,15 @@ test('(a) engine: the bus allow-list statements (1)-(9) run with the expected ro
   assert.equal((await q(BUS.removed, [ID, ID + 'other', hours(1)])).rowCount, 0);
   // (9) the sweep's target list: a disabled, not yet removed account is in it; one that was removed is not
   await owner.query(`UPDATE "CloudAccount" SET disabled = true, "busRemovedAt" = NULL WHERE id = $1`, [ID]);
-  assert.deepEqual((await q(BUS.targets, [ID])).rows.map((r) => r.id), [ID]);
+  // the sweep is a system-wide job: the list has no customerId condition, so it holds every customer's targets (at most 10)
+  const t1 = await q(BUS.targets);
+  assert.ok(t1.rows.map((r) => r.id).includes(ID), 'the disabled, not yet removed account is in the list');
+  assert.ok(t1.rowCount <= 10, 'LIMIT 10');
+  assert.deepEqual(t1.rows.filter((r) => r.customerId === ID).map((r) => r.id), [ID]);
   await owner.query(`UPDATE "CloudAccount" SET "busRemovedAt" = now() WHERE id = $1`, [ID]);
-  assert.equal((await q(BUS.targets, [ID])).rowCount, 0);
+  const t2 = await q(BUS.targets);
+  assert.ok(!t2.rows.map((r) => r.id).includes(ID), 'once removed it is out of the list');
+  assert.ok(t2.rowCount <= 10);
   await owner.query(`UPDATE "CloudAccount" SET disabled = false WHERE id = $1`, [ID]);
 });
 
@@ -709,4 +728,117 @@ test('SETUP-PROD-DB step 5: role_table_grants counts the tables with a table-lev
   assert.deepEqual(rows.map((r) => [r.grantee, r.tables]), [[ENGINE, 10], [INGEST, 9], [MONITOR, 2]]);
   assert.ok(EXPECTED[ENGINE].includes('AuditLog'), 'the engine table list names AuditLog');
   assert.equal(EXPECTED[ENGINE].length, 11);
+});
+
+// ------------------------------------------------------------------------------------------------ #328b
+// The monitor reads four columns of CustomerOffboarding for the digest's "해지 체크리스트 ④ 지연" section, nothing else.
+// SQL.digestOverdue below is a copy of the statement of services/monitor/src/repo.ts, written from the criteria: an offboarding is
+// overdue when it is not completed, step 4 (ACCOUNTS_DISABLED) is not DONE, and it started 14 days or more before the window end ($1).
+// A copy is the only way to run it here (a column privilege is decided by exactly its column list); grants.test.ts covers the real one.
+const SQL = {
+  digestOverdue: `SELECT "customerId", "startedAt" FROM "CustomerOffboarding"
+WHERE "completedAt" IS NULL AND COALESCE("steps"->'ACCOUNTS_DISABLED'->>'state', '') <> 'DONE' AND "startedAt" <= $1::timestamptz - make_interval(days => $2::int)
+ORDER BY "startedAt", "customerId"`,
+};
+// The day count is passed like the monitor passes OFFBOARD_DISABLE_OVERDUE_DAYS (packages/core/src/digest.ts); this script runs without
+// the workspace build, so the value is repeated here and the boundary assertions below pin it.
+const OVERDUE_DAYS = 14;
+
+test('monitor (#328b): CustomerOffboarding customerId, startedAt, completedAt, steps are readable; reason, startedByUserId, SELECT * and UPDATE are denied', async () => {
+  const q = (text, params = []) => monitor.query(text, params);
+  const r = await q(`SELECT "customerId", "startedAt", "completedAt", steps FROM "CustomerOffboarding" WHERE "customerId" = $1`, [ID]);
+  assert.equal(r.rowCount, 1);
+  assert.equal(r.rows[0].customerId, ID);
+  assert.ok(r.rows[0].startedAt instanceof Date);
+  for (const c of ['customerId', 'startedAt', 'completedAt', 'steps']) await q(`SELECT "${c}" FROM "CustomerOffboarding" LIMIT 1`);
+  await denied(q('SELECT reason FROM "CustomerOffboarding" LIMIT 1'), 'CustomerOffboarding.reason');
+  await denied(q('SELECT "startedByUserId" FROM "CustomerOffboarding" LIMIT 1'), 'CustomerOffboarding.startedByUserId');
+  await denied(q('SELECT id FROM "CustomerOffboarding" LIMIT 1'), 'CustomerOffboarding.id (not read)');
+  await denied(q('SELECT * FROM "CustomerOffboarding"'), 'CustomerOffboarding SELECT *');
+  await denied(q(`UPDATE "CustomerOffboarding" SET steps = '{}'::jsonb WHERE false`), 'monitor UPDATE CustomerOffboarding.steps');
+  await denied(q(`UPDATE "CustomerOffboarding" SET "completedAt" = now() WHERE false`), 'monitor UPDATE CustomerOffboarding.completedAt');
+  await denied(q(`INSERT INTO "CustomerOffboarding" (id, "customerId", "startedByUserId", reason, steps) VALUES ('x', 'x', 'x', 'x', '{}')`), 'monitor INSERT CustomerOffboarding');
+  await denied(q('DELETE FROM "CustomerOffboarding" WHERE false'), 'monitor DELETE CustomerOffboarding');
+  // the account table stays closed: step 4 is read from steps, never from CloudAccount
+  await denied(q('SELECT 1 FROM "CloudAccount" LIMIT 1'), 'monitor SELECT CloudAccount');
+  await denied(q('SELECT "busRemovedAt" FROM "CloudAccount" LIMIT 1'), 'monitor SELECT CloudAccount.busRemovedAt');
+});
+
+test('monitor (#328b): SQL.digestOverdue as the monitor role returns the delayed offboarding and honours the 13 / 14 day boundary, step 4 and completedAt', async () => {
+  const q = (text, params = []) => monitor.query(text, params);
+  const to = new Date().toISOString();
+  const seed = (days, steps = '{}', completed = null) => owner.query(
+    `UPDATE "CustomerOffboarding" SET "startedAt" = $1::timestamptz - make_interval(days => $2::int), steps = $3::jsonb, "completedAt" = $4 WHERE "customerId" = $5`, [to, days, steps, completed, ID]);
+  const ids = async () => (await q(SQL.digestOverdue, [to, OVERDUE_DAYS])).rows.map((x) => x.customerId);
+  try {
+    await seed(13);
+    assert.deepEqual(await ids(), [], 'the 13th day is not overdue');
+    await seed(14);
+    const r = await q(SQL.digestOverdue, [to, OVERDUE_DAYS]);
+    assert.deepEqual(r.rows.map((x) => x.customerId), [ID], 'the 14th day is overdue (the delayed row the test seeded)');
+    assert.ok(r.rows[0].startedAt instanceof Date);
+    await seed(40, JSON.stringify({ ACCOUNTS_DISABLED: { state: 'DONE', at: to } }));
+    assert.deepEqual(await ids(), [], 'step 4 DONE: not overdue');
+    await seed(40, JSON.stringify({ ACCOUNTS_DISABLED: { state: 'MANUAL' } }));
+    assert.deepEqual(await ids(), [ID], 'step 4 MANUAL: overdue');
+    await seed(40, '{}', to);
+    assert.deepEqual(await ids(), [], 'completedAt set: not overdue');
+  } finally {
+    await owner.query(`UPDATE "CustomerOffboarding" SET "startedAt" = now(), steps = '{}'::jsonb, "completedAt" = NULL WHERE "customerId" = $1`, [ID]);
+  }
+});
+
+test('(a) engine (#328b): the step-5 recompute statements (10)-(12) run with the expected rows; a column outside the grant is 42501', async () => {
+  const q = (text, params = []) => engine.query(text, params);
+  const steps = { PAGING_STOPPED: { state: 'DONE' }, BUS_ALLOWLIST_REMOVED: { state: 'MANUAL' } };
+  await owner.query(`UPDATE "Customer" SET status = 'TERMINATED' WHERE id = $1`, [ID]);
+  await owner.query(`UPDATE "CustomerOffboarding" SET steps = $2::jsonb, "completedAt" = NULL WHERE "customerId" = $1`, [ID, JSON.stringify(steps)]);
+  await owner.query(`UPDATE "CloudAccount" SET disabled = true, "busRemovedAt" = NULL, "busLastFailedAt" = now(), "busLastCode" = 'POLICY_UPDATE_FAILED' WHERE id = $1`, [ID]);
+  try {
+    // (10) the open offboardings of terminated customers (not completed)
+    const open = `SELECT o.id, o."customerId", o.steps, o."completedAt" FROM "CustomerOffboarding" o JOIN "Customer" c ON c.id = o."customerId"
+                   WHERE c.status = 'TERMINATED' AND o."completedAt" IS NULL ORDER BY o."customerId", o.id`;
+    const o10 = await q(open);
+    const mine = o10.rows.filter((r) => r.customerId === ID);
+    assert.equal(mine.length, 1);
+    assert.deepEqual(mine[0].steps, steps);
+    assert.equal(mine[0].completedAt, null);
+    // (11) the customer's accounts with the bus columns
+    const accounts = await q(`SELECT id, "busRemovedAt", "busLastFailedAt" FROM "CloudAccount" WHERE "customerId" = $1 ORDER BY id`, [ID]);
+    assert.deepEqual(accounts.rows.map((r) => r.id), [ID]);
+    assert.equal(accounts.rows[0].busRemovedAt, null);
+    assert.ok(accounts.rows[0].busLastFailedAt instanceof Date);
+    // (12) the lock statement and the steps / completedAt UPDATE in one transaction
+    const update = `UPDATE "CustomerOffboarding" SET steps = $3::jsonb,
+                      "completedAt" = CASE WHEN $4::boolean AND "completedAt" IS NULL THEN now() ELSE "completedAt" END
+                    WHERE id = $1 AND "customerId" = $2`;
+    const lock = `SELECT steps, "completedAt" FROM "CustomerOffboarding" WHERE id = $1 AND "customerId" = $2 FOR UPDATE`;
+    const done = { ...steps, BUS_ALLOWLIST_REMOVED: { state: 'DONE', detail: 'auto: 1 accounts removed' } };
+    await q('BEGIN');
+    try {
+      const locked = await q(lock, [ID, ID]);
+      assert.equal(locked.rowCount, 1);
+      assert.deepEqual(locked.rows[0].steps, steps);
+      assert.equal((await q(update, [ID, ID + 'other', JSON.stringify(done), true])).rowCount, 0, "another customer's id reaches no row");
+      assert.equal((await q(update, [ID, ID, JSON.stringify(done), true])).rowCount, 1);
+      await q('COMMIT');
+    } catch (e) { await q('ROLLBACK').catch(() => {}); throw e; }
+    const after = (await owner.query(`SELECT steps, "completedAt" FROM "CustomerOffboarding" WHERE id = $1`, [ID])).rows[0];
+    assert.deepEqual(after.steps, done);
+    assert.ok(after.completedAt instanceof Date);
+    // negative control: the same statement with one more column outside the grant is refused, and nothing is written
+    for (const col of ['reason', 'startedAt', 'customerId', 'startedByUserId']) {
+      await q('BEGIN');
+      try {
+        await q(lock, [ID, ID]);
+        await assert.rejects(q(`UPDATE "CustomerOffboarding" SET steps = $3::jsonb, "${col}" = "${col}" WHERE id = $1 AND "customerId" = $2`, [ID, ID, JSON.stringify(steps)]),
+          (e) => e.code === '42501', `UPDATE with "${col}" must be refused (42501)`);
+      } finally { await q('ROLLBACK'); }
+    }
+    assert.deepEqual((await owner.query(`SELECT steps FROM "CustomerOffboarding" WHERE id = $1`, [ID])).rows[0].steps, done, 'the refused UPDATEs wrote nothing');
+  } finally {
+    await owner.query(`UPDATE "Customer" SET status = 'ACTIVE' WHERE id = $1`, [ID]);
+    await owner.query(`UPDATE "CustomerOffboarding" SET steps = '{}'::jsonb, "completedAt" = NULL WHERE "customerId" = $1`, [ID]);
+    await owner.query(`UPDATE "CloudAccount" SET disabled = false, "busLastFailedAt" = NULL, "busLastCode" = NULL WHERE id = $1`, [ID]);
+  }
 });

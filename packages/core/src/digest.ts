@@ -46,8 +46,12 @@ export function latestDigestWindow(now: Date, holidays: ReadonlySet<string> = KO
 
 export interface DigestSuspendedRow { customerId: string; customerName: string; incidents: number; firstAt: Date; lastAt: Date }
 export interface DigestResidualRow { customerId: string; customerName: string; sources: number; lastEventAt: Date; totalEvents: number }
+/** D-68: a terminated customer whose checklist step 4 (ACCOUNTS_DISABLED) is still open this many days after the offboarding started. The one place the number is written. */
+export const OFFBOARD_DISABLE_OVERDUE_DAYS = 14;
+/** `startedAt` is the offboarding's start. Never the reason or the person who started it. */
+export interface DigestOverdueRow { customerId: string; customerName: string; startedAt: Date }
 /** What a store returns for a window. Counts only: no titles, no resource names. */
-export interface DigestData { suspended: DigestSuspendedRow[]; terminatedResiduals: DigestResidualRow[] }
+export interface DigestData { suspended: DigestSuspendedRow[]; terminatedResiduals: DigestResidualRow[]; offboardingOverdue: DigestOverdueRow[] }
 
 export interface Digest {
   businessDay: string;
@@ -57,18 +61,22 @@ export interface Digest {
   suspended: Array<{ customerId: string; customerName: string; incidents: number; firstAt: string; lastAt: string }>;
   /** `totalEvents` is the cumulative count of OffboardResidual (the table keeps no per-day counts); `lastEventAt` is inside the window. */
   terminatedResiduals: Array<{ customerId: string; customerName: string; sources: number; lastEventAt: string; totalEvents: number }>;
+  /** D-68 step 4 overdue, oldest first; `days` = whole days from `startedAt` to `to`. Not part of `totals` or `empty` (the console badge counts suspended and residual only). */
+  offboardingOverdue: Array<{ customerId: string; customerName: string; startedAt: string; days: number }>;
   totals: { suspendedIncidents: number; suspendedCustomers: number; residualCustomers: number };
-  /** true when nothing happened: the screen shows "no items" and Slack stays quiet. */
+  /** empty: no suspended incidents and no residual events (the screen shows "no items"). Slack says "해당 없음" only when this is true and offboardingOverdue is empty too. */
   empty: boolean;
 }
 
 export function buildDigest(w: DigestWindow, data: DigestData): Digest {
   const suspended = [...data.suspended].sort((a, b) => b.incidents - a.incidents || a.customerName.localeCompare(b.customerName));
   const residuals = [...data.terminatedResiduals].sort((a, b) => b.lastEventAt.getTime() - a.lastEventAt.getTime() || a.customerName.localeCompare(b.customerName));
+  const overdue = [...data.offboardingOverdue].sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || a.customerName.localeCompare(b.customerName));
   return {
     businessDay: w.businessDay, digestAt: w.digestAt.toISOString(), from: w.from.toISOString(), to: w.to.toISOString(),
     suspended: suspended.map((s) => ({ ...s, firstAt: s.firstAt.toISOString(), lastAt: s.lastAt.toISOString() })),
     terminatedResiduals: residuals.map((r) => ({ ...r, lastEventAt: r.lastEventAt.toISOString() })),
+    offboardingOverdue: overdue.map((o) => ({ customerId: o.customerId, customerName: o.customerName, startedAt: o.startedAt.toISOString(), days: Math.floor((w.to.getTime() - o.startedAt.getTime()) / DAY_MS) })),
     totals: { suspendedIncidents: suspended.reduce((n, s) => n + s.incidents, 0), suspendedCustomers: suspended.length, residualCustomers: residuals.length },
     empty: suspended.length === 0 && residuals.length === 0,
   };

@@ -92,7 +92,7 @@ GRANT UPDATE ("status", "heartbeatAt", "counts", "error", "finishedAt") ON "Alar
 GRANT INSERT ("id", "customerId", "cloudAccountId", "resourceId", "trigger", "action", "status", "requestedAt", "expiresAt")
   ON "RemediationRequest" TO alarmops_engine;
 GRANT UPDATE ("status", "result", "version", "executedAt") ON "RemediationRequest" TO alarmops_engine;
--- CustomerOffboarding: the ALARMS_DELETED step and completedAt only (D-43).
+-- CustomerOffboarding: the ALARMS_DELETED step (D-43), the step-5 BUS_ALLOWLIST_REMOVED auto DONE (D-68) and completedAt only.
 GRANT UPDATE ("steps", "completedAt") ON "CustomerOffboarding" TO alarmops_engine;
 
 -- ---------------------------------------------------------------------------------- alarmops_ingest (SqlIngestStore)
@@ -144,6 +144,9 @@ GRANT SELECT ("id", "name") ON "Customer" TO alarmops_monitor;
 GRANT SELECT ("customerId", "triggeredAt", "pagingSuppressed") ON "Incident" TO alarmops_monitor;
 -- OffboardResidual: no sourceKey (it names the customer's source), no firstAt / lastNotifiedAt.
 GRANT SELECT ("customerId", "lastAt", "count") ON "OffboardResidual" TO alarmops_monitor;
+-- CustomerOffboarding: the digest's step 4 overdue section (D-68). Four columns; NOT reason, NOT startedByUserId. `steps` is one jsonb
+-- column, so its keys cannot be narrowed by a grant: the SQL takes out ACCOUNTS_DISABLED.state only. NOT CloudAccount.
+GRANT SELECT ("customerId", "startedAt", "completedAt", "steps") ON "CustomerOffboarding" TO alarmops_monitor;
 -- The two tables it owns. The keys (name; businessDay, kind, targetId) are insert-only.
 GRANT SELECT, INSERT ON "MonitorAlertState", "DigestDelivery" TO alarmops_monitor;
 GRANT UPDATE ("state", "openedAt", "lastSentAt") ON "MonitorAlertState" TO alarmops_monitor;

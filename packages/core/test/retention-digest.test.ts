@@ -38,11 +38,30 @@ describe('D-46 business days', () => {
     const d = buildDigest(w, {
       suspended: [{ customerId: 'a', customerName: 'A', incidents: 1, firstAt: t, lastAt: t }, { customerId: 'b', customerName: 'B', incidents: 4, firstAt: t, lastAt: t }],
       terminatedResiduals: [],
+      offboardingOverdue: [], // 바뀜(완화 아님): DigestData gained the offboardingOverdue input (D-68, #328b); every assertion below is as before
     });
     expect(d.suspended.map((s) => s.customerId)).toEqual(['b', 'a']);
     expect(d.totals).toEqual({ suspendedIncidents: 5, suspendedCustomers: 2, residualCustomers: 0 });
     expect(d.empty).toBe(false);
-    expect(buildDigest(w, { suspended: [], terminatedResiduals: [] }).empty).toBe(true);
+    expect(buildDigest(w, { suspended: [], terminatedResiduals: [], offboardingOverdue: [] }).empty).toBe(true);
+  });
+  it('buildDigest (#328b): a day with only overdue offboardings (step 4 open 14+ days) keeps empty true and the totals at 0, and lists them', () => {
+    const w = digestWindowFor('2026-11-10')!;
+    const started = new Date('2026-10-01T00:00:00Z');
+    const d = buildDigest(w, { suspended: [], terminatedResiduals: [], offboardingOverdue: [{ customerId: 'c1', customerName: 'Daon Bank', startedAt: started }] });
+    expect(d.empty).toBe(true);
+    expect(d.totals).toEqual({ suspendedIncidents: 0, suspendedCustomers: 0, residualCustomers: 0 });
+    expect(d.offboardingOverdue).toMatchObject([{ customerId: 'c1', customerName: 'Daon Bank' }]);
+    expect(d.offboardingOverdue[0]!.startedAt).toBe(started.toISOString());
+    expect(JSON.stringify(d.offboardingOverdue)).not.toMatch(/reason|startedBy/);
+  });
+  it('buildDigest (#328b): with suspended incidents and overdue offboardings together empty is false and both lists are kept', () => {
+    const w = digestWindowFor('2026-11-10')!;
+    const t = new Date('2026-11-09T05:00:00Z');
+    const d = buildDigest(w, { suspended: [{ customerId: 'a', customerName: 'A', incidents: 1, firstAt: t, lastAt: t }], terminatedResiduals: [], offboardingOverdue: [{ customerId: 'c1', customerName: 'Daon Bank', startedAt: t }] });
+    expect(d.empty).toBe(false);
+    expect(d.suspended).toHaveLength(1);
+    expect(d.offboardingOverdue).toHaveLength(1);
   });
 });
 

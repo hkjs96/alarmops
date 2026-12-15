@@ -4,7 +4,7 @@
  * with the same result.
  */
 import { createHash } from 'node:crypto';
-import { handoverOf, incidentMute, type DigestData, type PurgeLogEntry, type Contact, type Leave, type Override, type Rotation, type AuditInput, type DeliveryLog, type IncidentEventInput, type IncidentRow, type MaintenanceWindow, type PagingConfig } from '@alarmops/core';
+import { handoverOf, incidentMute, OFFBOARD_DISABLE_OVERDUE_DAYS, type DigestData, type PurgeLogEntry, type Contact, type Leave, type Override, type Rotation, type AuditInput, type DeliveryLog, type IncidentEventInput, type IncidentRow, type MaintenanceWindow, type PagingConfig } from '@alarmops/core';
 import { nodeVisible, type ApiRepository, type ManagedAlarmFilter, type ManagedAlarmRecord, type MonitoringCursor, type MonitoringPage, type ResourceFilter, type ResourceRecord, type AlertMemberRow, type IdempotentEntry, type IncidentFilter, type IncidentPage, type NodeFilter, type NotifiedPerson, type OpenCounts, type OrgTree, type ScopeFilter, type StatusCounts, type UndoRecord, type UserInfo, type Principal, type ResponderOp, type ResponderWriteOutcome, type RespondersState, type RotationsWorld, type ChangeStatusOutcome, type CustomerStatusState, type CustomerStatusValue, type ExportIncidentRow, type RetentionView, type MarkStepOutcome, type OffboardStep, type OffboardStepKey, type OffboardingState, type RevealLogFilter, type RevealLogRow, type UserContactLinkFilter, type UserContactLinkRow, type RevealWrite, type RevealWriteOutcome, type AccountPatch, type AccountWriteOutcome, type AuditTemplate, type CloudAccountRecord, type ContactPatch, type ContactScopeInfo, type ContactWriteOutcome, type ContactsWorld, type NewAccount, type NewContact, type VerificationIssue, type VerificationLimits, type IssueOutcome, type VerificationLink, type VerificationTaken, type VerifyChannelValue, type CustomerProfile, type CustomerProfilePatch, type CustomerUpdateOutcome, type OrgWriteOutcome, type ProjectRecord, type ServiceRecord, type BindGoogleOutcome, type EnrolOutcome, type NewUser, type UserFilter, type UserPatch, type UserRecord, type UserWriteOutcome, type UserContactOutcome, type StaffContactOutcome, type MspChannelRecord, type MspChannelWriteOutcome, type MspChannelTestClaim, MSP_CHANNEL_MAX, OFFBOARD_STEP_KEYS, normalizeEmail, emailDomain, isFreeMail, planTemplateChange, planTemplateAttach, templateBlocking, attachBlocking, type ResponderTemplateView, type TemplateCreate, type TemplateImpactInput, type TemplateUpdate, type TemplateUpdateOutcome, type TemplateAttachInput, type TemplateAttachOutcome, type TemplateAttachWrite, type TemplateRef, type TemplatePaging, evaluateRotationChange, seesCustomer, type RotationState, type RotationUsageRow, type NewRotation, type RotationCreateOutcome, type RotationUpdate, type RotationUpdateOutcome, type RotationDeleteOutcome, planOverrideAnswer, planOverrideCreate, type NewOverride, type OverrideAnswer, type OverrideAnswerOutcome, type OverrideCreateOutcome, type OverrideRecord } from '@alarmops/api';
 import { OVERRIDE_RACE_FKS, PG, ROTATION_NAME_KEY, ROTATION_RACE_FKS, isBusyError, isUniqueOn, pgCode, type SqlExecutor } from './client.js';
 import { purgeLogOf } from './retentionSql.js';
@@ -1509,7 +1509,16 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
            FROM "OffboardResidual" r JOIN "Customer" c ON c."id" = r."customerId"
           WHERE r."lastAt" >= ${rf}::timestamptz AND r."lastAt" < ${rt}::timestamptz AND ${resScope} GROUP BY r."customerId", c."name" ORDER BY c."name"`, pr.values),
     ]);
+    // D-68 step 4 overdue: the window end is the reference (`to`), the number of days is core's constant. Whole customers only, like the residuals.
+    const po = new Params();
+    const [ot, od] = [po.add(iso(to)), po.add(OFFBOARD_DISABLE_OVERDUE_DAYS)];
+    const overScope = scopeSql(po, scope, 'o', { project: 'NULL', service: 'NULL' });
+    const over = await this.sql.query(
+      `SELECT o."customerId", c."name", o."startedAt" FROM "CustomerOffboarding" o JOIN "Customer" c ON c."id" = o."customerId"
+        WHERE o."completedAt" IS NULL AND COALESCE(o."steps"->'ACCOUNTS_DISABLED'->>'state', '') <> 'DONE' AND o."startedAt" <= ${ot}::timestamptz - make_interval(days => ${od}::int) AND ${overScope}
+        ORDER BY o."startedAt", o."customerId"`, po.values);
     return {
+      offboardingOverdue: over.map((r) => ({ customerId: r.customerId, customerName: r.name, startedAt: dReq(r.startedAt) })),
       suspended: sus.map((r) => ({ customerId: r.customerId, customerName: r.name, incidents: r.n, firstAt: dReq(r.firstAt), lastAt: dReq(r.lastAt) })),
       terminatedResiduals: res.map((r) => ({ customerId: r.customerId, customerName: r.name, sources: r.sources, lastEventAt: dReq(r.lastAt), totalEvents: r.total })),
     };
@@ -1673,7 +1682,12 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       steps[key] = { ...st, state: 'DONE', at: at.toISOString(), byUserId: userId, ...(detail ? { detail } : {}) };
       const all = OFFBOARD_STEP_KEYS.every((k) => steps[k]?.state === 'DONE');
       await tx.query(`UPDATE "CustomerOffboarding" SET "steps" = $2::jsonb, "completedAt" = CASE WHEN $3::boolean AND "completedAt" IS NULL THEN ${this.sql.now()} ELSE "completedAt" END WHERE "customerId" = $1`, [customerId, js(steps), all]);
-      await insertAudit(tx, audit);
+      // D-68: step 4 means the customer's accounts are off; the engine's sweep then removes them from the bus allow list.
+      let accountsDisabled = 0;
+      if (key === 'ACCOUNTS_DISABLED') {
+        accountsDisabled = (await tx.query(`UPDATE "CloudAccount" SET "disabled" = true, "updatedAt" = ${this.sql.now()} WHERE "customerId" = $1 AND NOT "disabled" RETURNING "id"`, [customerId])).length;
+      }
+      await insertAudit(tx, key === 'ACCOUNTS_DISABLED' ? { ...audit, after: { ...((audit.after as Record<string, unknown> | null) ?? {}), accountsDisabled } } : audit);
       return 'OK' as const;
     });
   }
@@ -1795,14 +1809,22 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       return 'OK' as const;
     });
   }
-  async deleteAccount(customerId: string, accountId: string, audit: AuditTemplate) {
+  async deleteAccount(customerId: string, accountId: string, audit: AuditTemplate, disable: AuditTemplate | null = null, busGuard = true) {
     return this.sql.transaction(async (tx) => {
       const [cus] = await tx.query(`SELECT "status" FROM "Customer" WHERE "id" = $1 FOR SHARE`, [customerId]);
-      const [acc] = await tx.query(`SELECT 1 FROM "CloudAccount" WHERE "id" = $1 AND "customerId" = $2 FOR UPDATE`, [accountId, customerId]);
+      const [acc] = await tx.query(`SELECT "disabled", "busRemovedAt" FROM "CloudAccount" WHERE "id" = $1 AND "customerId" = $2 FOR UPDATE`, [accountId, customerId]);
       if (!cus || !acc) return 'NOT_FOUND' as const;
       if (cus.status === 'TERMINATED') return 'CUSTOMER_TERMINATED' as const;
       const [used] = await tx.query(`SELECT (EXISTS (SELECT 1 FROM "Resource" WHERE "cloudAccountId" = $1) OR EXISTS (SELECT 1 FROM "ManagedAlarm" WHERE "cloudAccountId" = $1)) AS "used"`, [accountId]);
       if (used?.used) return 'IN_USE' as const;
+      if (busGuard && acc.busRemovedAt == null) { // D-68: still on (or never taken off) the bus allow list; decided under the row lock above
+        if (!disable) return 'BUS_ALLOWLIST_PENDING' as const;
+        if (!acc.disabled) {
+          await tx.query(`UPDATE "CloudAccount" SET "disabled" = true, "updatedAt" = ${this.sql.now()} WHERE "id" = $1 AND "customerId" = $2`, [accountId, customerId]);
+          await insertAudit(tx, { ...disable, customerId, targetId: accountId });
+        }
+        return 'DISABLED_PENDING' as const;
+      }
       await tx.query(`DELETE FROM "CloudAccount" WHERE "id" = $1 AND "customerId" = $2`, [accountId, customerId]);
       await insertAudit(tx, { ...audit, customerId, targetId: accountId });
       return 'OK' as const;

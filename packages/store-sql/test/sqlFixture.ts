@@ -202,6 +202,17 @@ export async function sqlFixture(db: TestDb, seed: MemoryTickStore, opts: { mspR
     async addResidual(customerId, sourceKey, count, lastAt) {
       await q(`INSERT INTO "OffboardResidual"("customerId", "sourceKey", "firstAt", "lastAt", "count") VALUES ($1, $2, $3::timestamptz, $3::timestamptz, $4)`, [customerId, sourceKey, lastAt.toISOString(), count]);
     },
+    async patchOffboarding(customerId, patch) {
+      if (patch.startedAt) await q(`UPDATE "CustomerOffboarding" SET "startedAt" = $2::timestamptz WHERE "customerId" = $1`, [customerId, patch.startedAt.toISOString()]);
+      if ('completedAt' in patch) await q(`UPDATE "CustomerOffboarding" SET "completedAt" = $2::timestamptz WHERE "customerId" = $1`, [customerId, patch.completedAt ? patch.completedAt.toISOString() : null]);
+    },
+    async setBus(accountId, patch) {
+      for (const [k, v] of Object.entries(patch)) await q(`UPDATE "CloudAccount" SET "${k}" = $2::timestamptz WHERE "id" = $1`, [accountId, v ? v.toISOString() : null]);
+    },
+    async accountState(accountId) {
+      const [r] = await q(`SELECT "disabled", "busAllowedAt", "busRemovedAt" FROM "CloudAccount" WHERE "id" = $1`, [accountId]);
+      return r ? { disabled: r.disabled === true, busAllowedAt: r.busAllowedAt ? dReq(r.busAllowedAt) : null, busRemovedAt: r.busRemovedAt ? dReq(r.busRemovedAt) : null } : null;
+    },
     async setCustomerStatus(customerId, status) { await q(`UPDATE "Customer" SET "status" = $2::"CustomerStatus" WHERE "id" = $1`, [customerId, status]); },
     async patchContact(id, patch) {
       for (const [k, v] of Object.entries(patch)) await q(`UPDATE "Contact" SET "${k}" = ${k.endsWith('At') ? '$2::timestamptz' : k === 'kind' ? '$2::"ContactKind"' : '$2'} WHERE "id" = $1`, [id, v instanceof Date ? v.toISOString() : v]);

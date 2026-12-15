@@ -83,10 +83,12 @@ describe('R-15: PORTAL_SHOWS_STAFF_NAMES is on only for the boolean true', () =>
   });
 
   it('loadApiConfig parses env strings', () => {
-    expect(loadApiConfig({ PORTAL_SHOWS_STAFF_NAMES: 'false' })).toEqual({ config: { portalShowsStaffNames: false, storeProviderText: false }, warnings: [] });
-    expect(loadApiConfig({ PORTAL_SHOWS_STAFF_NAMES: 'true' }).config).toEqual({ portalShowsStaffNames: true, storeProviderText: false });
+    expect(loadApiConfig({ PORTAL_SHOWS_STAFF_NAMES: 'false' })).toEqual({ config: { portalShowsStaffNames: false, storeProviderText: false, busAllowlistGuard: false }, warnings: [] });
+    expect(loadApiConfig({ PORTAL_SHOWS_STAFF_NAMES: 'true' }).config).toEqual({ portalShowsStaffNames: true, storeProviderText: false, busAllowlistGuard: false });
+    expect(loadApiConfig({ BUS_ALLOWLIST_GUARD: 'true' }).config.busAllowlistGuard).toBe(true);
+    expect(loadApiConfig({ BUS_ALLOWLIST_GUARD: 'yes' }).config.busAllowlistGuard).toBe(false);
     expect(loadApiConfig({ PORTAL_SHOWS_STAFF_NAMES: 'yes please' })).toMatchObject({ config: { portalShowsStaffNames: false }, warnings: [expect.stringContaining('PORTAL_SHOWS_STAFF_NAMES')] });
-    expect(loadApiConfig()).toEqual({ config: { portalShowsStaffNames: false, storeProviderText: false }, warnings: [] });
+    expect(loadApiConfig()).toEqual({ config: { portalShowsStaffNames: false, storeProviderText: false, busAllowlistGuard: false }, warnings: [] });
   });
 });
 

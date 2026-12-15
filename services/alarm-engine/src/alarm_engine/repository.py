@@ -180,6 +180,60 @@ def merge_offboard_result(steps: dict[str, Any], account_ids: list[str], cloud_a
     return out, all((out.get(k) or {}).get("state") == "DONE" for k in OFFBOARD_STEP_KEYS)
 
 
+BUS_STEP_DETAIL_MAX = 500            # the API's offboarding `detail` limit (DETAIL_MAX)
+
+
+def _step_at(steps: dict[str, Any], key: str) -> datetime | None:
+    raw = (steps.get(key) or {}).get("at")
+    try:
+        at = datetime.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+    if at is not None and at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return at
+
+
+def merge_bus_removed(steps: dict[str, Any], accounts: list[tuple[str, datetime | None, datetime | None]],
+                      at: datetime) -> tuple[dict[str, Any], bool] | None:
+    """Recompute `steps.BUS_ALLOWLIST_REMOVED` from the customer's accounts [(id, busRemovedAt, busLastFailedAt)] (D-68; pure).
+
+    - None = nothing to write: no accounts, a step a person (or an earlier recompute) already made DONE, or no change;
+    - every account has busRemovedAt -> DONE (`at`, detail `auto: N accounts removed`, no byUserId), else MANUAL
+      (`auto: K/N accounts removed`). PENDING is never used;
+    - `BUS_REMOVE_FAILED: <ids>` only when step 4 (ACCOUNTS_DISABLED) is DONE with a readable `at` and the account has
+      busRemovedAt NULL and busLastFailedAt >= that `at` (after step 4 no add happens, so such a failure is a remove one);
+      ids in id order, cut to BUS_STEP_DETAIL_MAX characters with ` 외 M개`; rewritten each time, never accumulated;
+    - returns the new steps and whether every step is DONE now (CustomerOffboarding.completedAt).
+    """
+    old = steps.get("BUS_ALLOWLIST_REMOVED") or {}
+    if not accounts or old.get("state") == "DONE":
+        return None
+    total = len(accounts)
+    removed = sum(1 for _i, r, _f in accounts if r is not None)
+    out = {k: dict(v) if isinstance(v, dict) else v for k, v in steps.items()}
+    step = {k: v for k, v in old.items() if k not in ("state", "at", "detail", "byUserId")}
+    if removed == total:
+        step.update({"state": "DONE", "at": at.isoformat(), "detail": f"auto: {total} accounts removed"})
+    else:
+        detail = f"auto: {removed}/{total} accounts removed"
+        four = (steps.get("ACCOUNTS_DISABLED") or {})
+        four_at = _step_at(steps, "ACCOUNTS_DISABLED") if four.get("state") == "DONE" else None
+        failed = sorted({i for i, r, f in accounts if four_at is not None and r is None and f is not None and f >= four_at})
+        if failed:
+            head = detail + "; BUS_REMOVE_FAILED: "
+            for k in range(len(failed), -1, -1):
+                text = head + ", ".join(failed[:k]) + (f" 외 {len(failed) - k}개" if k < len(failed) else "")
+                if len(text) <= BUS_STEP_DETAIL_MAX:
+                    break
+            detail = text
+        step.update({"state": "MANUAL", "detail": detail})
+    if step == old:
+        return None
+    out["BUS_ALLOWLIST_REMOVED"] = step
+    return out, all((out.get(k) or {}).get("state") == "DONE" for k in OFFBOARD_STEP_KEYS)
+
+
 @dataclass(frozen=True)
 class BusAddState:
     """What the add decision reads again from the DB (D-68): the customer's status and the account's flags."""
@@ -246,6 +300,8 @@ class Repository(Protocol):
     def record_bus_removed(self, customer_id: str, cloud_account_id: str, started_at: datetime, reason: str,
                            result: str = "removed") -> bool: ...
     def list_bus_remove_targets(self, limit: int = BUS_SWEEP_LIMIT) -> list[tuple[CloudAccount, str]]: ...
+    def list_open_offboardings(self) -> list[tuple[str, str]]: ...
+    def recompute_bus_removed(self, customer_id: str, offboarding_id: str) -> bool: ...
 
 
 def new_id(prefix: str) -> str:
@@ -551,3 +607,24 @@ class InMemoryRepository:
             out.append(a)
         out.sort(key=lambda a: (a.bus_last_failed_at is not None, a.bus_last_failed_at or datetime.min.replace(tzinfo=UTC), a.id))
         return [(a, "PURGED" if a.id in self.purged_accounts else "DISABLED") for a in out[:limit]]
+
+    # step 5 (D-68): the sweep recomputes BUS_ALLOWLIST_REMOVED of the open offboardings of terminated customers
+    def list_open_offboardings(self) -> list[tuple[str, str]]:
+        """[(customerId, offboardingId)] of TERMINATED customers whose offboarding has no completedAt, no limit."""
+        rows = [(o.customer_id, o.id) for o in self.offboardings.values()
+                if o.completed_at is None and self.customer_status.get(o.customer_id, "ACTIVE") == "TERMINATED"]
+        return sorted(rows)
+
+    def recompute_bus_removed(self, customer_id: str, offboarding_id: str) -> bool:
+        o = self.offboardings.get(offboarding_id)
+        if o is None or o.customer_id != customer_id:
+            return False
+        accounts = [(a.id, a.bus_removed_at, a.bus_last_failed_at)
+                    for a in sorted(self.accounts.values(), key=lambda a: a.id) if a.customer_id == customer_id]
+        res = merge_bus_removed(o.steps, accounts, now())
+        if res is None:
+            return False
+        o.steps, done = res
+        if done and o.completed_at is None:
+            o.completed_at = now()
+        return True

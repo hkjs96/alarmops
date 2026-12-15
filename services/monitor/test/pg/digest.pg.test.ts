@@ -88,6 +88,20 @@ describe('digest statements run as alarmops_monitor', () => {
     expect(text).not.toMatch(/SECRET-INCIDENT-TITLE|123456789012|210987654321/);
   });
 
+  it('digestData (#328b): offboardingOverdue as alarmops_monitor: 14 days before the window end is in, 13 is out; a DONE step 4 and a completedAt are out; no reason or person in the result', async () => {
+    await customers();
+    const off = (id: string, cid: string, startedAt: string, steps: Record<string, unknown>, completedAt: string | null) =>
+      q(`INSERT INTO "CustomerOffboarding"("id","customerId","startedByUserId","reason","steps","startedAt","completedAt") VALUES ($1,$2,'u-secret','SECRET-REASON',$3::jsonb,$4::timestamptz,$5::timestamptz)`, [id, cid, JSON.stringify(steps), startedAt, completedAt]);
+    for (const [id, name] of [['cust-e', 'Eps Co'], ['cust-f', 'Zeta Co'], ['cust-g', 'Eta Co']]) await q(`INSERT INTO "Customer"("id","name","slug","status","updatedAt") VALUES ($1,$2,$1,'TERMINATED'::"CustomerStatus",now())`, [id, name]);
+    await off('o-14', 'cust-c', '2026-11-19T01:00:00Z', { PAGING_STOPPED: { state: 'DONE' }, ACCOUNTS_DISABLED: { state: 'MANUAL' } }, null); // exactly 14 days before WIN_TO: in
+    await off('o-13', 'cust-e', '2026-11-20T01:00:00Z', {}, null); // 13 days: out
+    await off('o-done4', 'cust-f', '2026-10-01T00:00:00Z', { ACCOUNTS_DISABLED: { state: 'DONE' } }, null); // step 4 done: out
+    await off('o-completed', 'cust-g', '2026-10-01T00:00:00Z', {}, '2026-11-30T00:00:00Z'); // completed: out
+    const d = await store.digestData(WIN_FROM, WIN_TO);
+    expect(d.offboardingOverdue).toEqual([{ customerId: 'cust-c', customerName: 'Gamma Inc', startedAt: new Date('2026-11-19T01:00:00Z') }]);
+    expect(JSON.stringify(d)).not.toMatch(/SECRET-REASON|u-secret/);
+  });
+
   it('digestChannels: only the MSP-wide (customerId NULL) enabled SLACK_BOT row with a channel id', async () => {
     await customers();
     const ch = (id: string, customerId: string | null, kind: string, slack: string | null, enabled: boolean, scope: boolean) =>
