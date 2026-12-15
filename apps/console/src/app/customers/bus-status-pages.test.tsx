@@ -21,6 +21,7 @@ const stripBus = <T,>(v: T): T => {
 };
 vi.mock("@/lib/api", () => ({
   isMock: () => true,
+  nowMs: () => Date.parse("2026-11-10T00:00:00Z"),
   getApi: async () => {
     const api = createMockApi(store, undefined, MOCK_USERS[state.sub]!);
     if (!state.strip) return api;
@@ -30,6 +31,7 @@ vi.mock("@/lib/api", () => ({
 
 import Page from "./[id]/onboarding/page";
 import { ConnectionCard } from "./ConnectionCard";
+import { ShellContext, type ShellApi } from "@/components/ShellContext";
 
 const onboarding = async (sub: string, strip = false) => {
   state.sub = sub; state.strip = strip;
@@ -81,6 +83,34 @@ describe("visibility (the existing Admin rules do not move)", () => {
     expect(onb).toMatch(/if \(canWrite\) \{\s*accounts = await api\.listAccounts/);
     const page = readFileSync(join(process.cwd(), "src/app/customers/[id]/page.tsx"), "utf8");
     expect(page).toMatch(/!portal && me\.role === "ADMIN" && status !== "TERMINATED" \? <ConnectionCard/);
+  });
+});
+
+describe("customer page: the step 5 guidance gets the 12-digit numbers (TERMINATED, Admin)", () => {
+  const detailPage = async (sub: string) => {
+    state.sub = sub; state.strip = false;
+    const Detail = (await import("./[id]/page")).default;
+    const shell = { user: { id: "u", name: "U", role: "ADMIN" }, toast: vi.fn(), clearToast: vi.fn() } as unknown as ShellApi;
+    return renderToStaticMarkup(<ShellContext.Provider value={shell}>{await Detail({ params: Promise.resolve({ id: "iruda" }), searchParams: Promise.resolve({}) } as never)}</ShellContext.Provider>);
+  };
+  it("renders the AWS account number of the failed account in the guidance", async () => {
+    // the terminated customer of the mock has no account row: give it one (the account API refuses new accounts for a terminated customer)
+    store.onboarding.accounts.push({ ...store.onboarding.accounts[0]!, id: "acc_iruda_1", customerId: "cus_iruda", awsAccountId: "222222222222", disabled: true });
+    const api = createMockApi(store, undefined, MOCK_USERS["usr-haeun"]!);
+    const acc = (await api.listAccounts("cus_iruda"))[0]!;
+    expect(acc.awsAccountId).toMatch(/^\d{12}$/);
+    const o = store.customerStatus.offboarding.cus_iruda!;
+    const s5 = o.steps.find((x) => x.key === "BUS_ALLOWLIST_REMOVED")!;
+    s5.state = "MANUAL"; s5.detail = `auto: 0/1 accounts removed; BUS_REMOVE_FAILED: ${acc.id}`;
+    const html = await detailPage("usr-haeun");
+    const g = /data-testid="ob-guidance"[^>]*>(.*?)<\/(?:p|div)>/s.exec(html)?.[1] ?? "";
+    expect(g).toContain(acc.awsAccountId);
+    expect(g).not.toMatch(/could not load/i);
+  });
+  it("source: listAccounts is read when the offboarding exists, and its result goes to OffboardingCard as accounts", () => {
+    const page = readFileSync(join(process.cwd(), "src/app/customers/[id]/page.tsx"), "utf8");
+    expect(page).toMatch(/if \(off\) \{ try \{ offAccounts = \(await api\.listAccounts\(c\.id\)\)/);
+    expect(page).toMatch(/<OffboardingCard [^>]*accounts=\{offAccounts\}/);
   });
 });
 

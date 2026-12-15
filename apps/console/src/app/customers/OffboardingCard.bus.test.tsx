@@ -25,9 +25,9 @@ const off = (s4: OffboardStep["state"], s5: OffboardStep): Offboarding => ({
   id: "off1", startedAt: new Date(START).toISOString(), completedAt: null, reason: "contract ended", residual: { count: 0 },
   steps: [step("PAGING_STOPPED", "DONE"), step("ALARMS_DELETED", "DONE"), step("CUSTOMER_STACK_REMOVED", "DONE"), step("ACCOUNTS_DISABLED", s4), s5],
 });
-const mount = (o: Offboarding, role: "ADMIN" | "OPERATOR" = "ADMIN") => render(
+const mount = (o: Offboarding, role: "ADMIN" | "OPERATOR" = "ADMIN", accounts?: { id: string; awsAccountId: string }[] | null) => render(
   <ShellContext.Provider value={{ user: { id: "u", name: "U", role }, toast: vi.fn(), clearToast: vi.fn() } as unknown as ShellApi}>
-    <OffboardingCard customerId="cus_a" customerName="Mirae Pay" off={o} />
+    <OffboardingCard customerId="cus_a" customerName="Mirae Pay" off={o} accounts={accounts} />
   </ShellContext.Provider>,
 );
 const row = (k: string) => screen.getByTestId(`ob-step-${k}`);
@@ -61,6 +61,21 @@ describe("step 5 BUS_ALLOWLIST_REMOVED", () => {
     expect(g).toMatch(/acc_b/);
     expect(g).toMatch(/action=remove/);
     expect(g).toMatch(/describe-event-bus/);
+  });
+
+  it("BUS_REMOVE_FAILED with accounts passed: the guidance shows the 12-digit AWS number, not the fallback", () => {
+    mount(off("DONE", step("BUS_ALLOWLIST_REMOVED", "MANUAL", "auto: 1/2 accounts removed; BUS_REMOVE_FAILED: acc_b")), "ADMIN", [{ id: "acc_b", awsAccountId: "222222222222" }]);
+    const g = within(row("BUS_ALLOWLIST_REMOVED")).getByTestId("ob-guidance").textContent ?? "";
+    expect(g).toContain("222222222222");
+    expect(g).not.toMatch(/could not load/i);
+    expect(g).not.toMatch(/not AWS account numbers/i);
+  });
+
+  it("BUS_REMOVE_FAILED with accounts null: the fallback says the 12-digit numbers could not be loaded", () => {
+    mount(off("DONE", step("BUS_ALLOWLIST_REMOVED", "MANUAL", "auto: 1/2 accounts removed; BUS_REMOVE_FAILED: acc_b")), "ADMIN", null);
+    const g = within(row("BUS_ALLOWLIST_REMOVED")).getByTestId("ob-guidance").textContent ?? "";
+    expect(g).toMatch(/could not load this customer's 12-digit account numbers/);
+    expect(g).not.toMatch(/\d{12}/);
   });
 
   it("waiting detail: the guidance says it becomes Done by itself and not to press Mark done now", () => {
