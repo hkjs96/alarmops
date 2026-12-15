@@ -64,7 +64,8 @@ export function OffboardingCard({ customerId, customerName, off, accounts }: { c
   const overdueDays = disableOverdueDays(off, Date.now());
   const purge = new Date(Date.parse(off.startedAt) + 30 * DAY).toISOString();
 
-  const guidance = (s: OffboardStep) => step5Guidance(s, accounts);
+  const step4Done = off.steps.some((x) => x.key === "ACCOUNTS_DISABLED" && x.state === "DONE");
+  const guidance = (s: OffboardStep) => step5Guidance(s, accounts, { step4Done, offboardingId: off.id });
 
   async function mark() {
     if (!ask || busy || !ready) return;
@@ -91,24 +92,24 @@ export function OffboardingCard({ customerId, customerName, off, accounts }: { c
           Terminated {kstDateTime(off.startedAt)}. Reason: {off.reason}
           {off.completedAt ? <> Completed {kstDateTime(off.completedAt)}.</> : null}
         </p>
-        <ol className="ob-steps">
+        <ol className="off-steps">
           {off.steps.map((s) => {
             const m = STATE[s.state];
             return (
-              <li key={s.key} className="ob-step" data-testid={`ob-step-${s.key}`} data-state={s.state}>
-                <span className={`st ${m.cls} ob-state`} data-testid="ob-state"><Mark shape={m.shape} />{m.label}</span>
-                <div className="ob-main">
+              <li key={s.key} className="off-step" data-testid={`ob-step-${s.key}`} data-state={s.state}>
+                <span className={`st ${m.cls} off-state`} data-testid="ob-state"><Mark shape={m.shape} />{m.label}</span>
+                <div className="off-main">
                   <div className="b">{LABEL[s.key]}</div>
                   <div className="sm mut">{HELP[s.key]}</div>
                   {s.key === "ACCOUNTS_DISABLED" && overdueDays !== null ? (
-                    <div className="st warn" data-testid="ob-overdue" style={{ marginTop: 6 }}><Mark shape="tri" />Overdue · {overdueDays} days since offboarding started</div>
+                    <div className="st warn off-overdue" data-testid="ob-overdue"><Mark shape="tri" />Overdue · {overdueDays} days since offboarding started</div>
                   ) : null}
                   {s.key === "BUS_ALLOWLIST_REMOVED" && guidance(s).text ? <div className="sm" data-testid="ob-guidance" data-kind={guidance(s).kind}>{guidance(s).text}</div> : null}
-                  {s.detail ? <div className="sm ob-detail" data-testid="ob-detail">{humanDetail(s.detail) ? <div>{humanDetail(s.detail)}</div> : null}<div className={humanDetail(s.detail) ? "mono xs mut" : undefined}>{s.detail}</div></div> : null}
+                  {s.detail ? <div className="sm off-detail" data-testid="ob-detail">{humanDetail(s.detail) ? <div>{humanDetail(s.detail)}</div> : null}<div className={humanDetail(s.detail) ? "mono xs mut" : undefined}>{s.detail}</div></div> : null}
                   {s.state === "DONE" && s.at ? <div className="xs mut">Done {kstDateTime(s.at)}{s.byUserId ? " by a person" : ""}</div> : null}
                 </div>
                 {s.state === "MANUAL" ? (
-                  <button type="button" className="btn sm ob-mark" data-testid={`ob-mark-${s.key}`} disabled={!admin} aria-describedby={!admin ? "ob-why" : undefined}
+                  <button type="button" className="btn sm off-mark" data-testid={`ob-mark-${s.key}`} disabled={!admin} aria-describedby={!admin ? "ob-why" : undefined}
                     aria-label={`Mark done: ${LABEL[s.key]}`} onClick={() => { setAsk(s); setNote(""); setErr(null); setStale(false); shell.clearToast(); }}>Mark done…</button>
                 ) : null}
               </li>

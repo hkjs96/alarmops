@@ -566,18 +566,20 @@ div.co-refused { margin-top: 6px; }
 .cs-form .co-err { justify-content: space-between; flex-wrap: wrap; }
 .np { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; font-weight: 600; color: var(--amber); }
 .np-d { flex-basis: 100%; font-weight: 400; color: var(--ink2); }
-.ob-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
-.ob-step { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--rule); }
-.ob-step:first-child { border-top: 0; }
-.ob-state { padding-top: 2px; }
-.ob-detail { margin-top: 4px; padding: 6px 10px; border-left: 3px solid var(--amber); background: var(--amber-t); overflow-wrap: anywhere; }
-.ob-mark { white-space: nowrap; }
+.off-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.off-step { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--rule); }
+.off-step:first-child { border-top: 0; }
+.off-state { padding-top: 2px; }
+.off-main { min-width: 0; overflow-wrap: anywhere; }
+.st.off-overdue { display: flex; align-items: flex-start; white-space: normal; text-transform: none; letter-spacing: 0; font-size: 13px; margin-top: 6px; }
+.off-detail { margin-top: 4px; padding: 6px 10px; border-left: 3px solid var(--amber); background: var(--amber-t); overflow-wrap: anywhere; }
+.off-mark { white-space: nowrap; }
 .cust-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .cust-item { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--rule); background: var(--surface); }
 .cust-name { font-weight: 700; flex: 1 1 200px; min-width: 0; display: inline-flex; align-items: center; min-height: 44px; }
 @media (max-width: 760px) {
-  .ob-step { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .ob-mark { justify-self: start; }
+  .off-step { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .off-mark { justify-self: start; }
   .cs-ta, .cs-in { font-size: 16px; }
   .cs-in { height: 44px; }
 }

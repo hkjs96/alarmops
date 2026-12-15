@@ -239,3 +239,87 @@ describe("disableOverdueDays (core OFFBOARD_DISABLE_OVERDUE_DAYS)", () => {
     expect(disableOverdueDays(off(), new Date(T0 + 2 * DAY))).toBeNull();
   });
 });
+
+describe("step 5 guidance follows step 4 and the account list (#339 follow-up)", () => {
+  const D = "auto: 0/1 accounts removed";
+  it("step 4 DONE: neither the manual path nor the wait text tells the person to finish step 4", async () => {
+    const { step5Guidance } = await import("./bus-status");
+    for (const detail of [undefined, D]) {
+      const g = step5Guidance(s5("MANUAL", detail), [{ id: "acc_a", awsAccountId: "111111111111" }], { step4Done: true, offboardingId: "off_x" });
+      expect(g.text, String(detail)).not.toMatch(/step 4 (must|first)|finish step 4|do step 4 first|step 4 is not done/i);
+    }
+  });
+  it("step 4 not DONE (or not told): the text says to do step 4 first", async () => {
+    const { step5Guidance } = await import("./bus-status");
+    expect(step5Guidance(s5("MANUAL", D), [], { step4Done: false }).text).toMatch(/do step 4 first/i);
+    expect(step5Guidance(s5("MANUAL"), [], { step4Done: false }).text).toMatch(/step 4 is done first/i);
+    expect(step5Guidance(s5("MANUAL"), []).text).toMatch(/step 4/i);
+  });
+  it("no detail and 0 accounts: says the console lists none and there is nothing to remove, with no 'those accounts' sentence", async () => {
+    const { step5Guidance } = await import("./bus-status");
+    const t = step5Guidance(s5("MANUAL"), [], { step4Done: true }).text;
+    expect(t).toMatch(/lists no AWS account/);
+    expect(t).toMatch(/nothing to remove by hand/);
+    expect(t).not.toMatch(/each of those|those accounts/i);
+    expect(t).not.toMatch(/action=remove/);
+    expect(t).toMatch(/describe-event-bus/);
+  });
+  it("no detail and accounts null: says the numbers could not be loaded (not 'no account') and tells to reload", async () => {
+    const { step5Guidance } = await import("./bus-status");
+    for (const a of [null, undefined]) {
+      const t = step5Guidance(s5("MANUAL"), a, { step4Done: true }).text;
+      expect(t).toMatch(/could not load/);
+      expect(t).toMatch(/reload/i);
+      expect(t).not.toMatch(/found no AWS account|lists no AWS account/);
+    }
+  });
+  it("no detail and accounts: lists the numbers, and the manual remove names account_id, confirm, reference (offboarding id) and central-bus", async () => {
+    const { step5Guidance } = await import("./bus-status");
+    const t = step5Guidance(s5("MANUAL"), [{ id: "a", awsAccountId: "111111111111" }, { id: "b", awsAccountId: "222222222222" }], { step4Done: true, offboardingId: "off_x" }).text;
+    expect(t).toContain("111111111111, 222222222222");
+    expect(t).toMatch(/action=remove/);
+    expect(t).toMatch(/account_id[^.]*12-digit number[^.]*confirm|12-digit number in account_id and again in confirm/);
+    expect(t).toMatch(/reference/);
+    expect(t).toContain("off_x");
+    expect(t).toMatch(/central-bus/);
+    expect(t).not.toMatch(/if needed/i);
+    expect(t).toMatch(/If describe-event-bus shows an acct- statement/);
+  });
+  it("BUS_REMOVE_FAILED: the same four fields and the approval; the ids that do not match any account give the all-accounts fallback", async () => {
+    const { step5Guidance } = await import("./bus-status");
+    const t = step5Guidance(s5("MANUAL", "auto: 1/2 accounts removed; BUS_REMOVE_FAILED: acc_b"), [{ id: "acc_b", awsAccountId: "222222222222" }], { step4Done: true, offboardingId: "off_x" }).text;
+    expect(t).toContain("222222222222");
+    expect(t).toMatch(/account_id/); expect(t).toMatch(/confirm/); expect(t).toMatch(/reference/); expect(t).toContain("off_x"); expect(t).toMatch(/central-bus/);
+    const none = step5Guidance(s5("MANUAL", "auto: 0/1 accounts removed; BUS_REMOVE_FAILED: acc_b"), [], { step4Done: true }).text;
+    expect(none).toMatch(/lists no AWS account/);
+    expect(none).not.toMatch(/could not load/);
+  });
+});
+
+describe("NONE hint depends on the Reader state of the same /status (#339 follow-up)", () => {
+  const none = { state: "NONE", code: null, at: null } as const;
+  it("Reader OK: the add is not recorded yet, look again soon, then describe-event-bus; no 'after the stack exists' advice; no 'not allowed'", async () => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    const d = describeBusAllowlist(none, { reader: "OK" });
+    expect(d.hint).toMatch(/Reader check passed/);
+    expect(d.hint).toMatch(/not been recorded yet/);
+    expect(d.hint).toMatch(/Look again in a minute or two/);
+    expect(d.hint).toMatch(/describe-event-bus/);
+    expect(d.hint).toMatch(/acct-/);
+    expect(d.hint).toMatch(/bus-allowlist workflow/);
+    expect(words(d)).not.toMatch(/after the customer's stack exists|not allowed|허용 안 됨/i);
+  });
+  it.each(["DENIED", "MISSING"] as const)("Reader %s: the connection must be fixed first; still no 'not allowed' and the manual notice stays", async (reader) => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    const d = describeBusAllowlist(none, { reader });
+    expect(d.hint).toMatch(/did not pass/);
+    expect(d.hint).toMatch(/Check connection again/);
+    expect(d.hint).toMatch(/does not tell what the bus policy says/);
+    expect(d.hint).toMatch(/bus-allowlist workflow/);
+    expect(words(d)).not.toMatch(/not allowed|허용 안 됨/i);
+  });
+  it("Reader unknown or not given: the old advice (check after the stack exists) stays", async () => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    for (const reader of [undefined, "UNKNOWN" as const]) expect(describeBusAllowlist(none, { reader }).hint).toMatch(/Check connection after the customer's stack exists/);
+  });
+});

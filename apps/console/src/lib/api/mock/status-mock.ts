@@ -8,6 +8,14 @@
  *   kumho  TERMINATED 2026-09-01 (return period over: no export, retention stage rows in the deletion record)
  *   dasol  terminating it answers 503 COMMANDS_UNAVAILABLE (the command queue is not configured), status unchanged
  *   all others ACTIVE.
+ *
+ * Seeds for the bus allow-list screens (#339); accounts are in onboarding-mock.ts. Customers 14-set are always there, the rest need MOCK_CUSTOMERS=34.
+ *   iruda     14  TERMINATED  4 DONE, 5 MANUAL without detail (manual path: the engine has not judged); accounts: 2, disabled, ALLOWED (their 12 digits show in the guidance)
+ *   kumho     14  TERMINATED  since 2026-09-01: 4 MANUAL (Overdue N days, its confirm), 5 MANUAL "auto: 0/1 accounts removed" (wait, step 4 first); account ALLOWED, active
+ *   saebyeok  34  TERMINATED  4 DONE, 5 MANUAL "auto: 1/2 accounts removed" (wait); accounts: REMOVED, REMOVE_PENDING (no code)
+ *   pureun    34  TERMINATED  4 DONE, 5 MANUAL "auto: 1/2 accounts removed; BUS_REMOVE_FAILED: acc_pureun_b"; accounts: REMOVED, REMOVE_PENDING + REMOVE_FAILED
+ *   namu      34  ACTIVE      account ADD_FAILED + ASSUME_ROLE_FAILED, Reader OK (customer stack needs an update)
+ *   onnuri    34  ACTIVE      account ADD_FAILED + PUT_FAILED (central side)
  */
 import { ApiError, type ConsoleApi } from "../client";
 import type {
@@ -18,8 +26,12 @@ import type { FxCustomer } from "./scope-fixtures";
 export interface StatusRow { status: CustomerStatusValue; changedAt: string | null; version: number }
 export interface StatusStore { status: Record<string, StatusRow>; offboarding: Record<string, Offboarding> }
 
+/** customers whose status is seeded (the account API of onboarding-mock reads it too) */
+export const SEEDED_STATUS: Record<string, CustomerStatusValue> = { cus_eden: "SUSPENDED", cus_iruda: "TERMINATED", cus_kumho: "TERMINATED", cus_pureun: "TERMINATED", cus_saebyeok: "TERMINATED" };
 export const NO_COMMAND_QUEUE = new Set(["cus_dasol"]);
 const STEP_KEYS: OffboardStepKey[] = ["PAGING_STOPPED", "ALARMS_DELETED", "CUSTOMER_STACK_REMOVED", "ACCOUNTS_DISABLED", "BUS_ALLOWLIST_REMOVED"];
+
+const off = (slug: string, startedAt: string, reason: string, steps: OffboardStep[]): Offboarding => ({ id: `off_${slug}`, startedAt, completedAt: null, reason, steps, residual: { count: 0 } });
 
 export function createStatusStore(): StatusStore {
   return {
@@ -28,19 +40,36 @@ export function createStatusStore(): StatusStore {
       cus_iruda: { status: "TERMINATED", changedAt: "2026-11-06T02:30:00Z", version: 1 },
       /** terminated long ago: the return period is over (the export is closed, 410) */
       cus_kumho: { status: "TERMINATED", changedAt: "2026-09-01T02:30:00Z", version: 1 },
+      cus_pureun: { status: "TERMINATED", changedAt: "2026-11-02T02:30:00Z", version: 1 },
+      cus_saebyeok: { status: "TERMINATED", changedAt: "2026-11-03T02:30:00Z", version: 1 },
     },
     offboarding: {
       cus_iruda: {
         id: "off_iruda", startedAt: "2026-11-06T02:30:00Z", completedAt: null, reason: "Contract ended on Nov 5.",
         steps: [
           { key: "PAGING_STOPPED", state: "DONE", at: "2026-11-06T02:30:00Z" },
-          { key: "ALARMS_DELETED", state: "MANUAL", detail: "CAPABILITY_DISABLED: 481220935017 (the account has no AlarmWriter role, so its alarms were not deleted)" },
+          { key: "ALARMS_DELETED", state: "MANUAL", detail: "CAPABILITY_DISABLED: 739104286651 (the account has no AlarmWriter role, so its alarms were not deleted)" },
           { key: "CUSTOMER_STACK_REMOVED", state: "MANUAL" },
           { key: "ACCOUNTS_DISABLED", state: "DONE", at: "2026-11-06T02:31:00Z" },
           { key: "BUS_ALLOWLIST_REMOVED", state: "MANUAL" },
         ],
         residual: { count: 4, lastEventAt: "2026-11-08T17:40:00Z" },
       },
+      cus_kumho: off("kumho", "2026-09-01T02:30:00Z", "Contract ended on Aug 31.", [
+        { key: "PAGING_STOPPED", state: "DONE", at: "2026-09-01T02:30:00Z" }, { key: "ALARMS_DELETED", state: "DONE", at: "2026-09-01T02:31:00Z" },
+        { key: "CUSTOMER_STACK_REMOVED", state: "DONE", at: "2026-09-03T05:00:00Z", byUserId: "usr_haeun" }, { key: "ACCOUNTS_DISABLED", state: "MANUAL" },
+        { key: "BUS_ALLOWLIST_REMOVED", state: "MANUAL", detail: "auto: 0/1 accounts removed" },
+      ]),
+      cus_saebyeok: off("saebyeok", "2026-11-03T02:30:00Z", "Contract ended.", [
+        { key: "PAGING_STOPPED", state: "DONE", at: "2026-11-03T02:30:00Z" }, { key: "ALARMS_DELETED", state: "DONE", at: "2026-11-03T02:31:00Z" },
+        { key: "CUSTOMER_STACK_REMOVED", state: "DONE", at: "2026-11-03T05:00:00Z", byUserId: "usr_haeun" }, { key: "ACCOUNTS_DISABLED", state: "DONE", at: "2026-11-03T05:01:00Z", byUserId: "usr_haeun" },
+        { key: "BUS_ALLOWLIST_REMOVED", state: "MANUAL", detail: "auto: 1/2 accounts removed" },
+      ]),
+      cus_pureun: off("pureun", "2026-11-02T02:30:00Z", "Contract ended.", [
+        { key: "PAGING_STOPPED", state: "DONE", at: "2026-11-02T02:30:00Z" }, { key: "ALARMS_DELETED", state: "DONE", at: "2026-11-02T02:31:00Z" },
+        { key: "CUSTOMER_STACK_REMOVED", state: "DONE", at: "2026-11-02T05:00:00Z", byUserId: "usr_haeun" }, { key: "ACCOUNTS_DISABLED", state: "DONE", at: "2026-11-02T05:01:00Z", byUserId: "usr_haeun" },
+        { key: "BUS_ALLOWLIST_REMOVED", state: "MANUAL", detail: "auto: 1/2 accounts removed; BUS_REMOVE_FAILED: acc_pureun_b" },
+      ]),
     },
   };
 }

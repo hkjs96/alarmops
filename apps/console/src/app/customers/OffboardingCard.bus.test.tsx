@@ -4,6 +4,8 @@
  * "Overdue" and the days, e.g. "Overdue 16 days"); step 5 renders step5Guidance().text in [data-testid=ob-guidance] next to the raw
  * detail in [data-testid=ob-detail]. The Mark-done confirm dialog repeats the step 4 / step 5 warning.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Offboarding, OffboardStep } from "@/lib/api/types";
@@ -93,6 +95,29 @@ describe("step 5 BUS_ALLOWLIST_REMOVED", () => {
     expect(within(row("BUS_ALLOWLIST_REMOVED")).queryByTestId("ob-guidance")).toBeNull();
   });
 
+  it("step 4 DONE: the waiting and manual-path guidance do not say to finish step 4 first; step 4 MANUAL: the waiting one does", () => {
+    mount(off("DONE", step("BUS_ALLOWLIST_REMOVED", "MANUAL", "auto: 1/2 accounts removed")));
+    expect(within(row("BUS_ALLOWLIST_REMOVED")).getByTestId("ob-guidance").textContent).not.toMatch(/step 4 first|finish step 4/i);
+    cleanup();
+    mount(off("DONE", step("BUS_ALLOWLIST_REMOVED", "MANUAL")), "ADMIN", []);
+    const g = within(row("BUS_ALLOWLIST_REMOVED")).getByTestId("ob-guidance").textContent ?? "";
+    expect(g).not.toMatch(/step 4 is done first|finish step 4/i);
+    expect(g).toMatch(/lists no AWS account/);
+    cleanup();
+    mount(off("MANUAL", step("BUS_ALLOWLIST_REMOVED", "MANUAL", "auto: 0/1 accounts removed")));
+    expect(within(row("BUS_ALLOWLIST_REMOVED")).getByTestId("ob-guidance").textContent).toMatch(/do step 4 first/i);
+  });
+
+  it("the offboarding checklist does not use the wizard stepper's class names (.ob-step, .ob-steps), whose later CSS rules turned the rows into inline-flex", () => {
+    mount(off("DONE", step("BUS_ALLOWLIST_REMOVED", "MANUAL")));
+    expect(document.querySelector(".ob-step, .ob-steps")).toBeNull();
+    expect(document.querySelectorAll("li.off-step")).toHaveLength(5);
+    const css = readFileSync(join(process.cwd(), "src/app/globals.css"), "utf8");
+    expect(css).toMatch(/\.off-step \{ display: grid;/);
+    expect(css).toMatch(/@media \(max-width: 760px\) \{\s*\.off-step \{ grid-template-columns: minmax\(0, 1fr\)/);
+    expect(css).toMatch(/\.off-main \{ min-width: 0;/);
+  });
+
   it("its Mark done confirmation warns that the engine does not change Done again", () => {
     mount(off("DONE", step("BUS_ALLOWLIST_REMOVED", "MANUAL", "auto: 1/2 accounts removed; BUS_REMOVE_FAILED: acc_b")));
     fireEvent.click(screen.getByTestId("ob-mark-BUS_ALLOWLIST_REMOVED"));
@@ -100,10 +125,10 @@ describe("step 5 BUS_ALLOWLIST_REMOVED", () => {
     expect(dialog().textContent).toMatch(/not (change|set|reopen).{0,40}(Done )?again|never changes? .{0,20}again/i);
   });
 
-  it("the Mark done button stays (e2e: ob-mark-BUS_ALLOWLIST_REMOVED is clicked at 390 px, min height 44 px by class .btn.sm.ob-mark)", () => {
+  it("the Mark done button stays (e2e: ob-mark-BUS_ALLOWLIST_REMOVED is clicked at 390 px, min height 44 px by class .btn.sm.off-mark)", () => {
     mount(off("DONE", step("BUS_ALLOWLIST_REMOVED", "MANUAL")));
     const b = screen.getByTestId("ob-mark-BUS_ALLOWLIST_REMOVED");
-    expect(b.className).toContain("ob-mark");
+    expect(b.className).toContain("off-mark");
     expect(b.textContent).toMatch(/Mark done/);
   });
 });
@@ -153,5 +178,21 @@ describe("Mark done stays Admin only", () => {
     expect((screen.getByTestId("ob-mark-ACCOUNTS_DISABLED") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("ob-mark-BUS_ALLOWLIST_REMOVED") as HTMLButtonElement).disabled).toBe(true);
     expect(document.body.textContent).toContain("needs the Admin role");
+  });
+});
+
+describe("the overdue chip wraps on a phone (it was 9 px wider than 390 px)", () => {
+  it("has the wrapping class and still a shape and words", () => {
+    mount(off("MANUAL", step("BUS_ALLOWLIST_REMOVED", "PENDING")));
+    vi.setSystemTime(START + (N + 2) * DAY);
+    cleanup();
+    mount(off("MANUAL", step("BUS_ALLOWLIST_REMOVED", "PENDING")));
+    const chip = screen.getByTestId("ob-overdue");
+    expect(chip.className).toContain("off-overdue");
+    expect(chip.textContent).toMatch(/Overdue/);
+    expect(chip.querySelector("svg, [data-shape], .mk")).not.toBeNull();
+    const css = readFileSync(join(process.cwd(), "src/app/globals.css"), "utf8");
+    expect(css).toMatch(/\.st\.off-overdue \{[^}]*white-space: normal/);
+    expect(css).toMatch(/\.st\.off-overdue \{[^}]*font-size: 13px/);
   });
 });

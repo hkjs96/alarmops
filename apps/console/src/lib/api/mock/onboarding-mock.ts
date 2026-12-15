@@ -29,6 +29,7 @@ import type {
 } from "../types";
 import { slugify } from "../../scope";
 import type { FxCustomer, FxProject } from "./scope-fixtures";
+import { SEEDED_STATUS } from "./status-mock";
 import type { FxPaging } from "./paging-fixtures";
 
 export const ENGINE_DELAY_MS = 1500;
@@ -73,8 +74,36 @@ export function createOnboardingStore(): OnboardingStore {
       externalId: externalIdFor("481220935017", 0), alarmWriterEnabled: true, tagWriterEnabled: false, remediatorEnabled: false, stackVersion: "1.0.0", disabled: false,
       lastCheckedAt: "2026-11-09T01:00:00Z", createdAt: "2026-10-01T00:00:00Z", busAllowlistStatus: { state: "ALLOWED", code: null, at: "2026-10-01T00:05:00Z" }, readyAt: null, lastCommandAt: null,
       roleStatus: { reader: "OK", eventForwarder: "OK", alarmWriter: "OK" }, firstEventAt: "2026-10-02T00:00:00Z", lastEventAt: "2026-11-09T00:55:00Z",
-    }],
+    }, ...seededAccounts()],
   };
+}
+
+/**
+ * Seeds that show the allow-list states (#339). They belong to customers that no other test owns; see the table in status-mock.ts.
+ * Numbers are made up (12 digits, never a real account). A disabled account is one the offboarding step 4 has switched off.
+ */
+function seededAccounts(): MockAccount[] {
+  const mk = (customerId: string, n: string, awsAccountId: string, over: Partial<MockAccount>): MockAccount => ({
+    id: `acc_${n}`, customerId, serviceId: null, awsAccountId, alias: n, environment: "PRD", regions: ["ap-northeast-2"],
+    externalId: externalIdFor(awsAccountId, 0), alarmWriterEnabled: false, tagWriterEnabled: false, remediatorEnabled: false, stackVersion: "1.0.0", disabled: false,
+    lastCheckedAt: "2026-11-09T01:00:00Z", createdAt: "2026-10-01T00:00:00Z", busAllowlistStatus: { state: "ALLOWED", code: null, at: "2026-10-01T00:05:00Z" },
+    readyAt: null, lastCommandAt: null, roleStatus: { reader: "OK", eventForwarder: "OK" }, firstEventAt: "2026-10-02T00:00:00Z", lastEventAt: "2026-11-09T00:55:00Z", ...over,
+  });
+  const at = "2026-11-10T03:00:00Z";
+  return [
+    // iruda (14-customer set): terminated, step 4 done (accounts disabled), the first sweep has not run: the records still say ALLOWED
+    mk("cus_iruda", "iruda_a", "739104286650", { disabled: true }),
+    mk("cus_iruda", "iruda_b", "739104286651", { disabled: true }),
+    // kumho (14): step 4 not done yet, so the account is still active and still on the allow list
+    mk("cus_kumho", "kumho_a", "620418573904", {}),
+    // 34-customer set (MOCK_CUSTOMERS=34)
+    mk("cus_namu", "namu_a", "518820417733", { stackVersion: null, roleStatus: { reader: "OK", eventForwarder: "UNKNOWN" }, firstEventAt: null, lastEventAt: null, busAllowlistStatus: { state: "ADD_FAILED", code: "ASSUME_ROLE_FAILED", at } }),
+    mk("cus_onnuri", "onnuri_a", "518820417744", { busAllowlistStatus: { state: "ADD_FAILED", code: "PUT_FAILED", at } }),
+    mk("cus_pureun", "pureun_a", "518820417755", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
+    mk("cus_pureun", "pureun_b", "518820417756", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: "REMOVE_FAILED", at } }),
+    mk("cus_saebyeok", "saebyeok_a", "518820417766", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
+    mk("cus_saebyeok", "saebyeok_b", "518820417767", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: null, at } }),
+  ];
 }
 
 /** `ao-` + 64 hex characters, the shape the server makes (256 random bits); here derived from the account id and a counter. */
@@ -119,7 +148,7 @@ export function createOnboardingApi(x: Ctx): OnboardingApi {
   const notFound = () => x.err(404, "NOT_FOUND", "Not found.");
   const staffOnly = () => { if (x.portal) throw notFound(); };
   const customerById = (id: string): FxCustomer => { staffOnly(); const c = x.customers.find((k) => k.id === id); if (!c) throw notFound(); return c; };
-  const statusOf = (id: string) => (id === "cus_eden" ? "SUSPENDED" : id === "cus_iruda" || id === "cus_kumho" ? "TERMINATED" : "ACTIVE") as CustomerRecord["status"];
+  const statusOf = (id: string) => (SEEDED_STATUS[id] ?? "ACTIVE") as CustomerRecord["status"];
   const record = (c: FxCustomer): CustomerRecord => s.created[c.id] ?? { id: c.id, name: c.name, slug: c.slug, status: statusOf(c.id), loginDomains: s.domains[c.id] ?? [], createdAt: "2026-10-01T00:00:00Z" };
   const activeCustomer = (id: string) => { const c = customerById(id); if (record(c).status === "TERMINATED") throw x.err(409, "CUSTOMER_TERMINATED", "A terminated customer cannot be changed."); return c; };
   const readName = (v: unknown): string => {

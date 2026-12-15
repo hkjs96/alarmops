@@ -49,6 +49,17 @@ function failure(code: string | null, reader: RoleCheckStatus | undefined): { re
   }
 }
 
+/** the next step for NONE depends on what the same /status says about the Reader role; never "not allowed" (the record is not the bus policy) */
+function noneHint(reader: RoleCheckStatus | undefined): string {
+  if (reader === "OK") {
+    return `The Reader check passed, but the automatic add has not been recorded yet. Look again in a minute or two. If it is still missing, ${CHECK.charAt(0).toLowerCase()}${CHECK.slice(1)} If there is no such statement, tell the hub / platform team. ${MANUAL_NOTE}`;
+  }
+  if (reader === "DENIED" || reader === "MISSING") {
+    return `The Reader check did not pass, so no add was tried. Fix the connection first (stack created in ap-northeast-2, current template, matching ExternalId), then Check connection again. This record alone does not tell what the bus policy says. ${MANUAL_NOTE}`;
+  }
+  return `This record alone does not tell what the bus policy says. Check connection after the customer's stack exists. ${MANUAL_NOTE}`;
+}
+
 export function describeBusAllowlist(s: BusAllowlistStatus | null | undefined, ctx?: { reader?: RoleCheckStatus }): BusDescription {
   const base = { needsStackUpdate: false, code: null as string | null };
   if (!s || typeof s !== "object" || typeof s.state !== "string") {
@@ -60,7 +71,7 @@ export function describeBusAllowlist(s: BusAllowlistStatus | null | undefined, c
     case "NONE": return {
       ...base, state: "NONE", label: "No allow-list record yet", tone: "wait", shape: "tri",
       reason: "The engine has not recorded an add for this account. That can mean: the connection was not checked yet, the Reader check failed so no add was tried, the central function is not set (pilot or manual path), or the add was put off.",
-      hint: `This record alone does not tell what the bus policy says. Check connection after the customer's stack exists. ${MANUAL_NOTE}`,
+      hint: noneHint(ctx?.reader),
     };
     case "ADD_FAILED": { const f = failure(code, ctx?.reader); return { ...f, state: "ADD_FAILED", label: "Add failed", tone: "fail", shape: "dot", code }; }
     case "REMOVE_PENDING": return {
@@ -80,28 +91,43 @@ const numbers = (a: ReadonlyArray<{ awsAccountId: string }>) => a.map((x) => x.a
 /** the part of the sentence that says which accounts; ids the engine writes are AlarmOps ids, never AWS numbers */
 function whichAccounts(all: AccountNumbers, ids: string[], cut: boolean): string {
   if (!all) return `The engine named these AlarmOps account ids: ${ids.join(", ")}. They are not AWS account numbers, and the console could not load this customer's 12-digit account numbers: reload the page, or ask the hub / platform team.`;
-  if (all.length === 0) return `The engine named these AlarmOps account ids: ${ids.join(", ")}, but the console found no AWS account for this customer. Ask the hub / platform team.`;
+  if (all.length === 0) return `The engine named these AlarmOps account ids: ${ids.join(", ")}, but the console lists no AWS account for this customer, so these ids cannot be matched to numbers. Ask the hub / platform team.`;
   const hit = ids.map((i) => all.find((a) => a.id === i));
   if (!cut && hit.every((h) => h)) return `AWS account numbers that could not be removed: ${numbers(hit as { awsAccountId: string }[])}.`;
   return `The engine's list of failed accounts is cut or does not match, so treat every account of this customer as failed. AWS account numbers of this customer: ${numbers(all)}.`;
 }
+/** what the page knows next to step 5: whether step 4 is DONE (undefined: not told) and the offboarding id the workflow takes as `reference` */
+export interface Step5Ctx { step4Done?: boolean; offboardingId?: string }
+const STEP4_FIRST = " Make sure step 4 is done first: the engine removes only disabled accounts.";
+/** the manual remove, as GO-LIVE and infra/aws/README write it: both 12-digit fields, the offboarding id, the central-bus approval */
+function removeHow(ref: string | undefined): string {
+  return `In GitHub Actions run bus-allowlist with action=remove, once per account: put the 12-digit number in account_id and again in confirm, and put ${ref ? `the offboarding id ${ref}` : "the offboarding id"} in reference. An approver of the central-bus environment must approve each run.`;
+}
 /** What a person does at offboarding step 5, from what the engine wrote in `detail` (repository merge_bus_removed). */
-export function step5Guidance(step: OffboardStep, accounts?: AccountNumbers): Step5Guidance {
+export function step5Guidance(step: OffboardStep, accounts?: AccountNumbers, ctx: Step5Ctx = {}): Step5Guidance {
   if (step.state !== "MANUAL") return { kind: "none", text: "" };
   const d = (step.detail ?? "").trim();
+  const first = ctx.step4Done === true ? "" : STEP4_FIRST;
   if (!d) {
-    const list = accounts === undefined || accounts === null ? "The 12-digit account numbers could not be loaded here: reload the page." : accounts.length ? `AWS account numbers of this customer: ${numbers(accounts)}.` : "The console found no AWS account for this customer.";
-    return { kind: "manual-path", text: `The engine has not judged this step: the central function is not set (pilot or manual path), the customer has 0 accounts, or the first sweep has not run yet. Finish step 4 first. ${list} For each of those accounts, run the manual bus-allowlist workflow with action=remove if needed, run describe-event-bus and check there is no acct- statement for this customer. Only then press Mark done.` };
+    const lead = "The engine has not judged this step: the central function is not set (pilot or manual path), the customer has 0 accounts, or the first sweep has not run yet.";
+    const verify = "Run describe-event-bus and check that no acct- statement is left for this customer's accounts. Only then press Mark done.";
+    if (accounts === undefined || accounts === null) {
+      return { kind: "manual-path", text: `${lead}${first} The console could not load this customer's 12-digit AWS account numbers, so reload the page before you go on. ${removeHow(ctx.offboardingId)} ${verify}` };
+    }
+    if (accounts.length === 0) {
+      return { kind: "manual-path", text: `${lead}${first} The console lists no AWS account for this customer, so there is nothing to remove by hand. ${verify}` };
+    }
+    return { kind: "manual-path", text: `${lead}${first} AWS account numbers of this customer: ${numbers(accounts)}. If describe-event-bus shows an acct- statement for any of them, remove it. ${removeHow(ctx.offboardingId)} ${verify}` };
   }
   const failed = /BUS_REMOVE_FAILED:\s*(.*)$/.exec(d);
   if (failed) {
     const tail = failed[1]!;
     const cut = /(외\s*\d+\s*개|and \d+ more|\.\.\.)/.test(tail);
     const ids = tail.replace(/(외\s*\d+\s*개|and \d+ more)/g, "").split(",").map((x) => x.replace(/\.\.\./g, "").trim()).filter((x) => /^[\w-]+$/.test(x));
-    return { kind: "act", text: `The engine could not remove all accounts. ${whichAccounts(accounts, ids, cut)} Emergency manual path: in GitHub Actions run bus-allowlist with action=remove for each of them (account_id is the 12-digit number), run describe-event-bus and check that no acct- statement for them is left, then press Mark done.` };
+    return { kind: "act", text: `The engine could not remove all accounts. ${whichAccounts(accounts, ids, cut)} Emergency manual path. ${removeHow(ctx.offboardingId)} Then run describe-event-bus, check that no acct- statement for them is left, and press Mark done.` };
   }
   if (/^auto:\s*\d+\/\d+/.test(d)) {
-    return { kind: "wait", text: "This is a normal waiting state. It becomes Done automatically when the engine has removed the accounts. If step 4 is not done yet, do step 4 first. Do not Mark done now: the engine does not change Done again once it is set." };
+    return { kind: "wait", text: `This is a normal waiting state. It becomes Done automatically when the engine has removed the accounts.${ctx.step4Done === true ? " Step 4 is done, so wait for the engine's next sweep." : " If step 4 is not done yet, do step 4 first."} Do not Mark done now: the engine does not change Done again once it is set.` };
   }
   return { kind: "none", text: "" };
 }
