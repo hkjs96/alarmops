@@ -23,8 +23,8 @@
 ### 해지 때 (remove, D-43 단계 `BUS_ALLOWLIST_REMOVED`)
 
 1. 콘솔에서 고객이 `TERMINATED`가 되고 `ALARMS_DELETED`, `CUSTOMER_STACK_REMOVED`, `ACCOUNTS_DISABLED`가 끝난다.
-2. 비활성화·해지·삭제 때 백엔드가 함수로 문장을 뺀다(재확인 없음). 함수가 막히면 사람이 Actions에서 `bus-allowlist`를 실행한다. `action=remove`, `account_id`(계정마다 한 번), `reference`=offboardingId, `confirm`=계정 ID 다시 입력. `central-bus` 환경의 승인자가 승인해야 돈다.
-3. 성공하면(정책에서 계정이 사라진 것을 확인. 옛 CloudFormation 문장에 남아 있으면 실패) 사람이 콘솔 체크리스트의 `BUS_ALLOWLIST_REMOVED`를 완료로 표시한다. 자동 표시는 하지 않는다. 이 단계는 `MANUAL`이다.
+2. ④ `ACCOUNTS_DISABLED` 완료 표시로 계정이 비활성이 되면, 엔진의 다음 정리(sweep)가 함수로 문장을 뺀다(재확인 없음). 그 고객의 계정이 모두 빠지면 엔진이 `BUS_ALLOWLIST_REMOVED`를 자동으로 완료로 바꾼다(#328). 함수가 막히거나 일부가 실패하면(⑤ 설명에 `BUS_REMOVE_FAILED`) 사람이 Actions에서 `bus-allowlist`를 실행한다. `action=remove`, `account_id`(계정마다 한 번), `reference`=offboardingId, `confirm`=계정 ID 다시 입력. `central-bus` 환경의 승인자가 승인해야 돈다.
+3. 성공하면(정책에서 계정이 사라진 것을 확인. 옛 CloudFormation 문장에 남아 있으면 실패) 사람이 콘솔 체크리스트의 `BUS_ALLOWLIST_REMOVED`를 완료로 표시한다(수동 경로일 때만. 자동 경로는 엔진이 표시한다).
 4. 그 뒤에도 해당 계정에서 이벤트가 오면 목록에서 빠진 것이므로 버스가 거절한다(백엔드에는 닿지 않음). 이미 허용된 상태에서 온 이벤트는 D-43대로 "정리 필요"로 처리된다.
 
 필요한 GitHub 설정(사람이 한 번): `central-bus` 환경(브랜치 `main`만, 필수 승인자 본인, Prevent self-review 끔), 그 환경의 변수 `CENTRAL_BUS_DEPLOY_ROLE_ARN`(OIDC로 맡는 별도 역할 `AlarmOpsDeployBus`; `central` 배포 역할과 다르다). 스택 이름은 `alarmops-central-bus`로 가정한다. 버스 이름은 스택 출력 `BusName`에서 읽는다(하드코딩 없음; 출력이 없는 옛 스택이면 워크플로가 멈추므로 먼저 현재 템플릿으로 갱신).

@@ -26,13 +26,13 @@
 
 ## MSP가 확인하는 일
 
-콘솔의 해지 체크리스트(D-43)에서 `ALARMS_DELETED`, `CUSTOMER_STACK_REMOVED`, `ACCOUNTS_DISABLED`, `BUS_ALLOWLIST_REMOVED` 순으로 닫는다. 단계마다 사람이 근거를 보고 완료로 표시한다.
+콘솔의 해지 체크리스트(D-43)에서 `ALARMS_DELETED`, `CUSTOMER_STACK_REMOVED`, `ACCOUNTS_DISABLED`, `BUS_ALLOWLIST_REMOVED` 순으로 닫는다. ①~④는 사람이 근거를 보고 완료로 표시한다. **④ `ACCOUNTS_DISABLED`를 완료로 표시하면 그 고객의 계정이 모두 비활성(`disabled=true`)이 된다(#328, 되돌리는 버튼 없음).** ⑤ `BUS_ALLOWLIST_REMOVED`는 엔진이 정한다(아래 3번).
 
 1. **연결 확인이 실패해야 한다.** 콘솔의 해당 계정에서 연결 확인(`CHECK_CONNECTION`)을 실행한다. 스택이 지워졌다면 모든 역할이 `DENIED`(역할이 없어 AssumeRole 거부)여야 한다. 하나라도 `OK`이면 아직 스택이 남아 있다. 고객에게 되묻는다. 해지 고객은 ACCOUNTS_DISABLED가 되어 연결 확인이 `CAPABILITY_DISABLED`/`MISSING`으로 끝나기도 한다. 둘 다 "연결이 끊겼다"는 뜻이며, 확인 시점이 비활성 처리 전이면 `DENIED`가 근거다.
 
 2. **고객 쪽 이벤트가 더 이상 오지 않아야 한다.** 스택 삭제 뒤 이벤트 규칙이 없으므로 새 이벤트가 없다. 확인은 콘솔의 "정리 필요" 표시와 수집 지표로 한다. 삭제 확인 후 1~2일 동안 해당 계정의 수신이 0건이면 정상이다. 오면 규칙이 남은 것이다(고객이 스택 대신 규칙을 따로 만든 경우 등).
 
-3. **중앙 버스 허용 목록에서 제거한다.** 콘솔 백엔드가 비활성화·해지·삭제 때 전용 함수로 문장 `acct-<12자리>`를 뺀다(고객 스택이 이미 없어도 재확인 없이 빼진다). 함수가 막혔으면 사람이 GitHub Actions `bus-allowlist`를 `action=remove`로 실행한다(절차는 `infra/aws/README.md`). 성공하면 `BUS_ALLOWLIST_REMOVED`를 완료로 표시한다. 이후에는 고객이 규칙을 되살려도 버스가 거절한다.
+3. **중앙 버스 허용 목록에서 제거한다.** ④로 비활성이 된 계정은 엔진의 다음 정리(sweep)가 전용 함수로 문장 `acct-<12자리>`를 뺀다(고객 스택이 이미 없어도 재확인 없이 빼진다). 그 고객의 계정이 모두 빠지면 엔진이 ⑤를 자동으로 완료(DONE)로 바꾼다. 일부가 남거나 실패하면 ⑤는 `MANUAL`로 남고 설명에 `auto: K/N`이나 `BUS_REMOVE_FAILED: …`가 보인다. 그때는 사람이 GitHub Actions `bus-allowlist`를 `action=remove`로 실행하고(절차는 `infra/aws/README.md`) ⑤를 완료로 표시한다. 계정이 하나도 없는 고객의 ⑤도 사람이 표시한다. 이후에는 고객이 규칙을 되살려도 버스가 거절한다.
 
 4. 마지막으로 CloudAccount가 비활성인지, 호출이 멈췄는지 확인한다. DB 기록은 D-45 보관 기간에 따라 지운다(연결 정보는 오프보딩 완료 즉시).
 
