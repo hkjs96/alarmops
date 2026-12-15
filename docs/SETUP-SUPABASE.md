@@ -95,7 +95,7 @@
      - `DEV_DIRECT_URL` : 3단계의 `DIRECT_URL` (포트 5432)
 3. 필수 승인자는 **두지 않는다**(D-59 개정 12/15, 개발 DB 한정).
    - 어디서: 같은 화면의 **Required reviewers**(필수 승인자). 켜져 있으면 체크를 끄고 저장한다.
-   - 효과: `db/prisma/` 변경이 main에 병합되면 `dev-db`가 승인 없이 바로 개발 DB에 적용된다.
+   - 효과: `db/prisma/`나 `db/sql/roles.sql`·`db/sql/tick-cron.sql` 변경이 main에 병합되면 `dev-db`가 승인 없이 바로 개발 DB에 적용된다.
    - 운영 DB(`production-db` 환경)는 필수 승인자를 그대로 둔다(`docs/SETUP-PROD-DB.md` 4단계).
 4. **(필수)** 배포 가능한 브랜치를 제한한다.
    - 어디서: 같은 화면의 **Deployment branches**(배포 가능한 브랜치)
@@ -177,6 +177,8 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 
 ## 6. 개발 DB에 테이블 만들기 (dev-db 워크플로)
 
+`dev-db`는 마이그레이션 뒤에 `db/sql/roles.sql`(엔진·수집·감시자 DB 사용자의 권한)도 실행하고, 권한이 `db/scripts/roles-expected.mjs`의 기대값과 같은지 확인한다. 순서는 마이그레이션, roles, 틱 등록이다. 이 DB 사용자들의 비밀번호는 이 워크플로가 만들거나 바꾸지 않는다(`docs/GO-LIVE.md` 5-2의 7번).
+
 시작하기 전에 확인한다. 하나라도 아니면 실행하지 않는다.
 
 - [ ] 4단계 3·4번: `dev` 환경에 필수 승인자가 없고(D-59 개정), 배포 가능한 브랜치가 `main`뿐이다.
@@ -227,6 +229,26 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 - 뜻: 마이그레이션 SQL이 실패했다. 실패한 지점 이후는 적용되지 않았다.
 - 할 일: 다시 실행하지 말고 로그의 해당 단계 내용을 허브에 전달
 
+**초록 체크. 요약 `### dev roles`에 `0 of N privileges differ`**
+- 뜻: `roles.sql`이 적용됐고 세 DB 사용자의 권한이 기대값과 모두 같다.
+- 할 일: 없음
+
+**빨간 X, roles 단계에서 `roles.sql was not applied`**
+- 뜻: `roles.sql` 실행이 실패했다. 한 트랜잭션이라 DB 권한은 바뀌지 않았다. 마이그레이션은 이미 적용됐다.
+- 할 일: 로그의 해당 단계 내용을 허브에 전달
+
+**빨간 X, 요약에 `K of N privileges differ`와 다른 행 표**
+- 뜻: `roles.sql`은 적용됐지만 표의 행이 기대값과 다르다.
+- 할 일: 표의 다른 행을 허브에 전달. 임의로 `GRANT`·`REVOKE`하지 않는다
+
+**빨간 X, roles 단계에서 `roles.sql was not run and the privileges were not checked`**
+- 뜻: `DEV_DIRECT_URL`이 없거나 모양이 틀렸거나, 러너에 `psql`이 없다. `roles.sql`은 실행되지 않았고 권한도 확인하지 않았다. 마이그레이션은 상관없다.
+- 할 일: 요약의 이유를 본다. 시크릿 문제면 4단계 2번대로 고친 뒤 다시 실행한다. `psql`이 없다는 문구면 허브에 알린다
+
+**빨간 X, 요약에 `privileges could not be checked` 또는 `stopped on an unexpected error`**
+- 뜻: 권한을 확인하는 질의나 스크립트 자체가 실패했다. **권한이 다르다는 뜻이 아니다**(그때는 `privileges differ`가 나온다).
+- 할 일: `could not be checked`이면서 종료 코드가 나오면 한 번 다시 실행한다. 반복되거나 `unexpected format`·`unexpected error`이면 로그를 허브에 전달한다
+
 **초록 체크인데 노란 경고 `Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not set`**
 - 뜻: 마이그레이션은 성공했다. 1분 틱 등록만 건너뛰었다(변수가 아직 없다).
 - 할 일: GO-LIVE 3-5의 2번(Vault)·3번(`CONSOLE_ORIGIN` 변수)을 한 뒤 다시 실행. 3-5 전이라면 그대로 둔다
@@ -235,9 +257,10 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 - 뜻: 마이그레이션과 1분 틱 등록이 모두 성공했다.
 - 할 일: GO-LIVE 3-5의 4번으로 TickHeartbeat 확인
 
-**빨간 X, 마지막 단계(틱 등록)에서 `tick was not registered`, `CONSOLE_ORIGIN … is not https://<host>`, `DEV_DIRECT_URL … is missing` 또는 `psql was not found`**
+**빨간 X, 마지막 단계(틱 등록)에서 `tick was not registered`, `CONSOLE_ORIGIN … is not https://<host>`, `DEV_DIRECT_URL … is missing` 또는 `psql was not found`**(같은 원인이면 roles 단계도 위 `roles.sql was not run`으로 함께 실패한다)
 - 뜻: 마이그레이션은 이미 적용됐다. 틱 작업(cron)만 바뀌지 않았다. 위 "Apply migrations" 실패와 다르다.
 - 할 일: GO-LIVE "막혔을 때" 표의 해당 행을 따르고 고친 뒤 다시 실행해도 된다(다시 해도 틱은 1개만 남는다)
+- 참고: roles 단계가 실패해도 틱 단계는 돈다(두 단계는 서로 막지 않는다). `Status after`·`Applied migrations` 단계가 실패해도 마이그레이션이 적용됐으면 틱 단계는 돈다. 마이그레이션이 실패하면 roles·틱 둘 다 건너뛴다. 하나라도 실패하면 실행은 빨간색이다
 
 **노란 경고(Annotations)에 포트나 `pgbouncer` 언급**
 - 뜻: 두 주소가 뒤바뀌었거나 꼬리표가 빠졌다.

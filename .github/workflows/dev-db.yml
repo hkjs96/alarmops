@@ -14,6 +14,7 @@ on:
     branches: [main]
     paths:
       - "db/prisma/**"
+      - "db/sql/roles.sql"
       - "db/sql/tick-cron.sql"
 
 permissions:
@@ -29,6 +30,15 @@ concurrency:
 # tags, this workflow first because it is the one that reads secrets. The SHAs are to be copied from each action's
 # release page by a person (or by Dependabot); they are not guessed here.
 #
+# The step before the last one runs db/sql/roles.sql (the privileges of the three DB login roles of the engine, the ingest
+# Lambdas and the watcher, D-56 / D-68) in one transaction (psql -1) and then asks the database whether every privilege is the
+# one db/scripts/roles-expected.mjs lists (.github/scripts/dev-roles.mjs; its summary section is `### dev roles`). Order:
+# migrations, roles, tick. The roles step and the tick step both run only when the migrations succeeded (the Apply migrations
+# step has `id: deploy`) and neither blocks the other: when roles fails the tick step still runs, and when either fails the
+# run is red. A failed roles.sql leaves the privileges as they were (one transaction); "K of N privileges differ" means it
+# was applied but a privilege is not the expected one. The tick step's `if` is new with the roles step: it also runs when the
+# Status after or Applied migrations step failed (it needs only the migrations to be applied), but not when they were not. Passwords of the roles are not touched by this workflow.
+#
 # The last step registers the 1-minute tick (db/sql/tick-cron.sql, docs/GO-LIVE.md 3-5) when the GitHub variable CONSOLE_ORIGIN
 # (environment dev) is set; without it the step only warns. It runs AFTER the migrations: when it fails the migrations are
 # already applied and the run is red only because of the tick (the summary says so). The console host in CONSOLE_ORIGIN is
@@ -36,8 +46,8 @@ concurrency:
 # tick-cron.sql runs in one transaction, so a failed registration leaves the cron job as it was. Deleting the variable
 # makes later runs skip the step; the job already registered stays. To stop the tick: select cron.unschedule('alarmops-tick');
 #
-# The two connection strings are given only to the steps that need them (the check and the Prisma commands), not to
-# the whole job: `npm ci` runs the install scripts of every dependency and has no use for them.
+# The connection strings are given only to the steps that need them (the check, the Prisma commands, the roles step and the
+# tick step), not to the whole job: `npm ci` runs the install scripts of every dependency and has no use for them.
 # The `dev` environment must allow the `main` branch only (docs/SETUP-SUPABASE.md, step 4): workflow_dispatch runs the
 # workflow file of whatever branch it is started from. It has no required reviewer (D-59 amendment of 12/15, dev only).
 jobs:
@@ -84,6 +94,7 @@ jobs:
             exit 1
           fi
       - name: Apply migrations (prisma migrate deploy)
+        id: deploy
         working-directory: db
         env:
           DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
@@ -109,7 +120,13 @@ jobs:
             echo "All migrations now in the dev database:"
             find db/prisma/migrations -mindepth 1 -maxdepth 1 -type d -printf '- %f\n' | sort
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Apply and check roles (db/sql/roles.sql)
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' }}
+        env:
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/dev-roles.mjs
       - name: Register the 1-minute tick (db/sql/tick-cron.sql)
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' }}
         env:
           CONSOLE_ORIGIN: ${{ vars.CONSOLE_ORIGIN }}
           DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}

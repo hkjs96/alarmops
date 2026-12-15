@@ -247,7 +247,7 @@ jobs:
       - name: Template structure tests (roles, trust, Deny rules)
         run: python -m unittest discover -s infra/test -v
       - name: Workflow script tests (console deploy environment check, bus allow list)
-        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/preflight-*.test.mjs
+        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/preflight-*.test.mjs
 
   e2e:
     needs: changes
@@ -381,7 +381,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Workflow script tests (drift check, connection string check)
-        run: node --test .github/scripts/check-migration-drift.test.mjs .github/scripts/mask-db-urls.test.mjs .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs
+        run: node --test .github/scripts/check-migration-drift.test.mjs .github/scripts/mask-db-urls.test.mjs .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs
       - name: Prisma generate
         run: npx prisma generate
         working-directory: db
@@ -424,3 +424,43 @@ jobs:
           # migrated one) and creates one database per test file there (needs CREATEDB; the superuser has it), so
           # advisory locks of one file cannot block another. test/globalSetup.ts drops them after the run.
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - name: dev-roles.mjs against the real database (apply, then a revoked column and a role membership must be caught)
+        # Own DIRECT_URL for this step only (sslmode=disable, like the one dev-db.yml hands to psql). The summary goes to a
+        # temporary file so the grep below reads exactly what this run wrote. Any result other than the two expected ones fails.
+        env:
+          DIRECT_URL: postgresql://postgres:postgres@localhost:5432/alarmops?sslmode=disable
+        run: |
+          export GITHUB_STEP_SUMMARY="$RUNNER_TEMP/dev-roles-summary.md"
+          : > "$GITHUB_STEP_SUMMARY"
+          node .github/scripts/dev-roles.mjs
+          cat "$GITHUB_STEP_SUMMARY"
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE SELECT ("steps") ON "CustomerOffboarding" FROM alarmops_monitor'
+          : > "$GITHUB_STEP_SUMMARY"
+          set +e
+          node .github/scripts/dev-roles.mjs --check-only
+          code=$?
+          set -e
+          cat "$GITHUB_STEP_SUMMARY"
+          if [ "$code" -ne 1 ]; then
+            echo "::error::dev-roles.mjs --check-only exited $code after the REVOKE, expected 1"
+            exit 1
+          fi
+          grep -qF 'check only: 1 of' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no 'check only: 1 of'"; exit 1; }
+          grep -qF 'alarmops_monitor | CustomerOffboarding.steps | SELECT | t | f' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no row for the revoked column"; exit 1; }
+          # A role membership is not seen by has_table_privilege (the roles are NOINHERIT) and roles.sql does not remove it:
+          # the check has to catch it by itself. Apply again first, so only the membership differs.
+          node .github/scripts/dev-roles.mjs
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'GRANT postgres TO alarmops_monitor'
+          : > "$GITHUB_STEP_SUMMARY"
+          set +e
+          node .github/scripts/dev-roles.mjs --check-only
+          code=$?
+          set -e
+          cat "$GITHUB_STEP_SUMMARY"
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE postgres FROM alarmops_monitor'
+          if [ "$code" -ne 1 ]; then
+            echo "::error::dev-roles.mjs --check-only exited $code after GRANT postgres, expected 1"
+            exit 1
+          fi
+          grep -qF 'check only: 1 of' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no 'check only: 1 of' for the membership"; exit 1; }
+          grep -qF 'alarmops_monitor | (role) | MEMBER OF ANY ROLE | f | t' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no row for the membership"; exit 1; }

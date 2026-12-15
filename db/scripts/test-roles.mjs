@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { after, before, test } from 'node:test';
 import pg from 'pg';
+import { ALL, BUS_COLUMNS, ENGINE, EXPECTED, INGEST, MONITOR, MONITOR_SPEC, MONITOR_TABLES, SPEC } from './roles-expected.mjs';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is required');
@@ -26,46 +27,6 @@ const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
 if (!['localhost', '127.0.0.1', '::1'].includes(host) && host !== process.env.ROLES_TEST_ALLOW_HOST) {
   throw new Error(`test-roles refuses to run against host "${host}": only localhost / 127.0.0.1 (set ROLES_TEST_ALLOW_HOST to the name of a CI service host)`);
 }
-
-const ENGINE = 'alarmops_engine';
-const INGEST = 'alarmops_ingest';
-const MONITOR = 'alarmops_monitor'; // D-56 12/3 addendum (#39): the D-44 watcher and the D-46 digest Lambda
-
-// Tables with ANY privilege, per role. Keep in step with db/sql/roles.sql.
-const EXPECTED = {
-  [ENGINE]: ['AlarmSyncRun', 'AuditLog', 'CloudAccount', 'Customer', 'CustomerOffboarding', 'ManagedAlarm', 'RemediationPolicy', 'RemediationRequest', 'Resource', 'ThresholdChange', 'ThresholdDefault'],
-  [INGEST]: ['Alert', 'AlertGroup', 'CloudAccount', 'Customer', 'IngestRejection', 'IntegrationSource', 'MaintenanceWindow', 'OffboardResidual', 'RawEvent', 'SeverityMapping', 'SuppressionPolicy'],
-};
-
-// D-68 / #328: the five columns of CloudAccount the engine writes for the bus allow list, and the nine of AuditLog it may INSERT.
-// Not among them (so denied): AuditLog before, requestId, ip, userAgent; no SELECT, UPDATE, DELETE on AuditLog at all.
-const BUS_COLUMNS = ['busAllowedAt', 'busRemovedAt', 'busLastFailedAt', 'busFailAuditedAt', 'busLastCode'];
-const AUDIT_INSERT_COLUMNS = ['id', 'at', 'customerId', 'actorType', 'actorId', 'action', 'targetType', 'targetId', 'after'];
-
-// Exact column-level privileges per role: table -> { select | insert | update: 'all' or [columns] }. 'all' = every column.
-// Keep in step with db/sql/roles.sql; the test compares them with has_column_privilege for EVERY column of EVERY table.
-const ALL = 'all';
-const SPEC = {
-  [ENGINE]: {
-    Customer: { select: ALL }, CloudAccount: { select: ALL, update: ['readerStatus', 'alarmWriterStatus', 'tagWriterStatus', 'remediatorStatus', 'lastCheckedAt', 'updatedAt', 'firstEventAt', 'lastEventAt', ...BUS_COLUMNS] },
-    Resource: { select: ALL, insert: ALL, update: ['resourceArn', 'name', 'tags', 'monitoringTag', 'monitoringState', 'needsReviewSince', 'needsReviewReason', 'monitoringTagSetBy', 'lastSeenAt', 'discoveryRunId', 'updatedAt'] },
-    ManagedAlarm: { select: ALL, insert: ALL, update: ['alarmName', 'alarmArn', 'region', 'severity', 'severityManual', 'threshold', 'thresholdSource', 'consoleThreshold', 'evalM', 'evalN', 'evalSource', 'comparison', 'statistic', 'period', 'treatMissingData', 'driftStatus', 'driftDetail', 'lastSyncedAt', 'version'] },
-    ThresholdDefault: { select: ALL }, ThresholdChange: { select: ALL, update: ['applyStatus', 'error'] },
-    AlarmSyncRun: { select: ALL, insert: ALL, update: ['status', 'heartbeatAt', 'counts', 'error', 'finishedAt'] },
-    RemediationPolicy: { select: ALL },
-    RemediationRequest: { select: ALL, insert: ['id', 'customerId', 'cloudAccountId', 'resourceId', 'trigger', 'action', 'status', 'requestedAt', 'expiresAt'], update: ['status', 'result', 'version', 'executedAt'] },
-    CustomerOffboarding: { select: ALL, update: ['steps', 'completedAt'] },
-    AuditLog: { insert: AUDIT_INSERT_COLUMNS },
-  },
-  [INGEST]: {
-    Customer: { select: ['id', 'status'] }, CloudAccount: { select: ['id', 'customerId', 'awsAccountId', 'firstEventAt', 'lastEventAt'], update: ['firstEventAt', 'lastEventAt'] },
-    IntegrationSource: { select: ALL, update: ['lastReceivedAt'] }, SeverityMapping: { select: ALL }, SuppressionPolicy: { select: ALL }, MaintenanceWindow: { select: ALL },
-    IngestRejection: { insert: ALL }, OffboardResidual: { select: ALL, insert: ALL, update: ['firstAt', 'lastAt', 'count'] },
-    RawEvent: { select: ALL, insert: ALL, update: ['decision', 'decisionReason', 'groupId'] },
-    Alert: { select: ALL, insert: ALL, update: ['fingerprintVersion', 'sourceId', 'awsAccountId', 'region', 'resourceType', 'metricKey', 'namespace', 'title', 'status', 'severity', 'severityRaw', 'value', 'threshold', 'comparison', 'lastNotifiedAt', 'episodeOpen', 'episodeStartedAt', 'episodeNotified', 'recentEpisodes', 'quarantinedUntil', 'fireCount', 'lastEventAt', 'version'] },
-    AlertGroup: { select: ALL, insert: ALL, update: ['status', 'closedAt', 'sweptReason', 'version', 'deliveredAt'] },
-  },
-};
 
 const owner = new pg.Client({ connectionString: url });
 const password = { [ENGINE]: randomBytes(18).toString('hex'), [INGEST]: randomBytes(18).toString('hex'), [MONITOR]: randomBytes(18).toString('hex') };
@@ -450,25 +411,6 @@ test('(b) engine cannot approve its own remediation, nor rewrite the identity of
 // ------------------------------------------------------------------------------------------ alarmops_monitor (#39)
 // Source: the D-44 watcher and the D-46 10:00 digest. Column lists are the contract (D-56 12/3 addendum): no phone,
 // no externalId, no token hashes, no incident titles / account ids, nothing on SlackMessage.
-const MONITOR_TABLES = ['Contact', 'Customer', 'CustomerOffboarding', 'DigestDelivery', 'Incident', 'Leave', 'MonitorAlertState', 'NotificationChannel', 'OffboardResidual', 'Override', 'Rotation', 'RotationMember', 'RotationPin', 'TickHeartbeat', 'User'];
-const MONITOR_SPEC = {
-  TickHeartbeat: { select: ['name', 'lastStatus', 'consecutiveFailures', 'lastFinishedAt', 'lastStartedAt'] },
-  NotificationChannel: { select: ['id', 'customerId', 'kind', 'slackChannelId', 'enabled'] },
-  Contact: { select: ['id', 'kind', 'customerId', 'userId', 'email', 'slackUserId', 'emailVerifiedAt', 'slackVerifiedAt', 'active'] },
-  User: { select: ['id', 'customerId', 'role', 'status'] },
-  Rotation: { select: ['id', 'scope', 'customerId', 'cadence', 'anchorAt'] },
-  RotationMember: { select: ['rotationId', 'contactId', 'order'] },
-  RotationPin: { select: ['rotationId', 'contactId', 'startAt', 'endAt'] },
-  Leave: { select: ['contactId', 'replacementId', 'startDate', 'endDate', 'cancelledAt'] },
-  Override: { select: ['id', 'rotationId', 'contactId', 'startAt', 'endAt', 'kind', 'status', 'fromContactId', 'expiresAt', 'pairId'] },
-  Customer: { select: ['id', 'name'] },
-  // #328b: the digest's "해지 체크리스트 ④ 지연" section. Four columns; NOT reason, NOT startedByUserId (a person's id).
-  CustomerOffboarding: { select: ['customerId', 'startedAt', 'completedAt', 'steps'] },
-  Incident: { select: ['customerId', 'triggeredAt', 'pagingSuppressed'] },
-  OffboardResidual: { select: ['customerId', 'lastAt', 'count'] },
-  MonitorAlertState: { select: ALL, insert: ALL, update: ['state', 'openedAt', 'lastSentAt'] },
-  DigestDelivery: { select: ALL, insert: ALL, update: ['status', 'slackTs', 'providerMessageId', 'sentAt'] },
-};
 
 test('monitor: role attributes (BYPASSRLS, no superuser, no membership)', async () => {
   const { rows } = await owner.query(
