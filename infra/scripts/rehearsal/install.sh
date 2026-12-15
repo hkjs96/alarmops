@@ -55,4 +55,4 @@ rm -f "$input"   # ExternalId 가 든 파일은 호출 직후 지운다
 if [ "$rc" -ne 0 ]; then rh_say "FAIL: $op 실패(종료 코드 $rc)"; exit "$rc"; fi
 rh_say "$op 요청함. 완료를 기다린다"
 aws_r cloudformation wait "$waiter" --stack-name "$RH_STACK_NAME_CONST" || { rh_say "FAIL: $waiter 대기 실패"; exit 1; }
-rh_say "OK: 설치 완료. 다음: 사람이 콘솔에서 7-4 연결 확인 후 verify.sh"
+rh_say "OK: 설치 완료. 다음: verify.sh (가)까지 먼저 하고, 사람이 콘솔에서 연결 확인 → 허용 목록 확인(GO-LIVE 4-6, 7-4). 지금 연결 확인은 아직 하지 않는다. 허용 전 이벤트는 중앙 버스가 거절한다"

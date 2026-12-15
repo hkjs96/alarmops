@@ -64,7 +64,7 @@
 
 ## 테스트로 검증하지 않는 수용 기준 (사람 몫)
 
-B·C 계정 태그 흐름, untag 후 NEEDS_REVIEW와 STOP_MONITORING, 허용 목록 대조군(FailedInvocations), OFFBOARDING 뒤 잔여 리소스. 실계정이 필요하다.
+B·C 계정 태그 흐름, untag 후 NEEDS_REVIEW와 STOP_MONITORING, 허용 목록 대조군(FailedInvocations, 연결 확인 전 상태에서 측정), OFFBOARDING 뒤 잔여 리소스. 실계정이 필요하다.
 
 ## 문서 수용 기준
 

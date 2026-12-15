@@ -138,18 +138,25 @@
       "Effect": "Allow",
       "Action": "ses:SendEmail",
       "Resource": "arn:<PARTITION>:ses:<REGION>:<ACCOUNT_ID>:identity/*"
+    },
+    {
+      "Sid": "InvokeBusAllowlist",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:<PARTITION>:lambda:<REGION>:<ACCOUNT_ID>:function:alarmops-bus-allowlist"
     }
   ]
 }
 ```
 
+- 경계의 `InvokeBusAllowlist`는 버스 허용 목록 함수(3-3) 하나만 부를 수 있는 상한이다(D-68). 실제 허용은 `central.yaml`이 엔진 역할 인라인 정책에 같은 함수 ARN 하나로 만든다. 함수 역할 `AlarmOpsBusAllowlist` 자체는 경계를 쓰지 않는다(3-3).
 - 경계의 `AssumeRemediatorCaller`는 상한일 뿐이다. 실제 허용은 `central.yaml`이 엔진 역할 인라인 정책에 `RemediationEnabled`일 때만 만든다.
 
 ### 템플릿과 대조한 결과
 
 | 만드는 역할 | 실제로 쓰는 권한 | 경계 안에 있나 |
 |---|---|---|
-| `AlarmOpsCentral-Engine` (엔진 Lambda 실행 역할) | 명령 큐 Receive/Delete/GetQueueAttributes/ChangeMessageVisibility, 엔진 DB 비밀 `GetSecretValue`, 자기 로그 그룹 `CreateLogStream`/`PutLogEvents`, `sts:AssumeRole`(고객 `AlarmOps-*`, ExternalId 필수), 선택 `AlarmOpsCentral-RemediatorCaller` | 예 |
+| `AlarmOpsCentral-Engine` (엔진 Lambda 실행 역할) | 명령 큐 Receive/Delete/GetQueueAttributes/ChangeMessageVisibility, 엔진 DB 비밀 `GetSecretValue`, 자기 로그 그룹 `CreateLogStream`/`PutLogEvents`, `sts:AssumeRole`(고객 `AlarmOps-*`, ExternalId 필수), 선택 `AlarmOpsCentral-RemediatorCaller`, 버스 허용 목록 함수 `lambda:InvokeFunction`(함수 하나, D-68) | 예 |
 | `AlarmOpsCentral-RemediatorCaller` | 고객 `AlarmOps-Remediator` `sts:AssumeRole`(ExternalId 필수) | 예(`AlarmOps-*`) |
 | `AlarmOpsCentral-VercelConsole` | 명령 큐 `SendMessage`, Slack 봇 토큰 비밀 `GetSecretValue`(비밀 하나, D-66 보충), 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건) | 예 |
 | 감시자 SAM 함수 역할 (`alarmops-central-MonitorWatcherFunctionRole-…`, #39) | 감시자 DB 비밀과 Slack 봇 토큰 비밀 `GetSecretValue`(ARN 둘), 선택 `ses:SendEmail`(신원 하나, 보낸 주소 조건), SAM 기본 실행 정책(로그) | 예. 경계·배포 역할 확장 불필요: 함수 역할 이름이 기존 `role/alarmops-central-*FunctionRole-*` 패턴에 맞고, 기본 버스 규칙은 `rule/alarmops-sync-*` 범위의 `alarmops-sync-monitor-watcher`로 지었으며, `lambda:AddPermission`·`cloudwatch:PutMetricAlarm`은 이미 있다. `lambda:*FunctionEventInvokeConfig`는 넣지 않았으므로 비동기 재시도는 기본값 |
@@ -157,7 +164,7 @@
 
 ### GO-LIVE 목록과 다른 점 (틈)
 
-- GO-LIVE는 경계에 sqs, secretsmanager, logs, events, lambda, `sts:AssumeRole`, `ses:SendEmail`을 넣으라고 한다. 템플릿을 보면 **만드는 역할 중 `events:*`나 `lambda:*`를 쓰는 것은 없다.** 규칙은 EventBridge 서비스가 큐·함수 리소스 정책으로 호출하고, 역할 권한이 아니다. 그래서 최소 권한으로 **events와 lambda를 뺐다.** 나중에 역할에 그 권한을 넣게 되면 경계에도 같이 넣는다.
+- GO-LIVE는 경계에 sqs, secretsmanager, logs, events, lambda, `sts:AssumeRole`, `ses:SendEmail`을 넣으라고 한다. 템플릿을 보면 **만드는 역할 중 `events:*`를 쓰는 것은 없고, `lambda:*`는 버스 허용 목록 함수 호출 하나(`lambda:InvokeFunction`)뿐이다.** 규칙은 EventBridge 서비스가 큐·함수 리소스 정책으로 호출하고, 역할 권한이 아니다. 그래서 최소 권한으로 **events를 뺐고 lambda는 그 함수 하나만 넣었다.** 나중에 역할에 다른 권한을 넣게 되면 경계에도 같이 넣는다.
 - 경계의 `secretsmanager`는 읽기(`GetSecretValue`)만 둔다. 쓰기는 사람이 한다.
 - 리소스는 기본 이름(`ResourcePrefix=alarmops`, 비밀 이름 `alarmops/central/*`, Slack 봇 토큰 `alarmops/central/slack-bot-token`, 감시자 DB 비밀 기본 `alarmops/central/monitor-database-url`)을 가정한다. 파라미터로 이름을 바꾸면 경계와 권한 정책을 같이 고친다.
 - `AWSLambdaBasicExecutionRole`은 로그를 `*`에 허용하지만 경계가 `/aws/lambda/alarmops-*` 로그 그룹으로 줄인다.
@@ -435,6 +442,23 @@
         "sqs:StartMessageMoveTask"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "DenyBusAllowlistAnchor",
+      "Effect": "Deny",
+      "Action": [
+        "iam:*",
+        "lambda:*",
+        "logs:*"
+      ],
+      "Resource": [
+        "arn:<PARTITION>:iam::<ACCOUNT_ID>:role/AlarmOpsBusAllowlist",
+        "arn:<PARTITION>:iam::<ACCOUNT_ID>:policy/AlarmOpsBusAllowlist",
+        "arn:<PARTITION>:lambda:<REGION>:<ACCOUNT_ID>:function:alarmops-bus-allowlist",
+        "arn:<PARTITION>:lambda:<REGION>:<ACCOUNT_ID>:function:alarmops-bus-allowlist:*",
+        "arn:<PARTITION>:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/alarmops-bus-allowlist",
+        "arn:<PARTITION>:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/alarmops-bus-allowlist:*"
+      ]
     }
   ]
 }
@@ -652,6 +676,7 @@
 | `DenyBoundaryPolicyChange` | Deny 정책 새 버전·기본 버전 변경·삭제 | 경계 정책, 배포 관리형 정책 `AlarmOpsDeployCentral-*`·`AlarmOpsDeployBus` |
 | `DenyDeployPolicyAttachment` | Deny 정책 붙이기·떼기(역할·사용자·그룹) | `iam:PolicyARN`이 경계 정책·배포 관리형 정책일 때. `IamAttachLambdaManagedPolicies`의 허용 조건(Lambda 정책 2개)은 그대로다 |
 | `DenyPivotAndQueueData` | Deny 역할 맡기·세션 태그·SQS 메시지 동작 | `*`(위 3-2) |
+| `DenyBusAllowlistAnchor` | Deny `iam:*`·`lambda:*`·`logs:*`(조건 없음) | 버스 허용 목록의 역할·관리형 정책·함수(`:*` 포함)·로그 그룹(`:*` 포함) 정확한 ARN 6개(3-3) |
 | `DenyForceDeleteSecret` | Deny `DeleteSecret` | `ForceDeleteWithoutRecovery=true`일 때 |
 | `DenySecretValues` | Deny `GetSecretValue`/`PutSecretValue` | `*`(배포 역할은 비밀 값을 읽거나 쓰지 못한다) |
 
@@ -716,7 +741,7 @@
 }
 ```
 
-- 버스 스택은 이벤트 버스와 버스 정책 두 개뿐이다(`central-bus.yaml`). 파라미터만 바꾸므로 `PutPermission`/`RemovePermission`/`DescribeEventBus`면 된다. 버스 만들기·삭제 권한은 없다.
+- 버스 스택은 이벤트 버스 하나뿐이다(`central-bus.yaml`, D-68). 허용 목록 문장 `acct-<12자리>`는 스택 밖에서 `PutPermission`/`RemovePermission`으로 관리한다. 이 역할의 `UpdateStack` 권한과 `bus-allowlist`의 옛 `update-stack` 경로는 이번에 정리하지 않았다(후속 정리, 이슈 #327 남는 위험 8). 버스 만들기·삭제 권한은 없다.
 - `UpdateStack --use-previous-template`이 `cloudformation:GetTemplate`을 더 요구할 수 있다. 첫 실행에서 거부되면 그 동작만 이 스택에 더한다(확인 못 함).
 - 중앙 배포 역할에는 버스 스택 `DescribeStacks`와 `events:DescribeEventBus`만 남겼다. 버스 허용 목록은 배포 역할로 바꿀 수 없다.
 
@@ -729,7 +754,79 @@
 - `DenyForceDeleteSecret`: 비밀을 복구 기간 없이 지우는 삭제(`ForceDeleteWithoutRecovery=true`)를 거부한다. `UpdateSecret`은 허용하지 않는다. 템플릿의 비밀에는 이름·설명뿐이라 필요 없고, 바꿀 일은 사람이 한다.
 - `DenySecretValues`: 비밀 값 읽기·쓰기 거부.
 - 경계 쪽 `NeverAssumeCustomerRemediatorExceptCaller`: 만든 역할 중 `AlarmOpsCentral-RemediatorCaller` 말고는 고객 `AlarmOps-Remediator`를 맡지 못한다.
+- `DenyBusAllowlistAnchor`(D-68): 버스 허용 목록 함수를 지키는 신뢰 앵커다. 함수 코드를 바꿀 수 있으면 버스 정책 쓰기 권한을 쥔 코드를 바꾸는 셈이다. 그래서 전용 역할·관리형 정책·함수·로그 그룹을 `central-bootstrap.yaml`에 두고(`central.yaml`이 아니다), 배포 역할에 이 4가지에 대한 `iam:*`·`lambda:*`·`logs:*`를 **조건 없이** 거부한다. 조건과 `CalledVia` 예외가 없어 CloudFormation 경로로도 바꿀 수 없다. 역할 이름 `AlarmOpsBusAllowlist`는 `AlarmOpsCentral-*`·`alarmops-central-*`에 안 걸려 IAM 허용에도 닿지 않는다(이중 장치). 함수 이름과 로그 그룹은 `LambdaFunctions`·`LogGroups`의 `alarmops-*` 허용에 걸리므로 이 Deny로만 지킨다. `PassRole` 허용은 넓히지 않았다.
 - `PassRole`은 `AlarmOpsCentral-Engine`(`central.yaml`의 `CentralRole` 이름)과 `alarmops-central-*FunctionRole-*`(SAM 함수 역할)로 좁혔다. 나머지 두 역할은 Lambda에 넘기지 않는다.
+
+### 3-3. 버스 허용 목록 함수 역할 (`AlarmOpsBusAllowlist`)
+
+중앙 계정에 있는 전용 Lambda 함수 `alarmops-bus-allowlist`의 실행 역할이다(D-68). 역할·관리형 정책·로그 그룹·함수는 모두 `central-bootstrap.yaml`에 있고, 사람이 SSO와 콘솔로 갱신한다(파이프라인은 배포하지 않는다). 고객 연결 스택의 Reader가 이 역할 ARN을 신뢰한다(D-07 개정).
+
+신뢰 정책(Lambda 서비스 하나, 같은 계정에서 온 호출만):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Service": "lambda.amazonaws.com"
+      },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": {
+          "aws:SourceAccount": "<ACCOUNT_ID>"
+        }
+      }
+    }
+  ]
+}
+```
+
+관리형 정책 `AlarmOpsBusAllowlist`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EventsThisBus",
+      "Effect": "Allow",
+      "Action": [
+        "events:DescribeEventBus",
+        "events:PutPermission",
+        "events:RemovePermission"
+      ],
+      "Resource": "arn:<PARTITION>:events:<REGION>:<ACCOUNT_ID>:event-bus/alarmops-central"
+    },
+    {
+      "Sid": "AssumeCustomerReader",
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:<PARTITION>:iam::*:role/AlarmOps-Reader",
+      "Condition": {
+        "Null": {
+          "sts:ExternalId": "false"
+        }
+      }
+    },
+    {
+      "Sid": "OwnLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:<PARTITION>:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/alarmops-bus-allowlist:*"
+    }
+  ]
+}
+```
+
+- 이름 `AlarmOpsBusAllowlist`는 `AlarmOpsCentral-*`·`alarmops-central-*`가 아니라서 배포 역할의 IAM 허용에 걸리지 않고, `AlarmOps-*`가 아니라서 엔진의 `AssumeCustomerRoles`와 경계에도 걸리지 않는다. 엔진은 이 역할을 맡을 수 없다. 호출 권한만 있다(경계·엔진 정책의 `InvokeBusAllowlist`).
+- 역할에 경계 정책과 인라인 정책은 없다(ISMS-P 감사는 관리형 정책 버전 이력으로 본다). `MaxSessionDuration` 3600초. 역할·관리형 정책·로그 그룹은 `DeletionPolicy`·`UpdateReplacePolicy` `Retain`이다. 역할을 지우고 다시 만들면 역할 ID가 바뀌어 모든 고객 Reader 신뢰가 끊기므로, 그렇게 되면 고객 스택을 한 번씩 갱신해야 한다.
+- 함수가 하는 일: 고객 `AlarmOps-Reader`를 ExternalId로 맡아 계정 소유를 확인(자격 증명은 쓰지 않는다)한 뒤 버스 정책에 문장 `acct-<12자리>` 하나를 더한다. 해지는 그 문장만 지운다. Secrets Manager·SSM·S3·KMS 권한이 없다.
+- 함수 코드는 `Code.ZipFile` 인라인(4,096자 이하)이다. 코드를 바꾸려면 사람이 부트스트랩 스택을 갱신한다(bus-function 알림 메일이 온다, 4-2).
 
 ## 4. 신뢰 정책 변경이 필요할 때
 
@@ -1110,6 +1207,73 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
 }
 ```
 
+**버스 정책 규칙 (서울, `AlarmOpsGuard-bus-policy`, 블록 6).** 버스 허용 목록 문장 `acct-<12자리>`는 전용 함수가 `PutPermission`·`RemovePermission`으로 쓴다(D-68). 부르는 주체 조건을 두지 않아 누가 어떤 경로로 바꿔도 메일 1통이 온다. 정상 연결·해지마다 1통이 오므로 콘솔의 연결 이력과 대조하고, 대응하는 연결이 없으면 곧바로 조사한다. 수동 `bus-allowlist` 워크플로 실행 1회는 `service-change`(배포 역할의 직접 호출)와 `bus-policy` 메일 2통이다.
+
+```json
+{
+  "source": [
+    "aws.events"
+  ],
+  "detail-type": [
+    "AWS API Call via CloudTrail"
+  ],
+  "detail": {
+    "eventName": [
+      "PutPermission",
+      "RemovePermission"
+    ]
+  }
+}
+```
+
+**버스 함수 규칙 (서울, `AlarmOpsGuard-bus-function`, 블록 7).** 함수 `<ResourcePrefix>-bus-allowlist`의 코드·설정·권한·동시성 변경을 누가 어떤 경로로 해도 알린다. 함수 이름은 `requestParameters.functionName`의 접미사(`-bus-allowlist`)로 고른다(요청이 ARN 형태로 올 수도 있다). 부트스트랩 스택을 사람이 갱신하면(H2, `MIGRATE-CENTRAL.md` 7절) `CreateFunction`·`UpdateFunctionCode` 메일이 온다. 함수 호출(`Invoke`)은 데이터 이벤트라 이 규칙으로는 알 수 없다. 호출은 함수 로그의 키 `bus.allow_added`·`bus.allow_removed`·`bus.allow_refused`로 본다.
+
+```json
+{
+  "source": [
+    "aws.lambda"
+  ],
+  "detail-type": [
+    "AWS API Call via CloudTrail"
+  ],
+  "detail": {
+    "eventName": [
+      {
+        "prefix": "UpdateFunctionCode"
+      },
+      {
+        "prefix": "UpdateFunctionConfiguration"
+      },
+      {
+        "prefix": "DeleteFunction"
+      },
+      {
+        "prefix": "CreateFunction"
+      },
+      {
+        "prefix": "AddPermission"
+      },
+      {
+        "prefix": "RemovePermission"
+      },
+      {
+        "prefix": "PutFunctionConcurrency"
+      },
+      {
+        "prefix": "DeleteFunctionConcurrency"
+      }
+    ],
+    "requestParameters": {
+      "functionName": [
+        {
+          "suffix": "-bus-allowlist"
+        }
+      ]
+    }
+  }
+}
+```
+
 - **넣지 않은 이벤트:** `DeleteRolePolicy`, `DetachRolePolicy`는 규칙 1에 넣지 않았다. 권한을 줄이는 쪽이고 정상 스택 업데이트마다 나와 소음이다.
 - Lambda `DeleteEventSourceMapping*`는 넣지 않았다. 권한 확대가 아니라 서비스 중단(가용성 영향)이고 이 규칙의 목적 밖이다. `DeleteFunction*`는 직접 호출만 잡으므로 소음이 없어 보안 검토 권고(#115)로 넣었다.
 - `CreateFunction` prefix는 `CreateFunctionUrlConfig`도 잡는다. 함수 URL 생성도 보고 싶은 변경이라 그대로 둔다.
@@ -1140,12 +1304,12 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
 
 | 무엇 | 어디서 | 만드는 것 |
 |---|---|---|
-| 스택 `alarmops-central-bootstrap` (`infra/aws/central-bootstrap.yaml`) | CloudFormation 콘솔 | GitHub OIDC 공급자, Vercel OIDC 공급자, SAM 아티팩트 버킷, 경계 정책 `AlarmOpsCentral-RoleBoundary`, 역할 `AlarmOpsDeployCentral`, `AlarmOpsDeployBus` |
+| 스택 `alarmops-central-bootstrap` (`infra/aws/central-bootstrap.yaml`) | CloudFormation 콘솔 | GitHub OIDC 공급자, Vercel OIDC 공급자, SAM 아티팩트 버킷, 경계 정책 `AlarmOpsCentral-RoleBoundary`, 역할 `AlarmOpsDeployCentral`, `AlarmOpsDeployBus`, 버스 허용 목록 함수 `alarmops-bus-allowlist`와 그 역할 `AlarmOpsBusAllowlist`·관리형 정책·로그 그룹(3-3) |
 | 스크립트 `infra/scripts/setup-github-environments.sh` | 본인 터미널 | GitHub 환경 `central`·`central-bus`·`production`과 변수 |
 
 배포 역할이 자기 자신을 만들 수 없다(닭과 달걀). 그래서 파이프라인이 아니라 사람이 이 템플릿을 한 번 올린다. 중앙 계정을 옮길 때도 새 계정에서 이 스택 하나와 스크립트 하나면 된다(D-58).
 
-문서 1·2·3a~3c·3-1절의 JSON과 템플릿의 정책은 같아야 한다. `infra/test/test_central_bootstrap.py`가 문서의 json 블록을 파싱해 자리표시자를 바꾼 뒤 템플릿과 비교한다. 문서나 템플릿 한쪽만 고치면 테스트가 실패한다.
+문서 1·2·3a~3c·3-1·3-3절의 JSON과 템플릿의 정책은 같아야 한다. `infra/test/test_central_bootstrap.py`가 문서의 json 블록을 파싱해 자리표시자를 바꾼 뒤 템플릿과 비교한다. 문서나 템플릿 한쪽만 고치면 테스트가 실패한다.
 
 **기존 스택 업데이트 안내.** 인라인 정책 `AlarmOpsDeployCentral-Policy`·`AlarmOpsDeployBus-Policy`를 쓰던 스택을 업데이트하면 인라인 정책은 삭제되고 관리형 정책 4개가 새로 붙는다. CloudFormation이 같은 업데이트 안에서 처리하므로(정책 생성, 역할에 붙이기, 인라인 정책 삭제 순) 권한 공백은 잠깐이다. 업데이트가 끝날 때까지 `deploy-central`·`bus-allowlist`를 돌리지 않는다. 이 업데이트에는 `apigateway:TagResource`·`UntagResource`(#104)도 함께 반영된다.
 
@@ -1164,7 +1328,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
 ### 5-2. 콘솔 클릭 순서
 
 1. CloudFormation → 스택 → **스택 생성** → 새 리소스 사용(표준).
-2. 템플릿 지정: **템플릿 파일 업로드** → 저장소의 `infra/aws/central-bootstrap.yaml`(약 27KB).
+2. 템플릿 지정: **템플릿 파일 업로드** → 저장소의 `infra/aws/central-bootstrap.yaml`(약 43KB).
 3. 스택 이름: 정확히 `alarmops-central-bootstrap`.
 4. 파라미터. 대부분 기본값 그대로 둔다.
    - `GitHubOidcProviderArn`: 이 계정에 `token.actions.githubusercontent.com` 공급자가 **이미 있으면** IAM → 자격 증명 공급자에서 ARN을 복사해 붙인다. 없으면 비워 둔다(스택이 만든다). 공급자는 계정에 하나뿐이라 있는데 비워 두면 생성이 실패하고 스택이 롤백된다(피해는 없다).
@@ -1172,6 +1336,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
    - `VercelTeamSlug`: Vercel 팀 슬러그(소문자·숫자·하이픈, 1~63자). 새 공급자의 대상(aud)이 `https://vercel.com/<슬러그>`가 된다.
    - `SamArtifactBucketName`: 버킷이 이미 있으면 그 이름을, 없으면 비운다(스택이 `alarmops-central-artifacts-<계정 ID>`를 만든다).
    - `GitHubRepo`: 기본 `hkjs96@75015048/alarmops@1451138684`(GitHub가 보내는 sub 형식 그대로, 불변 ID 포함).
+   - `BusAllowlistDenyAccountIds`(D-68): 비워 둔다. 중앙 계정은 항상 버스 허용 목록 추가·제거가 거부되고(`DENIED_ACCOUNT`), 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다. 거부 목록 계정을 빼려면 수동 `bus-allowlist` `action=remove`를 쓴다.
    - `CentralStackName`·`BusStackName`·`BusName`·`ResourcePrefix`·`PermissionsBoundaryName`: 기본값. `central.yaml`·`central-bus.yaml`에서 이름을 바꾼 경우에만 같이 바꾼다.
 5. 스택 옵션: **종료 방지(Termination protection)를 켠다.** 실수로 지우는 것을 막는다.
 6. 검토 화면 맨 아래 **IAM 승인 체크**(위 `CAPABILITY_NAMED_IAM`)를 켜고 **스택 생성**.
@@ -1181,6 +1346,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
    - `VercelOidcProviderArn` → `central` 변수 `VERCEL_OIDC_PROVIDER_ARN`
    - `SamArtifactBucketName` → `central` 변수 `SAM_ARTIFACT_BUCKET`
    - `PermissionsBoundaryArn`, `GitHubOidcProviderArn`: 확인용
+   - `BusAllowlistFunctionName`, `BusAllowlistRoleArn`(D-68): 확인용. 전용 역할의 신뢰 정책은 이 스택(사람 SSO)이 만들고 배포 역할은 바꾸지 못한다(`DenyBusAllowlistAnchor`). 그래서 4장의 임시 권한 절차가 필요 없다
 8. Vercel 대시보드에서 OIDC 발급자 모드가 **Global**인지 본다(GO-LIVE 4-1의 5번). 이것만은 AWS 밖이라 손으로 한다.
 9. 변수는 복사하지 않고 5-4의 스크립트가 출력에서 읽어 넣게 해도 된다.
 
@@ -1230,14 +1396,14 @@ infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <�
 - 배포 역할 정책 어디에도 이 스택(`stack/alarmops-central-bootstrap/*`), 이 스택이 만든 역할 `AlarmOpsDeployCentral`·`AlarmOpsDeployBus`, 경계 정책에 쓰기를 허용하는 문장이 없다. 허용 문장의 리소스 패턴은 `stack/<중앙 스택 이름>/*`, `stack/<버스 스택 이름>/*`, `role/AlarmOpsCentral-*`, `role/<중앙 스택 이름>-*`뿐이고 `AlarmOpsDeploy…`는 어디에도 걸리지 않는다. 경계 정책과 배포 관리형 정책의 수정은 `DenyBoundaryPolicyChange`(새 버전·기본 버전·삭제)와 `DenyDeployPolicyAttachment`(붙이기·떼기)가 막는다.
 - OIDC 공급자·버킷의 정책을 바꾸는 IAM·S3 권한(`iam:*OpenIDConnectProvider*`, `s3:PutBucketPolicy` 등)도 허용하지 않는다. 버킷에는 객체 쓰기·읽기와 목록만 준다.
 - 이 사실은 `test_central_bootstrap.py`의 `DeployRolesCannotTouchThisStack`가 확인한다(허용 문장의 리소스 패턴이 스택·두 역할·경계·두 공급자 ARN과 맞지 않는지).
-- 따라서 **Deny 문장을 추가하지 않았다.** 이미 허용이 없는 것에 Deny를 더하면 문서 JSON과 템플릿이 따로 노는 지점이 하나 늘 뿐이다. 다만 `CentralStackName`·`BusStackName`이 서로 같거나 이 스택 이름(`alarmops-central-bootstrap`)이면 허용이 걸리므로 템플릿 Rules가 생성을 막는다.
+- 이 스택 자체에는 Deny를 더하지 않았다. 이미 허용이 없는 것에 Deny를 더하면 문서 JSON과 템플릿이 따로 노는 지점이 하나 늘 뿐이다. 예외는 이 스택이 만드는 버스 허용 목록 함수 묶음(역할 `AlarmOpsBusAllowlist`, 관리형 정책, 함수, 로그 그룹)이다. 함수 이름과 로그 그룹은 `LambdaFunctions`·`LogGroups`의 `alarmops-*` 허용에 걸리므로 `DenyBusAllowlistAnchor`가 정확한 ARN 6개를 조건 없이 거부한다(3-2, 3-3). 다만 `CentralStackName`·`BusStackName`이 서로 같거나 이 스택 이름(`alarmops-central-bootstrap`)이면 허용이 걸리므로 템플릿 Rules가 생성을 막는다.
 - 이 스택의 변경 세트 이름은 `samcli-deploy`로 시작하지 않게 한다(콘솔이 붙이는 기본 이름을 쓰면 된다). 배포 역할의 변경 세트 권한(`changeSet/samcli-deploy*/*`)에 걸리지 않게 하려는 것이다.
 - 스택을 올린 뒤(갱신 뒤에도) 두 역할의 신뢰 정책에서 `sub`가 `repo:<소유자>/<저장소>:environment:central`과 `…:central-bus` 정확히 하나씩이고 `*`가 없는지 IAM 콘솔에서 확인한다.
 - 이 스택은 사람이 같은 콘솔 절차로 갱신한다(변경 세트를 읽고 실행). 정책을 바꾸면 문서 JSON도 같이 고친다.
 
 ### 5-6. 버스 스택을 이 스택에 합치지 않는 이유
 
-합치지 않는다. `bus-allowlist`가 버스 스택을 `UpdateStack`한다. 합치면 그 워크플로가 이 스택(역할·경계 정책 포함)을 고칠 수 있어야 해서 5-5가 깨진다. 이 스택의 갱신은 사람만 한다.
+합치지 않는다. 버스 스택은 이벤트 버스 하나이고 `AlarmOpsDeployBus`가 아직 그 스택의 `UpdateStack` 권한을 갖는다(후속 정리). 합치면 그 역할이 이 스택(역할·경계 정책 포함)을 고칠 수 있어야 해서 5-5가 깨진다. 이 스택의 갱신은 사람만 한다. 반대로 버스 허용 목록 함수는 `central.yaml`이 아니라 이 스택에 둔다. 배포 역할이 함수 코드를 바꿀 수 없어야 하기 때문이다(3-2 `DenyBusAllowlistAnchor`).
 
 > **주의** 경계 정책은 배포 역할이 고칠 수 없다(`DenyBoundaryPolicyChange`). 고칠 때는 관리자가 이 스택을 갱신하고 `plan`에서 IAM 변경을 확인한다.
 
@@ -1294,12 +1460,14 @@ aws secretsmanager describe-secret --region ap-northeast-2 \
 | `CloudWatchAlarms`, `CloudWatchDescribe` | deploy-central | `apply` / 실행 | 알람 6개(DLQ 5개, 감시자 오류 1개) |
 | `ApiGatewayHttpApi` | deploy-central | `apply` / 실행 | HTTP API와 `$default` 스테이지 |
 | `CfnCentralStack`(`DescribeStacks`) | deploy-central | `apply` / `execute-change-set` 뒤 `wait`, `Stack outputs to the job summary` | 완료 대기와 출력 표 |
-| `CfnBusStack`(`DescribeStacks`, 역할 `AlarmOpsDeployBus`) | bus-allowlist(환경 `central-bus`) | `Compute the new allow list` | 현재 `AllowedAccountIds`와 `BusName` 출력 읽기 |
-| `CfnBusStack`(`UpdateStack`, `DescribeStackEvents`), `EventsCentralBus`(`PutPermission`/`RemovePermission`) (역할 `AlarmOpsDeployBus`) | bus-allowlist | `Update the bus stack` | 이전 템플릿으로 파라미터만 바꾸고 버스 정책 갱신 |
-| `EventsCentralBus`(`DescribeEventBus`, 역할 `AlarmOpsDeployBus`) | bus-allowlist | `Verify the bus policy` | 정책에 계정이 있는지/없는지 확인 |
-| `Deny*` 6개 | deploy-central | 모든 단계 | 경계 우회, 비밀 값 접근 차단 |
+| `CfnBusStack`(`DescribeStacks`, 역할 `AlarmOpsDeployBus`) | bus-allowlist(환경 `central-bus`) | `Read the bus` / `migrate`의 옛 `AllowedAccountIds` 읽기 | `BusName` 출력과 옛 파라미터 값 읽기(스택은 고치지 않는다) |
+| `EventsCentralBus`(`DescribeEventBus`, `PutPermission`/`RemovePermission`) (역할 `AlarmOpsDeployBus`) | bus-allowlist | `Write the bus policy`, `Verify the bus policy` | 비상 수동 경로: 문장 `acct-<12자리>` 하나를 읽고 고쳐 쓰고 확인 |
+| (해당 없음: 배포 역할에 권한 없음) `AlarmOpsBusAllowlist` | 함수 `alarmops-bus-allowlist` | 연결 확인·해지(백엔드가 호출) | 3-3의 권한. 배포 역할은 이 함수 묶음을 바꾸지 못한다 |
+| `Deny*` 7개 | deploy-central | 모든 단계 | 경계 우회, 비밀 값 접근 차단 |
 
 ## 8. 검증하지 못한 것
+
+- 버스 허용 목록 함수(3-3): 실제 계정에서 돌려 보지 못했다. 버스 리소스 정책의 크기 한도(문장 약 25~30개 추정, 미실측)를 넘으면 함수가 `PUT_FAILED`를 낸다. 고객 20곳 전에 다시 본다. `ReservedConcurrentExecutions: 1`은 계정의 예약되지 않은 동시성이 10 이상 남아야 설정된다(신규 계정은 한도가 10일 수 있어 거부될 수 있다, 미실측). `DenyBusAllowlistAnchor`의 효과는 `plan`·IAM 시뮬레이터로 돌려 보지 못했고 템플릿 테스트의 글롭 대조로만 확인했다.
 
 - 부트스트랩 스택 `central-bootstrap.yaml`은 `cfn-lint`와 `infra/test/test_central_bootstrap.py`(문서 JSON과 값을 푼 템플릿 정책의 비교)만 통과했다. 실제 스택 생성, `CAPABILITY_NAMED_IAM` 동작, 기존 공급자·버킷을 넘기는 경로, 스크립트의 `gh api` 호출은 돌려 보지 못했다(`sam`도 이 환경에 없다. 이 템플릿은 SAM 변환이 없는 순수 CloudFormation이다).
 - 이 문서의 JSON은 문법만 검사했다(`python json.loads`). IAM 정책 시뮬레이터나 실제 `plan`으로는 돌려 보지 못했다.
@@ -1309,7 +1477,7 @@ aws secretsmanager describe-secret --region ap-northeast-2 \
 
 ## 부록. 템플릿을 쓸 수 없을 때 (손으로 만들기)
 
-5절의 부트스트랩 스택을 쓸 수 없을 때만(예: CloudFormation을 못 쓰는 계정) 아래처럼 콘솔에서 만든다. 이 길은 템플릿과 따로 놀 수 있으니 JSON을 문서 1·2·3·3-1절에서 그대로 복사한다. 권한 경계 정책 → 역할(+권한 정책) 순서다. 경계가 먼저 있어야 권한 정책의 조건 ARN이 맞는다.
+5절의 부트스트랩 스택을 쓸 수 없을 때만(예: CloudFormation을 못 쓰는 계정) 아래처럼 콘솔에서 만든다. 이 길은 템플릿과 따로 놀 수 있으니 JSON을 문서 1·2·3·3-1절에서 그대로 복사한다. 버스 허용 목록 함수(3-3)는 고객 연결 확인의 필수 부품이라 손으로 만들 때도 빠지면 안 된다. 역할 `AlarmOpsBusAllowlist`(3-3의 신뢰·권한 JSON)와 로그 그룹을 만들고 함수 코드는 `central-bootstrap.yaml`의 `Code.ZipFile`을 그대로 붙여 넣는다. 이 길에서는 `DenyBusAllowlistAnchor`를 3b 정책에 반드시 넣는다. 권한 경계 정책 → 역할(+권한 정책) 순서다. 경계가 먼저 있어야 권한 정책의 조건 ARN이 맞는다.
 
 1. **권한 경계 정책 만들기**
    1. IAM → 정책 → 정책 생성

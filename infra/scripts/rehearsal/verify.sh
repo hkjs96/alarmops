@@ -75,8 +75,8 @@ alarms_changed() { rh_q_alarms || return 0; [ "$(set_key ${RH_ALARMS[@]+"${RH_AL
 A_STATE=SKIP; B_STATE=SKIP
 START="$(date -u -d '5 minutes ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# (가) 미허용 차단 - 허용 목록 추가 전
-if [ -n "$url" ] && rh_ask "(가) 이 계정이 허용 목록(bus-allowlist)에 아직 없고 중앙에서 멈춘 상태입니까?"; then
+# (가) 미허용 차단 - 연결 확인(허용 목록 추가) 전
+if [ -n "$url" ] && rh_ask "(가) 이 계정은 설치만 했고 콘솔 연결 확인을 아직 하지 않아 허용 목록(버스 정책 acct-<12자리>)에 없는 상태입니까?"; then
   # 기준값: tag-queue 직전까지의 Invocations·FailedInvocations. 이후 둘 다 늘어야 이번 태그의 결과로 본다.
   if ! metric_sum Invocations; then
     rh_row "(가) 미허용 계정 차단" FAIL "기준값 조회 실패(Invocations)"
@@ -108,11 +108,11 @@ if [ -n "$url" ] && rh_ask "(가) 이 계정이 허용 목록(bus-allowlist)에 
       fi
     fi
   fi
-  if rh_ask "이제 중앙에서 bus-allowlist add 로 이 계정을 허용한 뒤 계속합니까?"; then B_STATE=GO; fi
+  if rh_ask "이제 콘솔 연결 확인으로 이 계정을 허용하고 describe-event-bus 로 확인했습니까? (#328 전이면 중앙에서 bus-allowlist add)"; then B_STATE=GO; fi
 else
   rh_row "(가) 미허용 계정 차단" SKIP "사람 확인 없음 또는 큐 없음"
   # 이미 허용 목록에 있는 계정(다시 돌리는 경우): (가)는 SKIP으로 남기고 (나)부터 진행할 수 있다.
-  if [ -n "$url" ] && rh_ask "이 계정이 이미 허용 목록(bus-allowlist)에 있습니까? (가)는 건너뛰고 (나)부터 진행합니다"; then B_STATE=GO; fi
+  if [ -n "$url" ] && rh_ask "이 계정이 이미 허용 목록(acct-<12자리>)에 있습니까? (가)는 건너뛰고 (나)부터 진행합니다"; then B_STATE=GO; fi
 fi
 
 # (나) 태그 → 알람 생성

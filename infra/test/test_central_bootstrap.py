@@ -148,6 +148,9 @@ def expected_docs(bucket: str) -> dict:
         "policy_central_services": fill(doc_policy("### 3c."), m),
         "trust_bus": fill(doc_policy("### 3-1.", 0), m),
         "policy_bus": fill(doc_policy("### 3-1.", 1), m),
+        # added (#327): comparison targets grow by the dedicated bus allow list role; nothing removed
+        "trust_bus_allowlist": fill(doc_policy("### 3-3.", 0), m),
+        "policy_bus_allowlist": fill(doc_policy("### 3-3.", 1), m),
     }
 
 
@@ -160,6 +163,8 @@ def rendered(r: Renderer) -> dict:
         "policy_central_services": r.resource("DeployCentralServicesPolicy", "PolicyDocument"),
         "trust_bus": r.resource("DeployBusRole", "AssumeRolePolicyDocument"),
         "policy_bus": r.resource("DeployBusPolicy", "PolicyDocument"),
+        "trust_bus_allowlist": r.resource("BusAllowlistRole", "AssumeRolePolicyDocument"),
+        "policy_bus_allowlist": r.resource("BusAllowlistPolicy", "PolicyDocument"),
     }
 
 
@@ -169,14 +174,18 @@ def compact_len(doc: dict) -> int:
 
 # SHA-256 of each document JSON block (placeholders unreplaced, keys sorted, compact). Changing a policy in
 # deploy-role-policy.md fails this test until the hash is updated on purpose, in the same commit as the template change.
+# #327 (changed, not relaxed): "## 2." (boundary gains lambda:InvokeFunction) and "### 3b." (gains DenyBusAllowlistAnchor) were
+# intentionally changed; "### 3-3." 0/1 (dedicated bus allow list role trust/policy) are new pins.
 DOC_HASHES = {
     ("## 1.", 0): "a0bea8d89843e52d7805d6b8b2b7f215a87f16afb3b27b1cbe189da25dfc9bdb",
-    ("## 2.", 0): "c1563d02d4dc8336eb36c6473ff951b995d5746c753a65addc5d5c6d0e604c74",
+    ("## 2.", 0): "13aabf29273a09e2160000cff4e49c23ba5ffe313139d2a0c016b17b1db5a342",
     ("### 3a.", 0): "f312d3465cfee7a1cacb55df0e268c2ee67aba9e8ff8e341637e35fd126a29be",
-    ("### 3b.", 0): "dd0bc86677afefd2568c898b8c11315dfd5b93ad629e025bc281d57354c639ed",
+    ("### 3b.", 0): "56fd048fee99888a840580214410a1c971f2c858be8b73adc84a0c5c640f2805",
     ("### 3c.", 0): "9677fb8bea7c5767ca3e848503e24665ebf51958930bf8a2f9f4beda07b83a34",
     ("### 3-1.", 0): "71fc111a3162ef97264aa3dd69ecf81dbaf97834ba17431c6045a1b8d14bbab8",
     ("### 3-1.", 1): "dba3cb5ded82c23d33113e68f395bad1cac68ce8ff875cf882b9363d3f79546e",
+    ("### 3-3.", 0): "aed4bef67924c6d2484cf4d505fcfd54d73c7658681e585fb8c741c2e6a599ce",
+    ("### 3-3.", 1): "351f4ca75b593712c982bd9e68100aa0e1be2ea253612d063fae2447375ca1cc",
 }
 
 
@@ -290,9 +299,13 @@ class RoleShape(unittest.TestCase):
 
     def test_only_the_expected_resource_types(self):
         types = sorted(v["Type"] for v in RES.values())
+        # changed, not relaxed (#327): the old list plus the new resources (BusAllowlistPolicy, BusAllowlistRole, the function and
+        # its log group); still an exact multiset, so any other new resource fails.
         self.assertEqual(types, sorted(["AWS::IAM::OIDCProvider", "AWS::IAM::OIDCProvider", "AWS::S3::Bucket", "AWS::S3::BucketPolicy",
                                         "AWS::IAM::ManagedPolicy", "AWS::IAM::ManagedPolicy", "AWS::IAM::ManagedPolicy",
-                                        "AWS::IAM::ManagedPolicy", "AWS::IAM::ManagedPolicy", "AWS::IAM::Role", "AWS::IAM::Role"]))
+                                        "AWS::IAM::ManagedPolicy", "AWS::IAM::ManagedPolicy", "AWS::IAM::Role", "AWS::IAM::Role",
+                                        "AWS::IAM::ManagedPolicy", "AWS::IAM::Role",
+                                        "AWS::Lambda::Function", "AWS::Logs::LogGroup"]))
 
     def test_outputs(self):
         for o in ("DeployCentralRoleArn", "DeployBusRoleArn", "PermissionsBoundaryArn", "GitHubOidcProviderArn",

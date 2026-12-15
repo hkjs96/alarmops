@@ -1,0 +1,17 @@
+{
+  "Sid": "acct-111122223333",
+  "Effect": "Allow",
+  "Principal": {
+    "AWS": "arn:aws:iam::111122223333:root"
+  },
+  "Action": "events:PutEvents",
+  "Resource": "arn:aws:events:ap-northeast-2:999988887777:event-bus/alarmops-central",
+  "Condition": {
+    "StringLike": {
+      "events:source": ["aws.*"]
+    },
+    "StringEquals": {
+      "events:detail-type": ["CloudWatch Alarm State Change", "AWS API Call via CloudTrail"]
+    }
+  }
+}

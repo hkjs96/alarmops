@@ -564,11 +564,11 @@ http://localhost:3107/auth/dev-login?as=admin
 2. 값: `infra/aws/central-bus.yaml`을 스택 `alarmops-central-bus`로 올린다.
    - AWS 콘솔의 CloudFormation에서 새 스택을 만들고, 템플릿 파일로 저장소의 `infra/aws/central-bus.yaml`을 올린다.
    - 스택 이름: 정확히 `alarmops-central-bus`
-   - 파라미터: `BusName`은 기본값 `alarmops-central` 그대로, `AllowedAccountIds`는 비워 둔다. 비어 있으면 아무 고객도 이벤트를 넣지 못한다.
+   - 파라미터: `BusName`은 기본값 `alarmops-central` 그대로. 허용 목록 파라미터는 없다(D-68). 허용된 계정이 없으면 아무 고객도 이벤트를 넣지 못한다.
    - 확인: 스택 상태가 생성 완료이고 출력에 `CentralBusArn`, `BusName`이 보인다.
-   - 참고: `bus-allowlist` 워크플로가 이 스택을 갱신한다.
+   - 참고: 이 스택은 버스만 만든다. 계정은 연결 확인이 통과하면 전용 함수가 `acct-<12자리>` 문장으로 넣는다(7-4). 비상용 수동 경로는 `bus-allowlist` 워크플로다.
 
-- [ ] **부트스트랩 스택 `alarmops-central-bootstrap`**(OIDC 공급자 두 개, SAM 아티팩트 버킷, 경계 정책, 배포 역할 두 개와 그 관리형 정책 4개를 한 번에)
+- [ ] **부트스트랩 스택 `alarmops-central-bootstrap`**(OIDC 공급자 두 개, SAM 아티팩트 버킷, 경계 정책, 배포 역할 두 개와 그 관리형 정책 5개, 버스 허용 목록 함수와 전용 역할을 한 번에)
 
 3. 어디서: CloudFormation 콘솔(중앙 계정, 서울). 손으로 IAM 리소스를 만들지 않는다. 클릭 순서와 파라미터는 `infra/aws/deploy-role-policy.md` 5절이 정본이다. 요약은 다음과 같다.
    1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`
@@ -576,13 +576,13 @@ http://localhost:3107/auth/dev-login?as=admin
    3. 파라미터
       - `GitHubOidcProviderArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`: 이 계정에 이미 있으면(예: PoC 계정에서 손으로 만들어 둔 것) ARN이나 이름을 넣는다. 비워 두면 스택이 새로 만든다. 새 계정은 비워 둔다.
       - `VercelTeamSlug`: Vercel 공급자를 새로 만들 때 필수
-      - 나머지는 기본값
+      - 나머지는 기본값. `BusAllowlistDenyAccountIds`(D-68)도 비워 둔다: 중앙 계정은 항상 허용 목록 추가·제거가 거부되고(`DENIED_ACCOUNT`), 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다. 거부 목록 계정을 빼려면 수동 `bus-allowlist` `action=remove`를 쓴다
    4. 마지막 화면의 **IAM 승인 체크**(`CAPABILITY_NAMED_IAM`)를 켜고 생성. 종료 방지를 켠다.
    5. 출력에서 `DeployCentralRoleArn`, `DeployBusRoleArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`을 확인한다(4-2의 스크립트가 읽어 변수로 넣는다).
    - 확인: 상태 `CREATE_COMPLETE`.
    - 이미 손으로 만든 경계 정책·역할이 있으면 이름이 겹쳐 생성이 실패한다. 지우고 스택으로 만든다(`deploy-role-policy.md` 5-3). 공급자와 버킷은 지우지 않고 파라미터로 넘긴다.
-   - 이 스택은 배포 역할이 고칠 수 없다(`deploy-role-policy.md` 5-5). 갱신은 사람이 한다.
-   - 버스 스택(1~2번)은 이 스택에 합치지 않는다. `bus-allowlist`가 `UpdateStack`하기 때문이다.
+   - 이 스택은 배포 역할이 고칠 수 없다(`deploy-role-policy.md` 5-5). 갱신은 사람이 한다. 버스 허용 목록 함수·전용 역할 `AlarmOpsBusAllowlist`도 이 스택에 있고 배포 역할이 못 바꾼다(`DenyBusAllowlistAnchor`, 같은 문서 3-3).
+   - 버스 스택(1~2번)은 이 스택에 합치지 않는다. `AlarmOpsDeployBus`가 아직 그 스택의 `UpdateStack` 권한을 갖기 때문이다(후속 정리).
 
    스택이 만드는 배포 역할의 요약:
    - 배포 역할 `AlarmOpsDeployCentral`: 신뢰 `sub` = `repo:<GITHUB_REPO_SUBJECT>:environment:central`(와일드카드 금지. `<GITHUB_REPO_SUBJECT>`는 GitHub가 보내는 불변 ID 형식 `owner@ID/repo@ID`, 이 저장소는 `hkjs96@75015048/alarmops@1451138684`), 최대 세션 1시간. 권한은 `infra/aws/README.md`의 "실행과 사람이 하는 일" 범위다.
@@ -592,7 +592,7 @@ http://localhost:3107/auth/dev-login?as=admin
      - `AlarmOpsCentral-*`와 `alarmops-central-*` 역할의 생성·변경. 만들 때마다 경계 정책을 붙여야 한다(`iam:PermissionsBoundary` 조건)
      - `iam:PassRole`: `AlarmOpsCentral-Engine`과 SAM 함수 역할에만, `iam:PassedToService=lambda.amazonaws.com` 조건으로
      - 버스 스택은 `DescribeStacks`만
-   - **권한 경계 필수**: 경계 안에는 이 템플릿의 역할이 실제로 쓰는 서비스만 넣는다(sqs, secretsmanager 읽기, logs, `sts:AssumeRole`, `ses:SendEmail`). events와 lambda는 뺐다(`deploy-role-policy.md` 2절). `AssumeRemediatorCaller`는 상한일 뿐이고 실제 허용은 `RemediationEnabled`일 때만 만든다.
+   - **권한 경계 필수**: 경계 안에는 이 템플릿의 역할이 실제로 쓰는 서비스만 넣는다(sqs, secretsmanager 읽기, logs, `sts:AssumeRole`, `ses:SendEmail`). events는 뺐고 lambda는 버스 허용 목록 함수 호출 하나(`lambda:InvokeFunction`)만 넣었다(`deploy-role-policy.md` 2절). `AssumeRemediatorCaller`는 상한일 뿐이고 실제 허용은 `RemediationEnabled`일 때만 만든다.
    - **신뢰 정책 변경의 우회 위험은 수용했다(D-57).** 보완책(CloudTrail 알림, plan 승인 전 본문 확인, `TrustChange` 정책 1시간 자동 만료)은 `deploy-role-policy.md` 3-2·4·4-1·4-2절에 있다. **CloudTrail 알림 규칙은 실고객 연결 전 필수다**(구현은 파일럿 전 이슈).
    - 버스 허용 목록 역할 `AlarmOpsDeployBus`: 신뢰 `sub` = `repo:<GITHUB_REPO_SUBJECT>:environment:central-bus`. `bus-allowlist` 전용이다. 중앙 배포 역할에는 버스 스택 `DescribeStacks`만 둔다.
    - 배포 권한은 인라인이 아니라 **고객 관리형 정책**이다(`AlarmOpsDeployCentral-Cfn`·`-Iam`·`-Services`, `AlarmOpsDeployBus`). ISMS-P 감사에서 버전 이력과 독립 검토를 위해서이고 정책 하나는 6,144자 한도라 3개로 나눴다. 기존 스택을 갱신하면 인라인 정책은 삭제되고 관리형 정책이 붙는다(`deploy-role-policy.md` 5절).
@@ -742,12 +742,12 @@ http://localhost:3107/auth/dev-login?as=admin
 
 스크립트는 `infra/scripts/rehearsal/`에 있다. 사람이 시험 계정(B·C)에서만 실행한다(중앙 계정은 제외). 에이전트는 실행하지 않는다. 자세한 순서는 그 폴더의 `README.md`를 본다.
 
-1. 시험 계정을 콘솔에 등록한다(7-1, AlarmWriter 켬). 아직 허용 목록에는 넣지 않는다. 그리고 `accounts.local.json`을 만든다(저장소에 올리지 않는다).
+1. **먼저** 중앙 부트스트랩이 D-68 템플릿으로 갱신돼 있어야 한다(`infra/aws/MIGRATE-CENTRAL.md` 7절 H2). 아니면 install이 `Invalid principal`로 실패한다(Reader 신뢰가 중앙 전용 역할 `AlarmOpsBusAllowlist`를 가리킨다). 시험 계정을 콘솔에 등록한다(7-1, AlarmWriter 켬). 허용 목록은 설치 전에 넣지 않는다(D-68: 연결 확인이 통과하면 들어간다). 그리고 `accounts.local.json`을 만든다(저장소에 올리지 않는다).
 2. `bash infra/scripts/rehearsal/preflight.sh --profile rehearsal-b` (읽기만 한다)
-3. `REHEARSAL_EXTERNAL_ID=... bash infra/scripts/rehearsal/install.sh --profile rehearsal-b --confirm-account 12자리` (스택 `alarmops-customer`, `EnableAlarmWriter=true`). 끝나면 콘솔에서 연결 확인(7-4)이 OK인지 본다.
+3. `REHEARSAL_EXTERNAL_ID=... bash infra/scripts/rehearsal/install.sh --profile rehearsal-b --confirm-account 12자리` (스택 `alarmops-customer`, `EnableAlarmWriter=true`). 끝나면 아직 콘솔 연결 확인을 누르지 않는다(허용 목록에 없는 상태를 먼저 본다).
 4. `bash infra/scripts/rehearsal/verify.sh --profile rehearsal-b --confirm-account 12자리 --run-id 이름`. 스크립트가 멈추면 안내대로 사람이 한다.
    - 허용 목록 추가 **전**에 먼저 돈다. 허용 목록에 없는 계정의 이벤트가 막히는지(`FailedInvocations`)를 본다. 중앙에서 처리되지 않았음은 사람이 콘솔에서 확인한다.
-   - 그다음 사람이 `bus-allowlist`(`action=add`)로 시험 계정을 넣고 스크립트를 계속한다.
+   - 그다음 사람이 콘솔에서 연결 확인(7-4)을 누른다. 허용 목록 확인(`describe-event-bus`에 `acct-<12자리>`)을 마치고 스크립트를 계속한다. 자동 추가(#328)가 아직 없으면 사람이 `bus-allowlist`(`action=add`)로 시험 계정을 넣는다.
    - 태그를 붙이면 알람이 생긴다(`ManagedBy=AlarmOps`, 큐 차원). 반영까지 최대 15분(디바운스 10분 포함) 기다린다.
    - 태그를 떼면 알람은 남고 콘솔이 확인 필요(NEEDS_REVIEW)로 표시한다. 사람이 콘솔에서 Stop monitoring을 누르면 그 알람만 사라진다.
    - 순서 (다): 스크립트가 `REHEARSAL_WAIT_SECONDS`(기본 900초, 15분) 동안 알람 유지를 지켜본다. 이 동안 Stop monitoring을 누르지 않는다(Needs review 표시는 봐도 된다). 스크립트가 "(다) 대기 끝"이라고 물으면 콘솔 Monitoring > Needs review에서 그 큐를 확인하고 Stop monitoring을 누른 뒤 y로 답한다.
@@ -1188,7 +1188,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
       - TagWriter: 선택. 콘솔에서 `Monitoring=on`을 붙이려면 켠다.
       - Remediator: 선택, 꺼짐(D-15). 파일럿에서는 끈 채로 둔다.
 3. 확인: 화면에 ExternalId가 자동으로 발급돼 보인다. CloudFormation 실행 링크도 같이 나온다.
-4. ExternalId와 연결 ID를 적어 둔다. 7-2와 7-3에서 쓴다.
+4. ExternalId와 연결 ID를 적어 둔다. 7-3과 7-4에서 쓴다.
 
 > **주의** ExternalId는 고객 담당자에게만 준다. 이슈·PR에 적지 않는다.
 
@@ -1198,29 +1198,21 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
   - 시험 알림이 도착한다.
   - CloudTrail 관리 이벤트 추적이 있다(리전마다 관리 이벤트를 기록하는 추적).
   - 실측: 시험 알림 후 실제 배포 1회를 하고 각 리전에서 규칙 메일 수신 확인(eventName·eventID 포함).
+  - 서울 스택에 새 규칙 2개가 있다(D-68): `AlarmOpsGuard-bus-policy`(버스 정책 변경)와 `AlarmOpsGuard-bus-function`(버스 허용 목록 함수 변경). 중앙 부트스트랩 갱신(H2)보다 먼저 이 스택을 갱신한다(H1~H5 순서는 `infra/aws/MIGRATE-CENTRAL.md` 7절).
+  - 수동 `bus-allowlist` 1회는 `service-change`와 `bus-policy` 메일 2통이다. 함수가 넣고 빼면 `bus-policy` 메일 1통이다.
   - 알림 소음 개선(직접 호출·거부 규칙 분리, 서울 배포 규칙 추가) 후에는 두 리전 스택을 새 템플릿으로 업데이트(사람). 업데이트 뒤 정상 배포 1회에 `AlarmOpsGuard-deploy` 메일 1통만 오는지 확인한다.
 
-### 7-2. 허용 목록에 계정 추가 (10분)
+### 7-2. 고객 동의와 읽기 전용 확인 (D-57, 5분)
 
-> **주의 (D-57)** 실고객 계정을 허용 목록에 넣기 전에 확인한다: 고객 동의를 받았는가, 고객 스택은 읽기 전용(Reader·EventForwarder)인가. 리허설용 CT 계정은 그 계정 소유자의 확인을 받았는가.
+> **주의 (D-57)** 실고객 계정을 연결하기 전에 확인한다: 고객 동의를 받았는가, 고객 스택은 읽기 전용(Reader·EventForwarder)인가. 리허설용 CT 계정은 그 계정 소유자의 확인을 받았는가.
 
-어디서: GitHub 저장소의 Actions
+어디서: 본인(문서·메일 확인). 이 단계에서는 AWS를 건드리지 않는다.
 
-고객이 스택을 만들기 **전에** 한다. 허용 전에 보낸 이벤트는 버스가 거절한다.
+허용 목록은 설치 **전에** 넣지 않는다(D-68). 고객이 스택을 만들고 연결 확인이 통과하면 중앙 함수가 계정을 넣는다(7-4). 단 자동 추가(#328)가 병합되기 전이거나 파일럿 1곳은 수동이다(D-68 적용 시점): 연결 확인 뒤 사람이 Actions → **bus-allowlist** `action=add`로 넣는다(7-4의 5번). 설치~연결 확인 성공 사이의 이벤트는 버스가 거절한다(누락 창).
 
-1. `bus-allowlist` 워크플로로 계정 추가(승인)
-2. Actions → `bus-allowlist` 실행. 브랜치는 `main`. 입력 네 개를 넣는다.
-
-   | 입력 | 값 |
-   |---|---|
-   | `action` | `add` |
-   | `account_id` | 고객 AWS 계정 ID 12자리 |
-   | `reference` | 7-1의 연결 ID. 실행 요약에 남기는 메모다 |
-   | `confirm` | 계정 ID 12자리를 한 번 더 |
-
-   > **주의** `action` 목록의 첫 값은 `remove`다. 반드시 `add`로 바꾼다.
-3. `central-bus` 환경 승인을 누른다.
-4. 확인: 작업이 초록색으로 끝나고 요약(`central bus allow list`)에 `action: add`, 계정, `accounts allowed now` 숫자가 보인다. 워크플로가 버스 정책에 계정이 들어갔는지 직접 확인하고, 없으면 실패한다.
+1. 고객 동의서(또는 메일 승인)가 있는지 본다.
+2. 고객에게 보낼 스택 파라미터에 AlarmWriter·TagWriter·Remediator가 7-1에서 고른 것과 같은지 본다. Remediator는 끈다.
+3. 확인: 동의 기록이 있고 7-1의 역할 선택과 7-3에 보낼 값이 같다.
 
 ### 7-3. 고객에게 스택 설치 요청 (고객 일정에 따름, 작업은 15분)
 
@@ -1240,6 +1232,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    | `EnableRemediator` | `false` 그대로 | 파일럿에서는 켜지 않는다 |
    | `RemediatorCallerRoleArn` | 비워 둔다 | `EnableRemediator`가 `true`일 때만 필요 |
 
+- **이미 설치한 계정(리허설 C, 파일럿)은 스택을 1회 갱신한다**(D-07 개정, H5). Reader 신뢰에 중앙 전용 역할 `AlarmOpsBusAllowlist`가 더해진다. 새 템플릿으로 `Replace existing template`, 파라미터는 이전 값 그대로. 중앙 부트스트랩 스택 갱신(H2)이 **먼저** 끝나 있어야 한다(IAM은 없는 역할 ARN을 신뢰 정책에 넣는 것을 거부한다). 갱신 전까지는 수동 `bus-allowlist`(`action=add`)를 쓴다. H1~H5 순서는 `infra/aws/MIGRATE-CENTRAL.md` 7절.
 - 고객이 경계(`PermissionsBoundaryArn`)를 쓰면 연결 점검(Reader·이벤트 전달)을 돌려 AccessDenied가 없는지 확인한다.
 - **고객에게 함께 안내할 것(D-63)**:
   - (a) 이름이 `[`로 시작하는 알람은 AlarmOps/MSP용으로 예약된다. 고객이 그런 이름으로 알람을 직접 만들지 않아야 하며, 그런 이름의 알람은 AlarmOps가 설정을 덮어쓸 수 있다(AlarmWriter를 켠 경우).
@@ -1254,7 +1247,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 > **참고** 이 스택은 고객 계정에 역할(`AlarmOps-Reader` 등)과 EventBridge 규칙 2개(`AlarmOps-AlarmStateChange`, `AlarmOps-TagChange`)를 만든다. 역할별 권한은 `infra/customer-stack/README.md`에 있다. 고객이 물으면 그 문서를 보낸다.
 
-### 7-4. 연결 확인 (5분)
+### 7-4. 설치 직후: 연결 확인 → 허용 목록 확인 → 알람 상태 한 번 바꿔 수신 확인 (10분)
 
 어디서: 운영 콘솔, 7-1과 같은 화면의 3번째 단계
 
@@ -1262,7 +1255,25 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 2. **Check connection**을 누른다.
 3. 역할 행이 잠깐 `Checking…`으로 바뀐다. 기다린다.
 4. 확인: 켠 역할이 모두 OK로 보인다. EventForwarder는 이 버튼으로 시험되지 않고, 첫 이벤트가 오면 `OK · EVENTS RECEIVED`가 된다.
-5. EventForwarder가 `WAITING FOR THE FIRST EVENT`면 고객 계정에서 `Monitoring` 태그가 없는(감시 중이 아닌) 시험 리소스(예: 새 SQS 큐)에 `Monitoring=off` 태그를 붙인다. 이미 `Monitoring=on`인 리소스에 붙이면 알람은 남지만 확인 필요(Needs review)로 바뀌므로 쓰지 않는다. 고객 스택은 `Monitoring`·`Threshold_*` 키가 든 태그 변경과 알람 상태 변경만 중앙으로 보내므로, 다른 키(`Team=…`)로는 이벤트가 오지 않는다. `off`는 알람을 만들지 않는다. 2~5분 뒤 화면을 새로고침하면 First event에 시각이 찍힌다.
+5. **허용 목록 확인**: 연결 확인이 통과하면 중앙 함수가 그 계정을 버스에 넣는다. 본인 터미널에서 중앙 계정 세션(개발 환경은 `--profile dev`)으로 확인한다.
+   ```bash
+   aws events describe-event-bus --name alarmops-central --profile dev --query Policy --output text
+   ```
+   출력에 `acct-<12자리>` 문장이 보이고, `bus-policy` 알림 메일 1통이 왔는지 본다. 없으면 실패 코드로 조치한다.
+   **#328 병합 전이거나 파일럿 계정이면 문장이 없는 것이 정상이다**(연결 확인이 함수를 부르지 않는다). 이 경우 Actions → **bus-allowlist** → `action=add`, `account_id`·`confirm`에 계정 ID 12자리를 같게 넣고 `central-bus` 환경 승인을 눌러 수동 추가한 뒤 위 명령을 다시 실행해 `acct-<12자리>`를 확인한다. `reference`에는 콘솔 연결 id만 넣는다(실행 요약에 그대로 남으므로 ExternalId 등 비밀값을 넣지 않는다).
+
+   | 연결 확인 실패 코드 | 뜻과 조치 |
+   |---|---|
+   | `ASSUME_ROLE_FAILED` | 고객 스택이 아직 없거나 옛 템플릿(Reader 신뢰에 전용 역할 없음)이거나 ExternalId가 다르다. 7-3(이미 설치한 계정은 1회 갱신)과 ExternalId를 확인한다 |
+   | `ACCOUNT_MISMATCH` | Reader를 맡았는데 다른 계정이다. 7-1에 넣은 계정 ID가 맞는지 본다 |
+   | `DENIED_ACCOUNT` | 중앙 계정이거나 거부 목록의 계정이다. 계정 ID를 다시 본다 |
+   | `DESCRIBE_FAILED`·`PUT_FAILED`·`VERIFY_FAILED` | 중앙 쪽 문제다(권한, 정책 크기 한도, 동시 변경). 함수 로그(`bus.allow_refused`)를 보고 허브에 알린다. 급하면 비상 수동 경로 |
+   | `CONFIG`·`INTERNAL` | 부트스트랩 스택의 함수 환경변수·코드 문제다. 허브에 알린다 |
+
+   **비상 수동 add**: 함수 경로가 막혔을 때만. Actions → `bus-allowlist`, `action=add`, `account_id`·`confirm`에 계정 ID 12자리를 같게 넣고 `central-bus` 환경 승인을 누른다. 끝나면 이 절의 5번처럼 `acct-<12자리>`를 확인한다.
+   **수동 `bus-allowlist`가 도는 동안(add·remove·migrate)에는 콘솔에서 연결 확인·해지 처리를 하지 않는다.** 함수와 이 워크플로는 같은 버스 정책을 읽고 통째로 쓰며 서로 직렬화되지 않는다. 워크플로는 쓰기 직전에 정책을 다시 읽어 달라졌으면 아무것도 쓰지 않고 멈추고, 쓴 뒤에는 남긴 문장이 그대로인지 확인한다. 그래도 쓰기 직전 몇 초는 남으므로 실행 중에는 함수 호출을 만들지 않는다. 읽기 실패(`describe-event-bus` 오류)는 빈 정책으로 보지 않고 실행을 실패시킨다(아무것도 쓰지 않음).
+6. **알람 상태 한 번 바꿔 수신 확인**: 허용 목록에 들어간 뒤 고객 계정의 알람 하나를 상태 변경시키고(7-6의 5번처럼) 콘솔에 이벤트가 들어오는지 본다. 설치~연결 확인 성공 사이에 놓친 이벤트가 있을 수 있어 이 확인이 필요하다.
+7. EventForwarder가 `WAITING FOR THE FIRST EVENT`면 고객 계정에서 `Monitoring` 태그가 없는(감시 중이 아닌) 시험 리소스(예: 새 SQS 큐)에 `Monitoring=off` 태그를 붙인다. 이미 `Monitoring=on`인 리소스에 붙이면 알람은 남지만 확인 필요(Needs review)로 바뀌므로 쓰지 않는다. 고객 스택은 `Monitoring`·`Threshold_*` 키가 든 태그 변경과 알람 상태 변경만 중앙으로 보내므로, 다른 키(`Team=…`)로는 이벤트가 오지 않는다. `off`는 알람을 만들지 않는다. 2~5분 뒤 화면을 새로고침하면 First event에 시각이 찍힌다.
 
 ### 7-5. 호출 순서·담당자 등록 (15분)
 
@@ -1325,14 +1336,18 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 증상 | 원인과 할 일 |
 |---|---|
 | `/customers/new`가 빈 자리표시자 화면 | 아직 구현 전이다. 허브에 알린다(위 주의) |
-| `bus-allowlist`: `The confirmation does not match the account id` | `confirm`에 넣은 값이 `account_id`와 다르다. 아무것도 바뀌지 않았다. 다시 실행한다 |
+| `bus-allowlist`: `the confirmation does not match the account id` | `confirm`에 넣은 값이 `account_id`와 다르다. 아무것도 바뀌지 않았다. 다시 실행한다 |
 | `bus-allowlist`: 자격 증명 단계에서 실패 | `central-bus` 환경 변수 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 없거나, 역할 신뢰의 `sub`가 `environment:central-bus`가 아니다. 4-2 |
+| 연결 확인이 `ASSUME_ROLE_FAILED` | 고객 스택이 없거나 Reader 신뢰에 전용 역할 `AlarmOpsBusAllowlist`가 없다(옛 템플릿) 또는 ExternalId가 다르다. 이미 설치한 계정은 7-3의 1회 갱신을 하고(중앙 부트스트랩 갱신이 먼저), 그 전에는 수동 `bus-allowlist`(`action=add`). 중앙 부트스트랩을 아직 갱신하지 않았으면 고객 스택 갱신이 `Invalid principal`로 실패한다 |
+| 해지 처리가 `STILL_ALLOWED`, 또는 수동 `bus-allowlist` `action=remove`가 `H3·H4 먼저`로 실패 | 옛 CloudFormation 문장(`AllowListedCustomerAccounts`)이 그 계정을 아직 principal로 갖는다. `migrate`(H3)와 버스 스택 갱신(H4)을 마친 뒤 다시 한다. `infra/aws/MIGRATE-CENTRAL.md` 7절 |
 | `bus-allowlist`: `The stack has no BusName output` | 버스 스택이 옛 템플릿이다. 지금의 `infra/aws/central-bus.yaml`로 먼저 갱신한다 |
+| `bus-allowlist`: `the bus policy changed since it was read` 또는 `a statement that the write kept is missing` | 함수나 다른 실행이 같은 시간에 버스 정책을 바꿨다. 앞의 것은 아무것도 쓰지 않았다. 뒤의 것은 `describe-event-bus`로 `acct-*` 문장 수를 확인하고(필요하면 CloudTrail `PutPermission`), 빠진 계정은 다시 `add`한다. 실행 중에는 콘솔 연결 확인을 하지 않는다 |
+| `bus-allowlist`: `the bus policy read returned nothing` | `describe-event-bus` 호출이 실패했다(권한·쓰로틀링). 아무것도 쓰지 않았다. 원인을 고친 뒤 다시 실행한다 |
 | 고객 스택 생성 실패: `ExternalId` | 16자 미만이거나 비어 있다. 7-1에서 발급된 값을 그대로 넣는다 |
 | 고객 스택 생성 실패: `CentralEventBusArn` | 버스 ARN 형식이 아니다(`arn:<파티션>:events:<리전>:<12자리 계정>:event-bus/<이름>`, 파티션은 `aws`·`aws-cn`·`aws-us-gov`). 출력 `CentralBusArn`을 그대로 넣는다 |
 | 연결 확인에서 `Trust policy rejects our role — check ExternalId` | 고객이 넣은 `ExternalId`나 `CentralRoleArn`이 다르다. 고객이 스택 파라미터를 고친다 |
 | 연결 확인에서 EventForwarder가 계속 `WAITING FOR THE FIRST EVENT` | ① 아직 전달 대상 이벤트가 없었다: 7-4의 5번(`Monitoring=off` 태그). `Team=…` 같은 다른 키는 고객 쪽 규칙이 거른다. ② 그래도 안 되면 계정이 버스 허용 목록에 있는지, 스택의 `CentralEventBusArn`이 맞는지 본다 |
-| 알람은 울렸는데 인시던트가 안 열림 | ① 7-2를 스택 설치 뒤에 했다: 허용 전 이벤트는 버려진다. 알람 상태를 한 번 더 바꾼다. ② 틱이 멈췄다: 3-5의 4번으로 확인한다 |
+| 알람은 울렸는데 인시던트가 안 열림 | ① 허용 목록에 들어가기 전의 이벤트다(설치~연결 확인 성공 사이): 허용 전 이벤트는 버려진다. 7-4의 5번으로 `acct-<12자리>`를 확인하고 알람 상태를 한 번 더 바꾼다. ② 틱이 멈췄다: 3-5의 4번으로 확인한다 |
 | 인시던트가 고객 이름 없이(미매핑) 열림 | 콘솔에 그 AWS 계정이 등록되지 않았다. 7-1 |
 | 인시던트는 열렸는데 호출이 안 옴 | 5단계가 안 끝났거나, 그 고객의 호출 순서에 사람이 없다. 7-5 |
 | 태그를 붙였는데 알람이 안 생김 | 고객 스택의 `EnableAlarmWriter`가 `false`다. 고객이 `true`로 스택을 갱신한다. 그래도 안 되면 4-6 결과를 허브와 본다 |

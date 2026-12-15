@@ -25,7 +25,7 @@
 | P7 | 감시자 DB 비밀 | 경보 `alarmops-monitor-watcher-errors`가 OK | 사람 |
 | P8 | SES | 도메인 신원 인증됨. 또는 sandbox면 받는 주소마다 이메일 신원 인증됨 | 사람 |
 | P9 | `SSO_ALLOWED_DOMAINS` | `central` 환경 변수와 Vercel 변수 값이 같음(GO-LIVE 4-2, 5-2의 9번) | 사람 |
-| P10 | 시험 AWS 계정 연결(7-1~7-4 축소판) | 콘솔에 시험 고객사·계정이 있고, `bus-allowlist`로 추가됨, 고객 스택 설치됨, Check connection이 OK, EventForwarder가 `OK · EVENTS RECEIVED` | 사람 |
+| P10 | 시험 AWS 계정 연결(7-1~7-4 축소판) | 콘솔에 시험 고객사·계정이 있고, 고객 스택 설치됨, Check connection이 OK 뒤 허용 목록에 `acct-<12자리>`가 생김(#328 전이면 `bus-allowlist`로 추가), EventForwarder가 `OK · EVENTS RECEIVED` | 사람 |
 | P11 | 시험 고객의 호출 순서 | 7-5. Responders에 본인(Slack DM·이메일 확인됨)이 있고 패널에 `UNREACHABLE`이 없음. Slack이 확인 전이면 `UNREACHABLE`이 남으니 People → 본인 행 → **Mark Slack verified…**를 먼저 한다(GO-LIVE 5-2 나의 6번) | 사람 |
 
 > **주의 (D-57)** P10의 시험 계정은 개발 소유 계정이어야 한다. 그 계정 소유자의 확인을 받았어야 하고, 실고객 계정은 쓰지 않는다. 고객 스택의 AlarmWriter는 1번 시나리오에만 필요하다. Remediator는 끈다.

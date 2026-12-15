@@ -6,10 +6,10 @@
 
 | 이름 | 설명 |
 |---|---|
-| `CentralRoleArn` | 신뢰할 중앙 역할 하나의 ARN(`:role/`만 허용, 계정 root 불가) |
+| `CentralRoleArn` | 신뢰할 중앙 역할 하나의 ARN(`:role/`만 허용, 계정 root 불가). Reader는 이 역할 외에 같은 계정의 전용 역할 `AlarmOpsBusAllowlist`(연결 확인 때 설치 여부를 증명하는 함수의 역할, 템플릿이 ARN을 만든다)도 신뢰한다. 파라미터는 늘지 않는다. 다른 세 역할은 `CentralRoleArn` 하나만 신뢰한다 |
 | `RemediatorCallerRoleArn` | `EnableRemediator=true`일 때 필수. 승인된 조치를 실행하는 **별도** 중앙 역할 ARN. Remediator는 `CentralRoleArn`을 신뢰하지 않는다 |
 | `ExternalId` | 콘솔이 연결마다 발급, 16자 이상, 기본값 없음 |
-| `CentralEventBusArn` | 중앙 버스 ARN(출력 `CentralBusArn`). 먼저 허용 목록에 계정이 추가돼 있어야 한다 |
+| `CentralEventBusArn` | 중앙 버스 ARN(출력 `CentralBusArn`). 허용 목록(버스 정책 문장 `acct-<12자리>`)은 스택 설치 **뒤** 콘솔의 연결 확인이 성공하면 중앙이 넣는다(D-68). 그 전에는 이벤트가 버스에서 거절된다 |
 | `PermissionsBoundaryArn` | 선택, 기본 빈값. 값이 있으면 역할 5개 모두에 권한 경계로 붙는다. 비면 붙이지 않는다(`AWS::NoValue`) |
 | `EnableAlarmWriter`, `EnableTagWriter`, `EnableRemediator` | 기본 `false` |
 
@@ -23,6 +23,10 @@
 4. `CAPABILITY_NAMED_IAM` 승인에 체크하고 제출한다. "No updates are to be performed"가 나오면 이미 최신이다.
 
 고객 안내: 이름이 `[`로 시작하는 알람은 AlarmOps/MSP용으로 예약된다. 그런 이름의 알람은 AlarmOps가 설정을 덮어쓸 수 있다.
+
+## 기존 스택 갱신 (D-68, Reader 신뢰에 전용 역할 추가)
+
+이미 설치한 고객 스택은 위와 같은 절차로 1회 갱신한다. 바뀌는 것은 Reader 역할의 신뢰 정책 하나다(`AlarmOpsBusAllowlist`가 추가된다). 중앙의 `alarmops-central-bootstrap` 스택을 먼저 갱신해야 한다(역할이 없으면 IAM이 `Invalid principal`로 거부한다). 갱신 전에는 수동 `bus-allowlist` `action=add`로 허용한다.
 
 ## 고객 조직이 권한 경계나 SCP를 요구할 때 (D-58)
 

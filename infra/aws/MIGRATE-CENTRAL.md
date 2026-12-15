@@ -27,7 +27,7 @@
 
 - [ ] **버스 스택**
   - 어디서: 새 계정 AWS 콘솔(서울) → CloudFormation → 스택 만들기
-  - 누를 것: `infra/aws/central-bus.yaml`을 스택 이름 `alarmops-central-bus`로 올린다. `BusName`은 기본값, `AllowedAccountIds`는 **비워 둔다**.
+  - 누를 것: `infra/aws/central-bus.yaml`을 스택 이름 `alarmops-central-bus`로 올린다. `BusName`은 기본값이다. 이 스택에는 허용 목록이 없다(D-68). 계정은 문장 `acct-<12자리>`로 스택 밖에서 넣는다(2-2).
   - 확인: 생성 완료. 출력에 `CentralBusArn`, `BusName`이 있다.
   - 참조: `docs/GO-LIVE.md` 4-1 "버스 스택"
 - [ ] **GitHub OIDC 공급자**
@@ -57,6 +57,11 @@
   - 어디서: Service Quotas
   - 누를 것: Lambda 동시 실행 한도 상향 요청
   - 확인: 140 이상. 승인 전에는 배포하지 않는다.
+- [ ] **버스 허용 목록 함수와 전용 역할 (D-68)**
+  - 어디서: 새 계정 AWS 콘솔(서울) → CloudFormation, 스택 `alarmops-central-bootstrap`(SSO, `CAPABILITY_NAMED_IAM`)
+  - 누를 것: `infra/aws/central-bootstrap.yaml`로 올린다. 역할 `AlarmOpsBusAllowlist`, 함수 `<ResourcePrefix>-bus-allowlist`가 이 스택에 들어 있다. 배포 역할 정책과 권한 경계도 같은 스택이다(`deploy-role-policy.md` 5절).
+  - 확인: 출력에 `BusAllowlistFunctionName`, `BusAllowlistRoleArn`이 있다.
+  - 순서: **고객의 `CentralRoleArn` 갱신(2-3)보다 먼저** 한다. 고객 Reader 신뢰가 이 역할 ARN을 이름으로 가리키므로 역할이 없으면 IAM이 고객 스택 갱신을 거부한다(`Invalid principal`).
 - [ ] **GitHub 환경 변수**
   - 어디서: GitHub → Settings → Environments. 환경 `central`, `central-bus`는 이미 있다. 새로 만들지 않는다.
   - 누를 것: 아래 값을 새 값으로 바꾼다.
@@ -95,10 +100,10 @@
 
 ### 2-2. 새 버스 허용 목록에 고객 계정을 추가한다
 
-- 어디서: Actions → `bus-allowlist`(브랜치 `main`). 이때 변수는 새 계정을 가리킨다.
+- 어디서: Actions → `bus-allowlist`(브랜치 `main`). 이때 변수는 새 계정을 가리킨다. 정상 경로의 함수는 고객 Reader를 맡아 확인하는데, 고객 Reader 신뢰는 아직 옛 중앙을 가리키므로 이 이전에는 쓸 수 없다. 그래서 수동 경로를 쓴다.
 - 누를 것: `action`을 `add`로 바꾼다(첫 값이 `remove`다). `account_id`, `reference`, `confirm`을 넣고 `central-bus` 승인. 고객마다 한 번씩.
-- 확인: 요약의 `accounts allowed now`가 늘었다. 워크플로가 초록색이다.
-- 유실 구간: 없다. 이 단계는 **고객 업데이트(2-3)보다 먼저** 한다. 허용 전에 새 버스로 가는 이벤트는 버스가 거절한다.
+- 확인: 요약에 `acct-<12자리>`가 있다. 워크플로가 초록색이다.
+- 유실 구간: 없다. 이 단계는 **고객 업데이트(2-3)보다 먼저** 한다. 허용 전에 새 버스로 가는 이벤트는 버스가 거절한다. 고객 업데이트 뒤에는 콘솔 "연결 확인"이 함수로 허용을 다시 확인한다.
 
 ### 2-3. 고객이 스택을 업데이트한다
 
@@ -129,7 +134,7 @@
 - 어디서: Actions → `bus-allowlist`
 - 누를 것: `action=remove`, `account_id`, `reference`, `confirm`, `central-bus` 승인. 고객마다 한 번씩.
 - 확인: 요약에서 계정이 사라졌다. 워크플로가 정책에서 계정이 없음을 직접 확인한다.
-- **주의** 워크플로는 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 가리키는 계정의 버스를 바꾼다. 1에서 새 값으로 바꿨으므로, 옛 버스를 고치려면 변수를 잠시 옛 `AlarmOpsDeployBus` ARN으로 되돌렸다가 끝나면 새 값으로 되돌린다. 또는 옛 계정에서 사람이 콘솔로 `alarmops-central-bus`의 `AllowedAccountIds`에서 계정을 뺀다.
+- **주의** 워크플로는 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 가리키는 계정의 버스를 바꾼다. 1에서 새 값으로 바꿨으므로, 옛 버스를 고치려면 변수를 잠시 옛 `AlarmOpsDeployBus` ARN으로 되돌렸다가 끝나면 새 값으로 되돌린다. 또는 옛 계정에서 사람이 `bus-allowlist`와 같은 방식(`remove-permission --statement-id acct-<12자리>`)으로 문장을 뺀다. 옛 CloudFormation 문장 `AllowListedCustomerAccounts`에 계정이 남아 있으면(옛 `AllowedAccountIds` 스택 파라미터) 워크플로가 실패하니 옛 스택을 새 템플릿으로 먼저 갱신한다.
 - 유실 구간: 업데이트를 놓친 고객이 있으면 그 고객 이벤트가 거절된다. 제거 전에 2-4에서 모든 고객을 확인한다.
 
 ### 2-6. 옛 중앙을 내린다
@@ -289,3 +294,16 @@
 | 옛 중앙을 이미 내린(2-6) 뒤 문제 | 되돌리기 어렵다. 옛 중앙을 다시 올리려면 두 스택 배포, 비밀 입력, 모든 고객 재업데이트가 필요하다. 새 중앙을 고치는 쪽으로 간다 | 그래서 2-4 확인을 길게 한다 |
 
 되돌린 뒤 놓친 태그 변경은 시간별 정합 런이 메운다. 되돌린 고객은 알람 목록을 한 번 확인한다.
+
+## 7. 이미 쓰는 중앙을 새 허용 목록 방식으로 옮긴다 (D-68, 한 번)
+
+옛 `AllowedAccountIds` 스택 파라미터로 허용한 계정을 문장 `acct-<12자리>`로 옮긴다. 아래 순서를 지킨다(사람, SSO·MFA, 서울). 순서는 **병합(deploy-central 자동 배포) → H1 → H2 → H3 → H4 → H5 → H6**다. main 병합 때 deploy-central이 엔진에 `BUS_ALLOWLIST_FUNCTION`을 설정하지만, 함수와 경계의 호출 권한은 H2 뒤에 생긴다. 그 사이 엔진의 함수 호출은 실패로 기록되고 수동 `bus-allowlist`로 넣는다. H2가 끝나기 전에는 고객 스택을 설치·갱신하지 않는다(역할이 없어 `Invalid principal`로 실패한다).
+
+| 단계 | 하는 일 | 확인 |
+|---|---|---|
+| H1 | 서울 `alarmops-central-alerts`를 main 템플릿으로 갱신 | 구독이 Confirmed, 새 규칙 `AlarmOpsGuard-bus-policy`·`AlarmOpsGuard-bus-function`이 보인다. H2 전에 한다 |
+| H2 | `alarmops-central-bootstrap`을 main 템플릿으로 갱신(`CAPABILITY_NAMED_IAM`) | 출력 `BusAllowlistFunctionName`. `bus-function` 알림 메일(CreateFunction)이 온다 |
+| H3 | Actions `bus-allowlist` `action=migrate`(`account_id`·`confirm` 비움) | 요약 `legacy N / migrated N / missing 0`, `bus-policy` 알림 메일 |
+| H4 | 사람이 SSO로 CloudFormation 콘솔에서(GO-LIVE 4-1과 같은 경로) `alarmops-central-bus`를 새 `central-bus.yaml`로 갱신(`Replace existing template`, 파라미터 `AllowedAccountIds`는 사라진다)한 뒤 `migrate`를 다시 실행 | `legacy 0`, `acct-*` 개수가 H3과 같다 |
+| H5 | 이미 설치한 계정의 고객 스택을 1회 갱신(Reader 신뢰에 `AlarmOpsBusAllowlist`가 들어간다) | 콘솔 연결 확인 성공. 그 전에는 수동 `bus-allowlist add`를 쓴다 |
+| H6 | Vercel 콘솔 환경변수 `BUS_ALLOWLIST_GUARD=true`(Config)를 넣고 콘솔을 다시 배포한다(`docs/SETUP-VERCEL.md` 표, #328). H2 전에 켜면 계정 삭제가 영구히 막힌다 | 허용 목록에서 아직 빠지지 않은 계정의 DELETE가 409 `BUS_ALLOWLIST_PENDING` |
