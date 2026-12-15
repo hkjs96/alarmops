@@ -1735,7 +1735,8 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       a."alarmWriterEnabled", a."tagWriterEnabled", a."remediatorEnabled",
       a."readerStatus", a."eventForwarderStatus", a."alarmWriterStatus", a."tagWriterStatus", a."remediatorStatus", a."lastCheckedAt",
       a."firstEventAt", a."lastEventAt",
-      a."stackVersion", a."disabled", (a."connectionPurgedAt" IS NOT NULL) AS "connectionPurged", a."createdAt" FROM "CloudAccount" a`;
+      a."stackVersion", a."disabled", (a."connectionPurgedAt" IS NOT NULL) AS "connectionPurged", a."createdAt",
+      a."busAllowedAt", a."busRemovedAt", a."busLastFailedAt", a."busLastCode" FROM "CloudAccount" a`;
   private static toAccount(r: Record<string, any>): CloudAccountRecord { // eslint-disable-line @typescript-eslint/no-explicit-any
     return {
       id: r.id, customerId: r.customerId, serviceId: r.serviceId ?? null, awsAccountId: String(r.awsAccountId).trim(), alias: r.alias ?? null, environment: r.environment ?? null, regions: r.regions ?? [], externalId: r.externalId,
@@ -1743,6 +1744,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       alarmWriterEnabled: r.alarmWriterEnabled, tagWriterEnabled: r.tagWriterEnabled, remediatorEnabled: r.remediatorEnabled,
       readerStatus: r.readerStatus, eventForwarderStatus: r.eventForwarderStatus, alarmWriterStatus: r.alarmWriterStatus, tagWriterStatus: r.tagWriterStatus, remediatorStatus: r.remediatorStatus,
       lastCheckedAt: d(r.lastCheckedAt), firstEventAt: d(r.firstEventAt), lastEventAt: d(r.lastEventAt), stackVersion: r.stackVersion ?? null, disabled: r.disabled, connectionPurged: r.connectionPurged, createdAt: dReq(r.createdAt),
+      busAllowedAt: d(r.busAllowedAt), busRemovedAt: d(r.busRemovedAt), busLastFailedAt: d(r.busLastFailedAt), busLastCode: r.busLastCode ?? null,
     };
   }
   async listAccounts(customerId: string): Promise<CloudAccountRecord[]> {
