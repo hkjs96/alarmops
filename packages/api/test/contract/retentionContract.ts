@@ -228,6 +228,7 @@ export function retentionContract(make: MakeApiFixture): void {
         }
       }
       expect((await w.call(wide, 'PUT', '/customers/cus_mirae/legal-hold', { body: { reason: 'court order' } })).status).toBe(200);
+      expect((await w.call(wide, 'DELETE', '/customers/cus_mirae/legal-hold')).status).toBe(200);
     });
   });
 

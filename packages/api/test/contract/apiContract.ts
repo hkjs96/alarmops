@@ -722,6 +722,11 @@ export function apiContract(make: MakeApiFixture): void {
       for (const [who, want] of [[wide, 200], [mixed, 200], [twoNarrow, 404]] as const) {
         expect([who.userId, (await w.call(who, 'GET', '/customers/cus_mirae/status')).status]).toEqual([who.userId, want]);
       }
+      // The narrowed users still see the customer in the scope tree, so the 404 above comes from the customer-wide gate.
+      for (const sub of NARROW_SUBS) {
+        const tree = body(await w.call(narrowedStaff(sub, 'ADMIN'), 'GET', '/scope-tree')).customers as Array<{ id: string }>;
+        expect(tree.map((c) => c.id), JSON.stringify(sub)).toContain('cus_mirae');
+      }
       // A terminated customer has a checklist: the narrowed user still cannot read or mark it, and it does not move.
       expect((await patch(wide, 'TERMINATED', { confirmName: name })).status).toBe(200);
       expect(w.commands.sent).toHaveLength(1);
@@ -748,6 +753,8 @@ export function apiContract(make: MakeApiFixture): void {
       expect((await w.call(wide, 'GET', '/customers/cus_mirae/offboarding')).status).toBe(200);
       expect((await w.call(mixed, 'GET', '/customers/cus_mirae/offboarding')).status).toBe(200);
       expect((await w.call(twoNarrow, 'GET', '/customers/cus_mirae/offboarding')).status).toBe(404);
+      // The same PATCH body is accepted for the whole-customer ADMIN, so the narrowed 404 is not a body error.
+      expect((await w.call(wide, 'PATCH', '/customers/cus_mirae/offboarding', { body: { key: 'ACCOUNTS_DISABLED', state: 'DONE', detail: 'x' } })).status).toBe(200);
     });
 
     it('without a command queue a termination is refused before any write (503)', async () => {
