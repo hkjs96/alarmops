@@ -38,8 +38,8 @@ concurrency:
 #
 # The two connection strings are given only to the steps that need them (the check and the Prisma commands), not to
 # the whole job: `npm ci` runs the install scripts of every dependency and has no use for them.
-# The `dev` environment must allow the `main` branch only and have a required reviewer (docs/SETUP-SUPABASE.md,
-# step 4): workflow_dispatch runs the workflow file of whatever branch it is started from.
+# The `dev` environment must allow the `main` branch only (docs/SETUP-SUPABASE.md, step 4): workflow_dispatch runs the
+# workflow file of whatever branch it is started from. It has no required reviewer (D-59 amendment of 12/15, dev only).
 jobs:
   migrate:
     runs-on: ubuntu-24.04

@@ -31,7 +31,7 @@ concurrency:
 
 # The e-mail input is never written as an expression in this file (it would be pasted into a script or a step header).
 # It is read from the event file with jq, in the first step to hide it in the log, in the confirmation step to refuse it for seed-history, and in the last step to pass it on (seed only).
-# The `dev` environment must allow the `main` branch only and have a required reviewer (docs/SETUP-SUPABASE.md, step 4).
+# The `dev` environment must allow the `main` branch only (docs/SETUP-SUPABASE.md, step 4). It has no required reviewer (D-59 amendment of 12/15, dev only).
 jobs:
   demo-data:
     runs-on: ubuntu-24.04
