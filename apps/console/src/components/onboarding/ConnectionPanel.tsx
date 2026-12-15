@@ -9,6 +9,7 @@ import {
   CAP_KEY, checkHeadline, REMEDIATOR_WARNING, ROLE_ABOUT, ROLE_NAME, ROLE_OFF, kitMissing, kitParams, kitText, SOURCE_WORDS, onboardingError, roleLines, type CentralValues, type RoleLine,
 } from "@/lib/onboarding";
 import { kstDateTime } from "@/lib/format";
+import { describeBusAllowlist } from "@/lib/bus-status";
 import { CopyValue, ErrorLine, StateChip } from "./ui";
 
 type Phase = "idle" | "queuing" | "checking" | "timeout";
@@ -16,7 +17,7 @@ const OPTIONAL = ["alarmWriter", "tagWriter", "remediator"] as const;
 
 /**
  * Step 4 for one AWS account: the connection kit (what the customer needs), the capabilities, what the operator does next
- * (text only: nothing here runs the allow-list workflow), and the connection check with its per-role result.
+ * (D-68 order; the manual allow-list workflow is only the emergency / pilot / old-stack sub item and nothing here runs it), and the connection check with its per-role result.
  */
 export function ConnectionPanel({ customerName, account, status, central, canWrite, onAccount, onStatus }: {
   customerName: string; account: AccountRecord; status: AccountStatus | null; central: CentralValues; canWrite: boolean;
@@ -68,6 +69,7 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
   const lines: RoleLine[] = status || checking ? roleLines(status ?? blank) : [];
   
   const failing = lines.filter((l) => l.tone === "fail");
+  const bus = describeBusAllowlist(status?.busAllowlistStatus ?? account.busAllowlistStatus, { reader: status?.roles.find((r) => r.key === "reader")?.status });
 
   return (
     <div className="stack" data-testid="conn-panel" data-account={account.awsAccountId}>
@@ -129,16 +131,22 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
 
       <Card title="What you do next">
         <ol className="sm" style={{ marginTop: 0, paddingLeft: 20, display: "grid", gap: 10 }} data-testid="next-steps">
-          <li><b>Add the account to the bus allow-list, before the customer creates the stack.</b> Events sent before that are refused. In GitHub, open Actions › <code>bus-allowlist</code> › Run workflow on <code>main</code> and enter:
-            <ul className="ob-kit" style={{ marginTop: 8 }} data-testid="allowlist-inputs">
-              {([["action", "add"], ["account_id", account.awsAccountId], ["reference", account.id], ["confirm", account.awsAccountId]] as const).map(([k, v]) => (
-                <li key={k}><span className="k">{k}</span><CopyValue label={k} value={v} testid={`al-${k}`} announce={setCopyMsg} /></li>
-              ))}
-            </ul>
-            <span className="sm mut">The first choice in the action list is <code>remove</code>: change it to <code>add</code>. This console does not start the workflow; a person does, and approves the <code>central</code> environment.</span>
+          <li><b>Send the kit above to {customerName}.</b></li>
+          <li><b>Ask the customer to create the stack</b> in <code>ap-northeast-2</code> from the kit.</li>
+          <li><b>Check connection</b> below. EventForwarder turns OK when the first event arrives.</li>
+          <li><b>Confirm the automatic add.</b> The central function adds the account to the event bus after the check. The Bus allow list row below should say “On the bus allow list”. If you need proof, run describe-event-bus and look for <code>acct-{account.awsAccountId}</code>.</li>
+          <li>
+            <details data-testid="manual-allowlist">
+              <summary><b>Emergency / pilot / old-stack only: bus-allowlist</b></summary>
+              <p className="sm" style={{ marginBottom: 8 }}>Use this only when the central function path is blocked, for the one pilot account, or for a stack that is not updated yet. In GitHub, open Actions › <code>bus-allowlist</code> › Run workflow on <code>main</code> and enter:</p>
+              <ul className="ob-kit" style={{ marginTop: 8 }} data-testid="allowlist-inputs">
+                {([["action", "add"], ["account_id", account.awsAccountId], ["reference", account.id], ["confirm", account.awsAccountId]] as const).map(([k, v]) => (
+                  <li key={k}><span className="k">{k}</span><CopyValue label={k} value={v} testid={`al-${k}`} announce={setCopyMsg} /></li>
+                ))}
+              </ul>
+              <span className="sm mut">The first choice in the action list is <code>remove</code>: change it to <code>add</code>. This console does not start the workflow; a person does, and approves the <code>central</code> environment. Do not run a connection check or an offboarding step while the workflow is running (GO-LIVE 7-4).</span>
+            </details>
           </li>
-          <li><b>Send the kit above to {customerName}</b> and ask them to create the stack in <code>ap-northeast-2</code>.</li>
-          <li><b>Check the connection</b> below. EventForwarder turns OK when the first event arrives.</li>
         </ol>
       </Card>
 
@@ -171,6 +179,15 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
             </tbody>
           </table>
         ) : null}
+        <dl className="kv" style={{ marginTop: 12 }} data-testid="bus-allowlist-row">
+          <dt>Bus allow list</dt>
+          <dd>
+            <StateChip tone={bus.tone} label={bus.label} testid="bus-state" />
+            {bus.reason ? <div className="sm" style={{ marginTop: 6 }}>{bus.reason}</div> : null}
+            {bus.hint ? <div className="sm" style={{ marginTop: 4 }} data-testid="bus-hint">{bus.hint}</div> : null}
+            {status?.busAllowlistStatus?.at ? <div className="sm mut">Recorded {kstDateTime(status.busAllowlistStatus.at)}{bus.code ? <> · code <code>{bus.code}</code></> : null}</div> : null}
+          </dd>
+        </dl>
         {status ? (
           <dl className="kv" style={{ marginTop: 12 }} data-testid="event-times">
             <dt>First event</dt><dd>{status.firstEventAt ? kstDateTime(status.firstEventAt) : "None yet"}</dd>

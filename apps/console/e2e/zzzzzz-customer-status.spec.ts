@@ -211,6 +211,66 @@ test.describe("offboarding checklist (iruda)", () => {
   });
 });
 
+// the checklist rows at 390 px: state, text, button stack; the text keeps a readable width (it was 1-2 characters wide when the wizard stepper's CSS hit these rows)
+for (const scheme of ["light", "dark"] as const) {
+  for (const slug of ["iruda", "kumho"]) {
+    test(`390 px, ${scheme}: the ${slug} checklist has no horizontal scroll, the step text is wide and the button sits under it`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await signIn(page, `/customers/${slug}`);
+      await noHScroll(page);
+      const off = page.getByTestId("offboarding");
+      const box = (await off.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+      const guidance = page.getByTestId("ob-guidance");
+      await expect(guidance, "the step 5 guidance is shown").toBeVisible();
+      const rows = off.locator("[data-testid^=ob-step-]");
+      expect(await rows.count()).toBe(5);
+      for (let i = 0; i < 5; i++) {
+        const row = rows.nth(i);
+        const r = (await row.boundingBox())!;
+        expect(r.x + r.width, `row ${i} inside the window`).toBeLessThanOrEqual(390);
+        const main = (await row.locator(".off-main").boundingBox())!;
+        expect(main.width, `row ${i}: the text is not squeezed`).toBeGreaterThanOrEqual(250);
+        const btn = row.locator("button.off-mark");
+        if (await btn.count()) {
+          const b = (await btn.boundingBox())!;
+          expect(b.x + b.width, `row ${i}: the button is inside the window`).toBeLessThanOrEqual(390);
+          expect(b.y, `row ${i}: the button is under the text, not beside it`).toBeGreaterThanOrEqual(main.y + main.height - 1);
+          expect(b.height).toBeGreaterThanOrEqual(44);
+        }
+      }
+      const g = (await guidance.boundingBox())!;
+      expect(g.width, "the guidance is a paragraph, not a column of letters").toBeGreaterThanOrEqual(250);
+      expect(g.height, "and not taller than a few screens").toBeLessThan(900);
+    });
+  }
+}
+
+test("kumho: step 4 is overdue and its Mark done confirmation says it disables all accounts and cannot be undone", async ({ page }) => {
+  await signIn(page, "/customers/kumho");
+  await expect(page.getByTestId("ob-overdue")).toContainText("Overdue");
+  await expect(page.getByTestId("ob-overdue")).toContainText("days since offboarding started");
+  await page.getByTestId("ob-mark-ACCOUNTS_DISABLED").click();
+  await expect(dialog(page)).toContainText("Disables all accounts");
+  await expect(dialog(page)).toContainText("cannot be undone");
+  await dialog(page).locator('button[data-role="cancel"]').click();
+  await expect(page.getByTestId("ob-step-ACCOUNTS_DISABLED")).toHaveAttribute("data-state", "MANUAL");
+  await expect(page.getByTestId("ob-guidance")).toContainText("do step 4 first");
+});
+
+test("iruda: step 5 names its own accounts by their 12-digit number and the workflow fields", async ({ page }) => {
+  await signIn(page, "/customers/iruda");
+  const g = page.getByTestId("ob-guidance");
+  await expect(g).toContainText("123456789601, 123456789602");
+  await expect(g).not.toContainText("found no AWS account");
+  await expect(g).toContainText("account_id");
+  await expect(g).toContainText("reference");
+  await expect(g).toContainText("central-bus");
+  await expect(g).not.toContainText("step 4 first");
+});
+
 test.describe("Not paged marker", () => {
   test("the incident list and the incident panel say nobody was paged", async ({ page }) => {
     await signIn(page, "/incidents?customer=eden&status=RESOLVED");

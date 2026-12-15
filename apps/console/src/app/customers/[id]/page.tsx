@@ -26,6 +26,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   // the status endpoints are ADMIN-only (D-41 style): other staff see the tag the scope tree carries
   let st: CustomerStatusResponse | null = null;
   let off: Offboarding | null = null;
+  let offAccounts: { id: string; awsAccountId: string }[] | null = null;
   let purge: PurgeLog | null = null;
   let purgeError: ApiError | null = null;
   let error: ApiError | null = null;
@@ -34,6 +35,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       st = await api.getCustomerStatus(c.id);
       if (st.status === "TERMINATED") {
         try { off = await api.getOffboarding(c.id); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
+        // ADMIN only (the account list is): the 12-digit numbers the step 5 guidance needs. A failure leaves null and the guidance says so.
+        if (off) { try { offAccounts = (await api.listAccounts(c.id)).map((a) => ({ id: a.id, awsAccountId: a.awsAccountId })); } catch { offAccounts = null; } }
       }
     } catch (e) {
       if (isHidden(e)) notFound();
@@ -67,7 +70,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <CustomerStatusCard customerId={c.id} customerName={c.name} status={status} statusChangedAt={st?.statusChangedAt ?? null} version={st ? st.version : null} />
         )}
         {!portal && me.role === "ADMIN" && status !== "TERMINATED" ? <ConnectionCard customerId={c.id} slug={c.slug} name={c.name} /> : null}
-        {off ? <OffboardingCard customerId={c.id} customerName={c.name} off={off} /> : null}
+        {off ? <OffboardingCard customerId={c.id} customerName={c.name} off={off} accounts={offAccounts} /> : null}
         {portal ? null : purge ? (
           <>
             <LegalHoldCard customerId={c.id} customerName={c.name} hold={purge.legalHold} terminated={purge.customer.status === "TERMINATED"} names={names} />

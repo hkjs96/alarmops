@@ -29,6 +29,7 @@ import type {
 } from "../types";
 import { slugify } from "../../scope";
 import type { FxCustomer, FxProject } from "./scope-fixtures";
+import { SEEDED_STATUS } from "./status-mock";
 import type { FxPaging } from "./paging-fixtures";
 
 export const ENGINE_DELAY_MS = 1500;
@@ -71,10 +72,38 @@ export function createOnboardingStore(): OnboardingStore {
     accounts: [{
       id: "acc_mirae_1", customerId: "cus_mirae", serviceId: null, awsAccountId: "481220935017", alias: "mirae-prod", environment: "PRD", regions: ["ap-northeast-2"],
       externalId: externalIdFor("481220935017", 0), alarmWriterEnabled: true, tagWriterEnabled: false, remediatorEnabled: false, stackVersion: "1.0.0", disabled: false,
-      lastCheckedAt: "2026-11-09T01:00:00Z", createdAt: "2026-10-01T00:00:00Z", readyAt: null, lastCommandAt: null,
+      lastCheckedAt: "2026-11-09T01:00:00Z", createdAt: "2026-10-01T00:00:00Z", busAllowlistStatus: { state: "ALLOWED", code: null, at: "2026-10-01T00:05:00Z" }, readyAt: null, lastCommandAt: null,
       roleStatus: { reader: "OK", eventForwarder: "OK", alarmWriter: "OK" }, firstEventAt: "2026-10-02T00:00:00Z", lastEventAt: "2026-11-09T00:55:00Z",
-    }],
+    }, ...seededAccounts()],
   };
+}
+
+/**
+ * Seeds that show the allow-list states (#339). They belong to customers that no other test owns; see the table in status-mock.ts.
+ * Numbers are made up (12 digits, never a real account). A disabled account is one the offboarding step 4 has switched off.
+ */
+function seededAccounts(): MockAccount[] {
+  const mk = (customerId: string, n: string, awsAccountId: string, over: Partial<MockAccount>): MockAccount => ({
+    id: `acc_${n}`, customerId, serviceId: null, awsAccountId, alias: n, environment: "PRD", regions: ["ap-northeast-2"],
+    externalId: externalIdFor(awsAccountId, 0), alarmWriterEnabled: false, tagWriterEnabled: false, remediatorEnabled: false, stackVersion: "1.0.0", disabled: false,
+    lastCheckedAt: "2026-11-09T01:00:00Z", createdAt: "2026-10-01T00:00:00Z", busAllowlistStatus: { state: "ALLOWED", code: null, at: "2026-10-01T00:05:00Z" },
+    readyAt: null, lastCommandAt: null, roleStatus: { reader: "OK", eventForwarder: "OK" }, firstEventAt: "2026-10-02T00:00:00Z", lastEventAt: "2026-11-09T00:55:00Z", ...over,
+  });
+  const at = "2026-11-10T03:00:00Z";
+  return [
+    // iruda (14-customer set): terminated, step 4 done (accounts disabled), the first sweep has not run: the records still say ALLOWED
+    mk("cus_iruda", "iruda_a", "123456789601", { disabled: true }),
+    mk("cus_iruda", "iruda_b", "123456789602", { disabled: true }),
+    // kumho (14): step 4 not done yet, so the account is still active and still on the allow list
+    mk("cus_kumho", "kumho_a", "123456789603", {}),
+    // 34-customer set (MOCK_CUSTOMERS=34)
+    mk("cus_namu", "namu_a", "123456789604", { stackVersion: null, roleStatus: { reader: "OK", eventForwarder: "UNKNOWN" }, firstEventAt: null, lastEventAt: null, busAllowlistStatus: { state: "ADD_FAILED", code: "ASSUME_ROLE_FAILED", at } }),
+    mk("cus_onnuri", "onnuri_a", "123456789605", { busAllowlistStatus: { state: "ADD_FAILED", code: "PUT_FAILED", at } }),
+    mk("cus_pureun", "pureun_a", "123456789606", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
+    mk("cus_pureun", "pureun_b", "123456789607", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: "REMOVE_FAILED", at } }),
+    mk("cus_saebyeok", "saebyeok_a", "123456789608", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
+    mk("cus_saebyeok", "saebyeok_b", "123456789609", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: null, at } }),
+  ];
 }
 
 /** `ao-` + 64 hex characters, the shape the server makes (256 random bits); here derived from the account id and a counter. */
@@ -119,7 +148,7 @@ export function createOnboardingApi(x: Ctx): OnboardingApi {
   const notFound = () => x.err(404, "NOT_FOUND", "Not found.");
   const staffOnly = () => { if (x.portal) throw notFound(); };
   const customerById = (id: string): FxCustomer => { staffOnly(); const c = x.customers.find((k) => k.id === id); if (!c) throw notFound(); return c; };
-  const statusOf = (id: string) => (id === "cus_eden" ? "SUSPENDED" : id === "cus_iruda" || id === "cus_kumho" ? "TERMINATED" : "ACTIVE") as CustomerRecord["status"];
+  const statusOf = (id: string) => (SEEDED_STATUS[id] ?? "ACTIVE") as CustomerRecord["status"];
   const record = (c: FxCustomer): CustomerRecord => s.created[c.id] ?? { id: c.id, name: c.name, slug: c.slug, status: statusOf(c.id), loginDomains: s.domains[c.id] ?? [], createdAt: "2026-10-01T00:00:00Z" };
   const activeCustomer = (id: string) => { const c = customerById(id); if (record(c).status === "TERMINATED") throw x.err(409, "CUSTOMER_TERMINATED", "A terminated customer cannot be changed."); return c; };
   const readName = (v: unknown): string => {
@@ -284,7 +313,7 @@ export function createOnboardingApi(x: Ctx): OnboardingApi {
       const a: MockAccount = {
         id: `acc_${b.awsAccountId}`, customerId, serviceId, awsAccountId: b.awsAccountId, alias: b.alias?.trim() || null, environment: b.environment ?? null, regions: b.regions ?? ["ap-northeast-2"],
         externalId: externalIdFor(b.awsAccountId, s.accounts.length), alarmWriterEnabled: b.alarmWriterEnabled ?? false, tagWriterEnabled: b.tagWriterEnabled ?? false, remediatorEnabled: b.remediatorEnabled ?? false,
-        stackVersion: null, disabled: false, lastCheckedAt: null, createdAt: iso(), readyAt: null, lastCommandAt: null, roleStatus: {}, firstEventAt: null, lastEventAt: null,
+        stackVersion: null, disabled: false, lastCheckedAt: null, createdAt: iso(), busAllowlistStatus: { state: "NONE", code: null, at: null }, readyAt: null, lastCommandAt: null, roleStatus: {}, firstEventAt: null, lastEventAt: null,
       };
       s.accounts.push(a);
       return view(a);
@@ -318,6 +347,7 @@ export function createOnboardingApi(x: Ctx): OnboardingApi {
       const st: AccountStatus = {
         accountId: a.id, customerId: a.customerId, awsAccountId: a.awsAccountId, roles: ROLE_KEYS.map((k) => roleOf(a, k)),
         lastCheckedAt: a.lastCheckedAt, firstEventAt: a.firstEventAt, lastEventAt: a.lastEventAt, stackVersion: a.stackVersion, disabled: a.disabled,
+        busAllowlistStatus: structuredClone(a.busAllowlistStatus),
       };
       return st;
     },

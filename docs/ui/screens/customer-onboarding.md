@@ -23,6 +23,19 @@
 | 4 | Call order (D-30·D-31 개정) | ① MSP 직원 템플릿(선택: No template / Infra core / Data desk / Night backup, 멤버 이름 표시, 템플릿 변경 시 함께 바뀜 안내) ② <고객> 사람 추가 + 역할(Pageable (calls, SMS) / Notify only) ③ Who is paged first: All at once / Customer rotation(멤버 순서, 직원·고객 섞임) / Shared MSP rotation(선택, 사용 고객 수·지금 당번) / Custom steps(단계 편집기) ④ Timing: Standard/Urgent/Quiet(시작 템플릿). 실명 문장 미리보기 "Slack on shift in MSP night desk (Haeun now) now → … → call everyone in Responders (4: Haeun, Junho, Minjae, Minseo) at 12 min". 나중에 그 고객의 호출 순서 패널(Call order)에서 수정·덮어쓰기 | POST `/customers/{id}/responders`, PUT `/customers/{id}/paging` |
 | 5 | Review | 체크리스트: 역할별 상태, 첫 이벤트, 채널 확인, 기본값 출처. 미완료 항목은 "Finish later"로 고객 상세 Setup checklist에 남음 | GET `/accounts/{id}/status` |
 
+## 3단계 Check connection: 다음에 할 일과 버스 허용 목록 상태 (D-68, #339)
+- **What you do next 순서:** ① 키트를 고객에게 보낸다 → ② 고객이 ap-northeast-2에 스택을 만든다 → ③ Check connection → ④ 자동 add 확인(허용 목록 상태가 `ALLOWED`인지, 필요하면 describe-event-bus의 `acct-<12자리>`). 수동 add를 맨 앞에 두지 않는다.
+- **수동 `bus-allowlist`는 접힌 하위 항목** "Emergency / pilot / old-stack only"로 낮춘다(함수 경로가 막혔을 때, 파일럿 1곳, 옛 스택 갱신 전). `allowlist-inputs`(action=add, account_id, reference, confirm)는 그 안에만 둔다. 수동 실행 중에는 연결 확인·해지 처리를 하지 않는다(GO-LIVE 7-4).
+- **Bus allow list 행**(역할 표 아래, `data-testid=bus-state`): `/status`의 `busAllowlistStatus`와 같은 응답의 Reader 상태로 판정한다. 값이 없으면(옛 API) `Unknown`(mute, ─). ADMIN이 보는 연결 화면과 고객 상세 Connection 카드(계정 행마다)에만 둔다. 계정·`/status` 로딩 범위는 넓히지 않는다.
+| state | 톤·도형 | 문구 |
+|---|---|---|
+| `ALLOWED` | ok ✓ | On the bus allow list + 시각 |
+| `NONE` | wait ▲ | No allow-list record yet. "허용 안 됨"이라고 단정하지 않는다. 연결 확인 전, Reader 실패로 add 미시도, 함수 미설정(파일럿·수동 경로), 미룸이 구분되지 않는다. 수동 `bus-allowlist`로 넣은 계정도 이렇게 보일 수 있으니 describe-event-bus의 `acct-<12자리>`로 확인 |
+| `ADD_FAILED` | fail ● | Add failed + code별 7-4 표 문구. code 원문 대신 고정 목록 또는 `OTHER`만 다룬다 |
+| `REMOVE_PENDING` | wait ▲ | Removal pending, 다음 sweep이 다시 시도 |
+| `REMOVED` | off ─ | Removed from allow list + 시각 |
+- **스택 갱신 필요 분류:** `ADD_FAILED` + `ASSUME_ROLE_FAILED` + 같은 `/status`의 Reader `OK` → "Customer stack update needed"(GO-LIVE 7-3, 이미 설치한 계정은 1회 갱신. 갱신 전에는 비상 수동 add). Reader가 `OK`가 아니면 스택 없음·옛 템플릿·ExternalId 다름 문구.
+
 ## 역할 카드 (3단계)
 | 역할 | 기본 | 켜면 가능한 것 | 끄면 |
 |---|---|---|---|

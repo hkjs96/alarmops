@@ -754,9 +754,14 @@ export interface NewAccountInput extends Partial<AccountCapabilities> {
   awsAccountId: string; alias?: string; environment?: AccountEnvironment; regions?: string[]; serviceId?: string;
 }
 /** Account as the API answers an ADMIN: `externalId` is there only for ADMIN and only in these responses (Cache-Control: no-store). */
+export type BusAllowlistState = "ALLOWED" | "ADD_FAILED" | "REMOVE_PENDING" | "REMOVED" | "NONE";
+/** API-CONTRACT "busAllowlistStatus" (D-68): what the engine recorded, not the live bus policy. `code` is from a fixed list or OTHER. */
+export interface BusAllowlistStatus { state: BusAllowlistState; code: string | null; at: string | null }
 export interface AccountRecord extends AccountCapabilities {
   id: string; customerId: string; serviceId: string | null; awsAccountId: string; alias: string | null; environment: AccountEnvironment | null; regions: string[];
   externalId?: string; stackVersion: string | null; disabled: boolean; lastCheckedAt: string | null; createdAt: string;
+  /** missing when an older server answers: the console shows Unknown */
+  busAllowlistStatus?: BusAllowlistStatus;
 }
 export type RoleCheckStatus = "UNKNOWN" | "OK" | "DENIED" | "MISSING";
 export interface AccountRoleStatus { key: AccountRoleKey; required: boolean; enabled: boolean; status: RoleCheckStatus; basis: "CHECK" | "EVENTS" }
@@ -764,6 +769,7 @@ export interface AccountRoleStatus { key: AccountRoleKey; required: boolean; ena
 export interface AccountStatus {
   accountId: string; customerId: string; awsAccountId: string; roles: AccountRoleStatus[];
   lastCheckedAt: string | null; firstEventAt: string | null; lastEventAt: string | null; stackVersion: string | null; disabled: boolean;
+  busAllowlistStatus?: BusAllowlistStatus;
 }
 export type VerifyChannel = "EMAIL" | "SMS" | "SLACK";
 export interface ContactChannelInfo { status: ChannelState; via: string | null; at: string | null; expiresAt: string | null }
