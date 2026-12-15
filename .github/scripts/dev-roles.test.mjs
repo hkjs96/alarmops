@@ -365,6 +365,10 @@ test('the check SQL asks column grants with has_column_privilege, never has_tabl
   // a table-level query answers false for a privilege granted per column (12/15: confused by a person)
   assert.ok(!/has_table_privilege\s*\([^)]*'(SELECT|INSERT|UPDATE)\b/i.test(sql), 'has_table_privilege is asked for a column-granted privilege');
   for (const col of ['steps', 'busAllowedAt', 'action', 'CustomerOffboarding', 'AuditLog', 'CloudAccount']) assert.ok(sql.includes(col), `${col} is not in the check SQL`);
+  // The privilege is passed as a column of the row set, not as a literal, so the guard above cannot see it: pin the branch that
+  // answers the per-column rows (kind 'C') to has_column_privilege (mutation of 12/15 survived without this).
+  assert.ok(/WHEN\s+'C'\s+THEN\s+has_column_privilege\s*\(/i.test(sql), "the per-column rows (kind 'C') are not asked with has_column_privilege");
+  assert.ok(!/WHEN\s+'C'\s+THEN\s+has_table_privilege/i.test(sql), "the per-column rows (kind 'C') are asked with has_table_privilege");
 });
 
 // ------------------------------------------------------------------------------------------------ shared constants (static)
