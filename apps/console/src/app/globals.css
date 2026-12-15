@@ -574,6 +574,10 @@ div.co-refused { margin-top: 6px; }
 .st.off-overdue { display: flex; align-items: flex-start; white-space: normal; text-transform: none; letter-spacing: 0; font-size: 13px; margin-top: 6px; }
 .off-detail { margin-top: 4px; padding: 6px 10px; border-left: 3px solid var(--amber); background: var(--amber-t); overflow-wrap: anywhere; }
 .off-mark { white-space: nowrap; }
+/* #355: .btn.sm is 26 px high; the Mark done button is a real action, so it is 44 px at every width */
+.btn.sm.off-mark { height: auto; min-height: 44px; }
+/* #355: the folded "Emergency / pilot / old-stack only" title is a 44 px target at every width */
+.ob-sum { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
 .cust-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .cust-item { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--rule); background: var(--surface); }
 .cust-name { font-weight: 700; flex: 1 1 200px; min-width: 0; display: inline-flex; align-items: center; min-height: 44px; }
@@ -737,7 +741,7 @@ div.co-refused { margin-top: 6px; }
 .pub h1 { font-size: 24px; margin: 0 0 12px; }
 .pub p { font-size: 16px; line-height: 1.5; }
 /* buttons of the wizard: not the 32px of dense tables (Copy, Send, Mark, Save are the main actions here) */
-.ob-btn, .ob-form .btn, .ob-actions .btn, .ob-item .btn, .ob-verify .btn { min-height: 38px; }
+.ob-btn, .ob-form .btn, .ob-actions .btn, .ob-item .btn, .ob-verify .btn { min-height: 44px; }
 /* the role table keeps its words whole at desktop widths */
 @media (min-width: 761px) {
   .ob-roles th:nth-child(-n+2), .ob-roles td:nth-child(-n+2) { white-space: nowrap; }

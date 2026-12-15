@@ -20,7 +20,7 @@ import { ConnectionCard } from "./ConnectionCard";
 import { describeBusAllowlist } from "@/lib/bus-status";
 
 const card = async (slug: string, name: string) => renderToStaticMarkup(await ConnectionCard({ customerId: `cus_${slug}`, slug, name }));
-const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
 describe("Connection card: stack update needed", () => {
   it("namu (ADD_FAILED + ASSUME_ROLE_FAILED, Reader OK): says 'Customer stack update needed' with the GO-LIVE 7-3 words, and not the three-cause list", async () => {
@@ -36,7 +36,7 @@ describe("Connection card: stack update needed", () => {
     const t = text(await card("namu", "Namu Tech"));
     const d = describeBusAllowlist({ state: "ADD_FAILED", code: "ASSUME_ROLE_FAILED", at: "2026-11-10T03:00:00Z" }, { reader: "OK" });
     expect(t).toContain(d.reason);
-    expect(t).toContain(text(d.hint));
+    expect(t).toContain(d.hint);
   });
   it("the stack-update note has a shape and words, not a colour only", async () => {
     const html = await card("namu", "Namu Tech");

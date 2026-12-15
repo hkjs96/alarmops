@@ -52,7 +52,8 @@ function failure(code: string | null, reader: RoleCheckStatus | undefined): { re
 /** the next step for NONE depends on what the same /status says about the Reader role; never "not allowed" (the record is not the bus policy) */
 function noneHint(reader: RoleCheckStatus | undefined): string {
   if (reader === "OK") {
-    return `The Reader check passed, but the automatic add has not been recorded yet. Look again in a minute or two. If it is still missing, ${CHECK.charAt(0).toLowerCase()}${CHECK.slice(1)} If there is no such statement, tell the hub / platform team. ${MANUAL_NOTE}`;
+    // MANUAL_NOTE already ends with the describe-event-bus check: say it once, then what to do when the statement is missing
+    return `The Reader check passed, but the automatic add has not been recorded yet. Look again in a minute or two. ${MANUAL_NOTE} If it is still missing and there is no such statement, tell the hub / platform team.`;
   }
   if (reader === "DENIED" || reader === "MISSING") {
     return `The Reader check did not pass, so no add was tried. Fix the connection first (stack created in ap-northeast-2, current template, matching ExternalId), then Check connection again. This record alone does not tell what the bus policy says. ${MANUAL_NOTE}`;
