@@ -334,3 +334,21 @@ describe("NONE text says each thing once (#355)", () => {
     expect(all.match(/describe-event-bus/g) ?? []).toHaveLength(1);
   });
 });
+
+describe("NONE reason after a passed Reader check (#355 follow-up)", () => {
+  const none = { state: "NONE", code: null, at: null } as const;
+  it("Reader OK: the reason does not say the Reader check failed", async () => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    const d = describeBusAllowlist(none, { reader: "OK" });
+    expect(d.reason).not.toMatch(/Reader check failed|no add was tried/);
+  });
+  it.each(["DENIED", "MISSING", "UNKNOWN", undefined] as const)("Reader %s: the reason keeps the 'Reader check failed' cause", async (reader) => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    expect(describeBusAllowlist(none, { reader }).reason).toMatch(/Reader check failed so no add was tried/);
+  });
+  it("the stack-update hint starts with the action, not with the note's title", async () => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    const d = describeBusAllowlist({ state: "ADD_FAILED", code: "ASSUME_ROLE_FAILED", at: "2026-11-10T03:00:00Z" }, { reader: "OK" });
+    expect(d.hint).not.toMatch(/^Customer stack update needed/);
+  });
+});

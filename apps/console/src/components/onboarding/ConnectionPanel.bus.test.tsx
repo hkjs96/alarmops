@@ -107,4 +107,10 @@ describe("the bus state chip", () => {
     mount(status({ state: "NONE", code: null, at: null }));
     expect(screen.getByTestId("bus-state").closest("[data-testid=conn-panel]")!.textContent).not.toMatch(/not allowed|허용 안 됨/i);
   });
+
+  it("a status without `roles` does not break the panel", () => {
+    const s = status({ state: "ADD_FAILED", code: "ASSUME_ROLE_FAILED", at: "2026-12-01T00:00:00.000Z" }) as unknown as Record<string, unknown>;
+    delete s.roles;
+    expect(() => mount(s as unknown as AccountStatus)).not.toThrow();
+  });
 });
