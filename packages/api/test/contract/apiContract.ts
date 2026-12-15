@@ -12,6 +12,14 @@ import { createApi, InMemoryCommandPublisher, MemoryApiStore, type ApiDeps, type
 import { USERS, body, wire } from '../helpers.js';
 
 type Repo = TickRepository & ApiRepository;
+
+/** Staff of cus_mirae whose scope is narrowed to one project or one service of the SAME customer (#351/#354). */
+export const NARROW_SUBS: Array<{ projectId?: string; serviceId?: string }> = [{ projectId: 'prj_core' }, { projectId: 'prj_data' }, { serviceId: 'svc_pay' }];
+export const NARROW_ROLES = ['ADMIN', 'OPERATOR', 'VIEWER'] as const;
+export const narrowedStaff = (sub: { projectId?: string; serviceId?: string }, role: AuthContext['role']): AuthContext => ({ userId: 'usr_narrow', name: 'Narrow', kind: 'INTERNAL', customerIds: ['cus_mirae'], role, subScopes: [{ customerId: 'cus_mirae', ...sub }] });
+const wholeCustomer: AuthContext = { userId: 'usr_wide', kind: 'INTERNAL', customerIds: ['cus_mirae'], role: 'ADMIN', subScopes: [{ customerId: 'cus_mirae' }] };
+/** Narrow + whole-customer entry (let in) and two narrow entries (not). */
+export const WIDE_STAFF = { wide: wholeCustomer, mixed: { ...wholeCustomer, userId: 'usr_mixed', subScopes: [{ customerId: 'cus_mirae', projectId: 'prj_core' }, { customerId: 'cus_mirae' }] } as AuthContext, twoNarrow: { ...wholeCustomer, userId: 'usr_two', subScopes: [{ customerId: 'cus_mirae', projectId: 'prj_core' }, { customerId: 'cus_mirae', serviceId: 'svc_pay' }] } as AuthContext };
 export type MakeApiFixture = MakeFixture<Repo>;
 
 export interface CWorld {
@@ -679,6 +687,67 @@ export function apiContract(make: MakeApiFixture): void {
       expect((await w.call(USERS.haeun, 'GET', '/customers/cus_mirae/offboarding')).status).toBe(403);
       expect((await w.call(USERS.yuna, 'GET', '/customers/cus_mirae/offboarding')).status).toBe(404);
       expect((await w.call(USERS.minjae, 'GET', '/customers/cus_hanbit/offboarding')).status).toBe(404);
+    });
+
+    it('staff narrowed to one project or service of the SAME customer (ADMIN too): status and offboarding are an unknown id, no OFFBOARD_ACCOUNT, nothing written (#354)', async () => {
+      await open();
+      const name = await nameOf();
+      const snap = await w.snapshot();
+      const statusBefore = wire(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/status'));
+      for (const sub of NARROW_SUBS) {
+        for (const role of NARROW_ROLES) {
+          const who = narrowedStaff(sub, role);
+          const label = `${JSON.stringify(sub)} ${role}`;
+          const same = { requestId: 'req_same' };
+          const calls = [
+            ['GET', '/status', undefined, undefined], ['PATCH', '/status', { status: 'TERMINATED', reason: 'contract ended', confirmName: name }, im(0)],
+            ['PATCH', '/status', { status: 'SUSPENDED', reason: 'x' }, im(0)], ['GET', '/offboarding', undefined, undefined],
+            ['PATCH', '/offboarding', { key: 'ACCOUNTS_DISABLED', state: 'DONE', detail: 'x' }, undefined],
+          ] as const;
+          for (const [m, tail, b, headers] of calls) {
+            const r = await w.call(who, m, `/customers/cus_mirae${tail}`, { body: b, headers, ...same });
+            const miss = await w.call(who, m, `/customers/cus_nope${tail}`, { body: b, headers, ...same });
+            expect([label, m, tail, r.status]).toEqual([label, m, tail, 404]);
+            expect(wire(r), `${label} ${m} ${tail}`).toBe(wire(miss));
+          }
+        }
+      }
+      expect(await w.snapshot()).toBe(snap);
+      expect(w.commands.sent.filter((c) => c.type === 'OFFBOARD_ACCOUNT')).toHaveLength(0);
+      expect(w.commands.sent).toHaveLength(0);
+      expect(wire(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/status'))).toBe(statusBefore);
+      expect(body(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/status'))).toMatchObject({ status: 'ACTIVE', version: 0 });
+      // Control: whole-customer ADMIN reads; a narrow entry next to a whole-customer entry is let in; two narrow entries are not.
+      const { wide, mixed, twoNarrow } = WIDE_STAFF;
+      for (const [who, want] of [[wide, 200], [mixed, 200], [twoNarrow, 404]] as const) {
+        expect([who.userId, (await w.call(who, 'GET', '/customers/cus_mirae/status')).status]).toEqual([who.userId, want]);
+      }
+      // A terminated customer has a checklist: the narrowed user still cannot read or mark it, and it does not move.
+      expect((await patch(wide, 'TERMINATED', { confirmName: name })).status).toBe(200);
+      expect(w.commands.sent).toHaveLength(1);
+      const sent = w.commands.sent.length;
+      const off = wire(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/offboarding'));
+      const snap2 = await w.snapshot();
+      for (const sub of NARROW_SUBS) {
+        for (const role of NARROW_ROLES) {
+          const who = narrowedStaff(sub, role);
+          const label = `${JSON.stringify(sub)} ${role}`;
+          for (const [m, b] of [['GET', undefined], ['PATCH', { key: 'ACCOUNTS_DISABLED', state: 'DONE', detail: 'x' }]] as const) {
+            const r = await w.call(who, m, '/customers/cus_mirae/offboarding', { body: b, requestId: 'req_same' });
+            const miss = await w.call(who, m, '/customers/cus_nope/offboarding', { body: b, requestId: 'req_same' });
+            expect([label, m, r.status]).toEqual([label, m, 404]);
+            expect(wire(r), `${label} ${m}`).toBe(wire(miss));
+          }
+          // TERMINATED again from a narrowed user must not resend OFFBOARD_ACCOUNT (the same-status path resends while ALARMS_DELETED is PENDING).
+          expect((await patch(who, 'TERMINATED', { confirmName: name }, 1)).status).toBe(404);
+        }
+      }
+      expect(w.commands.sent).toHaveLength(sent);
+      expect(await w.snapshot()).toBe(snap2);
+      expect(wire(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/offboarding'))).toBe(off);
+      expect((await w.call(wide, 'GET', '/customers/cus_mirae/offboarding')).status).toBe(200);
+      expect((await w.call(mixed, 'GET', '/customers/cus_mirae/offboarding')).status).toBe(200);
+      expect((await w.call(twoNarrow, 'GET', '/customers/cus_mirae/offboarding')).status).toBe(404);
     });
 
     it('without a command queue a termination is refused before any write (503)', async () => {

@@ -5,7 +5,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { T0 } from '../../../core/test/world.js';
 import { USERS, body } from '../helpers.js';
-import { cworld, type CWorld, type MakeApiFixture } from './apiContract.js';
+import { cworld, NARROW_ROLES, NARROW_SUBS, narrowedStaff, WIDE_STAFF, type CWorld, type MakeApiFixture } from './apiContract.js';
+import { wire } from '../helpers.js';
 import type { AuthContext, MemoryApiStore } from '../../src/index.js';
 
 const DAY = 86_400_000;
@@ -195,6 +196,38 @@ export function retentionContract(make: MakeApiFixture): void {
       const l = body(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/purge-log'));
       expect(l.schedule).toMatchObject({ returnDays: 30, auditDays: 730, slaDays: 1826 });
       expect(new Date(l.schedule.returnPeriodEndsAt).getTime() - new Date(l.customer.statusChangedAt).getTime()).toBe(30 * DAY);
+    });
+    it('staff narrowed to one project or service of the SAME customer (ADMIN too): legal hold, purge log and export are an unknown id, and nothing is written (#354)', async () => {
+      await open();
+      await terminate(); // TERMINATED inside the return period: without the customer-wide check every route below would answer 200
+      const snap = await w.snapshot();
+      const logBefore = wire(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/purge-log'));
+      for (const sub of NARROW_SUBS) {
+        for (const role of NARROW_ROLES) {
+          const who = narrowedStaff(sub, role);
+          const label = `${JSON.stringify(sub)} ${role}`;
+          for (const [m, tail, b] of [['PUT', '/legal-hold', { reason: 'court order' }], ['DELETE', '/legal-hold', undefined], ['GET', '/purge-log', undefined], ['GET', '/export.csv', undefined]] as const) {
+            const r = await w.call(who, m, `/customers/cus_mirae${tail}`, { body: b, requestId: 'req_same' });
+            const miss = await w.call(who, m, `/customers/cus_nope${tail}`, { body: b, requestId: 'req_same' });
+            expect([label, m, tail, r.status]).toEqual([label, m, tail, 404]);
+            expect(r.stream, `${label} ${m} ${tail}`).toBeUndefined();
+            expect(wire(r), `${label} ${m} ${tail}`).toBe(wire(miss));
+          }
+        }
+      }
+      expect(await w.snapshot()).toBe(snap);
+      expect((await w.fx.audits()).filter((a) => a.targetType === 'CustomerLegalHold' || a.action === 'customer.export')).toEqual([]);
+      expect(w.commands.sent).toHaveLength(1); // the ADMIN's own termination, nothing from the narrowed users
+      expect(wire(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/purge-log'))).toBe(logBefore);
+      expect(body(await w.call(USERS.minjae, 'GET', '/customers/cus_mirae/purge-log')).legalHold).toEqual({ active: false });
+      // Control: whole-customer ADMIN is let in, also next to a narrow entry; two narrow entries are not.
+      const { wide, mixed, twoNarrow } = WIDE_STAFF;
+      for (const [who, want] of [[wide, 200], [mixed, 200], [twoNarrow, 404]] as const) {
+        for (const tail of ['/purge-log', '/export.csv']) {
+          expect([who.userId, tail, (await w.call(who, 'GET', `/customers/cus_mirae${tail}`)).status]).toEqual([who.userId, tail, want]);
+        }
+      }
+      expect((await w.call(wide, 'PUT', '/customers/cus_mirae/legal-hold', { body: { reason: 'court order' } })).status).toBe(200);
     });
   });
 
