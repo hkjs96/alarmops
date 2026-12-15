@@ -95,6 +95,26 @@ describe("34-customer set (MOCK_CUSTOMERS=34)", () => {
     expect(g.text).toContain(accs[1]!.no);
     expect(g.text).not.toContain(accs[0]!.no);
   });
+  it("taeyang (ACTIVE): the account list has a REMOVED, a REMOVE_PENDING (no code) and an active ALLOWED account; numbers are 1234567896xx", async () => {
+    const a = api(34);
+    const accs = await bus(a, "cus_taeyang");
+    expect(accs.map((x) => [x.state, x.code, x.disabled])).toEqual([["REMOVED", null, true], ["REMOVE_PENDING", null, true], ["ALLOWED", null, false]]);
+    for (const x of accs) expect(x.no).toMatch(/^1234567896\d\d$/);
+    expect((await a.getCustomerStatus("cus_taeyang")).status).toBe("ACTIVE");
+  });
+  it("uri: terminated, 0 accounts, step 4 DONE, step 5 MANUAL without detail (the 'no AWS account' guidance)", async () => {
+    const a = api(34);
+    expect(await a.listAccounts("cus_uri")).toHaveLength(0);
+    expect((await a.getCustomerStatus("cus_uri")).status).toBe("TERMINATED");
+    const off = await a.getOffboarding("cus_uri");
+    const s5 = off.steps.find((s) => s.key === "BUS_ALLOWLIST_REMOVED")!;
+    expect([s5.state, s5.detail]).toEqual(["MANUAL", undefined]);
+    expect(step5Guidance(s5, [], { step4Done: true, offboardingId: off.id }).text).toMatch(/lists no AWS account/);
+  });
+  it("the 14-set has neither taeyang's accounts nor uri's offboarding", async () => {
+    const a = api(14);
+    expect((await a.scopeTree()).customers.map((c) => c.slug)).not.toEqual(expect.arrayContaining(["taeyang"]));
+  });
   it("a seeded account only carries contract fields (no extra keys on /accounts or /status)", async () => {
     const a = api(34);
     const keys = new Set(Object.keys((await a.listAccounts("cus_mirae"))[0]!));

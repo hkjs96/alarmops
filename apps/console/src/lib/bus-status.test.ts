@@ -323,3 +323,14 @@ describe("NONE hint depends on the Reader state of the same /status (#339 follow
     for (const reader of [undefined, "UNKNOWN" as const]) expect(describeBusAllowlist(none, { reader }).hint).toMatch(/Check connection after the customer's stack exists/);
   });
 });
+
+describe("NONE text says each thing once (#355)", () => {
+  const none = { state: "NONE", code: null, at: null } as const;
+  it.each(["OK", "DENIED", "MISSING", "UNKNOWN", undefined] as const)("Reader %s: the hand-added-account sentence and the describe-event-bus check appear exactly once in reason + hint", async (reader) => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    const d = describeBusAllowlist(none, { reader });
+    const all = `${d.reason} ${d.hint}`;
+    expect(all.match(/added by hand/g) ?? []).toHaveLength(1);
+    expect(all.match(/describe-event-bus/g) ?? []).toHaveLength(1);
+  });
+});
