@@ -16,7 +16,7 @@
 
 | # | 전제 | 확인 방법 | 누가 봄 |
 |---|---|---|---|
-| P1 | 개발 DB에 최신 마이그레이션 적용(`0011_msp_channel_guard`까지) | Actions → `dev-db`의 최신 실행이 초록. 승인 대기(`waiting`)면 `dev` 환경 승인 | 허브(기록) / 사람(승인) |
+| P1 | 개발 DB에 최신 마이그레이션 적용(`0011_msp_channel_guard`까지) | Actions → `dev-db`의 최신 실행이 초록(12/15부터 승인 없이 자동). 승인 대기(`waiting`)면 `dev`에 필수 승인자가 남은 것이니 사람이 승인하고 빼게 한다 | 허브(기록) |
 | P2 | 최신 main이 콘솔·중앙에 배포됨 | `deploy-console`·`deploy-central` 최신 실행이 초록이고 main 머리 커밋과 같음 | 허브 |
 | P3 | 데모 데이터 정리 | GO-LIVE 5-2 가의 SQL 두 개. `@example.com` 행 없음, `@msp.example`은 DISABLED | 사람 |
 | P4 | 감시자·요약 받는 직원 | GO-LIVE 5-2 나. 본인 행이 `email_verified = t`, `status = ACTIVE`, `slack = t`, `role = ADMIN` | 사람 |

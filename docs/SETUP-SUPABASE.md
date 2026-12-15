@@ -191,9 +191,9 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
    - 값: 브랜치는 `main`
    - 값: 입력칸에 `migrate`
    - 초록색 **Run workflow** 버튼을 누른다.
-3. 실행 화면에 뜨는 **Review deployments** 버튼을 누른다. `dev`를 체크하고 승인한다.
+3. 승인 없이 바로 실행된다(D-59 개정 12/15).
 
-   > **주의** 이 버튼이 뜨지 않고 바로 실행된다면 4단계 3번이 빠진 것이다. 실행을 취소하고 4단계로 돌아간다.
+   > **주의** **Review deployments** 버튼이 뜨고 "Waiting"에서 멈추면 `dev` 환경에 필수 승인자가 남아 있는 것이다. 이번 실행은 승인하고, 4단계 3번대로 승인자를 뺀다.
 4. 1~2분 뒤 결과를 본다.
 
 ### 결과 읽는 법
@@ -375,11 +375,11 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
    - `action`: `seed`
    - `confirm`: `seed` (action과 같은 글자를 다시 적는다)
    - `link_email`(선택): 대타 요청을 받을 **회사 계정 이메일**. 그 계정으로 먼저 콘솔에 한 번 로그인해 둬야 한다. 비워 두면 데모 사람끼리만 만든다.
-3. 실행 화면의 **Review deployments**에서 `dev`를 체크하고 승인한다.
+3. 승인 없이 바로 실행된다(D-59 개정 12/15).
 
-   > **주의** 이 버튼이 뜨지 않고 바로 실행된다면 4단계 3번이 빠진 것이다. 실행을 취소하고 4단계로 돌아간다.
+   > **주의** **Review deployments** 버튼이 뜨고 "Waiting"에서 멈추면 `dev` 환경에 필수 승인자가 남아 있는 것이다. 이번 실행은 승인하고, 4단계 3번대로 승인자를 뺀다.
 4. 로그에서 `OK: 데모 데이터를 넣었습니다` 줄을 확인한다. 아래에 표별 개수와 `link`, `request` 값이 나온다.
-5. **Run workflow**를 다시 눌러 `action`: `seed-history`, `confirm`: `seed-history`로 실행하고 3번처럼 승인한다. `link_email`은 비워 둔다(넣으면 실행이 멈춘다). 로그에서 `OK: 데모 이력을 넣었습니다` 줄과 `User`, `ContactRevealLog`, `AuditLog` 개수를 확인한다. 처음에는 `User: 2, ContactRevealLog: 60, AuditLog: 120`이고, 다시 실행하면 모두 `0`이다. `BLOCKED`가 나오면 아래 "막혔을 때" 표를 본다.
+5. **Run workflow**를 다시 눌러 `action`: `seed-history`, `confirm`: `seed-history`로 실행한다(승인 없음). `link_email`은 비워 둔다(넣으면 실행이 멈춘다). 로그에서 `OK: 데모 이력을 넣었습니다` 줄과 `User`, `ContactRevealLog`, `AuditLog` 개수를 확인한다. 처음에는 `User: 2, ContactRevealLog: 60, AuditLog: 120`이고, 다시 실행하면 모두 `0`이다. `BLOCKED`가 나오면 아래 "막혔을 때" 표를 본다.
 6. `link_email`을 넣었다면 그 계정으로 콘솔에 로그인해 **Call order › Rotations**(`/call-order/rotations`)를 연다. `데모 교대 (demo)`와 대타 요청 배너가 보이면 끝이다. 배너에서 수락·거절을 눌러 볼 수 있다.
 7. ADMIN(전 고객 범위)으로 **Settings › Audit log**를 연다.
    - **Contact reveals** 탭: **Show**를 `All reveals`, **Period**를 `Last 30 days`로 고르고 **Apply filters**를 누른다. `Showing 50 reveals in the last 30 days · …`와 **Show 50 older** 버튼이 보이고, 누르면 표 아래에 나머지가 이어 붙는다(데모 60건이면 `Showing 60 reveals`). 한 화면은 200건까지이고 넘으면 Period나 필터를 좁히라는 안내가 나온다.
@@ -430,6 +430,6 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 | `ERROR: 입력이 맞지 않아 아무것도 바꾸지 않았습니다` | `action`·`confirm`이 다르거나 이메일 모양이 틀렸다 | 값을 고쳐 다시 실행. DB는 그대로다 |
 | `ERROR: DB 작업이 실패해 되돌렸습니다` | 연결 실패, 시간 초과(다른 작업이 잠금을 잡고 있음) 등. DB는 그대로다 | 잠시 뒤 다시 실행. 반복되면 허브에 알린다(로그에 주소는 안 나온다) |
 | `dev-db`가 "Waiting"에서 멈춤(**Review deployments** 버튼이 뜸) | `dev` 환경에 필수 승인자가 아직 있다 | 이번 실행은 승인하고, 4단계 3번대로 승인자를 뺀다 |
-| 실행이 계속 pending | 앞서 누른 `dev-demo-data` 실행이 승인을 기다리거나 돌고 있다(같은 그룹) | 그 실행을 승인하거나 끝나기를 기다린다. `dev-db`와는 상관없다 |
+| 실행이 계속 pending | 앞서 누른 `dev-demo-data` 실행이 아직 돌고 있다(같은 그룹). 승인 대기라면 `dev`에 필수 승인자가 남은 것이다 | 끝나기를 기다린다. 승인 대기면 그 실행을 승인하고 4단계 3번대로 승인자를 뺀다. `dev-db`와는 상관없다 |
 | 빨간 X, `Missing secret DEV_…` 또는 `is not a valid connection string` | `DEV_*` 시크릿이 없거나 모양이 틀렸다 | 6단계의 같은 증상 항목 |
 | 콘솔에 배너가 안 보임 | 대타 요청이 만료됐거나 로그인한 계정이 `link_email` 계정이 아니다 | `seed`를 다시 실행(`request: REFRESHED`)하고 그 계정으로 로그인 |
