@@ -181,7 +181,7 @@ export async function listContactReveals(req: ApiRequest, deps: Deps): Promise<A
   // The customers whose rows the caller may read: ADMIN every customer they see (and rows without one); OPERATOR the ones they are a Responder of.
   const tree = await deps.repo.orgTree(scope);
   const seen = new Set(tree.customers.map((c) => c.id));
-  const range = rangeCustomerIds(auth); // a '*' ADMIN narrowed by subScopes sees only the customers named there (#363)
+  const range = rangeCustomerIds(auth, [...seen]); // a '*' ADMIN narrowed by subScopes: every customer the scope sees, like incidents (#363)
   let allowed: string[] | null = admin && range === '*' ? null : admin ? [...seen].filter((id) => range === '*' || range.includes(id)) : (await deps.repo.responderCustomerIds(auth.userId)).filter((c) => seen.has(c));
   const slug = q(req, 'customer');
   if (slug !== undefined) {

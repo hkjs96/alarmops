@@ -50,11 +50,12 @@ export function scopeOf(auth: AuthContext): ScopeFilter {
 export const narrowed = (auth: AuthContext): boolean => auth.customerIds !== '*' || (auth.subScopes?.length ?? 0) > 0;
 
 /**
- * The customers a staff member's range is limited to: the list itself, or for a '*' staff narrowed by subScopes the customers those entries name
- * (#363, API-CONTRACT 539/633/649). '*' only for staff who are not narrowed. Fail closed: a narrowed '*' staff never gets '*' back.
+ * The customers a staff member's range covers: the list itself, or for a '*' staff narrowed by subScopes every customer the scope sees
+ * (`seen`: the org tree the scope query returned, = nodeVisible/scopeSql, #363 user decision 12/16): customers without a subScopes entry whole,
+ * the ones with entries inside their entries (customerWide tells which are whole). '*' only for staff who are not narrowed.
  */
-export const rangeCustomerIds = (auth: AuthContext): readonly string[] | '*' =>
-  auth.customerIds !== '*' ? auth.customerIds : narrowed(auth) ? [...new Set((auth.subScopes ?? []).map((x) => x.customerId))] : '*';
+export const rangeCustomerIds = (auth: AuthContext, seen: readonly string[]): readonly string[] | '*' =>
+  auth.customerIds !== '*' ? auth.customerIds : narrowed(auth) ? [...new Set(seen)] : '*';
 export const seesCustomer = (s: ScopeFilter, customerId: string): boolean => s.customerIds === '*' || s.customerIds.includes(customerId);
 
 /**

@@ -18,7 +18,7 @@
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { verifiedAt } from '@alarmops/core';
-import { customerWide, rangeCustomerIds, requireAuth, requireRole, scopeOf, type AuthContext } from './auth.js';
+import { customerWide, narrowed, rangeCustomerIds, requireAuth, requireRole, scopeOf, type AuthContext } from './auth.js';
 import { withoutUndefined, ApiError, decodeCursor, encodeCursor, invalid, isCleanId, isRecord, limitOf, notFound, ok, q, rateLimited, validation, type ApiRequest, type ApiResponse } from './http.js';
 import { EMAIL_RE, PHONE_RE, maskEmail, maskPhone } from './peopleApi.js';
 import type { ApiRepository, ContactPatch, ContactRow, ContactsWorld, OrgTree, VerificationLink, VerifyChannelValue } from './repo.js';
@@ -81,7 +81,8 @@ async function actorOf(req: ApiRequest, deps: Deps, lazyGrant = false): Promise<
   const scope = scopeOf(auth);
   if (auth.kind === 'INTERNAL') {
     requireRole(auth, 'ADMIN');
-    const range = rangeCustomerIds(auth); // '*' only for an all-range staff member: a '*' one narrowed by subScopes is a customer list (#363)
+    // '*' only for an all-range staff member. A '*' one narrowed by subScopes gets the customers the scope sees (same rule as incidents/resources, #363): the whole ones only.
+    const range = rangeCustomerIds(auth, narrowed(auth) && auth.customerIds === '*' ? (await deps.repo.orgTree(scope)).customers.map((c) => c.id) : []);
     if (range === '*') return { auth, ids: '*', staff: true };
     return { auth, ids: range.filter((id) => customerWide(scope, id)), staff: true };
   }
