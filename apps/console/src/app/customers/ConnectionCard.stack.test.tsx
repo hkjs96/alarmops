@@ -110,11 +110,13 @@ describe("Connection card: disabled accounts (#359)", () => {
     const items = accountsOf(await card("namu", "Namu Tech"));
     expect(items.length).toBeGreaterThan(0);
     for (const it of items) { expect(it).not.toContain('data-conn="DISABLED"'); expect(text(it)).not.toContain("before disabling"); }
+    expect(items.some((it) => /data-conn="(CONNECTED|FAILED|NOT_CHECKED|PARTIAL)"/.test(it))).toBe(true);
   });
   it("a disabled account never checked says Not checked yet in the line, with the Disabled chip", async () => {
     statusHook = async (real, id) => ({ ...(await real(id) as object), disabled: true, lastCheckedAt: null, firstEventAt: null });
     const t = text(await card("namu", "Namu Tech"));
     expect(t).toContain("Disabled");
     expect(t).not.toContain("before disabling");
+    expect(t).toContain("Not checked yet");
   });
 });
