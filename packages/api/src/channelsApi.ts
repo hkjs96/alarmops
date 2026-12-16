@@ -8,7 +8,7 @@
  * Failures of a test send show the reason code only; the provider's words never leave (and never reach an audit row).
  */
 import type { DeliveryReason, NotificationSender } from '@alarmops/core';
-import { requireAuth, requireRole, type AuthContext } from './auth.js';
+import { narrowed, requireAuth, requireRole, type AuthContext } from './auth.js';
 import { ApiError, invalid, isRecord, notFound, ok, q, rateLimited, validation, withoutUndefined, type ApiRequest, type ApiResponse } from './http.js';
 import { MSP_CHANNEL_MAX, type ApiRepository, type MspChannelRecord } from './repo.js';
 
@@ -25,7 +25,7 @@ function adminAll(req: ApiRequest): AuthContext {
   const auth = requireAuth(req);
   if (auth.kind !== 'INTERNAL') throw notFound();
   requireRole(auth, 'ADMIN');
-  if (auth.customerIds !== '*') throw new ApiError(403, 'FORBIDDEN', 'Managing the MSP channel needs access to all customers.');
+  if (narrowed(auth)) throw new ApiError(403, 'FORBIDDEN', 'Managing the MSP channel needs access to all customers.');
   return auth;
 }
 

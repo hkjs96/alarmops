@@ -9,7 +9,7 @@ import {
   applyLeave, baseSegmentAt, holderSegments, overrideStatusAt, handoverOf, kstDate, latestHandover, orderedMemberIds, planRotationChange, rotationPreviewHash,
   type Contact, type Handover, type RotationPlan,
 } from '@alarmops/core';
-import { customerWide, requireAuth, requireRole, scopeOf, seesCustomer, type AuthContext, type ScopeFilter } from './auth.js';
+import { customerWide, narrowed, requireAuth, requireRole, scopeOf, seesCustomer, type AuthContext, type ScopeFilter } from './auth.js';
 import { ApiError, ifMatch, invalid, isCleanId, isRecord, notFound, ok, q, validation, versionConflict, type ApiRequest, type ApiResponse } from './http.js';
 import { rotationSummary } from './peopleApi.js';
 import type { ApiRepository, RotationState, RotationUsageRow } from './repo.js';
@@ -69,7 +69,7 @@ export function usageBody(rotationId: string, rows: RotationUsageRow[], shared: 
 
 // ───────────────────────────── gates ─────────────────────────────
 
-export const narrowed = (auth: AuthContext): boolean => auth.customerIds !== '*' || (auth.subScopes?.length ?? 0) > 0;
+export { narrowed };
 export const forbidden = (): ApiError => new ApiError(403, 'FORBIDDEN', 'Rotations shared by all customers need access to all customers.');
 export const staffOnly = (auth: AuthContext): void => { if (auth.kind !== 'INTERNAL') throw notFound(); };
 
