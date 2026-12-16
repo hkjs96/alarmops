@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AuthContext, MemoryApiStore } from '../../src/index.js';
 import { USERS, body, wire } from '../helpers.js';
-import { cworld, type CWorld, type MakeApiFixture } from './apiContract.js';
+import { cworld, NARROW_ROLES, NARROW_SUBS, narrowedStaff, WIDE_STAFF, type CWorld, type MakeApiFixture } from './apiContract.js';
 
 const HANBIT_ADMIN: AuthContext = { userId: 'usr_hb', name: 'Hanbit Admin', kind: 'INTERNAL', customerIds: ['cus_hanbit'], role: 'ADMIN' };
 
@@ -117,6 +117,32 @@ export function orgContract(make: MakeApiFixture): void {
       expect((await call(admin, 'PATCH', '/customers/cus_nope', { name: 'X' })).status).toBe(404);
       await w.fx.setCustomerStatus('cus_mirae', 'TERMINATED');
       expect((await call(admin, 'PATCH', '/customers/cus_mirae', { name: 'X' })).status).toBe(409);
+    });
+    it('staff narrowed to one project or service of the SAME customer (ADMIN too): PATCH /customers/{id} and the project list/create are an unknown id, and nothing is written (#354)', async () => {
+      await open();
+      const snap = await w.snapshot();
+      const customer = wire(await call(admin, 'GET', '/customers/cus_mirae'));
+      const projects = await names('/customers/cus_mirae/projects');
+      for (const sub of NARROW_SUBS) {
+        for (const role of NARROW_ROLES) {
+          const who = narrowedStaff(sub, role);
+          const label = `${JSON.stringify(sub)} ${role}`;
+          for (const [m, tail, b] of [['PATCH', '', { name: 'Renamed' }], ['GET', '/projects', undefined], ['POST', '/projects', { name: 'Sneaky' }]] as const) {
+            const r = await w.call(who, m, `/customers/cus_mirae${tail}`, { body: b, requestId: 'req_same' });
+            const miss = await w.call(who, m, `/customers/cus_nope${tail}`, { body: b, requestId: 'req_same' });
+            expect([label, m, tail, r.status]).toEqual([label, m, tail, 404]);
+            expect(wire(r), `${label} ${m} ${tail}`).toBe(wire(miss));
+          }
+        }
+      }
+      expect(await w.snapshot()).toBe(snap);
+      expect(wire(await call(admin, 'GET', '/customers/cus_mirae'))).toBe(customer);
+      expect(await names('/customers/cus_mirae/projects')).toEqual(projects);
+      const { wide, mixed, twoNarrow } = WIDE_STAFF;
+      for (const [who, want] of [[wide, 200], [mixed, 200], [twoNarrow, 404]] as const) {
+        expect([who.userId, (await call(who, 'GET', '/customers/cus_mirae/projects')).status]).toEqual([who.userId, want]);
+      }
+      expect((await call(wide, 'PATCH', '/customers/cus_mirae', { name: 'Mirae Pay 2' })).status).toBe(200);
     });
   });
 
