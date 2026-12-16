@@ -3,7 +3,8 @@
  * The SAME tests against MemoryApiStore and the SQL store. Expected values come from API-CONTRACT:
  *  - 직원(INTERNAL) 연락처 (B-1): only an all-range ADMIN creates / edits / deletes / verifies one; a narrowed staff member reads (masked)
  *    only the staff who are a Responder of their customers, and every write is the one 404 (the range is inside the store query).
- *  - GET /contact-reveals: a narrowed ADMIN sees only the records of THEIR customers (the customers named in `subScopes`).
+ *  - GET /contact-reveals and customer contacts: the same rule as incidents/resources (scopeSql, nodeVisible/inScope): a customer without a subScopes
+ *    entry is seen whole, one with entries only inside them (user decision 12/16, was "only the customers named in subScopes").
  * "Narrowed" is the definition at API-CONTRACT 539 (#361): `customerIds !== '*'` OR any `subScopes` entry.
  * The control group is a '*' ADMIN without subScopes, unchanged.
  */
@@ -68,15 +69,34 @@ export function narrowedContactsContract(make: MakeApiFixture): void {
       }
     });
 
-    it('the narrowed ADMIN still reads (masked) the staff who serve their customer, and a customer contact of a customer they see whole', async () => {
+    it("whole-customer entry only ([{cus_mirae}]): Mirae whole and every other customer whole are readable and writable for customer contacts; staff writes stay 404 (#363, user decision 12/16)", async () => {
       await open();
       const who = star({});
       const list = body(await w.call(who, 'GET', '/contacts', { query: { limit: '200' } })).items as Array<{ id: string; kind: string }>;
       const ids = list.map((c) => c.id);
       expect(ids).toContain('ct_haeun'); // a Responder of Mirae
-      expect(ids).not.toContain('ct_minjae'); // a Responder of Hanbit only
+      expect(ids).toContain('ct_minjae'); // a Responder of Hanbit: Hanbit is a customer the scope sees whole
+      expect(ids).toContain('ct_yuna'); // Mirae customer person
+      expect(ids).toContain('ct_dohyun'); // Hanbit customer person
       expect((await w.call(who, 'POST', '/contacts', { body: { kind: 'CUSTOMER', customerId: 'cus_mirae', name: 'Mirae Newcomer', email: 'new@mirae.example' } })).status).toBe(201);
-      expect((await w.call(who, 'POST', '/contacts', { body: { kind: 'CUSTOMER', customerId: 'cus_hanbit', name: 'Hanbit Newcomer', email: 'new@hanbit.example' } })).status).toBe(404);
+      expect((await w.call(who, 'POST', '/contacts', { body: { kind: 'CUSTOMER', customerId: 'cus_hanbit', name: 'Hanbit Newcomer', email: 'new@hanbit.example' } })).status).toBe(201);
+      expect((await w.call(who, 'POST', '/contacts', { body: { kind: 'INTERNAL', name: 'Evil Staff', email: 'evil@msp.example' } })).status).toBe(404);
     });
+
+    for (const sub of NARROW_SUBS) {
+      it(`narrowed inside Mirae (${JSON.stringify(sub)}): another customer (Hanbit) is listed and writable; Mirae is not whole so its customer contacts are the not-whole rule; staff writes stay 404`, async () => {
+        await open();
+        const who = star(sub);
+        const list = body(await w.call(who, 'GET', '/contacts', { query: { limit: '200' } })).items as Array<{ id: string; kind: string }>;
+        const ids = list.map((c) => c.id);
+        expect(ids).toContain('ct_dohyun'); // Hanbit CUSTOMER person: shown (was hidden when the range was "customers named in subScopes")
+        expect(ids).not.toContain('ct_yuna'); // Mirae is not whole: same as a customer-list staff narrowed inside it
+        expect((await w.call(who, 'POST', '/contacts', { body: { kind: 'CUSTOMER', customerId: 'cus_hanbit', name: 'Hanbit Newcomer', email: 'new@hanbit.example' } })).status).toBe(201);
+        expect((await w.call(who, 'POST', '/contacts', { body: { kind: 'CUSTOMER', customerId: 'cus_mirae', name: 'Mirae Newcomer', email: 'new@mirae.example' } })).status).toBe(404);
+        expect((await w.call(who, 'POST', '/contacts', { body: { kind: 'INTERNAL', name: 'Evil Staff', email: 'evil@msp.example' } })).status).toBe(404);
+        expect((await w.call(who, 'PATCH', '/contacts/ct_dohyun', { body: { name: 'Dohyun Renamed' } })).status).toBe(200);
+        expect((await w.call(who, 'PATCH', '/contacts/ct_yuna', { body: { name: 'Hacked' } })).status).toBe(404);
+      });
+    }
   });
 }
