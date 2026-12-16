@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import { pagingHealth, resolvePagingConfig, sendCapViolation, type PagingWorld } from '@alarmops/core';
-import { requireAuth, requireRole, type AuthContext } from './auth.js';
+import { narrowed, requireAuth, requireRole, type AuthContext } from './auth.js';
 import { ApiError, ifMatch, invalid, isCleanId, isRecord, notFound, ok, validation, versionConflict, type ApiRequest, type ApiResponse } from './http.js';
 import { visibleCustomer } from './pagingApi.js';
 import type { ApiRepository, ResponderTemplateView, TemplateAttachInput, TemplateAttachPlan, TemplateBlockReason, TemplateBlocking, TemplateEffect, TemplateImpactInput, TemplatePaging, TemplatePlan, TemplateProposal } from './repo.js';
@@ -21,7 +21,7 @@ export const TEMPLATE_MEMBERS_MAX = 50;
 const staffOnly = (auth: AuthContext): void => {
   if (auth.kind !== 'INTERNAL') throw notFound();
   // A template change reaches customers outside a narrowed range: only staff who see every customer (D-33 "MSP 전체 변경").
-  if (auth.customerIds !== '*') throw new ApiError(403, 'FORBIDDEN', 'Responder templates need access to all customers.');
+  if (narrowed(auth)) throw new ApiError(403, 'FORBIDDEN', 'Responder templates need access to all customers.');
 };
 
 // ───────────────────────────── the impact of a change (pure) ─────────────────────────────

@@ -536,7 +536,7 @@ group_wait 30초는 1분 틱 정밀도로는 지켜지지 않는다. 그룹 열 
 
 #### Responder 템플릿 (D-31 개정, D-33, 11/27 구현)
 
-템플릿은 MSP 것이다(고객 칸이 없다). 고객이 쓰는 템플릿은 `Customer.responderTemplateId`(하나, 선택)이고, **해지(TERMINATED) 고객은 영향 계산·적용에서 뺀다**(보관 중인 데이터를 바꾸지 않는다). 포털 사용자는 경로가 없는 것과 같은 404(파라미터를 보기 전에). 고객 범위가 좁은 직원은 MSP 전체에 닿는 변경이라 403 `FORBIDDEN`(`POST /customers`와 같은 규칙, D-33 "MSP 전체 변경").
+템플릿은 MSP 것이다(고객 칸이 없다). 고객이 쓰는 템플릿은 `Customer.responderTemplateId`(하나, 선택)이고, **해지(TERMINATED) 고객은 영향 계산·적용에서 뺀다**(보관 중인 데이터를 바꾸지 않는다). 포털 사용자는 경로가 없는 것과 같은 404(파라미터를 보기 전에). 고객 범위가 좁은 직원은 MSP 전체에 닿는 변경이라 403 `FORBIDDEN`(`POST /customers`와 같은 규칙, D-33 "MSP 전체 변경"). **"범위가 좁은 직원"** = `customerIds`가 `'*'`가 아니거나 `subScopes`가 하나라도 있는 직원(`'*'`이어도 프로젝트·서비스·고객 전체 항목 어느 것이든 있으면 좁다). MSP 로테이션·`POST /customers`·MSP 채널·`/users`가 모두 같은 판정이다(#361).
 
 `GET /responder-templates` → `[{ id, name, version, updatedAt, updatedByName?, members: [{ contactId, name }], customers: [{ id, name }] }]`(이름 순). `members`는 활성 INTERNAL Contact뿐, 연락처 값은 없다(D-35). 목록 항목이 곧 상세이며 `version`이 PATCH의 `If-Match` 값이다.
 

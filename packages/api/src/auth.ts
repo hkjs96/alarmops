@@ -46,6 +46,8 @@ export function scopeOf(auth: AuthContext): ScopeFilter {
   return { customerIds: Array.isArray(auth.customerIds) ? [...auth.customerIds] : [], unmapped: false, subScopes };
 }
 
+/** Staff narrowed below "all customers, whole": a customer list that is not '*' OR any subScopes entry. The one rule behind every MSP-wide 403 FORBIDDEN gate (#361). */
+export const narrowed = (auth: AuthContext): boolean => auth.customerIds !== '*' || (auth.subScopes?.length ?? 0) > 0;
 export const seesCustomer = (s: ScopeFilter, customerId: string): boolean => s.customerIds === '*' || s.customerIds.includes(customerId);
 
 /**

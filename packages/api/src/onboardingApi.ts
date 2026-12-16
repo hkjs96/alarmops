@@ -15,7 +15,7 @@
  * engine would later assume. Neither the ExternalId nor a token is written to an audit row or a log.
  */
 import { randomBytes } from 'node:crypto';
-import { customerWide, requireAuth, requireRole, scopeOf, type AuthContext } from './auth.js';
+import { customerWide, narrowed, requireAuth, requireRole, scopeOf, type AuthContext } from './auth.js';
 import { adminCustomer, type CommandPublisher } from './customerApi.js';
 import { q, rateLimited, withoutUndefined, ApiError, invalid, isRecord, notFound, ok, validation, type ApiRequest, type ApiResponse } from './http.js';
 import { busAllowlistStatus } from './busStatus.js';
@@ -77,7 +77,7 @@ export async function createCustomer(req: ApiRequest, deps: Deps): Promise<ApiRe
   internalOnly(auth);
   requireRole(auth, 'ADMIN');
   // A new customer is in nobody's narrowed range: only staff who see every customer may create one.
-  if (auth.customerIds !== '*') throw new ApiError(403, 'FORBIDDEN', 'Creating a customer needs access to all customers.');
+  if (narrowed(auth)) throw new ApiError(403, 'FORBIDDEN', 'Creating a customer needs access to all customers.');
   if (!isRecord(req.body)) throw invalid('body', 'Body must be a JSON object.');
   const b = withoutUndefined(req.body);
   const unknown = Object.keys(b).filter((k) => !['name', 'slug', 'loginDomains'].includes(k));

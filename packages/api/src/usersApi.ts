@@ -9,7 +9,7 @@
  * id is in audit rows and reveal logs): DISABLED is the end state. No e-mail address is written to an audit row or a log; the response
  * carries `emailMasked` only.
  */
-import { requireAuth, requireRole, type AuthContext, type Role } from './auth.js';
+import { narrowed, requireAuth, requireRole, type AuthContext, type Role } from './auth.js';
 import { ApiError, decodeCursor, encodeCursor, invalid, isCleanId, isIsoInstant, isRecord, limitOf, notFound, ok, q, validation, withoutUndefined, type ApiRequest, type ApiResponse } from './http.js';
 import { SLACK_ID_RE } from './contactsApi.js';
 import { maskEmail } from './peopleApi.js';
@@ -37,7 +37,7 @@ function adminAll(req: ApiRequest): AuthContext {
   const auth = requireAuth(req);
   if (auth.kind !== 'INTERNAL') throw notFound();
   requireRole(auth, 'ADMIN');
-  if (auth.customerIds !== '*') throw new ApiError(403, 'FORBIDDEN', 'Managing users needs access to all customers.');
+  if (narrowed(auth)) throw new ApiError(403, 'FORBIDDEN', 'Managing users needs access to all customers.');
   return auth;
 }
 
