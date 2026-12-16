@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConsoleApi } from "./api/client";
 import { MOCK_USERS, createMockApi, createStore } from "./api/mock/mock-api";
 import { ApiError } from "./api/client";
-import { checkHeadline, parseLoginDomains, kitMissing, kitParams, kitText, roleLine, connectionOf, onboardingError, retryTime } from "./onboarding";
+import { checkHeadline, parseLoginDomains, kitMissing, kitParams, kitText, roleLine, connectionOf, connectionTone, lastCheckedText, CONNECTION_LABEL, onboardingError, retryTime } from "./onboarding";
 import { pollUntilChecked } from "./onboarding-poll";
 import { isVerifyToken, loggablePath, VERIFY_PATH } from "./verify-token";
 import { verificationSecret } from "./server/wiring";
@@ -48,6 +48,24 @@ describe("pure helpers", () => {
     expect(roleLine({ key: "tagWriter", required: false, enabled: false, status: "UNKNOWN", basis: "CHECK" }, true).label).toBe("Not enabled");
     expect(roleLine({ key: "eventForwarder", required: true, enabled: true, status: "OK", basis: "EVENTS" }, true).label).toBe("OK · events received");
     expect(connectionOf(null)).toBe("NOT_CHECKED");
+  });
+  it("#359: a disabled account is DISABLED whether or not it was ever checked; others keep their summary", () => {
+    const base = { accountId: "a", customerId: "c", awsAccountId: "1", firstEventAt: null, lastEventAt: null, stackVersion: null,
+      roles: [{ key: "reader" as const, required: true, enabled: true, status: "OK" as const, basis: "CHECK" as const }, { key: "eventForwarder" as const, required: true, enabled: true, status: "OK" as const, basis: "EVENTS" as const }] };
+    const checked = { ...base, lastCheckedAt: "2026-11-18T00:00:00Z", firstEventAt: "2026-11-18T00:00:00Z" };
+    expect(connectionOf({ ...checked, disabled: true })).toBe("DISABLED");
+    expect(connectionOf({ ...base, lastCheckedAt: null, disabled: true })).toBe("DISABLED");
+    expect(CONNECTION_LABEL.DISABLED).toBe("Disabled");
+    expect(connectionOf({ ...checked, disabled: false })).toBe("CONNECTED");
+    expect(connectionOf({ ...base, lastCheckedAt: null, disabled: false })).toBe("NOT_CHECKED");
+    expect(connectionTone("DISABLED")).toBe("off");
+    expect(connectionTone("CONNECTED")).toBe("ok");
+    expect(connectionTone("FAILED")).toBe("fail");
+    expect(connectionTone("NOT_CHECKED")).toBe("wait");
+    expect(lastCheckedText({ ...checked, disabled: true })).toMatch(/^Last checked before disabling: /);
+    expect(lastCheckedText({ ...checked, disabled: false })).toMatch(/^Last checked \d|^Last checked [A-Z0-9]/);
+    expect(lastCheckedText({ ...checked, disabled: false })).not.toContain("before disabling");
+    expect(lastCheckedText({ ...base, lastCheckedAt: null, disabled: true })).toBe("Not checked yet");
   });
   it("errors: 429 says a clock time, 422 public mail, 503 verification", () => {
     expect(retryTime(Date.parse("2026-11-18T00:00:00Z"), 30)).toBe("at 09:00:30 KST");

@@ -87,3 +87,36 @@ describe("Connection card: stack update needed", () => {
     expect(html).not.toContain('data-testid="conn-stack-update"');
   });
 });
+
+/** #359: a disabled (terminated) account has its own chip; it is not "Not checked yet", and its last check reads as before disabling. */
+describe("Connection card: disabled accounts (#359)", () => {
+  const accountsOf = (html: string) => html.split('data-testid="conn-account"').slice(1);
+  it.each([["taeyang", "Taeyang Solar"], ["iruda", "Iruda"], ["pureun", "Pureun"], ["saebyeok", "Saebyeok"]])("%s: a disabled account shows the Disabled chip and not Not checked yet", async (slug, name) => {
+    const items = accountsOf(await card(slug, name)).filter((x) => x.includes('data-conn="DISABLED"'));
+    expect(items.length).toBeGreaterThan(0);
+    for (const it of items) {
+      const t = text(it);
+      expect(t).toContain("Disabled");
+      expect(t).not.toContain("Not checked yet");
+      expect(t).toMatch(/Last checked before disabling: \d/);
+      expect(it).toMatch(/class="st ob-st mute"[^>]*><span class="mk /);
+    }
+  });
+  it("allow-list state badges stay visible next to the Disabled chip", async () => {
+    const t = text(await card("taeyang", "Taeyang Solar"));
+    expect(t).toContain("Removed from allow list");
+  });
+  it("an account that is not disabled keeps its words", async () => {
+    const items = accountsOf(await card("namu", "Namu Tech"));
+    expect(items.length).toBeGreaterThan(0);
+    for (const it of items) { expect(it).not.toContain('data-conn="DISABLED"'); expect(text(it)).not.toContain("before disabling"); }
+    expect(items.some((it) => /data-conn="(CONNECTED|FAILED|NOT_CHECKED|PARTIAL)"/.test(it))).toBe(true);
+  });
+  it("a disabled account never checked says Not checked yet in the line, with the Disabled chip", async () => {
+    statusHook = async (real, id) => ({ ...(await real(id) as object), disabled: true, lastCheckedAt: null, firstEventAt: null });
+    const t = text(await card("namu", "Namu Tech"));
+    expect(t).toContain("Disabled");
+    expect(t).not.toContain("before disabling");
+    expect(t).toContain("Not checked yet");
+  });
+});

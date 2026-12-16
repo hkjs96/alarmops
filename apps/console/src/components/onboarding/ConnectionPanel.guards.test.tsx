@@ -29,3 +29,17 @@ describe("ConnectionPanel code echo", () => {
     expect(container.textContent).toContain("OTHER");
   });
 });
+
+describe("ConnectionPanel disabled account (#359)", () => {
+  const dis = { ...status("OTHER"), disabled: true } as AccountStatus;
+  it("says the last check was before disabling; the check action is left as it is", () => {
+    const { getByTestId } = render(<ConnectionPanel customerName="Mirae Pay" account={{ ...account, disabled: true }} status={dis} central={MOCK_CENTRAL} canWrite onAccount={() => {}} onStatus={() => {}} />);
+    expect(getByTestId("last-checked").textContent).toMatch(/^Last checked before disabling: /);
+    expect(getByTestId("check-btn").hasAttribute("disabled")).toBe(false);
+  });
+  it("an account that is not disabled says Last checked", () => {
+    const { getByTestId } = render(<ConnectionPanel customerName="Mirae Pay" account={account} status={status("OTHER")} central={MOCK_CENTRAL} canWrite onAccount={() => {}} onStatus={() => {}} />);
+    expect(getByTestId("last-checked").textContent).toMatch(/^Last checked \S/);
+    expect(getByTestId("last-checked").textContent).not.toContain("before disabling");
+  });
+});
