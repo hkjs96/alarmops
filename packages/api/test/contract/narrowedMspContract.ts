@@ -50,6 +50,7 @@ export function narrowedMspContract(make: MakeApiFixture): void {
       ['POST /users', c('POST', '/users', { kind: 'INTERNAL', name: 'Evil', email: 'evil@msp.example', role: 'ADMIN' })],
       ['PATCH /users/{id}', c('PATCH', '/users/usr_haeun', { role: 'ADMIN' })],
       ['POST /users/{id}/staff-contact', c('POST', '/users/usr_haeun/staff-contact', {})],
+      ['GET /user-contact-links', c('GET', '/user-contact-links')],
     ];
   };
 
