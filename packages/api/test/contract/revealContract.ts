@@ -366,15 +366,16 @@ export function revealContract(make: MakeFixture<Repo>): void {
       expect((await w.call(HANBIT_ONLY, 'GET', '/contact-reveals', { query: { customer: 'mirae' } })).status).toBe(404);
     });
 
-    it("ADMIN with customerIds '*' narrowed by subScopes (#363, user decision 12/16): another customer's records are seen, the customer named there per the scope rule; empty subScopes is unchanged", async () => {
+    it("ADMIN with customerIds '*' narrowed by subScopes (#363, user decision 12/16): another customer's records are seen, the customer named there only when whole (the /contacts rule); empty subScopes is unchanged", async () => {
       w = await rworld(make);
       await seedLog();
       const all = ['ct_yuna:EMERGENCY', 'ct_dohyun:NORMAL', 'ct_yuna:NORMAL'];
       for (const sub of [{ projectId: 'prj_core' }, { serviceId: 'svc_pay' }, {}]) {
         const star: AuthContext = { userId: 'usr_root', name: 'Root Admin', kind: 'INTERNAL', customerIds: '*', role: 'ADMIN', subScopes: [{ customerId: 'cus_mirae', ...sub }] };
-        expect([JSON.stringify(sub), ids(await w.call(star, 'GET', '/contact-reveals'))]).toEqual([JSON.stringify(sub), all]);
+        const whole = Object.keys(sub).length === 0; // a whole-customer entry: Mirae is customerWide
+        expect([JSON.stringify(sub), ids(await w.call(star, 'GET', '/contact-reveals'))]).toEqual([JSON.stringify(sub), whole ? all : ['ct_dohyun:NORMAL']]);
         expect((await w.call(star, 'GET', '/contact-reveals', { query: { customer: 'hanbit' } })).status).toBe(200);
-        expect((await w.call(star, 'GET', '/contact-reveals', { query: { customer: 'mirae' } })).status).toBe(200);
+        expect([JSON.stringify(sub), (await w.call(star, 'GET', '/contact-reveals', { query: { customer: 'mirae' } })).status]).toEqual([JSON.stringify(sub), whole ? 200 : 404]);
         expect(ids(await w.call(star, 'GET', '/contact-reveals', { query: { customer: 'hanbit' } }))).toEqual(['ct_dohyun:NORMAL']);
       }
       const plain: AuthContext = { ...ROOT, subScopes: [] };
