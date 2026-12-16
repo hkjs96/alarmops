@@ -101,6 +101,10 @@ function seededAccounts(): MockAccount[] {
     mk("cus_onnuri", "onnuri_a", "123456789605", { busAllowlistStatus: { state: "ADD_FAILED", code: "PUT_FAILED", at } }),
     mk("cus_pureun", "pureun_a", "123456789606", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
     mk("cus_pureun", "pureun_b", "123456789607", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: "REMOVE_FAILED", at } }),
+    // taeyang (34, ACTIVE): an account list where the removal badges show; uri (34) is terminated and has no account at all (no seed here)
+    mk("cus_taeyang", "taeyang_a", "123456789610", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
+    mk("cus_taeyang", "taeyang_b", "123456789611", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: null, at } }),
+    mk("cus_taeyang", "taeyang_c", "123456789612", {}),
     mk("cus_saebyeok", "saebyeok_a", "123456789608", { disabled: true, busAllowlistStatus: { state: "REMOVED", code: null, at } }),
     mk("cus_saebyeok", "saebyeok_b", "123456789609", { disabled: true, busAllowlistStatus: { state: "REMOVE_PENDING", code: null, at } }),
   ];

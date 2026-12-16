@@ -69,7 +69,7 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
   const lines: RoleLine[] = status || checking ? roleLines(status ?? blank) : [];
   
   const failing = lines.filter((l) => l.tone === "fail");
-  const bus = describeBusAllowlist(status?.busAllowlistStatus ?? account.busAllowlistStatus, { reader: status?.roles.find((r) => r.key === "reader")?.status });
+  const bus = describeBusAllowlist(status?.busAllowlistStatus ?? account.busAllowlistStatus, { reader: status?.roles?.find((r) => r.key === "reader")?.status });
 
   return (
     <div className="stack" data-testid="conn-panel" data-account={account.awsAccountId}>
@@ -137,7 +137,7 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
           <li><b>Confirm the automatic add.</b> The central function adds the account to the event bus after the check. The Bus allow list row below should say “On the bus allow list”. If you need proof, run describe-event-bus and look for <code>acct-{account.awsAccountId}</code>.</li>
           <li>
             <details data-testid="manual-allowlist">
-              <summary><b>Emergency / pilot / old-stack only: bus-allowlist</b></summary>
+              <summary className="ob-sum"><b>Emergency / pilot / old-stack only: bus-allowlist</b></summary>
               <p className="sm" style={{ marginBottom: 8 }}>Use this only when the central function path is blocked, for the one pilot account, or for a stack that is not updated yet. In GitHub, open Actions › <code>bus-allowlist</code> › Run workflow on <code>main</code> and enter:</p>
               <ul className="ob-kit" style={{ marginTop: 8 }} data-testid="allowlist-inputs">
                 {([["action", "add"], ["account_id", account.awsAccountId], ["reference", account.id], ["confirm", account.awsAccountId]] as const).map(([k, v]) => (

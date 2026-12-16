@@ -15,6 +15,8 @@
  *   saebyeok  34  TERMINATED  4 DONE, 5 MANUAL "auto: 1/2 accounts removed" (wait); accounts: REMOVED, REMOVE_PENDING (no code)
  *   pureun    34  TERMINATED  4 DONE, 5 MANUAL "auto: 1/2 accounts removed; BUS_REMOVE_FAILED: acc_pureun_b"; accounts: REMOVED, REMOVE_PENDING + REMOVE_FAILED
  *   namu      34  ACTIVE      account ADD_FAILED + ASSUME_ROLE_FAILED, Reader OK (customer stack needs an update)
+ *   uri       34  TERMINATED  0 accounts: 4 DONE, 5 MANUAL without detail (guidance: the console lists no AWS account)
+ *   taeyang   34  ACTIVE      3 accounts: REMOVED, REMOVE_PENDING (no code), ALLOWED (the Connection card shows all three badges)
  *   onnuri    34  ACTIVE      account ADD_FAILED + PUT_FAILED (central side)
  */
 import { ApiError, type ConsoleApi } from "../client";
@@ -27,7 +29,7 @@ export interface StatusRow { status: CustomerStatusValue; changedAt: string | nu
 export interface StatusStore { status: Record<string, StatusRow>; offboarding: Record<string, Offboarding> }
 
 /** customers whose status is seeded (the account API of onboarding-mock reads it too) */
-export const SEEDED_STATUS: Record<string, CustomerStatusValue> = { cus_eden: "SUSPENDED", cus_iruda: "TERMINATED", cus_kumho: "TERMINATED", cus_pureun: "TERMINATED", cus_saebyeok: "TERMINATED" };
+export const SEEDED_STATUS: Record<string, CustomerStatusValue> = { cus_eden: "SUSPENDED", cus_iruda: "TERMINATED", cus_kumho: "TERMINATED", cus_pureun: "TERMINATED", cus_saebyeok: "TERMINATED", cus_uri: "TERMINATED" };
 export const NO_COMMAND_QUEUE = new Set(["cus_dasol"]);
 const STEP_KEYS: OffboardStepKey[] = ["PAGING_STOPPED", "ALARMS_DELETED", "CUSTOMER_STACK_REMOVED", "ACCOUNTS_DISABLED", "BUS_ALLOWLIST_REMOVED"];
 
@@ -42,6 +44,7 @@ export function createStatusStore(): StatusStore {
       cus_kumho: { status: "TERMINATED", changedAt: "2026-09-01T02:30:00Z", version: 1 },
       cus_pureun: { status: "TERMINATED", changedAt: "2026-11-02T02:30:00Z", version: 1 },
       cus_saebyeok: { status: "TERMINATED", changedAt: "2026-11-03T02:30:00Z", version: 1 },
+      cus_uri: { status: "TERMINATED", changedAt: "2026-11-04T02:30:00Z", version: 1 },
     },
     offboarding: {
       cus_iruda: {
@@ -64,6 +67,11 @@ export function createStatusStore(): StatusStore {
         { key: "PAGING_STOPPED", state: "DONE", at: "2026-11-03T02:30:00Z" }, { key: "ALARMS_DELETED", state: "DONE", at: "2026-11-03T02:31:00Z" },
         { key: "CUSTOMER_STACK_REMOVED", state: "DONE", at: "2026-11-03T05:00:00Z", byUserId: "usr_haeun" }, { key: "ACCOUNTS_DISABLED", state: "DONE", at: "2026-11-03T05:01:00Z", byUserId: "usr_haeun" },
         { key: "BUS_ALLOWLIST_REMOVED", state: "MANUAL", detail: "auto: 1/2 accounts removed" },
+      ]),
+      cus_uri: off("uri", "2026-11-04T02:30:00Z", "Contract ended; it never connected an AWS account.", [
+        { key: "PAGING_STOPPED", state: "DONE", at: "2026-11-04T02:30:00Z" }, { key: "ALARMS_DELETED", state: "DONE", at: "2026-11-04T02:31:00Z" },
+        { key: "CUSTOMER_STACK_REMOVED", state: "DONE", at: "2026-11-04T05:00:00Z", byUserId: "usr_haeun" }, { key: "ACCOUNTS_DISABLED", state: "DONE", at: "2026-11-04T05:01:00Z", byUserId: "usr_haeun" },
+        { key: "BUS_ALLOWLIST_REMOVED", state: "MANUAL" },
       ]),
       cus_pureun: off("pureun", "2026-11-02T02:30:00Z", "Contract ended.", [
         { key: "PAGING_STOPPED", state: "DONE", at: "2026-11-02T02:30:00Z" }, { key: "ALARMS_DELETED", state: "DONE", at: "2026-11-02T02:31:00Z" },

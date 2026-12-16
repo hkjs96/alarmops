@@ -323,3 +323,32 @@ describe("NONE hint depends on the Reader state of the same /status (#339 follow
     for (const reader of [undefined, "UNKNOWN" as const]) expect(describeBusAllowlist(none, { reader }).hint).toMatch(/Check connection after the customer's stack exists/);
   });
 });
+
+describe("NONE text says each thing once (#355)", () => {
+  const none = { state: "NONE", code: null, at: null } as const;
+  it.each(["OK", "DENIED", "MISSING", "UNKNOWN", undefined] as const)("Reader %s: the hand-added-account sentence and the describe-event-bus check appear exactly once in reason + hint", async (reader) => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    const d = describeBusAllowlist(none, { reader });
+    const all = `${d.reason} ${d.hint}`;
+    expect(all.match(/added by hand/g) ?? []).toHaveLength(1);
+    expect(all.match(/describe-event-bus/g) ?? []).toHaveLength(1);
+  });
+});
+
+describe("NONE reason after a passed Reader check (#355 follow-up)", () => {
+  const none = { state: "NONE", code: null, at: null } as const;
+  it("Reader OK: the reason does not say the Reader check failed", async () => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    const d = describeBusAllowlist(none, { reader: "OK" });
+    expect(d.reason).not.toMatch(/Reader check failed|no add was tried/);
+  });
+  it.each(["DENIED", "MISSING", "UNKNOWN", undefined] as const)("Reader %s: the reason keeps the 'Reader check failed' cause", async (reader) => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    expect(describeBusAllowlist(none, { reader }).reason).toMatch(/Reader check failed so no add was tried/);
+  });
+  it("the stack-update hint starts with the action, not with the note's title", async () => {
+    const { describeBusAllowlist } = await import("./bus-status");
+    const d = describeBusAllowlist({ state: "ADD_FAILED", code: "ASSUME_ROLE_FAILED", at: "2026-11-10T03:00:00Z" }, { reader: "OK" });
+    expect(d.hint).not.toMatch(/^Customer stack update needed/);
+  });
+});

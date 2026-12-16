@@ -6,7 +6,7 @@
 - List filter lives in the query: `?customer=&project=&service=` (slugs) or `?mine=1`. Helpers and rules: `src/lib/scope.ts`.
 - A panel is one path: `/c/<customer>/<project>/<service>/incident/<id>` (`/c/-/incident/<id>` for an unmapped account). The query on that address is only the reader's list filter. `/incidents/<id>` redirects there.
 - Unknown, malformed or out-of-scope addresses render one body: `src/components/NotFoundBody.tsx`.
-- Mock data: `src/lib/api/mock/scope-fixtures.ts` (14 customers; `MOCK_CUSTOMERS=34` for the 34-customer set; the bus allow-list demo states are listed in `src/lib/api/mock/status-mock.ts`: iruda and kumho in the 14, namu, onnuri, pureun and saebyeok only in the 34). Scope fields follow `docs/API-CONTRACT.md` §8.0; fields still marked PROPOSED in `src/lib/api/types.ts` are display helpers the contract does not pin yet.
+- Mock data: `src/lib/api/mock/scope-fixtures.ts` (14 customers; `MOCK_CUSTOMERS=34` for the 34-customer set; the bus allow-list demo states are listed in `src/lib/api/mock/status-mock.ts`: iruda and kumho in the 14, namu, onnuri, pureun, saebyeok, taeyang (ACTIVE, accounts REMOVED · REMOVE_PENDING · ALLOWED) and uri (TERMINATED, no account) only in the 34). Scope fields follow `docs/API-CONTRACT.md` §8.0; fields still marked PROPOSED in `src/lib/api/types.ts` are display helpers the contract does not pin yet.
 - Screenshots: `node --experimental-strip-types e2e/scope-shots.ts` (server on 3107) → `docs/qa/shots/console-scope/` (gitignored).
 
 ## Acknowledge, "open", security headers (11/10 fixes)

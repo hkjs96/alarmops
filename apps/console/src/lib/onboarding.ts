@@ -109,7 +109,7 @@ export function roleLine(r: AccountRoleStatus, checked: boolean): RoleLine {
   return { ...base, tone: "wait", label: "Not checked yet", next: "" };
 }
 export const roleLines = (s: AccountStatus): RoleLine[] =>
-  [...s.roles].sort((a, b) => ROLE_ORDER.indexOf(a.key) - ROLE_ORDER.indexOf(b.key)).map((r) => roleLine(r, s.lastCheckedAt !== null));
+  [...(s.roles ?? [])].sort((a, b) => ROLE_ORDER.indexOf(a.key) - ROLE_ORDER.indexOf(b.key)).map((r) => roleLine(r, s.lastCheckedAt !== null));
 
 /** One summary for the customer page and the wizard: required roles all OK = connected. Nothing is "connected" before a check or an event. */
 export type Connection = "CONNECTED" | "PARTIAL" | "FAILED" | "NOT_CHECKED";

@@ -30,7 +30,7 @@ function failure(code: string | null, reader: RoleCheckStatus | undefined): { re
     if (reader === "OK") {
       return {
         reason: "The central function could not assume the customer's Reader role, although the Reader check just passed. The customer's stack is most likely an old template.",
-        hint: `Customer stack update needed: the customer updates the stack once (GO-LIVE 7-3, for accounts installed before the change). Until then, add the account with the emergency manual bus-allowlist workflow. ${MANUAL_NOTE}`,
+        hint: `The customer updates the stack once (GO-LIVE 7-3, for accounts installed before the change). Until then, add the account with the emergency manual bus-allowlist workflow. ${MANUAL_NOTE}`,
         needsStackUpdate: true,
       };
     }
@@ -52,7 +52,8 @@ function failure(code: string | null, reader: RoleCheckStatus | undefined): { re
 /** the next step for NONE depends on what the same /status says about the Reader role; never "not allowed" (the record is not the bus policy) */
 function noneHint(reader: RoleCheckStatus | undefined): string {
   if (reader === "OK") {
-    return `The Reader check passed, but the automatic add has not been recorded yet. Look again in a minute or two. If it is still missing, ${CHECK.charAt(0).toLowerCase()}${CHECK.slice(1)} If there is no such statement, tell the hub / platform team. ${MANUAL_NOTE}`;
+    // MANUAL_NOTE already ends with the describe-event-bus check: say it once, then what to do when the statement is missing
+    return `The Reader check passed, but the automatic add has not been recorded yet. Look again in a minute or two. ${MANUAL_NOTE} If it is still missing and there is no such statement, tell the hub / platform team.`;
   }
   if (reader === "DENIED" || reader === "MISSING") {
     return `The Reader check did not pass, so no add was tried. Fix the connection first (stack created in ap-northeast-2, current template, matching ExternalId), then Check connection again. This record alone does not tell what the bus policy says. ${MANUAL_NOTE}`;
@@ -70,7 +71,10 @@ export function describeBusAllowlist(s: BusAllowlistStatus | null | undefined, c
     case "ALLOWED": return { ...base, state: "ALLOWED", label: "On the bus allow list", tone: "ok", shape: "chk", reason: "The engine added this account to the central event bus allow list.", hint: "" };
     case "NONE": return {
       ...base, state: "NONE", label: "No allow-list record yet", tone: "wait", shape: "tri",
-      reason: "The engine has not recorded an add for this account. That can mean: the connection was not checked yet, the Reader check failed so no add was tried, the central function is not set (pilot or manual path), or the add was put off.",
+      reason: ctx?.reader === "OK"
+        // the Reader check passed, so "not checked" and "Reader failed" cannot be the cause
+        ? "The engine has not recorded an add for this account. That can mean: the central function is not set (pilot or manual path), or the add was put off."
+        : "The engine has not recorded an add for this account. That can mean: the connection was not checked yet, the Reader check failed so no add was tried, the central function is not set (pilot or manual path), or the add was put off.",
       hint: noneHint(ctx?.reader),
     };
     case "ADD_FAILED": { const f = failure(code, ctx?.reader); return { ...f, state: "ADD_FAILED", label: "Add failed", tone: "fail", shape: "dot", code }; }
