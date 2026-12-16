@@ -20,7 +20,7 @@ const HAEUN = USERS.haeun; // OPERATOR, Responder of Mirae
 const MINJAE = USERS.minjae; // ADMIN, Responder of Hanbit (not of Mirae)
 const HANBIT_ONLY: AuthContext = { userId: 'usr_minjae', name: 'Minjae Lee', kind: 'INTERNAL', customerIds: ['cus_hanbit'], role: 'ADMIN' };
 
-async function rworld(make: MakeFixture<Repo>, o: { hanbitConfig?: boolean; mirae?: 'default' | 'none' | 'customerPerson'; rootRole?: 'ADMIN' | 'OPERATOR' } = {}): Promise<RWorld> {
+async function rworld(make: MakeFixture<Repo>, o: { hanbitConfig?: boolean; mirae?: 'default' | 'none' | 'customerPerson'; rootRole?: 'ADMIN' | 'OPERATOR'; oak?: boolean } = {}): Promise<RWorld> {
   const seed = seedWorld(new MemoryApiStore()) as MemoryApiStore;
   const user = (id: string, name: string, contactId: string | null, role: 'VIEWER' | 'OPERATOR' | 'ADMIN', customerId: string | null) =>
     seed.users.set(id, { id, name, contactId, email: `${id}@example.test`, role, customerId });
@@ -37,6 +37,10 @@ async function rworld(make: MakeFixture<Repo>, o: { hanbitConfig?: boolean; mira
   if (o.mirae === 'customerPerson') seed.configs.push(config('cus_mirae', [step(0, 0, 'PERSON', 'ct_yuna', ['SMS'])]));
   else if (o.mirae !== 'none') seed.configs.push(PATTERNS.templateStandard());
   if (o.hanbitConfig !== false) seed.configs.push(config('cus_hanbit', [step(0, 0, 'ROTATION', 'rot_hanbit', ['SMS'])], { style: 'CUSTOMER_ROTATION' }));
+  if (o.oak) { // a third customer no subScopes entry names (#363)
+    seed.customers.set('cus_oak', { id: 'cus_oak', name: 'Oak Logistics', slug: 'oak' });
+    seed.projects.set('prj_oak', { id: 'prj_oak', customerId: 'cus_oak', name: 'Fleet', slug: 'fleet' });
+  }
   const fx = await make(seed);
   const clock = { now: T0 };
   const logs: Logged[] = [];
@@ -376,6 +380,76 @@ export function revealContract(make: MakeFixture<Repo>): void {
       const plain: AuthContext = { ...ROOT, subScopes: [] };
       expect(ids(await w.call(plain, 'GET', '/contact-reveals'))).toEqual(all);
       expect((await w.call(plain, 'GET', '/contact-reveals', { query: { customer: 'hanbit' } })).status).toBe(200);
+    });
+
+    describe("'*' narrowed by subScopes: the range of the rows is the one of /contacts (#363, user decision 12/16)", () => {
+      // One row per customer shape: Mirae, Hanbit, Oak (a third customer) and one without a customer (rows outlive their customer).
+      async function seedFour(): Promise<void> {
+        const put = async (customerId: string | null, name: string) => {
+          w.clock.now = new Date(w.clock.now.getTime() + 1000);
+          const r = await w.fx.repo.recordReveal({ actorUserId: 'usr_root', actorRole: 'ADMIN', contactId: `ct_${name}`, contactName: name, customerId, channel: 'PHONE', mode: 'NORMAL', reason: null, notifiedContactIds: [], requestId: null, limits: REVEAL_LIMITS });
+          expect(r.ok).toBe(true);
+        };
+        await put('cus_mirae', 'mirae'); await put('cus_hanbit', 'hanbit'); await put('cus_oak', 'oak'); await put(null, 'nocustomer');
+      }
+      const names = (r: ApiResponse) => (body(r).items as Array<{ contact: { name: string } }>).map((i) => i.contact.name).sort();
+      const starSubs = (...subScopes: Array<{ customerId: string; projectId?: string }>): AuthContext => ({ ...ROOT, subScopes });
+
+      it('no entry = seen, whole entry = seen, narrowed to a project = not seen; the row without a customer is not seen', async () => {
+        w = await rworld(make, { oak: true });
+        await seedFour();
+        // Mirae narrowed to a project (not customerWide), Hanbit whole, Oak without an entry
+        const a = starSubs({ customerId: 'cus_mirae', projectId: 'prj_core' }, { customerId: 'cus_hanbit' });
+        expect(names(await w.call(a, 'GET', '/contact-reveals'))).toEqual(['hanbit', 'oak']);
+        // the same range, the other way round: Hanbit narrowed to a project, Mirae whole
+        const b = starSubs({ customerId: 'cus_hanbit', projectId: 'prj_shop' }, { customerId: 'cus_mirae' });
+        expect(names(await w.call(b, 'GET', '/contact-reveals'))).toEqual(['mirae', 'oak']);
+        // narrowed in every customer it names: only the one nobody named is left
+        const c = starSubs({ customerId: 'cus_mirae', projectId: 'prj_core' }, { customerId: 'cus_hanbit', projectId: 'prj_shop' });
+        expect(names(await w.call(c, 'GET', '/contact-reveals'))).toEqual(['oak']);
+        // the `customer` filter: a customer that is not whole is the one 404 (the same as an unknown slug); the whole ones answer 200
+        const narrowedFilter = await w.call(a, 'GET', '/contact-reveals', { query: { customer: 'mirae' } });
+        const unknown = await w.call(a, 'GET', '/contact-reveals', { query: { customer: 'nope' } });
+        expect([narrowedFilter.status, unknown.status]).toEqual([404, 404]);
+        expect({ ...body(narrowedFilter).error, requestId: '' }).toEqual({ ...body(unknown).error, requestId: '' });
+        expect(names(await w.call(a, 'GET', '/contact-reveals', { query: { customer: 'hanbit' } }))).toEqual(['hanbit']);
+        expect(names(await w.call(a, 'GET', '/contact-reveals', { query: { customer: 'oak' } }))).toEqual(['oak']);
+        // the contacts list says the same about the same staff member: Mirae's people are not there, Hanbit's are
+        const people = (body(await w.call(a, 'GET', '/contacts', { query: { limit: '200' } })).items as Array<{ id: string }>).map((i) => i.id);
+        expect(people).toContain('ct_dohyun');
+        expect(people).not.toContain('ct_yuna');
+        expect((await w.call(a, 'GET', '/contacts/ct_yuna')).status).toBe(404);
+      });
+
+      it("the row without a customer: not for '*' + subScopes, yes for a plain '*' ADMIN", async () => {
+        w = await rworld(make, { oak: true });
+        await seedFour();
+        for (const sub of [{ customerId: 'cus_mirae' }, { customerId: 'cus_mirae', projectId: 'prj_core' }]) {
+          expect(names(await w.call(starSubs(sub), 'GET', '/contact-reveals'))).not.toContain('nocustomer');
+        }
+        expect(names(await w.call(ROOT, 'GET', '/contact-reveals'))).toEqual(['hanbit', 'mirae', 'nocustomer', 'oak']);
+        expect(names(await w.call({ ...ROOT, subScopes: [] }, 'GET', '/contact-reveals'))).toEqual(['hanbit', 'mirae', 'nocustomer', 'oak']);
+      });
+
+      it('control: a customer-list ADMIN is unchanged (its customers, never the row without a customer); an OPERATOR stays the Responder rule', async () => {
+        w = await rworld(make, { oak: true });
+        await seedFour();
+        const list: AuthContext = { ...ROOT, customerIds: ['cus_hanbit', 'cus_oak'] };
+        expect(names(await w.call(list, 'GET', '/contact-reveals'))).toEqual(['hanbit', 'oak']);
+        expect((await w.call(list, 'GET', '/contact-reveals', { query: { customer: 'mirae' } })).status).toBe(404);
+        expect(names(await w.call(HANBIT_ONLY, 'GET', '/contact-reveals'))).toEqual(['hanbit']);
+        const op: AuthContext = { ...HAEUN, subScopes: [{ customerId: 'cus_hanbit', projectId: 'prj_shop' }] };
+        expect(names(await w.call(op, 'GET', '/contact-reveals'))).toEqual(['mirae']); // Haeun is a Responder of Mirae only
+        expect(names(await w.call(HAEUN, 'GET', '/contact-reveals'))).toEqual(['mirae']);
+      });
+
+      it("control: an OPERATOR with '*' + subScopes cannot write contacts", async () => {
+        w = await rworld(make, { oak: true });
+        const op: AuthContext = { ...HAEUN, subScopes: [{ customerId: 'cus_mirae', projectId: 'prj_core' }] };
+        const made = await w.call(op, 'POST', '/contacts', { body: { kind: 'CUSTOMER', customerId: 'cus_hanbit', name: 'Newcomer', email: 'new@hanbit.example' } });
+        const edit = await w.call(op, 'PATCH', '/contacts/ct_dohyun', { body: { name: 'Hacked' } });
+        expect([made.status, edit.status]).toEqual([403, 403]);
+      });
     });
 
     it('filters: mode, actorUserId, contactId, from / to; a bad filter is a 400', async () => {
