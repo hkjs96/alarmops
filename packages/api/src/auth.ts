@@ -48,6 +48,13 @@ export function scopeOf(auth: AuthContext): ScopeFilter {
 
 /** Staff narrowed below "all customers, whole": a customer list that is not '*' OR any subScopes entry. The one rule behind every MSP-wide 403 FORBIDDEN gate (#361). */
 export const narrowed = (auth: AuthContext): boolean => auth.customerIds !== '*' || (auth.subScopes?.length ?? 0) > 0;
+
+/**
+ * The customers a staff member's range is limited to: the list itself, or for a '*' staff narrowed by subScopes the customers those entries name
+ * (#363, API-CONTRACT 539/633/649). '*' only for staff who are not narrowed. Fail closed: a narrowed '*' staff never gets '*' back.
+ */
+export const rangeCustomerIds = (auth: AuthContext): readonly string[] | '*' =>
+  auth.customerIds !== '*' ? auth.customerIds : narrowed(auth) ? [...new Set((auth.subScopes ?? []).map((x) => x.customerId))] : '*';
 export const seesCustomer = (s: ScopeFilter, customerId: string): boolean => s.customerIds === '*' || s.customerIds.includes(customerId);
 
 /**
