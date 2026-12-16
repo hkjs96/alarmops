@@ -6,7 +6,7 @@ import { callAction } from "@/lib/session-ended";
 import { accountStatusAction, checkAccountAction, setCapabilityAction } from "@/app/customers/onboarding-actions";
 import { pollUntilChecked, POLL_INTERVAL_MS, POLL_MAX } from "@/lib/onboarding-poll";
 import {
-  CAP_KEY, checkHeadline, REMEDIATOR_WARNING, ROLE_ABOUT, ROLE_NAME, ROLE_OFF, kitMissing, kitParams, kitText, SOURCE_WORDS, onboardingError, roleLines, type CentralValues, type RoleLine,
+  CAP_KEY, checkHeadline, lastCheckedText, REMEDIATOR_WARNING, ROLE_ABOUT, ROLE_NAME, ROLE_OFF, kitMissing, kitParams, kitText, SOURCE_WORDS, onboardingError, roleLines, type CentralValues, type RoleLine,
 } from "@/lib/onboarding";
 import { kstDateTime } from "@/lib/format";
 import { describeBusAllowlist } from "@/lib/bus-status";
@@ -150,7 +150,7 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
         </ol>
       </Card>
 
-      <Card title="Check connection" actions={status?.lastCheckedAt ? <span className="sm mut" data-testid="last-checked">Last checked {kstDateTime(status.lastCheckedAt)}</span> : <span className="sm mut" data-testid="last-checked">Not checked yet</span>}>
+      <Card title="Check connection" actions={<span className="sm mut" data-testid="last-checked">{lastCheckedText(status)}</span>}>
         <div className="ob-actions">
           <button type="button" className="btn pri" data-testid="check-btn" onClick={() => { void check(); }} disabled={!canWrite || checking} aria-describedby="check-status">
             {checking ? "Checking…" : "Check connection"}

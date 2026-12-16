@@ -19,6 +19,7 @@ import { mspChannelContract } from '../../api/test/contract/mspChannelContract.j
 import { busStatusContract } from '../../api/test/contract/busStatusContract.js';
 import { narrowedMspContract } from '../../api/test/contract/narrowedMspContract.js';
 import { narrowedContactsContract } from '../../api/test/contract/narrowedContactsContract.js';
+import { scopedR6Contract } from '../../api/test/contract/scopedR6Contract.js';
 import { openTestDb, type TestDb } from './db.js';
 import { sqlFixture } from './sqlFixture.js';
 
@@ -46,4 +47,5 @@ describe(`api store contract: sql (${process.env.TEST_DATABASE_URL ? 'postgres' 
   busStatusContract((seed) => sqlFixture(db, seed));
   narrowedMspContract((seed) => sqlFixture(db, seed));
   narrowedContactsContract((seed) => sqlFixture(db, seed));
+  scopedR6Contract((seed) => sqlFixture(db, seed));
 });

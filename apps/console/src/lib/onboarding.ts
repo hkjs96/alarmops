@@ -4,6 +4,7 @@
  */
 import type { AccountCapabilities, AccountRecord, AccountRoleKey, AccountRoleStatus, AccountStatus, ChannelState, VerifyChannel } from "./api/types";
 import { errorLine, type Failure } from "./errors";
+import { kstDateTime } from "./format";
 
 /* ------------------------------------------------------------------------------------------------ login domains */
 const DOMAIN_RE = /^(?=.{3,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -112,9 +113,11 @@ export const roleLines = (s: AccountStatus): RoleLine[] =>
   [...(s.roles ?? [])].sort((a, b) => ROLE_ORDER.indexOf(a.key) - ROLE_ORDER.indexOf(b.key)).map((r) => roleLine(r, s.lastCheckedAt !== null));
 
 /** One summary for the customer page and the wizard: required roles all OK = connected. Nothing is "connected" before a check or an event. */
-export type Connection = "CONNECTED" | "PARTIAL" | "FAILED" | "NOT_CHECKED";
+export type Connection = "CONNECTED" | "PARTIAL" | "FAILED" | "NOT_CHECKED" | "DISABLED";
 export function connectionOf(s: AccountStatus | null): Connection {
-  if (!s || s.disabled) return "NOT_CHECKED";
+  if (!s) return "NOT_CHECKED";
+  // a terminated customer's account: its own state (#359). Whatever the last check said was before it was disabled.
+  if (s.disabled) return "DISABLED";
   const lines = roleLines(s);
   if (s.lastCheckedAt === null && s.firstEventAt === null) return "NOT_CHECKED";
   // a failing OPTIONAL role does not make the connection fail: AlarmOps is connected, that role is not working
@@ -129,7 +132,14 @@ export function checkHeadline(s: AccountStatus): string {
   if (c === "CONNECTED" && optFail > 0) return `Connected. ${optFail} optional role${optFail === 1 ? " is" : "s are"} not working.`;
   return `${CONNECTION_LABEL[c]}.`;
 }
-export const CONNECTION_LABEL: Record<Connection, string> = { CONNECTED: "Connected", PARTIAL: "Waiting for events", FAILED: "Check failed", NOT_CHECKED: "Not checked yet" };
+export const CONNECTION_LABEL: Record<Connection, string> = { CONNECTED: "Connected", PARTIAL: "Waiting for events", FAILED: "Check failed", NOT_CHECKED: "Not checked yet", DISABLED: "Disabled" };
+/** chip tone of a summary: DISABLED is the neutral dash (shape + word), the others as before */
+export const connectionTone = (c: Connection): RoleTone => (c === "CONNECTED" ? "ok" : c === "FAILED" ? "fail" : c === "DISABLED" ? "off" : "wait");
+/** "Last checked 2026-11-18 09:00 KST" ; for a disabled account "Last checked before disabling: …" ; "Not checked yet" without a check */
+export function lastCheckedText(s: Pick<AccountStatus, "lastCheckedAt" | "disabled"> | null | undefined): string {
+  if (!s?.lastCheckedAt) return "Not checked yet";
+  return s.disabled ? `Last checked before disabling: ${kstDateTime(s.lastCheckedAt)}` : `Last checked ${kstDateTime(s.lastCheckedAt)}`;
+}
 
 /* ------------------------------------------------------------------------------------------------ the connection kit */
 export interface CentralValues { centralRoleArn: string | null; centralBusArn: string | null; remediatorCallerRoleArn: string | null }

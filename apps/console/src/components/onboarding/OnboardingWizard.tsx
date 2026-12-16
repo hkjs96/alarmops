@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Card } from "@alarmops/design-system";
 import type { AccountRecord, AccountStatus, ContactRecord } from "@/lib/api/types";
-import { CONNECTION_LABEL, connectionOf, type CentralValues } from "@/lib/onboarding";
+import { CONNECTION_LABEL, connectionOf, connectionTone, type CentralValues } from "@/lib/onboarding";
 import { Stepper, STEPS, type StepKey } from "./Stepper";
 import { AccountStep, OrganizationStep, type OrgNode } from "./OrgAndAccountSteps";
 import { ConnectionPanel } from "./ConnectionPanel";
@@ -80,7 +80,7 @@ export function OnboardingWizard(p: {
             <ul className="ob-list" data-testid="setup-summary">
               {accounts.length ? accounts.map((a) => {
                 const c = connectionOf(statuses[a.id] ?? null);
-                return <li key={a.id} className="row" data-testid="setup-account" data-conn={c}><span className="mono">{a.awsAccountId}</span><StateChip tone={c === "CONNECTED" ? "ok" : c === "FAILED" ? "fail" : "wait"} label={CONNECTION_LABEL[c]} /></li>;
+                return <li key={a.id} className="row" data-testid="setup-account" data-conn={c}><span className="mono">{a.awsAccountId}</span><StateChip tone={connectionTone(c)} label={CONNECTION_LABEL[c]} /></li>;
               }) : <li className="row"><span>AWS account</span><StateChip tone="wait" label="Not added yet" /></li>}
               <li className="row"><span>People needing action</span><StateChip tone={needs ? "wait" : "ok"} label={needs ? `${needs} to verify` : "None"} /></li>
             </ul>
