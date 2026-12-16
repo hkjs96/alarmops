@@ -11,7 +11,7 @@
  * The value is read from the contact only after step 3 and is never written to the log, the audit row or the idempotency store.
  */
 import { pagingPath, type Contact } from '@alarmops/core';
-import { customerWide, effectiveRole, hasRole, requireAuth, scopeOf, type AuthContext } from './auth.js';
+import { customerWide, effectiveRole, hasRole, rangeCustomerIds, requireAuth, scopeOf, type AuthContext } from './auth.js';
 import { ApiError, decodeCursor, encodeCursor, invalid, isCleanId, isIsoInstant, isRecord, limitOf, notFound, ok, q, rateLimited, roleRequired, type ApiRequest, type ApiResponse } from './http.js';
 import type { ApiRepository, RevealChannelValue, RevealLimits, RevealModeValue } from './repo.js';
 import { SLUG_PATTERN } from './slug.js';
@@ -181,7 +181,10 @@ export async function listContactReveals(req: ApiRequest, deps: Deps): Promise<A
   // The customers whose rows the caller may read: ADMIN every customer they see (and rows without one); OPERATOR the ones they are a Responder of.
   const tree = await deps.repo.orgTree(scope);
   const seen = new Set(tree.customers.map((c) => c.id));
-  let allowed: string[] | null = admin && scope.customerIds === '*' ? null : admin ? [...seen] : (await deps.repo.responderCustomerIds(auth.userId)).filter((c) => seen.has(c));
+  const range = rangeCustomerIds(auth, [...seen]); // a '*' ADMIN narrowed by subScopes: every customer the scope sees (#363)
+  // Only a plain '*' ADMIN reads rows without a customer. A narrowed one reads the customers of its range that are customerWide, the same rule as /contacts:
+  // a customer narrowed to a project/service has no rows here, as its people are a 404 there (#363, user decision 12/16).
+  let allowed: string[] | null = admin && range === '*' ? null : admin ? [...seen].filter((id) => range.includes(id) && customerWide(scope, id)) : (await deps.repo.responderCustomerIds(auth.userId)).filter((c) => seen.has(c));
   const slug = q(req, 'customer');
   if (slug !== undefined) {
     const c = SLUG_PATTERN.test(slug) ? tree.customers.find((x) => x.slug === slug) : undefined;
