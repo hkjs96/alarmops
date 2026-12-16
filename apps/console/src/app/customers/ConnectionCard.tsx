@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Card, Mark } from "@alarmops/design-system";
 import { getApi } from "@/lib/api";
 import type { AccountRecord, AccountStatus } from "@/lib/api/types";
-import { CONNECTION_LABEL, connectionOf } from "@/lib/onboarding";
+import { CONNECTION_LABEL, connectionOf, connectionTone, lastCheckedText } from "@/lib/onboarding";
 import { groupDigits, kstDateTime } from "@/lib/format";
 import { describeBusAllowlist } from "@/lib/bus-status";
 import { StateChip } from "@/components/onboarding/ui";
@@ -35,7 +35,7 @@ export async function ConnectionCard({ customerId, slug, name }: { customerId: s
               return (
                 <li key={a.id} className="ob-item" data-testid="conn-account" data-conn={c}>
                   <div className="row"><b className="mono">{groupDigits(a.awsAccountId)}</b>{a.alias ? <span>{a.alias}</span> : null}{a.environment ? <span className="mono sm">{a.environment}</span> : null}
-                    <StateChip tone={c === "CONNECTED" ? "ok" : c === "FAILED" ? "fail" : "wait"} label={CONNECTION_LABEL[c]} /></div>
+                    <StateChip tone={connectionTone(c)} label={CONNECTION_LABEL[c]} /></div>
                   <div className="row sm" data-testid="conn-bus"><b>Bus allow list</b><StateChip tone={bus.tone} label={bus.label} testid="bus-state" /></div>
                   <div className="sm mut">{bus.reason}</div>
                   {bus.needsStackUpdate ? (
@@ -44,7 +44,7 @@ export async function ConnectionCard({ customerId, slug, name }: { customerId: s
                       <div>{bus.hint}</div>
                     </div>
                   ) : null}
-                  <div className="sm mut">{s?.lastCheckedAt ? `Last checked ${kstDateTime(s.lastCheckedAt)}.` : "Not checked yet."}{s?.lastEventAt ? ` Last event ${kstDateTime(s.lastEventAt)}.` : " No event received yet."}</div>
+                  <div className="sm mut">{lastCheckedText(s)}.{s?.lastEventAt ? ` Last event ${kstDateTime(s.lastEventAt)}.` : " No event received yet."}</div>
                 </li>
               );
             })}
