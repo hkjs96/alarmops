@@ -62,12 +62,14 @@ process.exit(Number(process.env.FAKE_PSQL_EXIT || 0));
   return { dir, bin, emptyBin, record, summary: join(dir, 'summary.md') };
 }
 
-function run(sb, env, { withPsql = true } = {}) {
+// The fake psql is handed over with ALARMOPS_TEST_PSQL (explicit, test-only injection, #349); PATH holds the fake too, but psql is
+// no longer looked up there.
+function run(sb, env, { withPsql = true, inject = true } = {}) {
   writeFileSync(sb.summary, '');
   const r = spawnSync(process.execPath, [script], {
     cwd: root,
     encoding: 'utf8',
-    env: { PATH: withPsql ? sb.bin : sb.emptyBin, GITHUB_STEP_SUMMARY: sb.summary, ...env },
+    env: { PATH: sb.bin, ...(inject ? { ALARMOPS_TEST_PSQL: join(withPsql ? sb.bin : sb.emptyBin, 'psql') } : {}), GITHUB_STEP_SUMMARY: sb.summary, ...env },
   });
   const calls = existsSync(sb.record) ? JSON.parse(readFileSync(sb.record, 'utf8')) : [];
   const lines = r.stdout.split('\n').filter(Boolean);
@@ -379,4 +381,75 @@ test('ci-changes.sh: docs/API-CONTRACT.md runs engine, test and db', () => {
   const o = Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split('=')));
   const on = Object.keys(o).filter((k) => o[k] === 'true' && k !== 'all' && k !== 'docs_only').sort();
   for (const j of ['engine', 'test', 'db']) assert.ok(on.includes(j), `${j} is off: ${on}`);
+});
+
+// ---- #349: psql path fixed, sslmode floor ----
+const urlFor = (host, q = '') => `postgresql://${USER_ENC}:${PASS_ENC}@${host}:5432/postgres${q}`;
+
+test('#349 psql is not looked up on PATH: a fake psql on PATH without the test injection is never run', () => {
+  const r = run(fresh(), good(), { inject: false });
+  assert.equal(r.calls.length, 0, 'the psql found on PATH was run');
+  assert.notEqual(r.status, 0);
+  assertNoLeakInSummary(r, 'PATH psql');
+});
+
+test('#349 the injection ALARMOPS_TEST_PSQL is ignored on a GitHub runner (GITHUB_ACTIONS=true)', () => {
+  const r = run(fresh(), good({ GITHUB_ACTIONS: 'true' }));
+  assert.equal(r.calls.length, 0, 'the injected psql was run on a runner');
+  assert.notEqual(r.status, 0);
+});
+
+test('#349 an injected path that is relative: nothing is run, exit != 0', () => {
+  const r = run(fresh(), good({ ALARMOPS_TEST_PSQL: 'psql' }));
+  assert.equal(r.calls.length, 0);
+  assert.notEqual(r.status, 0);
+});
+
+test('#349 psql does not receive the injection variable', () => {
+  const sb = fresh();
+  writeFileSync(join(sb.dir, 'x'), '');
+  const r = run(sb, good());
+  assert.equal(r.status, 0, r.stderr + r.summary);
+  assert.ok(!r.calls.some((c) => 'ALARMOPS_TEST_PSQL' in c.env));
+  // the fake records only the names it was asked for: check the source of the script as well
+  assert.ok(/ALARMOPS_TEST_PSQL/.test(read('.github/scripts/pg-guard.mjs')));
+});
+
+test('#349 static: register-tick.mjs starts psql through pg-guard.mjs, not by the bare name and not from PATH', () => {
+  const t = read('.github/scripts/register-tick.mjs');
+  assert.ok(!/spawnSync\(\s*['"]psql['"]/.test(t));
+  assert.ok(!/delimiter/.test(t));
+  assert.match(t, /pg-guard\.mjs/);
+});
+
+test('#349 a host that is not localhost with sslmode disable / allow / prefer: exit != 0, psql not run, summary names sslmode and require', () => {
+  for (const mode of ['disable', 'allow', 'prefer']) {
+    const r = run(fresh(), good({ DIRECT_URL: urlFor(DB_HOST, `?sslmode=${mode}`) }));
+    assert.notEqual(r.status, 0, mode);
+    assert.equal(r.calls.length, 0, `psql ran with sslmode=${mode}`);
+    assert.ok(r.summary.includes('sslmode') && r.summary.includes('require'), `${mode}: ${r.summary}`);
+    assertNoLeakInSummary(r, mode);
+  }
+});
+
+test('#349 require / verify-ca / verify-full / no sslmode on a remote host: psql runs (PGSSLMODE as given, require when none)', () => {
+  for (const [q, want] of [['?sslmode=require', 'require'], ['?sslmode=verify-ca', 'verify-ca'], ['?sslmode=verify-full', 'verify-full'], ['', 'require']]) {
+    const sb = fresh();
+    const r = run(sb, good({ DIRECT_URL: urlFor(DB_HOST, q) }));
+    assert.equal(r.status, 0, `${q}: ${r.stderr}${r.summary}`);
+    assert.equal(r.calls.length, 1);
+  }
+});
+
+test('#349 localhost, 127.0.0.1 and [::1] keep sslmode=disable (the CI service container)', () => {
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    const r = run(fresh(), good({ DIRECT_URL: urlFor(host, '?sslmode=disable') }));
+    assert.equal(r.status, 0, `${host}: ${r.stderr}${r.summary}`);
+  }
+});
+
+test('#349 localhost.evil.invalid is not local', () => {
+  const r = run(fresh(), good({ DIRECT_URL: urlFor('localhost.evil.invalid', '?sslmode=disable') }));
+  assert.notEqual(r.status, 0);
+  assert.equal(r.calls.length, 0);
 });

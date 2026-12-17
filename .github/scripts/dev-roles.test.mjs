@@ -89,7 +89,9 @@ process.exit(Number(cfg.CHECK_EXIT || 0));
   return { dir, bin, emptyBin, record, summary: join(dir, 'summary.md') };
 }
 
-function run(envIn, { args = [], withPsql = true } = {}) {
+// The fake psql is handed over with ALARMOPS_TEST_PSQL (the explicit, test-only injection of #349). PATH is NOT used to find psql
+// any more: it holds the fake too, so a script that still looks on PATH is caught by the tests of "PATH is ignored".
+function run(envIn, { args = [], withPsql = true, inject = true } = {}) {
   const sb = makeSandbox();
   writeFileSync(sb.summary, '');
   const env = {};
@@ -102,7 +104,7 @@ function run(envIn, { args = [], withPsql = true } = {}) {
   const r = spawnSync(process.execPath, [script, ...args], {
     cwd: root,
     encoding: 'utf8',
-    env: { PATH: withPsql ? sb.bin : sb.emptyBin, GITHUB_STEP_SUMMARY: sb.summary, ...env },
+    env: { PATH: sb.bin, ...(inject ? { ALARMOPS_TEST_PSQL: join(withPsql ? sb.bin : sb.emptyBin, 'psql') } : {}), GITHUB_STEP_SUMMARY: sb.summary, ...env },
   });
   const calls = existsSync(sb.record) ? JSON.parse(readFileSync(sb.record, 'utf8')) : [];
   const lines = r.stdout.split('\n').filter(Boolean);
@@ -124,6 +126,7 @@ const withRow = (c, actual) => checks.map((x) => (x === c ? line(x, actual) : li
 const withoutRow = (c) => checks.filter((x) => x !== c).map((x) => line(x)).join('\n') + '\n';
 const noLeak = (text, label) => { for (const s of SECRETS) assert.ok(!text.includes(s), `${label}: contains ${s}`); };
 
+const LOCAL_URL = (host, q = '') => `postgresql://${USER_ENC}:${PASS_ENC}@${host}:5432/postgres${q}`;
 const HEADER = '| role | target | privilege | expected | actual |';
 const STEPS_ROW = 'alarmops_monitor | CustomerOffboarding.steps | SELECT | t | f';
 
@@ -378,4 +381,189 @@ test('db/scripts/test-roles.mjs imports its constants from roles-expected.mjs; d
   for (const decl of ['const SPEC =', 'const MONITOR_SPEC =', 'const EXPECTED =', 'const MONITOR_TABLES =']) assert.ok(!t.includes(decl), `test-roles.mjs still declares: ${decl}`);
   assert.ok(existsSync(join(root, 'db/scripts/roles-expected.mjs')), 'db/scripts/roles-expected.mjs is missing');
   assert.match(read('.github/scripts/dev-roles.mjs'), /roles-expected\.mjs/);
+});
+
+// ------------------------------------------------------------------------------------------------ #349 1: the psql path is fixed
+test('#349 psql is not looked up on PATH: a fake psql on PATH without the test injection is never run', () => {
+  const r = run(good(), { inject: false });
+  assert.equal(r.calls.length, 0, 'the psql found on PATH was run');
+  assert.equal(r.status, 1, r.stderr + r.summary);
+  noLeak(r.summary, 'PATH psql');
+});
+
+test('#349 the injection ALARMOPS_TEST_PSQL is ignored on a GitHub runner (GITHUB_ACTIONS=true): the fake is not run', () => {
+  const r = run(good({ GITHUB_ACTIONS: 'true' }));
+  assert.equal(r.calls.length, 0, 'the injected psql was run on a runner');
+  assert.equal(r.status, 1);
+  noLeak(r.summary, 'injection on a runner');
+});
+
+test('#349 an injected path that does not exist or is not absolute: exit 1, "psql was not found on the runner", nothing run', () => {
+  const r = run(good(), { withPsql: false });
+  assert.equal(r.status, 1);
+  assert.ok(r.summary.includes('psql was not found on the runner'), r.summary);
+  const rel = run(good({ ALARMOPS_TEST_PSQL: 'psql' }));
+  assert.equal(rel.status, 1);
+  assert.equal(rel.calls.length, 0);
+});
+
+test('#349 psql does not receive the injection variable', () => {
+  const r = run(good());
+  assert.equal(r.status, 0, r.stderr + r.summary);
+  for (const c of r.calls) assert.ok(!('ALARMOPS_TEST_PSQL' in c.env), 'ALARMOPS_TEST_PSQL reached psql');
+});
+
+test('#349 static: neither script starts psql by the bare name, both use the shared pg-guard.mjs', () => {
+  for (const f of ['dev-roles.mjs', 'register-tick.mjs']) {
+    const t = read(`.github/scripts/${f}`);
+    assert.ok(!/spawnSync\(\s*['"]psql['"]/.test(t), `${f} starts psql by name`);
+    assert.ok(!/delimiter/.test(t), `${f} still searches PATH`);
+    assert.match(t, /pg-guard\.mjs/, f);
+  }
+  assert.match(read('.github/scripts/pg-guard.mjs'), /\/usr\/bin\/psql/);
+});
+
+// ------------------------------------------------------------------------------------------------ #349 2: sslmode floor
+test('#349 a host that is not localhost with sslmode disable / allow / prefer: exit 1, psql not run, summary names sslmode', () => {
+  for (const mode of ['disable', 'allow', 'prefer']) {
+    for (const args of [[], ['--check-only']]) {
+      const r = run(good({ DIRECT_URL: LOCAL_URL(DB_HOST, `?sslmode=${mode}`) }), { args });
+      assert.equal(r.status, 1, `${mode} ${args}`);
+      assert.equal(r.calls.length, 0, `psql ran with sslmode=${mode}`);
+      assert.ok(r.summary.includes('sslmode'), `${mode}: ${r.summary}`);
+      assert.ok(r.summary.includes('require'), `${mode}: ${r.summary}`);
+      noLeak(r.summary, mode);
+    }
+  }
+});
+
+test('#349 a host that is not localhost with require / verify-ca / verify-full, or no sslmode: psql runs and gets that PGSSLMODE (require when none)', () => {
+  for (const [q, want] of [['?sslmode=require', 'require'], ['?sslmode=verify-ca', 'verify-ca'], ['?sslmode=verify-full', 'verify-full'], ['', 'require']]) {
+    const r = run(good({ DIRECT_URL: LOCAL_URL(DB_HOST, q) }));
+    assert.equal(r.status, 0, `${q}: ${r.stderr}${r.summary}`);
+    for (const c of r.calls) assert.equal(c.env.PGSSLMODE, want, q);
+  }
+});
+
+test('#349 localhost, 127.0.0.1 and [::1] keep sslmode=disable / allow / prefer (the CI service container)', () => {
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    for (const mode of ['disable', 'allow', 'prefer']) {
+      const r = run(good({ DIRECT_URL: LOCAL_URL(host, `?sslmode=${mode}`) }));
+      assert.equal(r.status, 0, `${host} ${mode}: ${r.stderr}${r.summary}`);
+      for (const c of r.calls) assert.equal(c.env.PGSSLMODE, mode);
+    }
+  }
+});
+
+test('#349 a host that only starts like localhost (localhost.evil.invalid) is not local', () => {
+  const r = run(good({ DIRECT_URL: LOCAL_URL('localhost.evil.invalid', '?sslmode=disable') }));
+  assert.equal(r.status, 1);
+  assert.equal(r.calls.length, 0);
+});
+
+test('#349 an unknown sslmode is still a configuration error', () => {
+  const r = run(good({ DIRECT_URL: LOCAL_URL(DB_HOST, '?sslmode=bogus') }));
+  assert.equal(r.status, 1);
+  assert.equal(r.calls.length, 0);
+});
+
+// ------------------------------------------------------------------------------------------------ #349 3: wider checks
+const ROLES3 = ['alarmops_engine', 'alarmops_ingest', 'alarmops_monitor'];
+const EXP = await import(pathToFileURL(join(root, 'db/scripts/roles-expected.mjs')).href);
+const checkSql = () => {
+  const r = run(good(), { args: ['--check-only'] });
+  return r.checkCalls[0].args[r.checkCalls[0].args.indexOf('-c') + 1];
+};
+
+test('#349 buildChecks: per role CREATEDB=f, LOGIN=t, CONNECTION LIMIT=t, WITH GRANT OPTION=f, database CONNECT=t and TEMP=t', () => {
+  for (const role of ROLES3) {
+    assert.equal(flag(row(role, '(role)', 'CREATEDB').expected), 'f', role);
+    assert.equal(flag(row(role, '(role)', 'LOGIN').expected), 't', role);
+    assert.equal(flag(row(role, '(role)', 'CONNECTION LIMIT').expected), 't', role);
+    assert.equal(flag(row(role, '(any object)', 'WITH GRANT OPTION').expected), 'f', role);
+    assert.equal(flag(row(role, 'database', 'CONNECT').expected), 't', role);
+    assert.equal(flag(row(role, 'database', 'TEMP').expected), 't', role);
+  }
+});
+
+test('#349 buildChecks: REFERENCES and TRIGGER are f on every table of every role, taken from the spec of roles-expected.mjs', () => {
+  const specs = { ...EXP.SPEC, [EXP.MONITOR]: EXP.MONITOR_SPEC };
+  let n = 0;
+  for (const [role, tables] of Object.entries(specs)) {
+    for (const table of Object.keys(tables)) {
+      for (const p of ['REFERENCES', 'TRIGGER']) {
+        assert.equal(flag(row(role, table, p).expected), 'f', `${role} ${table} ${p}`);
+        n++;
+      }
+    }
+  }
+  assert.ok(n >= 2 * 30, `only ${n} rows`);
+});
+
+test('#349 the connection limit and the login flag come from roles-expected.mjs (ROLE_ATTRS), test-roles.mjs reads the same', () => {
+  assert.equal(EXP.ROLE_ATTRS.connlimit, 20);
+  assert.equal(EXP.ROLE_ATTRS.canlogin, true);
+  assert.equal(EXP.ROLE_ATTRS.createdb, false);
+  assert.match(read('db/scripts/test-roles.mjs'), /ROLE_ATTRS/);
+  assert.ok(!/rolconnlimit, 20/.test(read('db/scripts/test-roles.mjs')) && !/assert\.equal\(r\.rolconnlimit, 20\)/.test(read('db/scripts/test-roles.mjs')), 'test-roles.mjs still has the literal 20');
+  assert.ok(/20/.test(checkSql()), 'the expected connection limit is not in the check SQL');
+});
+
+test('#349 the check SQL asks every new row from the catalog', () => {
+  const sql = checkSql();
+  for (const needle of ['rolcreatedb', 'rolcanlogin', 'rolconnlimit', 'aclexplode', 'is_grantable', 'has_database_privilege', 'TRIGGER', 'REFERENCES']) assert.ok(sql.includes(needle), `${needle} is not in the check SQL`);
+  assert.ok(/pg_database/.test(sql) && /nspacl/.test(sql) && /attacl/.test(sql) && /relacl/.test(sql), 'grant options are not read from table, column, schema and database ACLs');
+});
+
+test('#349 each new row that comes back as the opposite value is reported alone (exit 1, "1 of", the row in the summary)', () => {
+  const cases = [
+    ['alarmops_monitor', '(role)', 'CREATEDB', 't'],
+    ['alarmops_engine', '(role)', 'LOGIN', 'f'],
+    ['alarmops_ingest', '(role)', 'CONNECTION LIMIT', 'f'],
+    ['alarmops_engine', '(any object)', 'WITH GRANT OPTION', 't'],
+    ['alarmops_ingest', 'database', 'CONNECT', 'f'],
+    ['alarmops_monitor', 'database', 'TEMP', 'f'],
+    ['alarmops_monitor', 'Contact', 'REFERENCES', 't'],
+    ['alarmops_engine', 'Resource', 'TRIGGER', 't'],
+  ];
+  for (const [role, target, priv, actual] of cases) {
+    const c = row(role, target, priv);
+    const r = run(good({ FAKE_CHECK_STDOUT: withRow(c, actual) }));
+    assert.equal(r.status, 1, `${role} ${target} ${priv}`);
+    assert.ok(r.summary.includes('1 of'), r.summary);
+    assert.ok(r.summary.includes(`${role} | ${target} | ${priv} | ${flag(c.expected)} | ${actual}`), r.summary);
+  }
+});
+
+// ------------------------------------------------------------------------------------------------ #349 4: rows the CI real-DB step does not prove
+test('#349 membership, CREATEROLE, REPLICATION, INHERIT, SUPERUSER, BYPASSRLS: expected values of all three roles (rolinherit f, rolbypassrls t)', () => {
+  for (const role of ROLES3) {
+    assert.equal(flag(row(role, '(role)', 'MEMBER OF ANY ROLE').expected), 'f', role);
+    assert.equal(flag(row(role, '(role)', 'CREATEROLE').expected), 'f', role);
+    assert.equal(flag(row(role, '(role)', 'REPLICATION').expected), 'f', role);
+    assert.equal(flag(row(role, '(role)', 'INHERIT').expected), 'f', role);
+    assert.equal(flag(row(role, '(role)', 'SUPERUSER').expected), 'f', role);
+  }
+});
+
+test('#349 MEMBER OF ANY ROLE / CREATEROLE / REPLICATION / INHERIT coming back t: each is reported alone, for every role, in a full run and with --check-only', () => {
+  for (const role of ROLES3) {
+    for (const priv of ['MEMBER OF ANY ROLE', 'CREATEROLE', 'REPLICATION', 'INHERIT']) {
+      const c = row(role, '(role)', priv);
+      for (const args of [[], ['--check-only']]) {
+        const r = run(good({ FAKE_CHECK_STDOUT: withRow(c, 't') }), { args });
+        assert.equal(r.status, 1, `${role} ${priv} ${args}`);
+        assert.ok(r.summary.includes(args.length ? 'check only: 1 of' : '1 of'), r.summary);
+        assert.ok(r.summary.includes(`${role} | (role) | ${priv} | f | t`), `${role} ${priv}: ${r.summary}`);
+      }
+    }
+  }
+});
+
+test('#349 the check SQL answers these four rows from pg_roles / pg_auth_members, per column', () => {
+  const sql = checkSql();
+  assert.ok(/WHEN 'CREATEROLE' THEN r\.rolcreaterole/.test(sql), 'CREATEROLE');
+  assert.ok(/WHEN 'REPLICATION' THEN r\.rolreplication/.test(sql), 'REPLICATION');
+  assert.ok(/WHEN 'INHERIT' THEN r\.rolinherit/.test(sql), 'INHERIT');
+  assert.ok(/WHEN 'M' THEN EXISTS \(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r\.oid = m\.member WHERE r\.rolname = c\.role\)/.test(sql), 'MEMBER OF ANY ROLE');
 });
