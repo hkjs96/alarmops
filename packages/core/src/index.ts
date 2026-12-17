@@ -21,6 +21,7 @@ export * from './notify.js';
 export * from './tick.js';
 export * from './retention.js';
 export * from './digest.js';
+export * from './businessHours.js';
 export * from './koreanHolidays.js';
 export * from './memoryStore.js';
 export * from './rotationPlan.js';

@@ -15,9 +15,10 @@
 import { MSP_DEFAULT_TARGET, buildSnapshot, clampMessage, incidentMute, planEscalation, scheduleNext, snapshotSummary, unownedInitialIntent, type NotificationIntent } from './escalation.js';
 import { GROUP_GRACE_SEC, representative, type GroupRow } from './grouping.js';
 import { addMember, mergeOrOpen, newIncident, incidentId, resolve, type IncidentRow } from './incident.js';
+import { BUSINESS_HOURS_ONLY_SEVERITIES, offHoursHold } from './businessHours.js';
 import { protectUnlessFalse } from './config.js';
 import { errorTag } from './errorTag.js';
-import { CLOCK_SKEW_LIMIT_MS, LANE_CONCURRENCY, NOTIFY_RESERVE_MS, SEND_TIMEOUT_MS, STORE_CALL_TIMEOUT_MS, TICK_RESPONSE_LIMIT_MS } from './limits.js';
+import { CLOCK_SKEW_LIMIT_MS, LANE_CONCURRENCY, MAINTENANCE_RECHECK_SEC, NOTIFY_RESERVE_MS, SEND_TIMEOUT_MS, STORE_CALL_TIMEOUT_MS, TICK_RESPONSE_LIMIT_MS } from './limits.js';
 import type { MaintenanceWindow } from './maintenance.js';
 import {
   claimReserve, dispatchJob, LANES, MAX_ATTEMPTS, NOTIFY_BATCH, providerText, rotationKey,
@@ -686,6 +687,8 @@ async function deliverGroup(c: Ctx, g: GroupRow, now: Date): Promise<void> {
         if (r.memberAdded) added++;
       }
       inc = { ...inc, lastMergedAt: now };
+      // D-72: an incident held for business hours that is raised to SEV-3 or worse must be looked at on the next tick, not at 09:00.
+      if (BUSINESS_HOURS_ONLY_SEVERITIES.includes(target.severity) && !BUSINESS_HOURS_ONLY_SEVERITIES.includes(inc.severity) && inc.nextEscalationAt && inc.nextEscalationAt.getTime() > now.getTime()) inc = { ...inc, nextEscalationAt: now };
       commit = {
         groupId: g.id, groupVersion: g.version, deliveredAt: now, incident: { mode: 'MERGE', row: inc, expectedVersion: target.version },
         members: memberRows, finalized, jobs: [],
@@ -848,6 +851,22 @@ async function escalateOne(c: Ctx, inc: IncidentRow): Promise<void> {
     ? await c.repo.stepAllFailed(inc.id, lastStep.index, inc.escalationRepeat) : false;
   const plan = planEscalation(inc, { now, renotifyAfterSec: policyOf(c).renotifyAfterSec, mutedUntil: mute?.endsAt ?? null, lastStepAllFailed });
 
+  // D-72: a SEV-4/5 step or reminder that would go out off hours is not fired: the step counters stay as they are, the
+  // incident is looked at again at the next business-hours start (a severity raise reschedules it, see deliverGroup),
+  // and then one step goes out and the ladder counts from there. Said once on the timeline.
+  if (plan.kind === 'STEP' || plan.kind === 'RENOTIFY') {
+    const until = offHoursHold(inc.severity, now, { onWarn: (m) => c.log?.('warn', 'holiday_list_expired', { message: m }) });
+    if (until) {
+      c.sum.escalation.muted++;
+      await c.repo.commitIncident({
+        row: { ...inc, nextEscalationAt: until }, expectedVersion: inc.version, bump: false,
+        events: [{ incidentId: inc.id, customerId: inc.customerId, at: now, kind: 'NOTE', actorType: 'SYSTEM', actorId: null,
+          message: `${plan.kind === 'RENOTIFY' ? 'Reminder' : 'Paging'} held until business hours (${until.toISOString().slice(0, 16)}Z): SEV-4/5 are paged weekdays 09:00-18:00 KST only. It goes out then if the incident is still open.`,
+          data: { note: 'DEFERRED_OFF_HOURS', until: until.toISOString(), severity: inc.severity } }],
+      });
+      return;
+    }
+  }
   if (plan.kind === 'NONE' || plan.kind === 'MUTED') {
     if (plan.kind === 'MUTED') c.sum.escalation.muted++;
     // Re-schedule only: no version bump, so nobody's open screen gets a 409 because of bookkeeping.
@@ -1082,6 +1101,7 @@ async function sendOne(c: Ctx, job: NotificationJob, windows: Map<string, Promis
     const customerInactive = !!inc?.pagingSuppressed || (owner != null && (await c.repo.customerStatus(owner)) !== 'ACTIVE');
     const out = await dispatchJob(job, {
       now, senders: c.senders, customerInactive, incidentStatus: inc?.status ?? null, contact: person, slackChannels: slack.channels, slackOwner: slack.owner, mutedUntil,
+      currentSeverity: inc?.severity, onHolidayListExpired: (m) => c.log?.('warn', 'holiday_list_expired', { message: m }),
       requireVerifiedPhone: protectUnlessFalse(c.smsVoiceRequireVerified), sendTimeoutMs: c.sendTimeoutMs, storeProviderText: c.storeProviderText === true,
       beginSend: async () => (attempt = await c.repo.beginSend(job.id, job.claimSeq)),
     });
@@ -1089,7 +1109,9 @@ async function sendOne(c: Ctx, job: NotificationJob, windows: Map<string, Promis
     if (out.status === 'DEFERRED') {
       // N-13: held, not dropped. One timeline line the first time; the re-checks are silent.
       const first = job.lastError !== out.reason;
-      const ok = await c.repo.releaseJob(job.id, job.claimSeq, { notBefore: out.until, note: out.reason, event: first ? deferEvent(job, mutedUntil!, now) : undefined });
+      // D-72: look again every MAINTENANCE_RECHECK_SEC, not only at 09:00 — a SEV-4/5 incident raised overnight must go out then.
+      const notBefore = out.reason === 'deferred_off_hours' ? new Date(Math.min(out.until.getTime(), now.getTime() + MAINTENANCE_RECHECK_SEC * 1000)) : out.until;
+      const ok = await c.repo.releaseJob(job.id, job.claimSeq, { notBefore, note: out.reason, event: first ? deferEvent(job, out.reason === 'deferred_off_hours' ? out.until : mutedUntil!, now, out.reason) : undefined });
       if (ok) c.sum.notify.deferred++;
       return 'NONE';
     }
@@ -1151,11 +1173,21 @@ function skipEvent(job: NotificationJob, reason: string, now: Date): IncidentEve
   };
 }
 
-function deferEvent(job: NotificationJob, until: Date, now: Date): IncidentEventInput {
+function deferEvent(job: NotificationJob, until: Date, now: Date, reason: 'deferred_by_maintenance' | 'deferred_off_hours' = 'deferred_by_maintenance'): IncidentEventInput {
+  if (reason === 'deferred_off_hours') return offHoursEvent(job, until, now);
   return {
     incidentId: job.incidentId, customerId: job.customerId, at: now, kind: 'NOTE', actorType: 'SYSTEM', actorId: null,
     message: `${job.payload.stepLabel}: ${CHANNEL_WORD[job.channel] ?? job.channel} to ${job.contactName ?? 'the channel'} is held by a maintenance window until ${until.toISOString().slice(0, 16)}Z. It is sent then if the incident is still unacknowledged.`,
     data: { note: 'DEFERRED_MAINTENANCE', stepIndex: job.stepIndex, repeat: job.repeat, channel: job.channel, contactId: job.contactId, until: until.toISOString() },
+  };
+}
+
+/** D-72: the timeline line of a SEV-4/5 page held until business hours. */
+function offHoursEvent(job: Pick<NotificationJob, 'incidentId' | 'customerId' | 'payload' | 'stepIndex' | 'repeat' | 'channel' | 'contactId' | 'contactName'>, until: Date, now: Date): IncidentEventInput {
+  return {
+    incidentId: job.incidentId, customerId: job.customerId, at: now, kind: 'NOTE', actorType: 'SYSTEM', actorId: null,
+    message: `${job.payload.stepLabel}: ${CHANNEL_WORD[job.channel] ?? job.channel} to ${job.contactName ?? 'the channel'} is held until business hours (${until.toISOString().slice(0, 16)}Z): SEV-4/5 are paged weekdays 09:00-18:00 KST only. It is sent then if the incident is still open.`,
+    data: { note: 'DEFERRED_OFF_HOURS', stepIndex: job.stepIndex, repeat: job.repeat, channel: job.channel, contactId: job.contactId, until: until.toISOString() },
   };
 }
 
