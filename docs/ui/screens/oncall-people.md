@@ -66,7 +66,7 @@ GET `/staff?q=` → `{id,name,customerCount,onShift[],nextShift,channels}`; GET 
 | slack_error | Slack 응답 이상. 바뀐 것 없음 |
 | dm_failed | 찾았지만 DM이 가지 않아 연결하지 않았다 |
 | timeout | Slack이 제때 답하지 않았다. DM 1통이 이미 갔을 수 있다. 연결은 저장되지 않았다. 1분 뒤 다시 |
-| 그 밖의 코드 | 일반 문구. 코드는 `/^[a-z_]{1,40}$/`일 때만 보인다 |
+| 그 밖의 코드 | 일반 문구. 코드 자체는 화면에 보이지 않는다 |
 
 - **HTTP 오류**: 429 RATE_LIMITED는 "1분 안에 시도했다, N초 뒤"; 503 NOT_CONFIGURED는 설정 없음, 바뀐 것 없음; 403 FORBIDDEN·ROLE_REQUIRED는 `MSP_WIDE_FORBIDDEN`; 404는 기존 오류 문구.
 - **DM 중복 경고**: `timeout`과 503 `BUSY`는 DM이 이미 나갔을 수 있다("Nothing was changed"라고 쓰지 않는다). 연결은 저장되지 않았다. 콘솔은 BUSY를 자동 재시도하지 않는다(재시도하면 DM이 한 통 더 간다). 쿨다운 60초, BUSY는 감사가 롤백돼 쿨다운에 걸리지 않는다.
