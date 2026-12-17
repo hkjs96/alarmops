@@ -1035,7 +1035,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
       - Slack id를 다른 값으로 바꾸면 확인이 풀린다(같은 값이면 유지). 되돌려도 확인은 돌아오지 않으니 다시 확인 표시한다.
    - 확인: **Settings › Users** 목록의 Staff·Active 행에 "No staff member linked"·"Linked staff member is deactivated" 경고가 없다. 가의 첫 조회에서 그 사람 행이 `email_verified = t`, `status = ACTIVE`이고(Slack DM을 받을 사람은 `slack = t`), 대체 수신을 받을 사람은 `role = ADMIN`이다. 8번의 sandbox가 풀리기 전이면 그 주소를 SES에도 인증해야 메일이 간다(8번).
 
-1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다.
+1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다. 수집 거절 경보 `alarmops-ingest-account-unmapped`(D-71)도 같은 `AlarmTopicArn`으로 간다.
    - 확인: SNS 구독 상태가 Confirmed. 주제 ARN이 `central` 환경의 `ALARM_TOPIC_ARN`에 있다(4-2 표). 없으면 넣고 `deploy-central`을 다시 실행한다.
    - preflight 스택의 `AlarmTopicName`에는 이 주제의 이름(ARN 맨 끝)을 넣는다(4-7).
 2. **Slack 앱 만들기·설치.** 1-3에서 정한, 그 워크스페이스에 앱을 설치할 수 있는 사람이 한다. Slack 화면이 바뀌어도 결과가 같도록 manifest로 만든다(12/10 화면 기준).
@@ -1372,7 +1372,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 연결 확인에서 EventForwarder가 계속 `WAITING FOR THE FIRST EVENT` | ① 아직 전달 대상 이벤트가 없었다: 7-4의 5번(`Monitoring=off` 태그). `Team=…` 같은 다른 키는 고객 쪽 규칙이 거른다. ② 그래도 안 되면 계정이 버스 허용 목록에 있는지, 스택의 `CentralEventBusArn`이 맞는지 본다 |
 | 알람은 울렸는데 인시던트가 안 열림 | ① 허용 목록에 들어가기 전의 이벤트다(설치~연결 확인 성공 사이): 허용 전 이벤트는 버려진다. 7-4의 5번으로 `acct-<12자리>`를 확인하고 알람 상태를 한 번 더 바꾼다. ② 틱이 멈췄다: 3-5의 4번으로 확인한다. ③ 수집이 거절했다(#338): 콘솔에 계정이 없거나(등록 직후 5분 안 포함) 비활성·연결 삭제 상태다. CloudWatch 지표 `AlarmOps/Ingest` `IngestAccountRejected`(reason별)와 수집 λ 로그 `ingest.account_rejected`를 본다. 7-1로 등록을 확인하고 5분 뒤 알람 상태를 한 번 더 바꾼다 |
 | 인시던트가 고객 이름 없이(미매핑) 열림 | #338 이전에 들어온 과거 행이다. 지금은 미등록 계정 이벤트가 인시던트를 열지 않는다(위 ③). 계정은 7-1로 등록한다 |
-| 경보 `alarmops-ingest-account-unmapped`가 울림(경보 주제 메일) | 등록되지 않은 계정의 알람이 수집에서 거절되고 있다(D-71, 원문은 남지 않아 되살릴 수 없다). 콘솔에서 IngestRejection(`account_unmapped`)의 계정 ID를 확인한다. 그 계정이 고객 계정이면 7-1로 등록하거나 계정 ID 오타·상태(비활성·연결 삭제)를 고친다. 처음 보는 계정이 아니면 허용 목록(7-3)에서 그 계정을 뺀다. 새로 등록한 계정은 "계정 없음" 캐시 때문에 최대 5분 거절되지만, 이 경보는 5분 합계 4개 중 3개(약 15분)라 그것만으로는 울리지 않는다. 등록을 고친 뒤 5분이 지나면 거절이 멈추고 경보는 OK로 돌아온다. 경보 주제 `AlarmTopicArn`이 비어 있으면 경보는 있어도 알림이 가지 않는다(5-2의 1번) |
+| 경보 `alarmops-ingest-account-unmapped`가 울림(경보 주제 메일) | 등록되지 않은 계정의 알람이 수집에서 거절되고 있다(D-71, 원문은 남지 않아 되살릴 수 없다). 콘솔에서 IngestRejection(`account_unmapped`)의 계정 ID를 확인한다. 그 계정이 고객 계정이면 7-1로 등록하거나 계정 ID 오타·상태(비활성·연결 삭제)를 고친다. 7-1에서 등록한 계정이 아니라 예상하지 못한 계정이면 `bus-allowlist` `action=remove`(7-4의 5번)로 허용 목록에서 뺀다. 새로 등록한 계정은 "계정 없음" 캐시 때문에 최대 5분 거절되지만, 이 경보는 5분 합계 4개 중 3개(감지까지 약 15분 이상)라 그것만으로는 울리지 않는다. 등록을 고친 뒤 5분이 지나면 거절이 멈추고 경보는 OK로 돌아온다. 경보 주제 `AlarmTopicArn`이 비어 있으면 경보는 있어도 알림이 가지 않는다(5-2의 1번) |
 | 인시던트는 열렸는데 호출이 안 옴 | 5단계가 안 끝났거나, 그 고객의 호출 순서에 사람이 없다. 7-5 |
 | 태그를 붙였는데 알람이 안 생김 | 고객 스택의 `EnableAlarmWriter`가 `false`다. 고객이 `true`로 스택을 갱신한다. 그래도 안 되면 4-6 결과를 허브와 본다 |
 
