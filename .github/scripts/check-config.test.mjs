@@ -6,6 +6,10 @@
 // Scope of the checker output asserted here: the line format, the exit code, the reason codes the criteria name
 // (not-config-key, forbidden-key, unknown-key, not-canonical, invalid-json, no-config-files, account-id, high-entropy),
 // and that the injected value text never appears in stdout or stderr.
+// Reason codes fixed by these tests (the implementation must print them, as a word, after '::error::config-check '):
+//   value shape:  empty-value ('' and whitespace only), untrimmed-value (leading/trailing space), not-string (number, boolean, null, array, object)
+//   forbidden shape (SHAPE_CODE below): aws-access-key, github-token, slack-token, google-secret, pem-block, jwt, url-credentials,
+//   high-entropy, account-id, email, sso-address, externalid, uuid.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
@@ -104,6 +108,14 @@ const fail = (r, msg) => {
   assert.match(r.stdout, /^::error::config-check /m, `the checker itself must report the failure\n${r.out}`); // not a crash of a missing script
 };
 const errorLines = (r) => lines(r).filter((l) => l.startsWith('::error::config-check '));
+// the text after the fixed line head; the head itself ('config-check') must never be mistaken for a reason code
+const reasonText = (l) => l.replace(/^::error::config-check /, '');
+const hasCode = (l, code) => new RegExp(`(^|[^a-z-])${code}([^a-z-]|$)`).test(reasonText(l));
+const SHAPE_CODE = {
+  'aws-access-key': 'aws-access-key', 'github-token': 'github-token', 'slack-token': 'slack-token', 'google-secret': 'google-secret',
+  'pem-block': 'pem-block', 'jwt': 'jwt', 'url-credentials': 'url-credentials', 'high-entropy': 'high-entropy', 'account-id': 'account-id',
+  'email': 'email', 'sso-address': 'sso-address', 'externalid-value': 'externalid', 'uuid': 'uuid',
+};
 function assertFormat(r) {
   const ls = lines(r);
   assert.ok(ls.length >= 1, 'no output');
@@ -228,14 +240,15 @@ test('required keys in off fail; optional keys may be off', () => {
 });
 
 // ---- value shape --------------------------------------------------------------------------------------------------------
-for (const [label, v] of [['empty string', ''], ['spaces only', '   '], ['leading space', ' 1'], ['trailing space', '1 '], ['number', 1], ['boolean', true],
-  ['null', null], ['array', ['1']], ['object', { a: 1 }]]) {
-  test(`value ${label} fails and names the key and a reason`, () => {
+for (const [label, v, code] of [['empty string', '', 'empty-value'], ['spaces only', '   ', 'empty-value'], ['leading space', ' 1', 'untrimmed-value'],
+  ['trailing space', '1 ', 'untrimmed-value'], ['number', 1, 'not-string'], ['boolean', true, 'not-string'], ['null', null, 'not-string'],
+  ['array', ['1'], 'not-string'], ['object', { a: 1 }, 'not-string']]) {
+  test(`value ${label} fails and names the key and the reason code ${code}`, () => {
     const r = check(cfg({ values: { TRUSTED_PROXY: v } }));
     fail(r);
     const e = errorLines(r).filter((l) => l.includes('TRUSTED_PROXY'));
     assert.ok(e.length >= 1, r.out);
-    assert.match(e[0], /[a-z]+(-[a-z]+)+/, 'a reason code is printed');
+    assert.ok(e.some((l) => hasCode(l, code)), `expected ${code} on a line naming TRUSTED_PROXY\n${r.out}`);
     assertFormat(r);
   });
 }
@@ -267,28 +280,36 @@ test('text must equal JSON.stringify(parsed, null, 2) + newline', () => {
 });
 
 // ---- secrets, e-mail, account ids, SSO addresses ------------------------------------------------------------------------
+// The value-position host: a key whose own format rule accepts the shape, so only the forbidden-shape rule can fail it.
+// Most keys have a format rule of their own; e-mail needs SES_FROM_ADDRESS (+ its identity ARN), URLs need CONSOLE_ORIGIN (origin form).
+const HOST = {
+  'email': { key: 'SES_FROM_ADDRESS', extra: { SES_IDENTITY_ARN: SES_ARN } },
+  'url-credentials': { key: 'CONSOLE_ORIGIN' },
+  'sso-address': { key: 'CONSOLE_ORIGIN', value: 'https://d-1234abcd.awsapps.com' },
+};
 for (const [label, shape] of Object.entries(SECRET_SHAPES)) {
-  test(`forbidden shape ${label}: fails as a value, as a key name and as a pending item, never printed`, () => {
+  const code = SHAPE_CODE[label];
+  test(`forbidden shape ${label}: code ${code} as a value, as a key name and as a pending item, never printed`, () => {
     // value position
-    let r = check(cfg({ values: { CENTRAL_BUS_NAME: shape } }));
+    const host = HOST[label] ?? { key: 'CENTRAL_BUS_NAME' };
+    const val = host.value ?? shape;
+    let r = check(cfg({ values: { ...(host.extra ?? {}), [host.key]: val } }));
     fail(r, 'value');
-    noValue(r, shape);
-    assert.ok(errorLines(r).some((l) => l.includes('CENTRAL_BUS_NAME')), r.out);
-    if (label === 'account-id') assert.match(r.out, /account-id/);
-    if (label === 'high-entropy') assert.match(r.out, /high-entropy/);
+    noValue(r, shape, val);
+    assert.ok(errorLines(r).some((l) => l.includes(host.key) && hasCode(l, code)), `no line with ${host.key} and ${code}\n${r.out}`);
     assertFormat(r);
-    // key name position
+    // key name position: the line shows the position, the code, and not the text
     r = check(cfg({ values: { [shape]: 'x' } }));
     fail(r, 'key name');
     noValue(r, shape);
-    assert.match(r.out, /values\[\d+\]/);
+    assert.ok(errorLines(r).some((l) => /values\[\d+\]/.test(l) && hasCode(l, code)), `no values[i] line with ${code}\n${r.out}`);
     assertFormat(r);
     // pending item position
     const c = cfg(); c.pending.push(shape);
     r = check(c);
     fail(r, 'pending item');
     noValue(r, shape);
-    assert.match(r.out, /pending\[\d+\]/);
+    assert.ok(errorLines(r).some((l) => /pending\[\d+\]/.test(l) && hasCode(l, code)), `no pending[i] line with ${code}\n${r.out}`);
     assertFormat(r);
   });
 }
@@ -314,24 +335,31 @@ test('the same 12 digits or 32-char token in another key are caught', () => {
   fail(r); assert.match(r.out, /high-entropy/); noValue(r, TOKEN32);
 });
 
-test('a GOOGLE_CLIENT_ID off by one character is not exempt', () => {
+test('a GOOGLE_CLIENT_ID off by one character is not exempt: the rules fire on it', () => {
+  // The exemption must apply to the exact format only. Each near miss still holds the 12 digits (account-id) or the 32-char token
+  // (high-entropy), so the code proves the rule ran; a format check on the key alone would not print these codes.
   const [num, rest] = GOOGLE_ID.split('-');
   const bad = [
-    `${num.slice(1)}-${rest}`,                                  // 11 digits
-    `${num}-${rest.slice(1)}`,                                  // 31 chars
-    `${num}-a${rest}`,                                          // 33 chars
-    `${num}_${rest}`,                                           // wrong separator
-    GOOGLE_ID.replace('.apps.googleusercontent.com', '.apps.googleusercontent.co'),
-    GOOGLE_ID.replace('.apps.', '.app.'),
-    `x${GOOGLE_ID}`,
-    `${GOOGLE_ID}x`,
-    `${num}-${'a'.repeat(32)}.apps.googleusercontent.com`.replace('a'.repeat(32), '!' + 'a'.repeat(31)),
+    [`${num.slice(1)}-${rest}`, 'high-entropy'],                        // 11 digits: the token is still there
+    [`${num}-${rest.slice(1)}`, 'account-id'],                           // 12 digits + 31 chars
+    [`${num}-a${rest}`, 'account-id'],                                   // 33 chars
+    [`${num}_${rest}`, 'account-id'],                                    // wrong separator
+    [GOOGLE_ID.replace('.apps.googleusercontent.com', '.apps.googleusercontent.co'), 'account-id'],
+    [GOOGLE_ID.replace('.apps.', '.app.'), 'account-id'],
+    [`x${GOOGLE_ID}`, 'account-id'],
+    [`${GOOGLE_ID}x`, 'account-id'],
+    [`${num}-${'a'.repeat(32)}.apps.googleusercontent.com`.replace('a'.repeat(32), '!' + 'a'.repeat(31)), 'account-id'],
   ];
-  for (const v of bad) {
+  for (const [v, code] of bad) {
     const r = check(cfg({ values: { GOOGLE_CLIENT_ID: v } }));
     fail(r, v);
-    noValue(r, v);
+    noValue(r, v, num);
+    assert.ok(errorLines(r).some((l) => l.includes('GOOGLE_CLIENT_ID') && hasCode(l, code)), `${code} expected for ${v.length}-char value\n${r.out}`);
   }
+  // the exact value is exempt only in GOOGLE_CLIENT_ID
+  const r = check(cfg({ values: { CENTRAL_BUS_NAME: GOOGLE_ID } }));
+  fail(r);
+  assert.ok(errorLines(r).some((l) => l.includes('CENTRAL_BUS_NAME') && hasCode(l, 'account-id')), r.out);
 });
 
 // ---- ARN keys and the account placeholder --------------------------------------------------------------------------------
@@ -395,8 +423,15 @@ test('broken JSON: only invalid-json with line and column, no value text', () =>
   const text = `{\n  "version": 1,\n  "values": {\n    "CENTRAL_BUS_NAME": "${secret}"\n  "pending": [`;
   const r = check(null, { text });
   fail(r);
-  assert.match(r.out, /invalid-json/);
-  assert.match(r.out, /\d+/);
+  const j = errorLines(r).filter((l) => hasCode(l, 'invalid-json'));
+  assert.equal(j.length, 1, r.out);
+  // line and column on the invalid-json line itself (not the 'problems=N' line): two numbers, the line number inside the 5-line text
+  const nums = reasonText(j[0]).match(/\d+/g) ?? [];
+  assert.equal(nums.length, 2, `expected line and column on: ${j[0]}`);
+  assert.ok(Number(nums[0]) >= 4 && Number(nums[0]) <= 6, `line number ${nums[0]}`);
+  assert.ok(Number(nums[1]) >= 1, `column ${nums[1]}`);
+  // nothing of the text on that line: no key, no value, no fragment, no quote
+  for (const frag of [secret, secret.slice(0, 6), 'ABCDEFGH', 'CENTRAL', 'BUS_NAME', 'version', 'pending', '"']) assert.ok(!j[0].includes(frag), `fragment ${frag} on ${j[0]}`);
   noValue(r, secret, 'CENTRAL_BUS_NAME": "');
   assertFormat(r);
 });
