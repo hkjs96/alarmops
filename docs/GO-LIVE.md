@@ -906,7 +906,7 @@ http://localhost:3107/auth/dev-login?as=admin
   2. 그 역할로 재처리한다.
   3. 끝나면 변수를 지우고 다시 반영한다.
 
-- [ ] **수집 실패 큐 확인·재전송(#405)**
+- **수집 실패 큐 확인·재전송(#405)**
 
   > **참고** 중앙 버스 이벤트를 받는 `alarmops-ingest-eventbridge` 함수가 오류로 끝나면 Lambda가 2회 다시 시도하고, 그래도 실패하면 이벤트 원문이 실패 큐 `alarmops-ingest-eventbridge-failures`(14일 보관)로 간다. 읽기는 중앙 역할과 break-glass 운영 역할만 된다. 기록에는 고객 계정 ID와 알람 원문이 있으므로 밖으로 옮기지 않는다.
 
