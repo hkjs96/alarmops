@@ -176,11 +176,13 @@ def compact_len(doc: dict) -> int:
 # deploy-role-policy.md fails this test until the hash is updated on purpose, in the same commit as the template change.
 # #327 (changed, not relaxed): "## 2." (boundary gains lambda:InvokeFunction) and "### 3b." (gains DenyBusAllowlistAnchor) were
 # intentionally changed; "### 3-3." 0/1 (dedicated bus allow list role trust/policy) are new pins.
+# #135 PR-2a (changed, not relaxed): "### 3b." gains DenyTrustAnchorRoles (a Deny; no Allow removed). The unchanged statements are
+# pinned one by one in test_central_trust_anchor_deny.py.
 DOC_HASHES = {
     ("## 1.", 0): "a0bea8d89843e52d7805d6b8b2b7f215a87f16afb3b27b1cbe189da25dfc9bdb",
     ("## 2.", 0): "13aabf29273a09e2160000cff4e49c23ba5ffe313139d2a0c016b17b1db5a342",
     ("### 3a.", 0): "f312d3465cfee7a1cacb55df0e268c2ee67aba9e8ff8e341637e35fd126a29be",
-    ("### 3b.", 0): "56fd048fee99888a840580214410a1c971f2c858be8b73adc84a0c5c640f2805",
+    ("### 3b.", 0): "239bfc31c4d462f09d389afb1fe5877dd64a454ba9b5e37c15ea69c2b01119f8",
     ("### 3c.", 0): "9677fb8bea7c5767ca3e848503e24665ebf51958930bf8a2f9f4beda07b83a34",
     ("### 3-1.", 0): "71fc111a3162ef97264aa3dd69ecf81dbaf97834ba17431c6045a1b8d14bbab8",
     ("### 3-1.", 1): "dba3cb5ded82c23d33113e68f395bad1cac68ce8ff875cf882b9363d3f79546e",

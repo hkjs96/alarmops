@@ -18,6 +18,8 @@ Description: >-
 # the Services policy allows, so the unconditional Deny DenyBusAllowlistAnchor (Iam policy) protects the role, its managed
 # policy, the function and the log group by exact ARN (deploy-role-policy.md, sections 3b, 3-3 and 5). The function lives here
 # and not in central.yaml because deploy-central would otherwise be the one that can change the code that edits the bus policy.
+# DenyTrustAnchorRoles (Iam policy, D-67 #135) denies the deploy role every change of the three roles customer accounts trust
+# (AlarmOpsCentral-Engine, -RemediatorCaller, -VercelConsole) by exact ARN. The broad AlarmOpsCentral-* Allow stays on purpose.
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -461,6 +463,26 @@ Resources:
               - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-bus-allowlist:*"
               - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-bus-allowlist"
               - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-bus-allowlist:*"
+          # D-67 (#135): the three roles customer accounts trust. Exact ARNs, no condition. Reads and PassRole are not denied.
+          - Sid: "DenyTrustAnchorRoles"
+            Effect: "Deny"
+            Action:
+              - "iam:UpdateRole"
+              - "iam:UpdateRoleDescription"
+              - "iam:DeleteRole"
+              - "iam:PutRolePolicy"
+              - "iam:DeleteRolePolicy"
+              - "iam:AttachRolePolicy"
+              - "iam:DetachRolePolicy"
+              - "iam:UpdateAssumeRolePolicy"
+              - "iam:PutRolePermissionsBoundary"
+              - "iam:DeleteRolePermissionsBoundary"
+              - "iam:TagRole"
+              - "iam:UntagRole"
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-RemediatorCaller"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-VercelConsole"
 
   DeployCentralServicesPolicy:
     Metadata:
