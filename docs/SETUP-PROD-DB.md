@@ -57,7 +57,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 테이블 | 권한 | 이유 |
 |---|---|---|
 | `Customer` | `id`, `status` 열만 읽기 | 정지·해지 고객인지 본다 |
-| `CloudAccount` | `id`, `customerId`, `awsAccountId` 열만 읽기 | 계정 번호로 고객을 찾는다. `externalId`·역할 ARN은 읽지 못한다 |
+| `CloudAccount` | `id`, `customerId`, `awsAccountId`, `disabled`, `connectionPurgedAt` 열만 읽기, `firstEventAt`·`lastEventAt` 읽기·수정 | 계정 번호로 고객을 찾고, 비활성·연결 정리된 계정의 이벤트를 거절한다(#338). 첫·마지막 이벤트 시각을 적는다. `externalId`·역할 ARN은 읽지 못한다 |
 | `IntegrationSource` | 읽기, `lastReceivedAt`만 수정 | 토큰 해시로 출처를 찾고 마지막 수신 시각을 적는다 |
 | `SeverityMapping`, `SuppressionPolicy`, `MaintenanceWindow` | 읽기 | 심각도 표, 억제 정책, 점검 창 |
 | `IngestRejection` | 추가 | 거부한 요청을 기록한다 |
@@ -241,6 +241,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    select has_column_privilege('alarmops_ingest', 'public."CloudAccount"', 'disabled', 'SELECT') as disabled_select,
           has_column_privilege('alarmops_ingest', 'public."CloudAccount"', 'connectionPurgedAt', 'SELECT') as purged_select;
    ```
+   하나라도 `f`이거나 질의가 오류를 내면 2번을 다시 하고 이 질의를 다시 돌린다. 그래도 같으면 2부를 병합하지 않고 허브에 알린다.
    **0012 뒤 확인:** 열 단위 권한은 5번 질의에 안 잡히므로 따로 본다.
    ```sql
    select has_column_privilege('alarmops_engine', 'public."CloudAccount"', 'busAllowedAt', 'UPDATE') as bus_update,

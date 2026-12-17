@@ -10,7 +10,7 @@ import {
   handoverOf, isPageableFor, onShiftWindow, orderedMemberIds, pagingHealth, pagingPath, resolvePagingConfig, sendCapViolation, verifiedAt,
   type Contact, type PagingConfig, type PagingWorld, type Responder, type Rotation,
 } from '@alarmops/core';
-import { effectiveRole, inScope, requireAuth, requireRole, scopeOf, type AuthContext } from './auth.js';
+import { effectiveRole, inScope, narrowed, requireAuth, requireRole, scopeOf, type AuthContext } from './auth.js';
 import { ApiError, ifMatch, invalid, isRecord, notFound, ok, q, versionConflict, type ApiRequest, type ApiResponse } from './http.js';
 import { pathStepOut, visibleCustomer } from './pagingApi.js';
 import type { ApiRepository, OrgTree, Principal, ResponderOp, RespondersState, RotationsWorld } from './repo.js';
@@ -39,7 +39,9 @@ export async function getMe(req: ApiRequest, deps: Deps): Promise<ApiResponse> {
   // `role`: the one that counts (effectiveRole). Staff without a valid role read as VIEWER here; the API still refuses their writes.
   // contactId: the Contact linked to this staff sign-in (null when none; the portal never gets one).
   const contactId = auth.kind === 'INTERNAL' ? await deps.repo.contactIdForUser(auth.userId) : null;
-  return ok({ id: auth.userId, name: auth.name ?? p?.name ?? '', email, role: effectiveRole(auth) ?? 'VIEWER', kind: auth.kind, contactId });
+  // mspWide: not narrowed (customerIds '*' and no subScopes), the one rule of every MSP-wide gate (#361/#364); the portal is never wide.
+  const mspWide = auth.kind === 'INTERNAL' && !narrowed(auth);
+  return ok({ id: auth.userId, name: auth.name ?? p?.name ?? '', email, role: effectiveRole(auth) ?? 'VIEWER', kind: auth.kind, contactId, mspWide });
 }
 
 // ───────────────────────────── display helpers ─────────────────────────────

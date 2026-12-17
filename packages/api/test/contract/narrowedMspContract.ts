@@ -123,4 +123,31 @@ export function narrowedMspContract(make: MakeApiFixture): void {
       for (const path of ['/scope-tree', '/rotations', '/incidents', '/me']) expect([path, (await w.call(who, 'GET', path)).status]).toEqual([path, 200]);
     });
   });
+
+  describe('GET /me mspWide (#368)', () => {
+    const me = async (who: AuthContext) => body(await w.call(who, 'GET', '/me'));
+    it("'*' with no subScopes or an empty subScopes: true; the other /me fields stay", async () => {
+      w = await open();
+      expect(await me(root)).toEqual({ id: 'usr_minjae', name: 'Minjae Lee', email: 'minjae@msp.example', role: 'ADMIN', kind: 'INTERNAL', contactId: 'ct_minjae', mspWide: true });
+      expect((await me(starEmptySubs)).mspWide).toBe(true);
+    });
+    it("'*' with any subScopes entry (project, service, whole customer): false", async () => {
+      w = await open();
+      for (const sub of NARROW_SUBS) expect([JSON.stringify(sub), (await me(starNarrowed(sub, 'ADMIN'))).mspWide]).toEqual([JSON.stringify(sub), false]);
+      expect((await me(starWholeEntry)).mspWide).toBe(false);
+    });
+    it('a customer list: false, even when it lists every customer', async () => {
+      w = await open();
+      const list: AuthContext = { ...root, userId: 'usr_list', customerIds: ['cus_mirae', 'cus_hanbit'] };
+      expect((await me(list)).mspWide).toBe(false);
+    });
+    it('whole range but not ADMIN (VIEWER, OPERATOR): true, the role is a separate check', async () => {
+      w = await open();
+      for (const role of ['VIEWER', 'OPERATOR'] as const) expect([role, (await me({ ...root, userId: `usr_${role}`, role })).mspWide]).toEqual([role, true]);
+    });
+    it('a portal user: false', async () => {
+      w = await open();
+      expect((await me(USERS.yuna)).mspWide).toBe(false);
+    });
+  });
 }
