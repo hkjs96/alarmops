@@ -103,7 +103,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                         <span className="pp-mono">{[p.emailMasked, p.phoneMasked].filter(Boolean).join(" · ") || "—"}</span>
                         {p.emailMasked && p.channels.EMAIL === "VERIFIED" ? <span className="pp-ok" data-testid="pp-email-verified"><span aria-hidden="true">✓</span> E-mail verified</span> : null}
                         {noSignInLinked(p, linkedIds) ? <span className="pp-nolink" data-testid="pp-no-login"><span aria-hidden="true">▲</span> No sign-in linked, so no summary e-mail copies. <Link href="/settings/users">Settings › Users</Link></span> : null}
-                        {canVerifyEmail(p, admin) ? <VerifyStaffEmail id={p.id} name={p.name} emailMasked={p.emailMasked!} signInLinked={linkedIds === undefined ? undefined : linkedIds.has(p.id)} /> : null}
+                        {canVerifyEmail(p, mspWide) ? <VerifyStaffEmail id={p.id} name={p.name} emailMasked={p.emailMasked!} signInLinked={linkedIds === undefined ? undefined : linkedIds.has(p.id)} /> : null}
                         {canManageStaff ? <EditStaff person={p} /> : null}
                         {canVerifySlack(p, canManageStaff) ? <VerifyStaffSlack id={p.id} name={p.name} /> : null}
                       </td>

@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { callAction } from "@/lib/session-ended";
-import { errorLine } from "@/lib/errors";
+import { addStaffErrorText } from "./add-staff-error";
 import { addStaffContact } from "./actions";
 
 type FieldKey = "name" | "email" | "phone" | "slackUserId";
@@ -62,7 +62,7 @@ export function AddStaff({ canAdd, reason }: { canAdd: boolean; reason: string }
       if (r.code === "ALREADY_EXISTS" && !mine.slackUserId) mine.slackUserId = "This Slack user is already a contact.";
       if (Object.keys(mine).length) { focusFirst.current = FIELDS.find((k) => mine[k]) ?? null; setBad(mine); return; }
       focusFirst.current = "alert";
-      setGeneral(r.code === "INVALID_INPUT" ? r.message : errorLine(r, { what: "Adding staff" }));
+      setGeneral(r.code === "INVALID_INPUT" ? r.message : addStaffErrorText(r));
       return;
     }
     setOpen(false);

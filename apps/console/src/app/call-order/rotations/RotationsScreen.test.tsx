@@ -65,7 +65,7 @@ const preview = (version = 4, hash = "a".repeat(64)) => ({
 
 const mount = (role: Role = "ADMIN", over: { rotations?: RotationSummary[]; sel?: Record<string, unknown>; kind?: "INTERNAL" | "CUSTOMER"; usage?: typeof USAGE } = {}) => {
   const node = (rotations: RotationSummary[]) => (
-    <ShellContext.Provider value={{ user: { id: "u", name: "U", role, kind: over.kind }, sel: over.sel ?? {}, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
+    <ShellContext.Provider value={{ user: { id: "u", name: "U", role, kind: over.kind, mspWide: true }, sel: over.sel ?? {}, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
       <RotationsScreen rotations={rotations} staff={STAFF} usage={over.usage ?? USAGE} shifts={SHIFTS} />
     </ShellContext.Provider>
   );
@@ -220,7 +220,7 @@ describe("ids that are not cus_<slug> (real customer ids are cuids)", () => {
   const usage = { ...USAGE, customers: USAGE.customers.map((c) => (c.slug === "hanbit" ? { ...c, id: "ckx1hanbit0001" } : c)) };
   const render_ = (sel: Record<string, unknown>) => {
     render(
-      <ShellContext.Provider value={{ user: { id: "u", name: "U", role: "ADMIN" }, sel, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
+      <ShellContext.Provider value={{ user: { id: "u", name: "U", role: "ADMIN", mspWide: true }, sel, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
         <RotationsScreen rotations={[NIGHT, H, L]} staff={STAFF} usage={usage} shifts={SHIFTS} customers={CIDS} />
       </ShellContext.Provider>,
     );
