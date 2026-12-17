@@ -18,7 +18,7 @@
 // runtime's configuration) that file is checked instead, and the process environment is ignored.
 // Values are never printed, only the variable names and the reason.
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 
 /** Value-free description of a rejected entry: length, "@" count and the kinds of characters that are not allowed. Never the value. */
 function shape(v) {
@@ -98,7 +98,7 @@ export function parseEnvFile(text) {
   return out;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   const file = process.argv[2];
   const env = file ? parseEnvFile(readFileSync(file, 'utf8')) : process.env;
   const problems = checkConsoleDeployEnv(env);

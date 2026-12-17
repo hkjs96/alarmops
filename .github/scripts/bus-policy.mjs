@@ -8,7 +8,7 @@
 //
 // Example account values in docs and comments are written as <12 digits>; real ids never go into the repository.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 export const SID_PREFIX = 'acct-';
@@ -205,7 +205,7 @@ function main(env) {
   process.stdout.write(r.changed ? 'changed' : 'unchanged');
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   try {
     main(process.env);
   } catch (e) {
