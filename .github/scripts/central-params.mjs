@@ -36,6 +36,18 @@ const VERCEL_FORMATS = {
   VERCEL_TEAM_SLUG: /^[a-z0-9][a-z0-9-]{0,62}$/,
   VERCEL_PROJECT_NAME: /^[A-Za-z0-9._-]{1,100}$/,
 };
+// A GitHub variable (the pre-#391 way, docs/GO-LIVE.md 4-2) is checked against the template's own AllowedPattern, not the stricter
+// config-file FORMATS: an e-mail identity, any From address, another account's topic and upper-case domains stay valid there.
+// AlarmTopicArn has no template pattern; an SNS topic ARN is required.
+const VAR_FORMATS = {
+  SES_IDENTITY_ARN: /^arn:aws[a-z-]*:ses:[a-z0-9-]+:[0-9]{12}:identity\/[A-Za-z0-9.@_-]+$/,
+  SES_FROM_ADDRESS: /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/,
+  SSO_ALLOWED_DOMAINS: /^[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*$/,
+  ALARM_TOPIC_ARN: /^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9._-]{1,256}$/,
+  CENTRAL_BUS_NAME: /^[A-Za-z0-9._-]{1,64}$/,
+  DLQ_OPS_ROLE_ARN: /^arn:aws[a-z-]*:iam::[0-9]{12}:role\/[A-Za-z0-9+=,.@_/-]+$/,
+  REMEDIATION_EXECUTION: /^(true|false)$/,
+};
 const UNSAFE_RE = /[\s"'\\=\u0000-\u001f\u007f]/;
 const MAX_LENGTH = 512;
 const ROLE_RE = /^arn:aws[a-z-]*:iam::([0-9]{12}):role\//;
@@ -76,10 +88,13 @@ function main() {
         if (!VERCEL_FORMATS[key].test(value)) { fail(key, 'bad-format'); return null; }
         return value;
       }
+      if (from === 'variable') {
+        if (!VAR_FORMATS[key].test(value)) { fail(key, 'bad-format'); return null; }
+        return value;
+      }
       let v = value;
       if (ARN_KEYS.includes(key)) {
-        // A variable may carry the real central account; the file always carries the placeholder. Check the placeholder form.
-        if (from === 'variable' && account !== null) v = v.split(account).join(PLACEHOLDER);
+        // The file always carries the placeholder, which becomes the account of CENTRAL_DEPLOY_ROLE_ARN.
         if (!FORMATS[key].test(v)) { fail(key, 'bad-format'); return null; }
         if (account === null) return null; // already reported
         return v.split(PLACEHOLDER).join(account);
