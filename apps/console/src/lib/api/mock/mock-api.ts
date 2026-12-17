@@ -254,6 +254,12 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
     ...linkLogApi,
     ...onboardingApi,
     ...monitoringApi,
+    // a new customer person made through Responders is also the onboarding store's contact (its verification links and its place in the wizard list)
+    async addResponder(customerId, input, opts) {
+      const r = await pagingApi.addResponder(customerId, input, opts);
+      if ("name" in input) onboardingApi.adoptContact({ id: r.contactId, customerId, name: input.name.trim(), email: input.email?.trim() || undefined, phone: input.phone?.trim() || undefined });
+      return r;
+    },
     // customer people (onboarding) or the MSP staff (kind INTERNAL, #209)
     async listContacts(q) {
       if ("kind" in q) return peopleApi.listStaffContacts();

@@ -118,12 +118,12 @@ export async function IncidentsScreen({ sp, panel }: { sp: SP; panel?: PanelRout
             <div className="tile">
               <div className="row"><span className="st res"><Mark shape="chk" /></span><span className="ov">Resolved · 24h</span></div>
               <div className="v">{c.resolved24h}</div>
-              <div className="d">{c.meta?.resolvedAuto ?? 0} auto · {c.meta?.resolvedManual ?? 0} manual</div>
+              <div className="d">{c.meta ? `${c.meta.resolvedAuto} auto · ${c.meta.resolvedManual} manual` : "—"}</div>
             </div>
             <div className="tile">
               <div className="row"><span className="st mute"><Mark shape="dash" /></span><span className="ov">Muted</span></div>
               <div className="v">{c.muted}</div>
-              <div className="d">{c.meta?.maintenanceWindows ?? 0} maintenance windows</div>
+              <div className="d">{c.meta ? `${c.meta.maintenanceWindows} maintenance windows` : "—"}</div>
             </div>
           </div>
         ) : null}

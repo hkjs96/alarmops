@@ -5,10 +5,12 @@ import { requireSession } from "@/lib/auth";
 import { requireRole } from "@/lib/auth/role";
 import { assertId, InvalidInputError } from "@/lib/validate";
 import type {
-  AccountCapabilities, AccountEnvironment, AccountRecord, AccountStatus, ContactRecord, CustomerRecord, ProjectRecord, ServiceRecord, VerifyBulkResult, VerifyChannel, VerifyContactResult,
+  AccountCapabilities, AccountEnvironment, AccountRecord, AccountStatus, ContactRecord, CustomerPersonRole, CustomerRecord, ProjectRecord, ServiceRecord, VerifyBulkResult, VerifyChannel, VerifyContactResult,
 } from "@/lib/api/types";
 import { fail, type ActionResult } from "@/lib/action-result";
 import { parseLoginDomains } from "@/lib/onboarding";
+import { assertRole } from "@/lib/call-order/input";
+import { ApiError } from "@/lib/api/client";
 
 /**
  * Customer onboarding (API-CONTRACT 8.4, #62, #69). Writes are ADMIN only: session first, then the role, then input,
@@ -98,8 +100,13 @@ export async function accountStatusAction(accountId: string): Promise<ActionResu
   return run("VIEWER", async () => (await getApi()).getAccountStatus(assertId(accountId, "account")), false);
 }
 
-/** Step 5: a customer person. Values go to the API once; the list that comes back has only masked values. */
-export async function createContactAction(customerId: string, input: { name: string; email?: string; phone?: string }): Promise<ActionResult<ContactRecord>> {
+/**
+ * Step 5: a customer person. Without `role` it is POST /contacts (a Contact only). With a `role` it is POST /customers/{id}/responders
+ * (API-CONTRACT "Responders"): that one call makes the Contact and the Responder row, so Call order lists the person with the role. If-Match is
+ * the version of the list as it is now; when somebody wrote in between (409 VERSION_CONFLICT) the write is made once more with the version
+ * the API names. Values go to the API once; the list that comes back has only masked values.
+ */
+export async function createContactAction(customerId: string, input: { name: string; email?: string; phone?: string; role?: CustomerPersonRole }): Promise<ActionResult<ContactRecord>> {
   return run("ADMIN", async () => {
     const id = assertId(customerId, "customer");
     const name = assertName(input?.name, "name");
@@ -107,7 +114,23 @@ export async function createContactAction(customerId: string, input: { name: str
     const phone = typeof input?.phone === "string" ? input.phone.trim() : "";
     if (!email && !phone) throw new InvalidInputError("Give an e-mail address or a phone number.");
     if (email.length > 254 || phone.length > 30) throw new InvalidInputError("That value is too long.");
-    return (await getApi()).createContact({ customerId: id, name, ...(email ? { email } : {}), ...(phone ? { phone } : {}) });
+    const api = await getApi();
+    if (input?.role === undefined) return api.createContact({ customerId: id, name, ...(email ? { email } : {}), ...(phone ? { phone } : {}) });
+    const role = assertRole(input.role);
+    const body = { name, ...(email ? { email } : {}), ...(phone ? { phone } : {}), role };
+    let version = (await api.getResponders(id)).version;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const { contactId } = await api.addResponder(id, body, { version });
+        const made = (await api.listContacts({ customerId: id })).items.find((c) => c.id === contactId);
+        if (!made) throw new ApiError(404, "NOT_FOUND", "Not found.", "");
+        return made;
+      } catch (e) {
+        const cur = e instanceof ApiError && e.code === "VERSION_CONFLICT" ? e.details.currentVersion : undefined;
+        if (attempt === 0 && typeof cur === "number") { version = cur; continue; }
+        throw e;
+      }
+    }
   });
 }
 export async function listContactsAction(customerId: string): Promise<ActionResult<ContactRecord[]>> {
