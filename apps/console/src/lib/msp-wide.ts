@@ -10,6 +10,9 @@ export interface MspWideUser { role: Role; kind?: "INTERNAL" | "CUSTOMER"; mspWi
 
 export const canManageMspWide = (me: MspWideUser): boolean => me.kind !== "CUSTOMER" && roleAtLeast(me.role, "ADMIN") && me.mspWide === true;
 
+/** an internal ADMIN whose range is narrowed: the only case the new reason is shown for (other roles keep their role wording) */
+export const narrowedAdmin = (me: MspWideUser): boolean => me.kind !== "CUSTOMER" && roleAtLeast(me.role, "ADMIN") && me.mspWide !== true;
+
 /** shown where a button is off because the range is narrowed (the role is fine) */
 export const MSP_WIDE_NARROWED = "Accounts limited to some customers cannot change MSP-wide settings. Ask an admin with access to all customers.";
 /** the same, as a short sentence after a refused request (403 FORBIDDEN) */

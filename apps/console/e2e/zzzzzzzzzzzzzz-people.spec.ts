@@ -62,6 +62,15 @@ test.describe("People at 1440", () => {
     expect(errors).toEqual([]);
   });
 
+  test("an ADMIN with a narrowed range (#362): 'Add staff member' is aria-disabled with the narrowed-range reason beside it", async ({ page }) => {
+    await signIn(page, "/people", "admin-narrow");
+    const add = page.getByRole("button", { name: ADD_BUTTON });
+    await expect(add).toHaveAttribute("aria-disabled", "true");
+    const why = await add.getAttribute("aria-describedby");
+    expect(why).toBeTruthy();
+    await expect(page.locator(`[id="${why}"]`)).toContainText("Accounts limited to some customers cannot change MSP-wide settings");
+  });
+
   for (const [who, name] of [["operator", "Minjae"], ["viewer", "Sora"]] as const) {
     test(`${who} (${name}): the staff list from GET /staff, no Contact or Customers column, no 'admins only'`, async ({ page }) => {
       await signIn(page, "/people", who);
