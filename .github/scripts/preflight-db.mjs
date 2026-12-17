@@ -3,7 +3,7 @@
 // Output rules: no host, user, password, command text or response body. An error shows its SQLSTATE code only.
 // Tests: node --test .github/scripts/preflight-db.test.mjs   (the tests need no node_modules; pg is imported inside main() only)
 import { appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 
 // Copy of TICK_JOBS in packages/core/src/tick.ts without 'retention' (daily job, judged separately). The test compares the two.
 export const TICK_JOBS = ['group', 'reconcile', 'escalation', 'notify'];
@@ -197,6 +197,6 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, res.summary);
   process.exitCode = res.exitCode;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   main().catch(() => { console.log('preflight-db: unexpected error'); process.exit(1); });
 }
