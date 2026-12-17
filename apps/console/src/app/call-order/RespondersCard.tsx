@@ -9,6 +9,7 @@ import type {
 import { computeHealth, plural, type Directory } from "@/lib/call-order/model";
 import { errorLine, type Failure } from "@/lib/errors";
 import { hasRole, isPortal, roleReason, useShell } from "@/components/ShellContext";
+import { mspWideReason } from "@/lib/msp-wide";
 import { callAction } from "@/lib/session-ended";
 import { RevealNumber } from "@/components/RevealNumber";
 import { addResponder, removeResponder, setResponderRole } from "./actions";
@@ -95,6 +96,8 @@ export function RespondersCard({ customer, customerName, services, responders, s
   const why = !admin ? roleReason(shell.user, "ADMIN", "Changing Responders") : blocked;
   const [editing, setEditing] = useState(false);
   const on = editing && !why;
+  // attaching a template reaches every customer that shares it: MSP-wide, so a narrowed ADMIN gets the reason (the rest of the card stays as the role allows)
+  const tplWhy = why ?? mspWideReason(shell.user, "Changing the template");
   const [err, setErr] = useState<string | null>(null);
   /** what is missing in the "Add a person" form: it has its own line in the form, always there */
   const [formErr, setFormErr] = useState<string | null>(null);
@@ -340,7 +343,7 @@ export function RespondersCard({ customer, customerName, services, responders, s
         <p className="sm mut co-resp-n">“Everyone in Responders” is {pageable === 1 ? "this 1 person" : `these ${pageable} people`}: all MSP staff here plus the Pageable people of {customerName}. Responders belong to the whole customer, whatever level this panel shows.</p>
 
         {portal ? null : (
-          <ResponderTemplateField customer={customer} customerName={customerName} templateId={responders.templateId} disabledWhy={why}
+          <ResponderTemplateField customer={customer} customerName={customerName} templateId={responders.templateId} disabledWhy={tplWhy}
             templateName={responders.templateName}
             onApplied={(v) => { ver.current = Math.max(ver.current, v); }} />
         )}

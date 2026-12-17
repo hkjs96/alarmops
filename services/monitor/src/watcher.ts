@@ -76,7 +76,7 @@ export function sendWithTimeout(sender: NotificationSender, msg: OutboundMessage
 }
 
 const labelOf = (name: string): string => (name === HOLIDAY_STATE_NAME ? '공휴일 데이터' : DAILY_NAMES.has(name) ? '10시 요약 발송' : `틱 작업 ${name}`);
-const NOTE = '문자·전화 알림이 늦거나 나가지 않을 수 있습니다. 콘솔의 운영 상태를 확인해 주세요.';
+const NOTE = '호출 알림이 늦거나 나가지 않을 수 있습니다. 콘솔의 운영 상태를 확인해 주세요.';
 
 function assertLane(target: Target): void {
   if ((target.channel as string) !== 'SLACK_DM' && (target.channel as string) !== 'EMAIL') throw new Error(`watcher: lane ${String(target.channel)} is not allowed`);

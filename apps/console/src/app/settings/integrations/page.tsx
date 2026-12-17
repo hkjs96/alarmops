@@ -4,6 +4,7 @@ import { ApiError, isHidden } from "@/lib/api/client";
 import { Card, EmptyState } from "@alarmops/design-system";
 import type { MspChannel } from "@/lib/api/types";
 import { SubNav } from "@/components/SubNav";
+import { MSP_WIDE_NARROWED, canManageMspWide, narrowedAdmin } from "@/lib/msp-wide";
 import { MspChannels } from "./MspChannels";
 import "./integrations.css";
 
@@ -17,7 +18,7 @@ export default async function Page() {
   const me = await api.me();
   if (me.kind === "CUSTOMER") notFound();
 
-  let unavailable = me.role !== "ADMIN";
+  let unavailable = !canManageMspWide(me);
   let channels: MspChannel[] = [];
   let error: string | null = null;
   try {
@@ -35,7 +36,7 @@ export default async function Page() {
         <div className="ph"><div><h1 tabIndex={-1}>Integrations</h1></div></div>
         <SubNav />
         <Card title="Not available for your role">
-          <div className="mc-unavailable" data-testid="mc-unavailable"><EmptyState title="Not available for your role" detail="Only admins with access to all customers can manage the MSP Slack channels. Ask an admin with access to all customers." /></div>
+          <div className="mc-unavailable" data-testid="mc-unavailable"><EmptyState title="Not available for your role" detail={narrowedAdmin(me) ? MSP_WIDE_NARROWED : "Only admins with access to all customers can manage the MSP Slack channels. Ask an admin with access to all customers."} /></div>
         </Card>
       </div>
     );

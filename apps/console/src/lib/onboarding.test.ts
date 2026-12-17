@@ -70,6 +70,7 @@ describe("pure helpers", () => {
   it("errors: 429 says a clock time, 422 public mail, 503 verification", () => {
     expect(retryTime(Date.parse("2026-11-18T00:00:00Z"), 30)).toBe("at 09:00:30 KST");
     expect(onboardingError({ code: "RATE_LIMITED", message: "", details: { retryAfterSec: 30 } }, "check", Date.parse("2026-11-18T00:00:00Z"))).toContain("at 09:00:30 KST");
+    expect(onboardingError({ code: "FORBIDDEN", message: "" }, "customer")).toBe("Only an admin with access to all customers can do this. Nothing was changed.");
     expect(onboardingError({ code: "VALIDATION_FAILED", message: "A public mail domain cannot be a login domain.", details: { fields: [{ field: "loginDomains", message: "Public mail domain." }] } }, "customer")).toContain("public mail domain");
     expect(onboardingError({ code: "VERIFICATION_UNAVAILABLE", message: "" }, "verify")).toContain("by hand");
   });

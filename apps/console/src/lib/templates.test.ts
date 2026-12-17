@@ -61,6 +61,9 @@ describe("error copy says what was not done and what to do", () => {
     ["PREVIEW_STALE", undefined, "Not saved. The template or its customers changed after the preview was made. Nothing was changed. Review the new preview, then save again."],
     ["BUSY", undefined, "The system was busy with another change, so this was not done. Nothing was changed. Try again in a moment."],
   ])("%s", (code, details, text) => expect(errorText(f(code, details))).toContain(text));
+  it("403 FORBIDDEN (a narrowed ADMIN) says who can, not a bare refusal", () => {
+    expect(templateErrorText(f("FORBIDDEN"))).toBe("Only an admin with access to all customers can do this. Nothing was changed.");
+  });
   it("template-only cases", () => {
     expect(templateErrorText(f("ALREADY_EXISTS"), { name: "Infra core" })).toBe("Not saved. A template named “Infra core” already exists. Nothing was changed. Choose a different name.");
     expect(templateErrorText(f("CUSTOMER_TERMINATED"), { where: "Iruda Studio" })).toContain("Iruda Studio is terminated");

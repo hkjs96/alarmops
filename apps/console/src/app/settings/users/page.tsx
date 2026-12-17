@@ -7,6 +7,7 @@ import { SubNav } from "@/components/SubNav";
 import { isId } from "@/lib/validate";
 import { staffFenceDomains } from "@/lib/users";
 import type { SP } from "@/lib/query";
+import { MSP_WIDE_NARROWED, canManageMspWide, narrowedAdmin } from "@/lib/msp-wide";
 import { UsersScreen } from "./UsersScreen";
 import { loadLinkStaff } from "./load-staff";
 import { readLinkHolders, type LinkUser } from "./link-options";
@@ -31,7 +32,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   const customerId = isId(one(sp.customerId)) ? one(sp.customerId)! : "";
   const query: UserListQuery = { ...(kind ? { kind } : {}), ...(status ? { status } : {}), ...(role ? { role } : {}), ...(customerId ? { customerId } : {}) };
 
-  let unavailable = me.role !== "ADMIN";
+  let unavailable = !canManageMspWide(me);
   let users: UserItem[] = [];
   let activeAdmins = 0;
   let customers: { id: string; name: string; status: "ACTIVE" | "SUSPENDED" | "TERMINATED" }[] = [];
@@ -74,7 +75,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
         <div className="ph"><div><h1 tabIndex={-1}>Users</h1></div></div>
         <SubNav />
         <Card title="Not available for your role">
-          <div className="us-unavailable" data-testid="users-unavailable"><EmptyState title="Not available for your role" detail="Only admins with access to all customers can manage users." /></div>
+          <div className="us-unavailable" data-testid="users-unavailable"><EmptyState title="Not available for your role" detail={narrowedAdmin(me) ? MSP_WIDE_NARROWED : "Only admins with access to all customers can manage users."} /></div>
         </Card>
       </div>
     );

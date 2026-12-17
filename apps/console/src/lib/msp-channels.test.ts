@@ -49,6 +49,7 @@ describe("testResultText", () => {
 });
 
 describe("channelErrorText", () => {
+  it("403 FORBIDDEN says only an admin with access to all customers can do this", () => expect(channelErrorText(fail("FORBIDDEN"), { what: "Adding a channel" })).toBe("Only an admin with access to all customers can do this. Nothing was changed."));
   it("429 shows the wait in seconds (rounded up)", () => expect(channelErrorText(fail("RATE_LIMITED", { retryAfterSec: 41.2 }), { what: "Sending a test" })).toMatch(/42 seconds/));
   it("429 without a number still says to wait", () => expect(channelErrorText(fail("RATE_LIMITED"), { what: "x" })).toMatch(/wait a minute/i));
   it("429 with 1 second is singular", () => expect(channelErrorText(fail("RATE_LIMITED", { retryAfterSec: 1 }), { what: "x" })).toMatch(/1 second\b/));

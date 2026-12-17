@@ -17,6 +17,7 @@
 SEV-1·2는 Major Incident. 유효 값은 `SEV-1`~`SEV-5`뿐(`is_valid_severity`).
 - 근거: AAM `docs/ALARM-RULES.md:341-357`, `backend/common/alarm_registry.py:336-338`
 - 채널 열은 문서 정의이며 AAM 라우터가 그대로 강제하는지는 확인하지 않았다 (추정: 채널 조건으로 구현).
+- **새 허브의 호출 규칙은 이 표의 채널 열이 아니라 D-72를 따른다(12/17).** 채널은 고객 호출 순서가 정한다. SEV-4·5는 업무 시간(D-46)에만 호출하고, 그 밖의 호출은 다음 업무 시간 09:00으로 미룬다. SEV-5도 "로그만"이 아니라 인시던트로 만든다.
 
 ### V-2. 메트릭별 기본 등급(레지스트리)
 `_DEFAULT_SEVERITY` dict. 예: SEV-1 StatusCheckFailed·StatusCheckFailed_Application·HealthyHostCount·TunnelState·ConnectionState·HealthCheckStatus·ActiveControllerCount·ClusterStatusRed / SEV-2 ELB5XX·HTTPCode_ELB_5XX_Count·CLB5XX·Errors·UnHealthyHostCount·Api5XXError·DatabaseMemoryUsagePercentage 등 / SEV-3 CPU·Memory·Disk·Free*·ReplicaLag·DaysToExpiry 등 / SEV-4 지연·4XX·BurstCreditBalance / SEV-5 연결·요청 수·바이트.

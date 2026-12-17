@@ -4,6 +4,7 @@
  */
 import { MAX_ALL_RESPONDERS } from "./call-order/limits";
 import { errorText, type ErrorContext, type Failure } from "./errors";
+import { MSP_WIDE_FORBIDDEN } from "./msp-wide";
 import type { TemplateBlocking, TemplateBlockReason, TemplateEffect, TemplatePreview } from "./api/types";
 
 export const NAME_MAX = 80;
@@ -100,6 +101,7 @@ export function saveGate(args: { admin: boolean; roleWhy: string; saved: Draft; 
 /** The sentence for a failed template action: the shared words (lib/errors.ts) plus the cases that only exist here. */
 export function templateErrorText(f: Failure, ctx: ErrorContext & { name?: string } = {}): string {
   switch (f.code) {
+    case "FORBIDDEN": return MSP_WIDE_FORBIDDEN;
     case "ALREADY_EXISTS": return `Not saved. A template named “${ctx.name ?? "that name"}” already exists. Nothing was changed. Choose a different name.`;
     case "CUSTOMER_TERMINATED": return `Not changed. ${ctx.where ?? "This customer"} is terminated and keeps its data as it is. Nothing was changed.`;
     case "NOT_FOUND": return "Not found. The template or the customer may have been removed. Reload the page.";

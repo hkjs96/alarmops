@@ -78,7 +78,7 @@
    ?pgbouncer=true&connection_limit=1
    ```
    - 주소에 이미 `?`가 있으면 `?` 대신 `&`로 이어 붙인다.
-4. `DIRECT_URL`(포트 5432)에는 아무것도 붙이지 않는다.
+4. `DIRECT_URL`(포트 5432)에는 아무것도 붙이지 않는다(`sslmode`가 없으면 `require`로 본다). `sslmode`를 직접 넣었다면 `require` 이상이어야 한다. `disable`·`allow`·`prefer`면 `dev-db`가 거부한다.
 5. 완성한 두 주소를 비밀번호 관리자에 같이 저장한다.
 
 > **참고** "Direct connection"이라고 적힌 주소(`db.<프로젝트ID>.supabase.co`)도 포트가 5432다. 하지만 IPv6 전용이라 GitHub Actions에서는 접속이 안 된다. `DIRECT_URL`에는 Session 방식 주소를 쓴다.
@@ -92,7 +92,7 @@
    - 어디서: `dev` 환경 화면의 **Environment secrets** → **Add environment secret**
    - 값: 이름은 글자 그대로여야 한다.
      - `DEV_DATABASE_URL` : 3단계의 `DATABASE_URL` (포트 6543, 끝에 `?pgbouncer=true&connection_limit=1`)
-     - `DEV_DIRECT_URL` : 3단계의 `DIRECT_URL` (포트 5432)
+     - `DEV_DIRECT_URL` : 3단계의 `DIRECT_URL` (포트 5432). `sslmode`를 넣었다면 `require` 이상
 3. 필수 승인자는 **두지 않는다**(D-59 개정 12/15, 개발 DB 한정).
    - 어디서: 같은 화면의 **Required reviewers**(필수 승인자). 켜져 있으면 체크를 끄고 저장한다.
    - 효과: `db/prisma/`나 `db/sql/roles.sql`·`db/sql/tick-cron.sql` 변경이 main에 병합되면 `dev-db`가 승인 없이 바로 개발 DB에 적용된다.
@@ -233,6 +233,13 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 - 뜻: `roles.sql`이 적용됐고 세 DB 사용자의 권한이 기대값과 모두 같다.
 - 할 일: 없음
 
+요약의 `All checked privileges`를 펼치면 행 종류가 이렇다. 표의 `target`·`privilege` 칸으로 무엇을 본 행인지 알 수 있다. 값은 모두 `db/scripts/roles-expected.mjs`에서 읽는다.
+- 테이블·열 행: `SELECT`·`INSERT`·`UPDATE`·`DELETE`·`TRUNCATE`·`REFERENCES`·`TRIGGER`. 허용된 테이블마다 한 줄이다
+- `(role)` 행: `LOGIN`·`CREATEDB`·`CONNECTION LIMIT`(20)·`BYPASSRLS`·`SUPERUSER`·`CREATEROLE`·`REPLICATION`·`INHERIT`·`MEMBER OF ANY ROLE`(다른 역할의 구성원이 아님)
+- `(any object)` `WITH GRANT OPTION`: 세 사용자 중 누구도 자기 권한을 남에게 넘길 수 없다(테이블·열·스키마·데이터베이스·함수·타입·기본 권한 ACL을 본다. 언어·FDW·외부 서버·large object ACL은 보지 않는다)
+- `database` `CONNECT`·`TEMP`: 데이터베이스 접속과 임시 테이블 권한. 둘 다 `t`가 정상이다(`PUBLIC` 기본값. `roles.sql`은 건드리지 않는다). `TEMP=t`는 역할이 임시 테이블(TEMP 테이블)을 만들 수 있다는 뜻이다
+- `schema public`·`(other tables)`: `public` 스키마 사용만 되고 만들 수는 없으며, 목록 밖 테이블에는 어떤 권한도 없다
+
 **빨간 X, roles 단계에서 `roles.sql was not applied`**
 - 뜻: `roles.sql` 실행이 실패했다. 한 트랜잭션이라 DB 권한은 바뀌지 않았다. 마이그레이션은 이미 적용됐다.
 - 할 일: 로그의 해당 단계 내용을 허브에 전달
@@ -242,8 +249,8 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 - 할 일: 표의 다른 행을 허브에 전달. 임의로 `GRANT`·`REVOKE`하지 않는다
 
 **빨간 X, roles 단계에서 `roles.sql was not run and the privileges were not checked`**
-- 뜻: `DEV_DIRECT_URL`이 없거나 모양이 틀렸거나, 러너에 `psql`이 없다. `roles.sql`은 실행되지 않았고 권한도 확인하지 않았다. 마이그레이션은 상관없다.
-- 할 일: 요약의 이유를 본다. 시크릿 문제면 4단계 2번대로 고친 뒤 다시 실행한다. `psql`이 없다는 문구면 허브에 알린다
+- 뜻: `DEV_DIRECT_URL`이 없거나 모양이 틀렸거나, 러너에 `psql`(`/usr/bin/psql`)이 없다. 호스트가 `localhost`가 아닌데 `sslmode`가 `disable`·`allow`·`prefer`일 때도 같은 문구가 나온다(요약에 `sslmode`가 적힌다). `roles.sql`은 실행되지 않았고 권한도 확인하지 않았다. 마이그레이션은 상관없다.
+- 할 일: 요약의 이유를 본다. 시크릿 문제면 4단계 2번대로 고친 뒤 다시 실행한다. `sslmode` 문구면 주소 끝을 `?sslmode=require`로 바꿔 시크릿을 다시 저장한다. `psql`이 없다는 문구면 허브에 알린다
 
 **빨간 X, 요약에 `privileges could not be checked` 또는 `stopped on an unexpected error`**
 - 뜻: 권한을 확인하는 질의나 스크립트 자체가 실패했다. **권한이 다르다는 뜻이 아니다**(그때는 `privileges differ`가 나온다).
@@ -257,7 +264,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 - 뜻: 마이그레이션과 1분 틱 등록이 모두 성공했다.
 - 할 일: GO-LIVE 3-5의 4번으로 TickHeartbeat 확인
 
-**빨간 X, 마지막 단계(틱 등록)에서 `tick was not registered`, `CONSOLE_ORIGIN … is not https://<host>`, `DEV_DIRECT_URL … is missing` 또는 `psql was not found`**(같은 원인이면 roles 단계도 위 `roles.sql was not run`으로 함께 실패한다)
+**빨간 X, 마지막 단계(틱 등록)에서 `tick was not registered`, `CONSOLE_ORIGIN … is not https://<host>`, `DEV_DIRECT_URL … is missing`, `sslmode … is below require` 또는 `psql was not found`**(같은 원인이면 roles 단계도 위 `roles.sql was not run`으로 함께 실패한다)
 - 뜻: 마이그레이션은 이미 적용됐다. 틱 작업(cron)만 바뀌지 않았다. 위 "Apply migrations" 실패와 다르다.
 - 할 일: GO-LIVE "막혔을 때" 표의 해당 행을 따르고 고친 뒤 다시 실행해도 된다(다시 해도 틱은 1개만 남는다)
 - 참고: roles 단계가 실패해도 틱 단계는 돈다(두 단계는 서로 막지 않는다). `Status after`·`Applied migrations` 단계가 실패해도 마이그레이션이 적용됐으면 틱 단계는 돈다. 마이그레이션이 실패하면 roles·틱 둘 다 건너뛴다. 하나라도 실패하면 실행은 빨간색이다

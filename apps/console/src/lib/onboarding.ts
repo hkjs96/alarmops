@@ -5,6 +5,7 @@
 import type { AccountCapabilities, AccountRecord, AccountRoleKey, AccountRoleStatus, AccountStatus, ChannelState, VerifyChannel } from "./api/types";
 import { errorLine, type Failure } from "./errors";
 import { kstDateTime } from "./format";
+import { MSP_WIDE_FORBIDDEN } from "./msp-wide";
 
 /* ------------------------------------------------------------------------------------------------ login domains */
 const DOMAIN_RE = /^(?=.{3,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -40,6 +41,9 @@ export function onboardingError(f: Failure, what: OnboardingWhat, nowMs = Date.n
       if (field(f) === "name") return `Give the ${what === "contact" ? "person" : what} a name of 1 to 80 characters.`;
       if (field(f) === "email") return "That e-mail address does not look right. Use name@example.com.";
       if (field(f) === "phone") return "That phone number does not look right. Use digits, for example 010-1234-5678.";
+      break;
+    case "FORBIDDEN":
+      if (what === "customer") return MSP_WIDE_FORBIDDEN;
       break;
     case "ALREADY_EXISTS":
       if (field(f) === "loginDomains") return "Another customer already uses one of these login domains. A domain can belong to one customer.";
