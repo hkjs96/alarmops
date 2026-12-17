@@ -91,11 +91,11 @@ const NIGHT = {
 const USAGE = { rotationId: "rot_night", customers: [] };
 const shiftsOf = (rows: Row[]) => ({ rotationId: "rot_night", version: 4, cadence: "DAILY", handover: { minute: 540 }, from: NOW, to: "2027-01-11T00:00:00Z", rows });
 
-interface Mount { role?: Role; contactId?: string | null; rows?: Row[] }
+interface Mount { role?: Role; contactId?: string | null; rows?: Row[]; mspWide?: boolean }
 function mount(o: Mount = {}) {
   const contactId = o.contactId === undefined ? HAEUN : o.contactId;
   const node = (rows: Row[]) => (
-    <ShellContext.Provider value={{ user: { id: "u", name: "U", role: o.role ?? "OPERATOR", contactId, mspWide: true }, sel: {}, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
+    <ShellContext.Provider value={{ user: { id: "u", name: "U", role: o.role ?? "OPERATOR", contactId, mspWide: o.mspWide ?? true }, sel: {}, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
       <RotationsScreen rotations={[NIGHT]} staff={STAFF} usage={USAGE as never} shifts={shiftsOf(rows) as never} />
     </ShellContext.Provider>
   );
@@ -635,5 +635,45 @@ describe("the preview of an edit points to the right places", () => {
     expect(text).toContain("People › Leave & replace");
     expect(text).not.toContain("change them with cover or swap.");
     expect(container.querySelectorAll("a[href*=leave]")).toHaveLength(0);
+  });
+});
+
+describe("an ADMIN whose range is narrowed (GET /me mspWide=false) on an MSP rotation (#393: the server answers 403 FORBIDDEN to a request; to Accept/Decline unless asked)", () => {
+  const NARROWED_WHY = /Accounts limited to some customers cannot change MSP-wide settings/;
+
+  it("Cover or swap and Swap with me are off on every row, with the narrowed reason in the row, and pressing opens no form", async () => {
+    mount({ role: "ADMIN", mspWide: false });
+    const bs = screen.getAllByRole("button", { name: /^(Cover or swap|Swap with me)$/ });
+    expect(bs.length).toBeGreaterThan(0);
+    for (const b of bs) {
+      expect(off(b)).toBe(true);
+      expect(b).not.toHaveAttribute("disabled");
+      const why = document.getElementById(b.getAttribute("aria-describedby")!)!;
+      expect(b.closest('[data-testid="rot-shift-row"]')!.contains(why)).toBe(true);
+      expect(why.textContent).toMatch(NARROWED_WHY);
+      await press(b);
+    }
+    expect(screen.queryByTestId("rot-req-form")).toBeNull();
+    expect(A.request).not.toHaveBeenCalled();
+  });
+
+  it("a request asked of someone else: Accept and Decline are off with the narrowed reason; one asked of me is on and goes out", async () => {
+    mount({ role: "ADMIN", contactId: HAEUN, mspWide: false, rows: baseRows({ 2: [P1, P2] }) });
+    for (const name of ["Accept", "Decline"]) {
+      const other = within(bannerOf("ov_p1")).getByRole("button", { name });
+      expect(off(other), `${name} of ov_p1 (asked of jiwoo)`).toBe(true);
+      expect(bannerOf("ov_p1").textContent).toMatch(NARROWED_WHY);
+      expect(on(within(bannerOf("ov_p2")).getByRole("button", { name })), `${name} of ov_p2 (asked of me)`).toBe(true);
+    }
+    A.accept.mockResolvedValue({ ok: true, data: { id: "ov_p2", status: "ACCEPTED" } });
+    await pressThrough(within(bannerOf("ov_p2")).getByRole("button", { name: "Accept" }));
+    expect(A.accept).toHaveBeenCalledTimes(1);
+    expect(A.accept.mock.calls[0]!.slice(0, 2)).toEqual(["rot_night", "ov_p2"]);
+  });
+
+  it("the same ADMIN with mspWide=true keeps every button on (the rule is the range, not the role)", () => {
+    mount({ role: "ADMIN", contactId: HAEUN, mspWide: true, rows: baseRows({ 2: [P1, P2] }) });
+    expect(on(btn(1, "Cover or swap")!)).toBe(true);
+    expect(on(within(bannerOf("ov_p1")).getByRole("button", { name: "Accept" }))).toBe(true);
   });
 });
