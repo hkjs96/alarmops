@@ -62,6 +62,10 @@ test('#380 static: every direct-run script uses the shared entry check, none com
     assert.match(t, /isEntryStrict\(import\.meta\.url, process\.argv\[1\]\)/, f);
     assert.doesNotMatch(t, /import\.meta\.url === pathToFileURL/, f);
   }
+  for (const f of [...SCRIPTS, 'pg-guard.mjs']) {
+    const t = readFileSync(join(here, f), 'utf8');
+    assert.doesNotMatch(t, /\bisEntry\(/, `${f}: calls the fail-open isEntry directly`);
+  }
 });
 
 test('#380 each script, started as `node script` from a symlink, still runs (not a silent exit 0)', () => {
@@ -71,6 +75,8 @@ test('#380 each script, started as `node script` from a symlink, still runs (not
     symlinkSync(join(here, 'preflight-vars.mjs'), link);
     const r = spawnSync(process.execPath, [link], { encoding: 'utf8', env: { PATH: process.env.PATH } });
     assert.doesNotMatch(r.stdout + r.stderr, /entry check failed/);
-    assert.ok(r.stdout.length + r.stderr.length > 0 || r.status !== 0, 'the script ran');
+    // With an empty environment preflight-vars really runs: fixed heading, exit 1. A silent exit 0 fails both.
+    assert.match(r.stdout, /## preflight: 변수\(central\)/);
+    assert.equal(r.status, 1);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

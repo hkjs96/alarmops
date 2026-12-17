@@ -1,4 +1,4 @@
-// Shared by dev-roles.mjs and register-tick.mjs (#349): which psql is started and which sslmode is accepted. Pure helpers, no output.
+// Shared by dev-roles.mjs and register-tick.mjs (#349): which psql is started and which sslmode is accepted. Helpers only; the one output is the entry check's `::error::entry check failed` (entry-guard.mjs).
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -64,4 +64,4 @@ export function runPsql(psql, args, options = {}) {
   }
 }
 
-export { isEntry, isEntryStrict } from './entry-guard.mjs';
+export { isEntryStrict } from './entry-guard.mjs';
