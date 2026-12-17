@@ -307,7 +307,10 @@ class RoleShape(unittest.TestCase):
                                         "AWS::IAM::ManagedPolicy", "AWS::IAM::ManagedPolicy", "AWS::IAM::ManagedPolicy",
                                         "AWS::IAM::ManagedPolicy", "AWS::IAM::ManagedPolicy", "AWS::IAM::Role", "AWS::IAM::Role",
                                         "AWS::IAM::ManagedPolicy", "AWS::IAM::Role",
-                                        "AWS::Lambda::Function", "AWS::Logs::LogGroup"]))
+                                        "AWS::Lambda::Function", "AWS::Logs::LogGroup",
+                                        # [기존 기대 변경] #135 PR-2b: +3 IAM::Role (CentralRole, RemediatorCallerRole, VercelConsoleRole;
+                                        # import template of the roles customer accounts trust). Still an exact multiset.
+                                        "AWS::IAM::Role", "AWS::IAM::Role", "AWS::IAM::Role"]))
 
     def test_outputs(self):
         for o in ("DeployCentralRoleArn", "DeployBusRoleArn", "PermissionsBoundaryArn", "GitHubOidcProviderArn",
