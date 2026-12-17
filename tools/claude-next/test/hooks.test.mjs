@@ -434,3 +434,43 @@ test('guard: sha rule does not let a separate command supply the sha (#394)', ()
   ok(guardBash(`gh api -X PUT ${MERGE} -f sha=${SHA} && gh api repos/o/r/pulls/392`));
   ok(guardBash(`gh api repos/o/r/pulls/392 && gh api -X PUT ${MERGE} -f sha=${SHA}`));
 });
+
+// ---------------- #394 review fixes (security [차단] 1, 2 and [권고]) ----------------
+test('guard: -X=PUT and --method=PUT are read as PUT (#394)', () => {
+  for (const c of [`gh api -X=PUT ${MERGE}`, `gh api -X=put ${MERGE}`, `gh api --method=PUT ${MERGE}`, `gh api ${MERGE} -X=PUT -f merge_method=squash`]) denied(guardBash(c), c);
+  ok(guardBash(`gh api -X=PUT ${MERGE} -f sha=${SHA}`));
+  ok(guardBash(`gh api --method=PUT ${MERGE} -f sha=${SHA}`));
+  ok(guardBash(`gh api -X=GET ${MERGE}`));
+});
+
+test('guard: variable or command-substitution path with a possible PUT is blocked unless a literal sha is present (#394)', () => {
+  for (const c of [
+    'P=repos/o/r/pulls/1/merge; gh api -X PUT "$P"',
+    'gh api -X PUT "$P"',
+    'gh api -X PUT $(echo repos/o/r/pulls/1/merge)',
+    'gh api -X PUT `echo repos/o/r/pulls/1/merge`',
+    'gh api -X PUT "repos/o/r/pulls/${N}/merge"',
+    'gh api --method PUT repos/o/r/pulls/$N/merge',
+    'gh api -XPUT "$P" -f merge_method=squash',
+    'gh api -X "$M" "$P"',
+  ]) denied(guardBash(c), c);
+  // decided behaviour: a literal 40-hex sha in the same call lets a variable path through (the pin still holds)
+  ok(guardBash(`gh api -X PUT "$P" -f sha=${SHA}`));
+  ok(guardBash(`P=repos/o/r/pulls/1/merge; gh api -X PUT "$P" -f sha=${SHA}`));
+  // a variable sha does not count
+  denied(guardBash('gh api -X PUT "$P" -f sha=$S'));
+  // no PUT possible: GET or no method with a variable path, or a variable only in a field value or header
+  ok(guardBash('gh api "$P"'));
+  ok(guardBash('gh api -X GET "$P"'));
+  ok(guardBash('gh api -X PUT repos/o/r/issues/1/labels -f "name=$X"'));
+  ok(guardBash('gh api -X POST repos/o/r/issues/1/comments -F body=@"$F"'));
+});
+
+test('guard: GraphQL merge mutations are blocked (#394)', () => {
+  for (const c of [
+    `gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:"X"}) { clientMutationId } }'`,
+    `gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:"X"}) { clientMutationId } }'`,
+    `gh api graphql -F query=@q.graphql -f x=mergePullRequest`,
+  ]) denied(guardBash(c), c);
+  ok(guardBash(`gh api graphql -f query='query { viewer { login } }'`));
+});
