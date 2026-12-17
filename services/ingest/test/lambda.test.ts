@@ -130,6 +130,13 @@ describe('eventbridge entry', () => {
     expect(out).toEqual({ queued: 1 });
     expect(q.sent).toHaveLength(1);
   });
+  it('#376: the entry passes the runtime store as recordRejection (an unmapped account leaves one rejection row)', async () => {
+    const m = memStore();
+    const h = makeEventBridgeEntry(async () => runtimeOf(m, new FakeQueue()), silent, silent);
+    expect(await h(cwEvent('999999999999'))).toEqual({ queued: 0 });
+    expect((m as any).rejections).toHaveLength(1);
+    expect((m as any).rejections[0]).toMatchObject({ reason: 'account_unmapped', awsAccountId: '999999999999' });
+  });
   it('ignores other event types and rethrows init failures (async retry + rule DLQ)', async () => {
     const h = makeEventBridgeEntry(async () => runtimeOf(), silent, silent);
     expect(await h({ ...(cwEvent('1') as object), source: 'aws.ec2' } as never)).toEqual({ queued: 0 });
