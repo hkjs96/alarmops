@@ -32,7 +32,8 @@ test('#380 entryDecision: run / import / fail', async () => {
 test('#380 isEntryStrict: same file name but no real-path match exits 1 with ::error::entry check failed and no path', () => {
   const r = probe(join(here, 'dev-roles.mjs'), '/secret-dir/dev-roles.mjs');
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /::error::entry check failed/);
+  assert.match(r.stderr, /::error::entry check failed/);
+  assert.doesNotMatch(r.stdout, /entry check failed/); // stdout is captured into $GITHUB_OUTPUT / $(...) by the workflows
   assert.doesNotMatch(r.stdout + r.stderr, /secret-dir/);
   assert.doesNotMatch(r.stdout, /reached/);
 });
@@ -62,6 +63,7 @@ test('#380 static: every direct-run script uses the shared entry check, none com
     const t = readFileSync(join(here, f), 'utf8');
     assert.match(t, /isEntryStrict\(import\.meta\.url, process\.argv\[1\]\)/, f);
     assert.doesNotMatch(t, /import\.meta\.url === pathToFileURL/, f);
+    assert.doesNotMatch(t, /argv\[1\]\s*===\s*fileURLToPath/, f);
   }
   for (const f of [...SCRIPTS, 'pg-guard.mjs']) {
     const t = readFileSync(join(here, f), 'utf8');
