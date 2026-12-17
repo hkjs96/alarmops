@@ -2,7 +2,7 @@
 
 D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/<환경>.json`)에 두고 PR로 바꾸게 한다. 이 문서는 어떤 변수가 그 파일에 들어가고 어떤 변수는 들어가지 않는지, 파일 형식, 파일에 절대 넣지 않는 것을 정한다.
 
-> **지금 상태 (1부, #333):** 설정 파일과 검사기(`.github/scripts/check-config.mjs`)만 있다. **2부(#391) 전까지 이 파일은 배포에 쓰이지 않는다.** 배포는 지금처럼 GitHub `central` 환경 변수와 Vercel 변수를 읽는다. 변수를 넣는 사람 절차(GO-LIVE 4-2·4-5·5-2, SETUP-VERCEL 8-3)는 그대로다.
+> **지금 상태 (2부 PR-A, #391):** `deploy-central`이 설정 파일을 읽는다(`resolve-config.mjs`, 아래 "배포가 설정을 읽는 방법"). `deploy-console`은 아직 설정 파일을 쓰지 않는다(PR-B). 스택 출력을 콘솔 변수로 자동 연결하는 일(b)도 아직이다(PR-C, D2=A). 그래서 Vercel 변수와 GO-LIVE 4-5·5-2, SETUP-VERCEL 8-3의 사람 절차는 그대로다. 중앙 배포에 쓰는 사람 입력 변수는 지금처럼 `central` 환경에 넣는다(입력 위치는 아직 결정 대기: #391 D5, 아래 "사람 입력 키").
 
 ## 분류
 
@@ -12,6 +12,19 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | b | 인프라 출력 (중앙 스택 출력에서 나온다) | 넣지 않는다 (2부에서 배포가 출력에서 받는다) |
 | c | 업무·환경 설정 | **넣는다** (`values`, 값을 아직 모르면 `pending`, 일부러 끄면 `off`) |
 | d | 부트스트랩·신뢰 정책 입력 | 넣지 않는다 (배포 전에 있어야 하거나, 바꾸면 신뢰 정책이 바뀐다) |
+
+## 사람 입력 키 (c 가운데 5개)
+
+12/17 사용자 결정: 회사 도메인 값은 공개 저장소의 설정 파일에 넣지 않고 사람이 GitHub 환경 변수·Vercel 변수로 입력한다. D4: `DLQ_OPS_ROLE_ARN`도 사람 입력이다(리소스 정책의 입력이라 PR 병합만으로 바뀌면 안 된다).
+
+- `CONSOLE_ORIGIN`: Vercel 변수에 입력한다. 파일에서는 항상 `pending`(필수라 `off` 불가).
+- `SSO_ALLOWED_DOMAINS`: GitHub `central` 변수와 Vercel 변수에 같은 값을 입력한다. 파일에서는 항상 `pending`(필수라 `off` 불가).
+- `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`: GitHub `central` 변수와 Vercel 변수에 입력한다. 파일에서는 `pending` 또는 `off`.
+- `DLQ_OPS_ROLE_ARN`: GitHub `central` 변수에 입력한다. 파일에서는 `pending` 또는 `off`.
+
+- 파일의 `values`에 이 키가 있으면 검사기가 `human-input-key`로 실패한다. 파일에는 이 키들이 `pending`(또는 선택 키의 `off`)으로만 있다.
+- 배포는 이 값을 사람 변수에서만 읽고, 파일 값으로 덮어쓰지 않는다. 읽은 값에는 파일 키와 같은 형식 검사와 비밀 규칙을 적용한다(이메일·계정 ID 규칙만 뺀다: 도메인·주소·ARN이기 때문이다). ARN 세 개(`SES_IDENTITY_ARN`, `ALARM_TOPIC_ARN`, `DLQ_OPS_ROLE_ARN`)의 계정은 `CENTRAL_DEPLOY_ROLE_ARN`의 계정과 같아야 한다(`account-mismatch`).
+- `SSO_ALLOWED_DOMAINS`·`SES_*`는 GitHub와 Vercel에 사람이 두 번 넣는 일이 남는다. `deploy-console`은 `central` 환경 변수를 읽을 수 없어 두 값이 같은지 배포가 확인하지 못한다. **두 곳에 같은 값을 넣었는지 사람이 확인한다.** (값 비교는 후속 이슈로 둔다.)
 
 ## 변수표 (이름 31개)
 
@@ -52,6 +65,29 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `AWS_PARTITION` | Vercel | c | 선택 | `aws`·`aws-cn`·`aws-us-gov` |
 
 개수: GitHub 12 = c 7 · d 5, Vercel 22 = a 6 · b 7 · c 9. 겹치는 3개를 빼면 이름은 31개이고 c는 13개다.
+
+### `REMEDIATION_EXECUTION`과 `BUS_ALLOWLIST_GUARD`
+
+- `REMEDIATION_EXECUTION`은 **닫는 방향** 키다(D3). 설정 파일 경로로만 `true`가 된다. `pending`·`off`면 배포는 `false`를 명시해 넘긴다. 사람 변수 `REMEDIATION_EXECUTION=true`는 어디에 있든 배포를 실패시킨다(`human-var-opens`). **`true`로 바꾸는 PR은 security 검토를 받고, Slack 승인 경로가 실제로 동작한다는 증거(승인 경로 시험 결과 링크)를 PR 본문에 붙인다.**
+- `BUS_ALLOWLIST_GUARD`는 기능 플래그다(D-68): `true`면 계정 삭제 전에 버스 허용 목록 제거를 요구한다(보호가 켜짐). 닫는 방향 키가 아니다. 켜는 시점은 #327 H2 이후이고 PR로 정한다.
+
+## 배포가 설정을 읽는 방법 (`deploy-central`, 2부 PR-A)
+
+`.github/scripts/resolve-config.mjs central`이 `config/dev.json`과 사람 입력 변수에서 선택 파라미터 7개(`SesIdentityArn`, `SesFromAddress`, `SsoAllowedDomains`, `AlarmTopicArn`, `CentralBusName`, `DlqOpsRoleArn`, `RemediationExecution`)를 **전부** 정해서 파일로 쓴다. 값이 어디에도 없으면 템플릿 기본값(빈 문자열 또는 `alarmops-central`·`false`)을 명시해 넘긴다. 변수를 지우면 파라미터가 "넘기지 않음"이 아니라 기본값으로 바뀐다(이전에는 스택에 이전 값이 남을 수 있었다).
+
+키마다 주인은 한 곳이다.
+
+| 파일에서 | 같은 이름의 사람 변수가 |
+|---|---|
+| `values` | 값이 같으면 경고(`shadowed-by-human-var`, 값은 안 찍는다), 다르면 배포 실패(`human-var-differs`) |
+| `off` | 비어 있지 않으면 값이 같아도 실패(`human-var-on-off-key`) |
+| `pending` (사람 입력 키가 아닌 키) | 있으면 그 값을 쓴다. 없으면 템플릿 기본값 |
+| `pending` (사람 입력 키) | 사람 변수만 읽는다 |
+
+- 배포는 설정 파일을 PR 시점 외에 **배포 시점에 다시 검사**한다(`checks`·`plan` 잡의 `check-config.mjs`, 그리고 해석기 자체).
+- `plan`은 만든 변경 세트의 파라미터가 해석 결과와 같은지 비교하고, `apply`는 변경 세트의 파라미터를 처리된 템플릿의 `Parameters` 전체 이름과 비교하고(해석기가 관리하지 않는 파라미터는 이름만), 파일이 정하는 값이 파일과 같은지 본다. 사람 변수는 `apply`에서 다시 읽지 않는다.
+- 해석기 출력에는 값도, 값의 해시도 없다. 성공은 `resolve-config ok <명령> names=N` 한 줄(앞에 이름·코드만 있는 경고)이고 실패는 `::error::resolve-config <이름> <코드>`다. 코드: `human-var-differs`, `human-var-on-off-key`, `human-var-opens`, `bad-format`, `account-mismatch`, `untrimmed-value`, `ses-pair`, `ses-domain-mismatch`, `param-missing`, `param-unexpected`, `param-differs`, `config-value-differs`와 검사기의 코드.
+- `check-config.mjs`·`config-schema.mjs`·`resolve-config.mjs`를 바꾸는 PR은 security 검토 대상이다(검사를 약화시키거나 값을 출력할 수 있다).
 
 설정 파일에 나오면 실패하는 **금지 키**는 `MOCK_API`, `E2E_ALLOW_MOCK` 두 개다(SETUP-VERCEL 8-3 마지막 행).
 
@@ -99,13 +135,15 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `email` | `SES_FROM_ADDRESS`의 역할 주소 외 이메일 모양 |
 | `sso-address` | `awsapps.com`, `portal.sso.*`, `identitycenter` 주소 |
 | `externalid`, `uuid` | ExternalId(키·값에 `externalid`, `external_id`, `external-id`) 또는 UUID 모양 |
-| `account-id` | 다른 숫자에 붙지 않은 12자리 숫자 |
+| `account-id` | 다른 숫자에 붙지 않은 12자리 숫자. `,`·`+`·`=`를 포함해 영숫자가 아닌 문자로 쪼갠 숫자(`1234,5678,9012`)도 같다 |
+| `long-digits` | 13자리 이상 이어진 숫자(계정 ID를 품을 수 있다). 32자리 이상은 `high-entropy` |
+| `human-input-key` | `values`에 있는 사람 입력 키 |
 
 예외는 `GOOGLE_CLIENT_ID` 하나다. 값이 위 전용 형식에 **완전히** 맞을 때만 `account-id`와 `high-entropy`를 면제하고, 다른 규칙은 그대로 적용한다.
 
 ### 계정 ID 자리표시자
 
-실제 계정 ID는 파일에 넣지 않는다. ARN 값의 계정 자리에는 `{CENTRAL_ACCOUNT_ID}`를 쓴다. 2부가 이미 있는 값(중앙 스택 출력 `CentralAccountId` 또는 `CENTRAL_DEPLOY_ROLE_ARN`)으로 바꿔 넣는다. 계정 ID는 비밀이 아니지만 노출되면 계정 열거·피싱·혼동된 대리인 시도의 표적 정보가 되고, 배포 때 이미 있는 값에서 얻을 수 있어 저장소에 둘 이유가 없다. 자리표시자는 ARN 키 세 개(`SES_IDENTITY_ARN`, `ALARM_TOPIC_ARN`, `DLQ_OPS_ROLE_ARN`)의 계정 자리에서만 허용한다.
+실제 계정 ID는 파일에 넣지 않는다. ARN 값의 계정 자리에는 `{CENTRAL_ACCOUNT_ID}`를 쓴다. 배포가 `CENTRAL_DEPLOY_ROLE_ARN`의 계정으로 바꿔 넣는다(2부 PR-A). 계정 ID는 비밀이 아니지만 노출되면 계정 열거·피싱·혼동된 대리인 시도의 표적 정보가 되고, 배포 때 이미 있는 값에서 얻을 수 있어 저장소에 둘 이유가 없다. 자리표시자는 ARN 키 세 개(`SES_IDENTITY_ARN`, `ALARM_TOPIC_ARN`, `DLQ_OPS_ROLE_ARN`)의 계정 자리에서만 허용한다.
 
 ## 검사
 

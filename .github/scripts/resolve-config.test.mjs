@@ -246,10 +246,10 @@ test('B1: a failure prints names and codes only, never the value', () => {
 
 // ---- plan: compare the resolver output with the change set --------------------------------------------------------------
 const csParams = (over = {}, drop = []) => JSON.stringify([
-  ...Object.entries({ ...DEFAULTS, ...over }).filter(([k]) => !drop.includes(k)).map(([k, v]) => ({ ParameterKey: k, ParameterValue: v })),
+  ...Object.entries({ ...DEFAULTS, ...over }).map(([k, v]) => ({ ParameterKey: k, ParameterValue: v })),
   { ParameterKey: 'VercelTeamSlug', ParameterValue: 'team' },
   { ParameterKey: 'LogRetentionDays', ParameterValue: '30' },
-]);
+].filter((p) => !drop.includes(p.ParameterKey)));
 const expectedFile = (over = {}) => Object.entries({ ...DEFAULTS, ...over }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
 
 test('compare: identical managed values pass; other parameters in the change set are ignored', () => {

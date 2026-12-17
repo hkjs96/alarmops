@@ -21,6 +21,9 @@ export const CONFIG_KEYS = Object.keys(CLASSES).filter((k) => CLASSES[k] === 'c'
 export const REQUIRED_KEYS = ['CONSOLE_ORIGIN', 'TRUSTED_PROXY', 'GOOGLE_CLIENT_ID', 'SSO_ALLOWED_DOMAINS'];
 export const GITHUB_VARS = ['CENTRAL_DEPLOY_ROLE_ARN', 'VERCEL_OIDC_PROVIDER_ARN', 'VERCEL_TEAM_SLUG', 'VERCEL_PROJECT_NAME', 'SAM_ARTIFACT_BUCKET',
   'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'SSO_ALLOWED_DOMAINS', 'ALARM_TOPIC_ARN', 'CENTRAL_BUS_NAME', 'DLQ_OPS_ROLE_ARN', 'REMEDIATION_EXECUTION'];
+// Keys a person types into GitHub / Vercel variables (12/17 user decision: company domains stay out of the public repository; D4: the
+// DLQ ops role feeds a resource policy). They are `pending` in the file forever (or `off` when optional), never in `values`.
+export const HUMAN_INPUT_KEYS = ['CONSOLE_ORIGIN', 'SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'DLQ_OPS_ROLE_ARN'];
 export const TOP_KEYS = ['version', 'env', 'values', 'pending', 'off'];
 export const ROLE_LOCAL_PARTS = ['noreply', 'no-reply', 'alarmops', 'alerts', 'notifications', 'ops'];
 export const PLACEHOLDER = '{CENTRAL_ACCOUNT_ID}';
@@ -35,21 +38,25 @@ const PH = '\\{CENTRAL_ACCOUNT_ID\\}';
 // Exactly 12 digits (the project number): check-config.test.mjs requires an 11-digit variant to be refused, not exempted.
 export const GOOGLE_CLIENT_ID_RE = /^[0-9]{12}-[a-z0-9]{32}\.apps\.googleusercontent\.com$/;
 const ROLE = ROLE_LOCAL_PARTS.join('|');
-const FORMATS = {
+// `acct` is the account part of the ARN keys: the placeholder in the file, 12 digits for a value a person typed (HUMAN_FORMATS).
+// Both must keep the capture groups the same: group 1 = partition, SES_IDENTITY_ARN group 2 = identity domain, SES_FROM_ADDRESS group 1 = domain.
+const makeFormats = (acct) => ({
   CONSOLE_ORIGIN: new RegExp(`^https://${DOMAIN}$`),
   TRUSTED_PROXY: /^1$/,
   DATABASE_POOLER: /^(transaction|direct)$/,
   GOOGLE_CLIENT_ID: GOOGLE_CLIENT_ID_RE,
   SSO_ALLOWED_DOMAINS: new RegExp(`^${DOMAIN}(?:,${DOMAIN})*$`),
-  SES_IDENTITY_ARN: new RegExp(`^arn:${PART}:ses:${REGION}:${PH}:identity/(${DOMAIN})$`),
+  SES_IDENTITY_ARN: new RegExp(`^arn:${PART}:ses:${REGION}:${acct}:identity/(${DOMAIN})$`),
   SES_FROM_ADDRESS: new RegExp(`^(?:${ROLE})@(${DOMAIN})$`),
-  ALARM_TOPIC_ARN: new RegExp(`^arn:${PART}:sns:${REGION}:${PH}:[A-Za-z0-9_-]{1,256}$`),
+  ALARM_TOPIC_ARN: new RegExp(`^arn:${PART}:sns:${REGION}:${acct}:[A-Za-z0-9_-]{1,256}$`),
   CENTRAL_BUS_NAME: /^[A-Za-z0-9._-]{1,64}$/,
-  DLQ_OPS_ROLE_ARN: new RegExp(`^arn:${PART}:iam::${PH}:role/(?:[A-Za-z0-9_+=,.-]+/)*[A-Za-z0-9_+=,.-]{1,64}$`),
+  DLQ_OPS_ROLE_ARN: new RegExp(`^arn:${PART}:iam::${acct}:role/(?:[A-Za-z0-9_+=,.-]+/)*[A-Za-z0-9_+=,.-]{1,64}$`),
   REMEDIATION_EXECUTION: /^(true|false)$/,
   BUS_ALLOWLIST_GUARD: /^true$/,
   AWS_PARTITION: /^(aws|aws-cn|aws-us-gov)$/,
-};
+});
+export const FORMATS = makeFormats(PH);
+export const HUMAN_FORMATS = makeFormats('(?:[0-9]{12})');
 const ARN_KEYS = ['SES_IDENTITY_ARN', 'ALARM_TOPIC_ARN', 'DLQ_OPS_ROLE_ARN'];
 
 // ---- forbidden content (applied to every value, key name and pending/off item) -----------------------------------------
@@ -68,30 +75,38 @@ const RULES = [
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
 const ACCOUNT_ID_RE = /(?<![0-9])[0-9]{12}(?![0-9])/;
 const DIGITS_LONG_RE = /[0-9]{32,}/;
+const DIGITS_13_RE = /[0-9]{13,}/; // an account id is exactly 12 digits; a longer run can carry one (security recommendation 2 on #406)
 
 function highEntropy(s) {
   for (const m of s.matchAll(/[A-Za-z0-9+/=]{32,}/g)) if (/[A-Za-z]/.test(m[0]) && /[0-9]/.test(m[0])) return true;
   return false;
 }
 
-/** Reason codes of the forbidden-content rules for one string. `key` is set for a value (exemptions), absent for a key name or list item. */
-function contentCodes(s, key) {
+/**
+ * Reason codes of the forbidden-content rules for one string. `key` is set for a value (exemptions), absent for a key name or list item.
+ * `human: true` is for a value a person typed into a variable (resolve-config.mjs): company domains and addresses are expected there, so the
+ * email and account-id rules (and the split-digit check built on them) are left out; secret shapes, long digit runs and the rest stay.
+ */
+export function contentCodes(s, key, { human = false } = {}) {
   const codes = [];
   for (const [code, re] of RULES) if (re.test(s)) codes.push(code);
   const exempt = key === 'GOOGLE_CLIENT_ID' && GOOGLE_CLIENT_ID_RE.test(s); // the exact public format only: account-id and high-entropy
   if (!exempt && highEntropy(s)) codes.push('high-entropy');
-  if (EMAIL_RE.test(s)) {
+  if (!human && EMAIL_RE.test(s)) {
     const roleAddress = key === 'SES_FROM_ADDRESS' && FORMATS.SES_FROM_ADDRESS.test(s);
     if (!roleAddress) codes.push('email');
   }
-  if (!exempt && ACCOUNT_ID_RE.test(s)) codes.push('account-id');
-  // Split-up digits (1234-5678-9012, 123456.789012): run the number rules once more on the string without - _ . and white space.
-  const flat = s.replace(/[-_.\s]/g, '');
-  if (!exempt && flat !== s) {
+  if (!exempt && !human && ACCOUNT_ID_RE.test(s)) codes.push('account-id');
+  // Split-up digits (1234-5678-9012, 1234,5678,9012, 1234+5678=9012): run the number rules once more on the string without any
+  // non-alphanumeric character (security recommendation 1 on #406: `, + =` were missing from the old `[-_.\s]`).
+  const flat = s.replace(/[^A-Za-z0-9]/g, '');
+  if (!exempt && !human && flat !== s) {
     if (ACCOUNT_ID_RE.test(flat) && !codes.includes('account-id')) codes.push('account-id');
     if (DIGITS_LONG_RE.test(flat) && !codes.includes('high-entropy')) codes.push('high-entropy');
+    if (DIGITS_13_RE.test(flat) && !DIGITS_LONG_RE.test(flat) && !codes.includes('long-digits')) codes.push('long-digits');
   }
   if (!exempt && DIGITS_LONG_RE.test(s) && !codes.includes('high-entropy')) codes.push('high-entropy');
+  else if (!exempt && DIGITS_13_RE.test(s) && !DIGITS_LONG_RE.test(s) && !codes.includes('long-digits')) codes.push('long-digits');
   return codes;
 }
 
@@ -149,6 +164,7 @@ export function checkConfigText(fileName, text) {
     note(name);
     placed[section].add(name);
     if (section === 'off' && REQUIRED_KEYS.includes(name)) add(loc, 'required-off');
+    if (section === 'values' && HUMAN_INPUT_KEYS.includes(name)) add(loc, 'human-input-key');
     return true;
   }
 

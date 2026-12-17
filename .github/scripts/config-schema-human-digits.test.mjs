@@ -51,6 +51,20 @@ test('keys that are not human-input still accept values (CENTRAL_BUS_NAME, ALARM
   assert.deepEqual(r.problems, []);
 });
 
+// The 1st part tests use `ok` that tolerates human-input-key, so the negative format cases of these keys are kept here.
+test('format rules of the human-input keys still reject bad values (bad-format next to human-input-key)', () => {
+  for (const [k, v] of [
+    ['SSO_ALLOWED_DOMAINS', '*.example.com'], ['SSO_ALLOWED_DOMAINS', 'a.example.com, b.example.com'], ['SSO_ALLOWED_DOMAINS', 'Example.COM'],
+    ['CONSOLE_ORIGIN', 'http://console.example.com'], ['CONSOLE_ORIGIN', 'https://console.example.com/'],
+    ['SES_FROM_ADDRESS', 'someone@example.com'], ['SES_IDENTITY_ARN', `arn:aws:ses:ap-northeast-2:${PH}:identity/someone@example.com`],
+    ['DLQ_OPS_ROLE_ARN', `arn:aws:sqs:ap-northeast-2:${PH}:role/x`], ['DLQ_OPS_ROLE_ARN', `arn:aws:iam::${ACC}:role/x`],
+  ]) {
+    const c = codes(check({ values: { [k]: v } }), `values.${k}`);
+    assert.ok(c.includes('bad-format') || c.includes('account-id'), `${k}: ${c.join()}`);
+    assert.ok(c.includes('human-input-key'), k);
+  }
+});
+
 // ---- digit rules --------------------------------------------------------------------------------------------------------
 const digitProblems = (value) => codes(check({ values: { CENTRAL_BUS_NAME: value } }), 'values.CENTRAL_BUS_NAME');
 

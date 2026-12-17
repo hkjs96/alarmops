@@ -1254,6 +1254,11 @@ D-60에서 쓰는 방식:
   - Vercel OIDC 신뢰 정책 입력(`VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`)은 부트스트랩으로 두고 설정 파일에 넣지 않는다(신뢰 정책 변경은 사람 단계).
   - 계정 ID는 설정 파일에 넣지 않고 `{CENTRAL_ACCOUNT_ID}` 자리표시자를 쓴다.
   - 1부(#333): 설정 파일·스키마 검사·CI. 2부(#391): 배포 연결. 2부 전까지 설정 파일은 배포에 쓰이지 않는다.
+- **보충 (12/17, 2부 #391)**
+  - **사람 입력 키**: `CONSOLE_ORIGIN`, `SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`(회사 도메인이 든다)와 `DLQ_OPS_ROLE_ARN`(리소스 정책 입력)은 공개 저장소의 설정 파일에 값을 넣지 않고 사람이 GitHub 환경 변수·Vercel 변수로 입력한다. 설정 파일에서는 항상 `pending`이다(선택 키는 `off` 가능). 배포는 이 값을 사람 변수에서만 읽고 파일 값으로 덮어쓰지 않는다. (사용자 결정 12/17 08:45, `DLQ_OPS_ROLE_ARN`은 D4)
+  - **같은 이름이 양쪽에 있을 때**: 파일 `values`와 사람 변수는 값이 같으면 경고, 다르면 배포 실패. `off` 키에 비어 있지 않은 사람 변수는 항상 실패. `REMEDIATION_EXECUTION`은 설정 파일 경로로만 열 수 있고 사람 변수 `true`는 실패(D3). `BUS_ALLOWLIST_GUARD`는 기능 플래그(D-68)다.
+  - **스택 출력의 콘솔 전달(#330)**: `DescribeStacks` 전용 읽기 OIDC 역할을 bootstrap 스택에 둔다(D2=A, 사용자 결정 12/17, PR-C). 신뢰 정책 변경이라 사람 단계가 따른다.
+  - **한 번만 입력하지 못하는 값**: `SSO_ALLOWED_DOMAINS`·`SES_*`는 GitHub와 Vercel에 두 번 입력하고, 같은 값인지는 사람이 확인한다.
 - **바뀌는 것**: 배포 워크플로, `docs/SETUP-VERCEL.md`, GO-LIVE 4-2·4-5·5-2, D-09 개발 원칙 4번(개정 표시).
 - **확정일**: 12/14 (사용자 결정: "중앙 계정에서 콘솔을 위한 것 말고 나머지는 코드로 처리하는 방향". 이슈 #333)
 

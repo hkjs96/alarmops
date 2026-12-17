@@ -145,7 +145,7 @@
 
 ### 2-1. main 브랜치 보호 (5분)
 
-- [ ] main 브랜치 보호(Rulesets): PR 필수, 필수 검사 `test`, `e2e`, `e2e-live`, `db`, `engine`, `infra` — **PoC 동안 보류**(12/7 사용자 결정). 대신 에이전트의 main 직접 푸시는 guard hook이 막고, 허브는 CI가 통과한 커밋에서만 `sha`를 지정해 병합하며, `human` PR은 사용자 승인 뒤에만 병합한다. 파일럿 전에 다시 정한다.
+- [ ] main 브랜치 보호(Rulesets): PR 필수, 필수 검사 `test`, `e2e`, `e2e-live`, `db`, `engine`, `infra` — **PoC 동안 보류**(12/7 사용자 결정). 대신 에이전트의 main 직접 푸시는 guard hook이 막고, 허브는 CI가 통과한 커밋에서만 `sha`를 지정해 병합하며, `human` PR은 사용자 승인 뒤에만 병합한다. 파일럿 전에 다시 정한다. 다시 켤 때 **"Require review from Code Owners"도 켜는지 확인한다**(`.github/CODEOWNERS`의 `config/`·워크플로·스크립트 소유 규칙은 이것이 켜져 있어야 강제된다).
 
 > **참고** 화면별 설명은 `docs/SETUP-SUPABASE.md` 9단계
 
@@ -637,7 +637,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 ### 4-2. [사람] GitHub 환경과 변수 (스크립트 한 번, 10분)
 
-> 설정 파일(`config/`, D-69) 연결(#391) 전까지는 아래 변수 입력 절차를 그대로 따른다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
+> 설정 파일(`config/`, D-69, #391 PR-A) 연결 뒤에도 아래 변수 입력 절차는 같다. 달라진 것은 `deploy-central`이 `config/dev.json`을 읽는다는 것과 충돌 규칙이다(`docs/CONFIG-VARIABLES.md` "배포가 설정을 읽는 방법"). 회사 도메인류(`SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `DLQ_OPS_ROLE_ARN`)는 설정 파일에 넣지 않고 이 표대로 사람이 `central` 환경 변수에 넣는다. 설정 파일 `values`에 있는 키와 같은 이름의 변수를 남겨 두면 값이 같을 때 경고, 다를 때 실패한다. `REMEDIATION_EXECUTION`은 변수로 `true`를 넣지 않는다(설정 파일 PR로만 켠다: security 검토와 Slack 승인 경로 증거가 필요). 변수 분류는 `docs/CONFIG-VARIABLES.md`.
 
 어디서: 본인 터미널(저장소 관리자 권한으로 `gh` 로그인, 본인이 연 SSO 세션). 환경은 CloudFormation으로 만들 수 없어서 스크립트로 한다.
 
@@ -904,6 +904,13 @@ http://localhost:3107/auth/dev-login?as=admin
 | 콘솔 "The check could not be queued", CloudTrail `AssumeRoleWithWebIdentity` AccessDenied, `identityProvider`가 `…/oidc.vercel.com/<팀>` | 신뢰 정책이 다른 공급자를 가리킨다. `aws iam get-role --role-name AlarmOpsCentral-VercelConsole`의 `Federated`와 조건 키를 본다. GitHub `central` 환경 변수 `VERCEL_OIDC_PROVIDER_ARN`을 실제 공급자 ARN(Team이면 `…/oidc.vercel.com/<팀>`)으로 바꾸고 deploy-central을 Run workflow로 다시 돌린다. 신뢰 정책이 바뀌므로 먼저 `infra/aws/deploy-role-policy.md` 4장의 임시 권한(`AlarmOpsDeployCentral-TrustChange`)을 붙인다. 단 `AlarmOpsCentral-VercelConsole`은 배포 역할 `DenyTrustAnchorRoles`가 막으므로(#135 PR-2a, 부트스트랩 갱신 뒤) 임시 권한으로도 못 바꾼다. 그때는 사람이 bootstrap 스택으로 바꾼다 |
 | deploy-central `apply`가 `UPDATE_ROLLBACK_FAILED`, 알림 메일 `iam-denied` `UpdateAssumeRolePolicy` AccessDenied | 신뢰 정책 변경에 임시 권한이 없었다. (부트스트랩 갱신(H0) 뒤부터 `AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`은 `DenyTrustAnchorRoles` 때문에 임시 권한으로도 안 된다. 이 세 역할을 deploy-central로 바꾸지 않는다.) 임시 권한을 붙이고 `aws cloudformation continue-update-rollback --stack-name alarmops-central`(리소스 건너뛰지 않음) → `UPDATE_ROLLBACK_COMPLETE` 확인 → Run workflow로 다시 배포 → 임시 권한 삭제. **세 역할 중 하나가 원인이면(H0 뒤 `central.yaml`이 그 역할을 바꾼 경우, 예: `VercelConsole` 인라인 정책)** 알림 메일·CloudTrail에 `iam-denied`와 대상 역할 이름(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)이 나오고 임시 권한을 붙여도 같은 오류다(명시적 Deny가 이긴다). 이때는 임시 권한을 붙이지 말고 그 역할을 바꾸는 변경을 되돌리는 PR을 병합해 다시 배포한다. 스택이 `UPDATE_ROLLBACK_FAILED`이면 `continue-update-rollback`에서 그 역할 리소스를 건너뛰고(`--resources-to-skip`) 실패 원인을 확인한 뒤 사람이 부트스트랩 스택으로 그 역할을 맞춘다 |
 | `plan`: `SesFromAddress is required when SesIdentityArn is set` | `SES_FROM_ADDRESS`도 같이 넣는다 |
+| `plan`: `resolve-config <이름> human-var-differs` | 설정 파일 `values`의 값과 `central` 환경 변수의 값이 다르다. 파일이 맞으면 변수를 지우고, 변수가 맞으면 설정 파일을 PR로 고친다 |
+| `plan`: `resolve-config <이름> human-var-on-off-key` | 설정 파일에서 `off`인 키에 변수가 남아 있다. 변수를 지운다(끄려는 뜻이면 비어 있어야 한다) |
+| `plan`: `resolve-config REMEDIATION_EXECUTION human-var-opens` | `central` 환경 변수 `REMEDIATION_EXECUTION`이 `true`다. 변수를 지우거나 `false`로 둔다. 켜려면 설정 파일 PR(security 검토) |
+| `plan`: `resolve-config <이름> bad-format`·`account-mismatch`·`untrimmed-value` | 변수 값의 형식이 틀렸거나 앞뒤 공백이 있거나, ARN의 계정이 배포 역할 계정과 다르다. 이름만 보인다. 4-2의 값 규칙대로 고친다 |
+| `plan`: `resolve-config <이름> ses-pair`·`ses-domain-mismatch` | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`를 같이 넣고, 보내는 주소의 도메인이 identity 도메인이거나 그 하위여야 한다 |
+| `plan`·`apply`: `resolve-config <파라미터> param-differs`·`config-value-differs`·`param-missing`·`param-unexpected` | 변경 세트가 해석 결과 또는 설정 파일과 다르다. 승인한 값이 바뀌었다는 뜻이다. 실행하지 말고 `deploy-central`을 새로 실행한다 |
+| `gate`: `deploy_gate: the commit to deploy is not a 40 character lowercase hex sha` | `ci` 실행의 커밋 정보가 비었다. 새로 실행한다 |
 | `apply`: 예약 동시성 관련 실패 | Lambda 동시 실행 한도가 140 미만이다. 4-1의 5번 |
 | `apply`: 코드 검증 단계에서 권한 거부 | 배포 역할에 `cloudformation:GetTemplate`이나 SAM 버킷 `s3:GetObject`가 없다. 4-1의 3번 |
 | `apply`가 건너뛰어짐, 요약에 `no changes` | 바뀐 것이 없다. 정상이다 |

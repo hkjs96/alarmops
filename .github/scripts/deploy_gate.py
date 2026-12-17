@@ -16,9 +16,12 @@ the commit is read from the run's display_title, which must be exactly `<workflo
   diff <base>..<head> fails    -> deploy   (fail-safe)
   a changed file matches regex -> deploy
   otherwise                    -> skip (also when base == head: nothing new)
-Environment: EVENT (github.event_name), HEAD_SHA (commit to deploy), GITHUB_REPOSITORY, GITHUB_RUN_ID (excluded),
-GH_TOKEN (GITHUB_TOKEN with `actions: read`), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY. Writes `deploy=true|false`. Never exits non-zero
-on a judgement problem: the answer is then deploy=true.
+Environment: EVENT (github.event_name), HEAD_SHA (commit to deploy), GITHUB_SHA (the commit of a manual run), GITHUB_REPOSITORY,
+GITHUB_RUN_ID (excluded), GH_TOKEN (GITHUB_TOKEN with `actions: read`), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
+Writes `deploy=true|false` and `sha=<40 hex>` (#391 required condition 1): the commit every later job checks out. For a workflow_run
+it is HEAD_SHA (the commit ci succeeded for), for a manual run GITHUB_SHA. A sha that is not 40 lowercase hex characters makes the gate
+FAIL (exit 1, nothing written to GITHUB_OUTPUT), so no deploy job can start with an empty or odd ref (an empty checkout ref means the
+latest main). A judgement problem (API, git) still never fails the gate: the answer is then deploy=true.
 """
 import json
 import os
@@ -95,31 +98,37 @@ def main(argv, env):
     noop_job = rest[0] if rest else None
     out = env.get("GITHUB_OUTPUT")
 
+    event = env.get("EVENT")
+    head = env.get("HEAD_SHA", "") if event == "workflow_run" else env.get("GITHUB_SHA", "")
+    if not SHA_RE.fullmatch(head):
+        # fail closed: a deploy job would otherwise check out an unpinned ref
+        print("::error::deploy_gate: the commit to deploy is not a 40 character lowercase hex sha")
+        return 1
+
     def emit(deploy, reason):
         print(reason)
-        for f, line in ((out, f"deploy={'true' if deploy else 'false'}"), (env.get("GITHUB_STEP_SUMMARY"), reason)):
+        for f, lines in ((out, [f"deploy={'true' if deploy else 'false'}", f"sha={head}"]), (env.get("GITHUB_STEP_SUMMARY"), [reason])):
             if f:
                 with open(f, "a", encoding="utf-8") as fh:
-                    fh.write(line + "\n")
+                    for line in lines:
+                        fh.write(line + "\n")
+        return 0
 
-    if env.get("EVENT") != "workflow_run":
+    if event != "workflow_run":
         return emit(True, "Manual run; deploying.")
-    head = env.get("HEAD_SHA", "")
     repo = env.get("GITHUB_REPOSITORY", "")
     try:
-        if not SHA_RE.fullmatch(head):
-            raise ValueError("HEAD_SHA is not a commit sha")
         runs = gh_json(f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&status=success&per_page=50")["workflow_runs"]
         base = find_base(runs, lambda i: gh_json(f"repos/{repo}/actions/runs/{i}/jobs?per_page=100")["jobs"],
                          deploy_job, workflow.removesuffix(".yml"), env.get("GITHUB_RUN_ID"), noop_job)
         deploy, reason = decide(base, head, git_is_ancestor, git_changed_files, path_re)
     except Exception as e:  # any failure to judge deploys
         deploy, reason = True, f"Cannot judge ({type(e).__name__}: {e}); deploying (fail-safe)."
-    emit(deploy, reason)
+    return emit(deploy, reason)
 
 
 if __name__ == "__main__":
     if len(sys.argv) not in (4, 5):
         print(__doc__.split("\n")[1], file=sys.stderr)
         sys.exit(2)
-    main(sys.argv[1:], os.environ)
+    sys.exit(main(sys.argv[1:], os.environ))

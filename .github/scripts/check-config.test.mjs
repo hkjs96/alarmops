@@ -102,7 +102,15 @@ function check(config, { name = 'dev.json', text, args = [] } = {}) {
   writeFileSync(join(dir, name), text ?? canon(config));
   return runCli(['--dir', dir, ...args]);
 }
-const ok = (r, msg) => assert.equal(r.status, 0, `${msg ?? ''}\n${r.out}`);
+// [기존 기대 변경 #391 PR-A] Five keys (CONSOLE_ORIGIN, SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN, SES_FROM_ADDRESS, DLQ_OPS_ROLE_ARN) may no longer sit in
+// `values` (human-input-key, config-schema-human-digits.test.mjs). The tests below that put a VALID value of such a key into `values` check the
+// key's own format rules, so a result whose only problems are human-input-key counts as ok here. Negative format cases for these keys are
+// repeated against checkConfigText in config-schema-human-digits.test.mjs, so a `fail` below cannot pass only because of human-input-key.
+const onlyHumanInput = (r) => {
+  const errs = r.stdout.split('\n').filter((l) => l.startsWith('::error::config-check ') && !/ FAIL problems=/.test(l));
+  return errs.length > 0 && errs.every((l) => / human-input-key$/.test(l));
+};
+const ok = (r, msg) => { if (r.status === 1 && onlyHumanInput(r)) return; assert.equal(r.status, 0, `${msg ?? ''}\n${r.out}`); };
 const fail = (r, msg) => {
   assert.equal(r.status, 1, `${msg ?? ''}\n${r.out}`);
   assert.match(r.stdout, /^::error::config-check /m, `the checker itself must report the failure\n${r.out}`); // not a crash of a missing script
@@ -212,7 +220,8 @@ test('baseline: all 13 (c) keys pending is valid; a valid mix of values passes',
   ok(check(cfg()));
   const all = check(cfg({ values: { ...VALID } }));
   ok(all, 'all 13 values');
-  assert.ok(lines(all).includes('config-check ok dev.json values=13 pending=0 off=0'), all.out);
+  // [기존 기대 변경 #391 PR-A] was: the ok summary line `values=13`. The five human-input keys are now refused in values, one problem each.
+  assert.equal(lines(all).filter((l) => / human-input-key$/.test(l)).length, 5, all.out);
   assertFormat(all);
 });
 

@@ -43,6 +43,12 @@ run-name: deploy-central ${{ github.event.workflow_run.head_sha || github.sha }}
 # Variables are `central` ENVIRONMENT variables (Settings -> Environments -> central -> Variables), not repository
 # variables: only jobs that passed the environment's rules can read them. None of them is a secret. The DB connection
 # strings are never passed here; a person puts them into the Secrets Manager secrets this stack creates.
+# Settings come from the config file (D-69, #391): config/dev.json (CONFIG_FILE below) through .github/scripts/resolve-config.mjs. The file
+# decides business/environment settings; company domains, the SES identity and the DLQ ops role are typed by a person into variables of
+# this environment (they stay `pending` in the file). resolve-config.mjs writes ALL seven optional stack parameters, with the template
+# default where nothing is set (an update never keeps an old value of a parameter that is not passed). The change set is checked against that
+# file in `plan`, and `apply` checks the change set's own Parameters against the processed template before it executes it.
+# Values reach the shell through `env:` only; no `run:` block contains an expression. A hash of the values is never printed.
 # Actions are pinned to full commit SHAs (tag in the comment). Dependabot (.github/dependabot.yml) proposes updates.
 
 on:
@@ -62,6 +68,7 @@ concurrency:
 
 env:
   AWS_REGION: ap-northeast-2
+  CONFIG_FILE: config/dev.json
   STACK_NAME: alarmops-central
   BUS_STACK_NAME: alarmops-central-bus
 
@@ -79,6 +86,7 @@ jobs:
       actions: read
     outputs:
       deploy: ${{ steps.paths.outputs.deploy }}
+      sha: ${{ steps.paths.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,7 +99,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/scripts/deploy_gate.py deploy-central.yml apply '^(infra/aws/|services/|packages/(core|api|store-sql)/|package[^/]*\.json$|\.github/workflows/deploy-central\.yml$|\.github/scripts/(bundle_manifest|check_trust_principals)\.py$)' plan
+        run: python3 -I .github/scripts/deploy_gate.py deploy-central.yml apply '^(infra/aws/|services/|packages/(core|api|store-sql)/|config/|package[^/]*\.json$|\.github/workflows/deploy-central\.yml$|\.github/scripts/(bundle_manifest|check_trust_principals)\.py$|\.github/scripts/(check-config|config-schema|resolve-config)\.mjs$)' plan
 
   build:
     needs: gate
@@ -103,9 +111,16 @@ jobs:
     outputs:
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
     steps:
+      # The gate outputs the commit to deploy (deploy_gate.py: HEAD_SHA of ci for workflow_run, GITHUB_SHA for a manual run) and fails
+      # itself when that is not 40 hex. This job checks it again BEFORE it uses it: an empty checkout ref would mean "latest main".
+      - name: Check the commit to deploy is a full sha
+        env:
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the gate did not output a 40 character commit sha"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -167,22 +182,32 @@ jobs:
     permissions:
       contents: read
     steps:
+      # The gate outputs the commit to deploy (deploy_gate.py: HEAD_SHA of ci for workflow_run, GITHUB_SHA for a manual run) and fails
+      # itself when that is not 40 hex. This job checks it again BEFORE it uses it: an empty checkout ref would mean "latest main".
+      - name: Check the commit to deploy is a full sha
+        env:
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the gate did not output a 40 character commit sha"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       # Every package, including transitive ones, with its sha256 (generated with uv pip compile --generate-hashes).
       - run: pip install --require-hashes -r infra/requirements-ci.txt
+      # The config file at the deployed commit, checked again here (it was checked in ci before the merge). No value is printed.
+      - name: Check the config files
+        run: node .github/scripts/check-config.mjs
       - name: cfn-lint
         run: cfn-lint infra/aws/central.yaml infra/aws/central-bus.yaml infra/customer-stack/template.yaml
       - name: Template structure tests
         run: python -m unittest discover -s infra/test -v
 
   plan:
-    needs: [build, checks]
+    needs: [gate, build, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: central
@@ -195,9 +220,16 @@ jobs:
       changeset: ${{ steps.cs.outputs.changeset }}
       mode: ${{ steps.cs.outputs.mode }}
     steps:
+      # The gate outputs the commit to deploy (deploy_gate.py: HEAD_SHA of ci for workflow_run, GITHUB_SHA for a manual run) and fails
+      # itself when that is not 40 hex. This job checks it again BEFORE it uses it: an empty checkout ref would mean "latest main".
+      - name: Check the commit to deploy is a full sha
+        env:
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the gate did not output a 40 character commit sha"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       # Download and verify BEFORE any AWS credential exists in this job. No npm, no pip anywhere in this job.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -227,6 +259,22 @@ jobs:
             python3 -I "$v" check-dir "${pair#*=}" "$art/manifest/${pair%%=*}.sha256"
           done
           echo "Verified artifact, manifest sha256 $EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+      # Before any AWS credential: the config file and the human-entered values become the stack parameters (a 0600 file in the runner's temp
+      # directory). The step prints names and codes only. The variables are the ones this workflow always read; the resolver decides which
+      # one wins over the file and fails when they disagree (docs/CONFIG-VARIABLES.md).
+      - name: Check the config files
+        run: node .github/scripts/check-config.mjs
+      - name: Resolve the stack parameters from the config file
+        env:
+          CENTRAL_DEPLOY_ROLE_ARN: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
+          SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
+          SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
+          SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
+          ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
+          CENTRAL_BUS_NAME: ${{ vars.CENTRAL_BUS_NAME }}
+          DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}
+          REMEDIATION_EXECUTION: ${{ vars.REMEDIATION_EXECUTION }}
+        run: node .github/scripts/resolve-config.mjs central --config "$CONFIG_FILE" --out "$RUNNER_TEMP/central-params.txt"
       - name: Check the required variables are set
         env:
           ROLE: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
@@ -263,29 +311,22 @@ jobs:
           VERCEL_OIDC_PROVIDER_ARN: ${{ vars.VERCEL_OIDC_PROVIDER_ARN }}
           VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
           VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
-          SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
-          SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
-          SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
-          ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
-          CENTRAL_BUS_NAME: ${{ vars.CENTRAL_BUS_NAME }}
-          DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}
-          REMEDIATION_EXECUTION: ${{ vars.REMEDIATION_EXECUTION }}
           SAM_ARTIFACT_BUCKET: ${{ vars.SAM_ARTIFACT_BUCKET }}
         run: |
+          set -euo pipefail
           params=(
             "VercelOidcProviderArn=${VERCEL_OIDC_PROVIDER_ARN}"
             "VercelTeamSlug=${VERCEL_TEAM_SLUG}"
             "VercelProjectName=${VERCEL_PROJECT_NAME}"
           )
-          # Optional variables: only passed when set. On a first run the template defaults apply; on an update the tool may keep the
-          # stack's previous value of a parameter that is not passed, so clearing a variable does not necessarily clear the parameter.
-          [ -n "$SES_IDENTITY_ARN" ] && params+=("SesIdentityArn=${SES_IDENTITY_ARN}")
-          [ -n "$SES_FROM_ADDRESS" ] && params+=("SesFromAddress=${SES_FROM_ADDRESS}")
-          [ -n "$SSO_ALLOWED_DOMAINS" ] && params+=("SsoAllowedDomains=${SSO_ALLOWED_DOMAINS}")
-          [ -n "$ALARM_TOPIC_ARN" ] && params+=("AlarmTopicArn=${ALARM_TOPIC_ARN}")
-          [ -n "$CENTRAL_BUS_NAME" ] && params+=("CentralBusName=${CENTRAL_BUS_NAME}")
-          [ -n "$DLQ_OPS_ROLE_ARN" ] && params+=("DlqOpsRoleArn=${DLQ_OPS_ROLE_ARN}")
-          [ -n "$REMEDIATION_EXECUTION" ] && params+=("RemediationExecution=${REMEDIATION_EXECUTION}")
+          # The seven optional parameters are ALL passed (resolve-config.mjs), the template default where nothing is set. The file is read
+          # line by line, never evaluated. sam's parameter parser refuses `Key=` and accepts `Key=""` (checked in aws-sam-cli 1.175).
+          mapfile -t lines < "$RUNNER_TEMP/central-params.txt"
+          [ "${#lines[@]}" -eq 7 ] || { echo "::error::expected 7 resolved parameters"; exit 1; }
+          for line in "${lines[@]}"; do
+            name="${line%%=*}"; value="${line#*=}"
+            if [ -z "$value" ]; then params+=("${name}=\"\""); else params+=("${name}=${value}"); fi
+          done
           sam deploy \
             --template-file infra/aws/central.yaml \
             --stack-name "$STACK_NAME" \
@@ -335,9 +376,18 @@ jobs:
             echo
             echo "Approve the \`apply\` job only after reading the IAM table. Role policy bodies: see the change set in the CloudFormation console."
           } >> "$GITHUB_STEP_SUMMARY"
+      # The change set must carry exactly the values the resolver wrote. Names and codes only; a value is never printed.
+      - name: Check the change set parameters against the resolved ones
+        if: steps.cs.outputs.changeset != ''
+        env:
+          CHANGESET: ${{ steps.cs.outputs.changeset }}
+        run: |
+          set -euo pipefail
+          aws cloudformation describe-change-set --change-set-name "$CHANGESET" --query Parameters --output json > "$RUNNER_TEMP/cs-params.json"
+          node .github/scripts/resolve-config.mjs compare --expected "$RUNNER_TEMP/central-params.txt" --actual "$RUNNER_TEMP/cs-params.json"
 
   apply:
-    needs: [build, plan]
+    needs: [gate, build, plan]
     if: github.ref == 'refs/heads/main' && needs.plan.outputs.changeset != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -347,9 +397,16 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # The gate outputs the commit to deploy (deploy_gate.py: HEAD_SHA of ci for workflow_run, GITHUB_SHA for a manual run) and fails
+      # itself when that is not 40 hex. This job checks it again BEFORE it uses it: an empty checkout ref would mean "latest main".
+      - name: Check the commit to deploy is a full sha
+        env:
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the gate did not output a 40 character commit sha"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       # Download and check the manifest BEFORE any AWS credential exists in this job. No npm, no pip in this job.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -396,6 +453,18 @@ jobs:
             case " $used " in *" $b "*) ;; *) echo "::error::bundle $b is not in the change set"; exit 1;; esac
           done
           echo "Verified: change set code = build output (manifest $EXPECTED)" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The change set is what runs, so it is what is checked: its Parameters must be exactly the template's parameters (processed template of
+      # the same change set), the values the config file decides must equal the file, and the owned values must have valid formats. The human
+      # variables are not read again; nothing here prints a value.
+      - name: Check the change set parameters
+        env:
+          CHANGESET: ${{ needs.plan.outputs.changeset }}
+          CENTRAL_DEPLOY_ROLE_ARN: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          aws cloudformation describe-change-set --change-set-name "$CHANGESET" --query Parameters --output json > "$RUNNER_TEMP/cs-params.json"
+          jq -r '.Parameters | keys[]' "$RUNNER_TEMP/processed.json" > "$RUNNER_TEMP/template-params.txt"
+          node .github/scripts/resolve-config.mjs verify --config "$CONFIG_FILE" --actual "$RUNNER_TEMP/cs-params.json" --template-names "$RUNNER_TEMP/template-params.txt"
       - name: Execute the approved change set
         id: execute
         env:
