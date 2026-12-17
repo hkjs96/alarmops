@@ -187,6 +187,11 @@ class PlanJob(unittest.TestCase):
         self.assertNotIn("params+=", run_of(st))
         self.assertIn("central-params.txt", run_of(st))
         self.assertIn("--no-execute-changeset", run_of(st))
+        # Fail closed when the resolver wrote nothing or not the ten lines (pr-auditor #418 advisory 1).
+        self.assertIn('[ -f "$RUNNER_TEMP/central-params.txt" ] || {', run_of(st))
+        self.assertIn('[ "${#params[@]}" -eq 10 ] || {', run_of(st))
+        self.assertIn('mapfile -t params < "$RUNNER_TEMP/central-params.txt"', run_of(st))
+        self.assertIn('--parameter-overrides "${params[@]}"', run_of(st))
 
     def test_vercel_oidc_check_still_runs_once_before_the_credentials(self):
         self.assertEqual(TEXT.count("check_vercel_oidc_params.py"), 1)
