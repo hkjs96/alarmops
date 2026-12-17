@@ -26,7 +26,7 @@ export function entryDecision(metaUrl, argv1) {
 export function isEntryStrict(metaUrl, argv1, exit = (c) => process.exit(c)) {
   const d = entryDecision(metaUrl, argv1);
   if (d === 'fail') {
-    console.log('::error::entry check failed');
+    console.error('::error::entry check failed');
     exit(1);
     return false;
   }

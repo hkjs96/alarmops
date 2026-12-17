@@ -758,6 +758,38 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       throw err;
     }
   }
+  async lastSlackLinkAttempt(contactId: string): Promise<Date | null> {
+    const [r] = await this.sql.query(`SELECT max("at") AS "at" FROM "AuditLog" WHERE "targetType" = 'Contact' AND "targetId" = $1 AND "action" IN ('contact.slack_linked', 'contact.slack_link_failed')`, [contactId]);
+    return r?.at ? new Date(r.at as string | Date) : null;
+  }
+  async slackUserIdInUse(slackUserId: string, exceptContactId: string): Promise<boolean> {
+    return (await this.sql.query(`SELECT 1 FROM "Contact" WHERE "slackUserId" = $1 AND "id" <> $2 LIMIT 1`, [slackUserId, exceptContactId])).length > 0;
+  }
+  async linkContactSlack(contactId: string, expectEmail: string, slackUserId: string, at: Date, audit: AuditTemplate, failAudit: (reason: 'not_eligible' | 'already_linked') => AuditTemplate): Promise<'LINKED' | 'NOT_ELIGIBLE' | 'ALREADY_LINKED' | 'BUSY'> {
+    const failure = async (tx: SqlExecutor, reason: 'not_eligible' | 'already_linked') => { await insertAudit(tx, { ...failAudit(reason), customerId: null, targetId: contactId }); return reason === 'not_eligible' ? 'NOT_ELIGIBLE' as const : 'ALREADY_LINKED' as const; };
+    try {
+      return await this.sql.transaction(async (tx) => {
+        const [c] = await tx.query(`SELECT "kind"::text AS "kind", "customerId", "active", "slackUserId", lower("email") AS "email", "emailVerifiedAt" FROM "Contact" WHERE "id" = $1 AND "customerId" IS NULL FOR UPDATE`, [contactId]);
+        const verified = !!c && !!c.emailVerifiedAt && new Date(c.emailVerifiedAt as string | Date).getTime() <= at.getTime();
+        if (!c || c.kind !== 'INTERNAL' || !c.active || c.slackUserId || c.email !== expectEmail || !verified) return failure(tx, 'not_eligible');
+        if ((await tx.query(`SELECT 1 FROM "Contact" WHERE "slackUserId" = $1 AND "id" <> $2 LIMIT 1`, [slackUserId, contactId])).length) return failure(tx, 'already_linked');
+        await tx.query(`UPDATE "Contact" SET "slackUserId" = $2, "slackVerifiedAt" = $3::timestamptz, "slackVerifiedVia" = 'EMAIL_LOOKUP', "updatedAt" = $3::timestamptz WHERE "id" = $1 AND "customerId" IS NULL`, [contactId, slackUserId, iso(at)]);
+        await insertAudit(tx, { ...audit, customerId: null, targetId: contactId });
+        return 'LINKED' as const;
+      });
+    } catch (err) {
+      if (isUniqueOn(err, 'Contact_slackUserId_key')) {
+        // the whole transaction rolled back (the aborted one cannot take another statement): the failure row goes in a new one
+        await this.sql.transaction((tx) => failure(tx, 'already_linked'));
+        return 'ALREADY_LINKED';
+      }
+      if (isBusyError(err, [])) return 'BUSY';
+      throw err;
+    }
+  }
+  async recordSlackLinkFailure(contactId: string, audit: AuditTemplate, customerId: string | null = null): Promise<void> {
+    await this.sql.transaction((tx) => insertAudit(tx, { ...audit, customerId, targetId: contactId }));
+  }
   async touchLastLogin(userId: string, at: Date): Promise<void> {
     await this.sql.query(`UPDATE "User" SET "lastLoginAt" = $2::timestamptz WHERE "id" = $1`, [userId, iso(at)]);
   }

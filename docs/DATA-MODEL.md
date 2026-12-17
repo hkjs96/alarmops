@@ -62,7 +62,7 @@
 | name | text | |
 | email, phone, slackUserId | text? | phone은 E.164 |
 | emailVerifiedAt, phoneVerifiedAt, slackVerifiedAt | timestamptz? | 주소가 바뀌면 null로 초기화(notification R9-1) |
-| emailVerifiedVia, phoneVerifiedVia, slackVerifiedVia | text? | `code, link, sso, slack-lookup, admin:<name>` |
+| emailVerifiedVia, phoneVerifiedVia, slackVerifiedVia | text? | `code, link, sso, EMAIL_LOOKUP, admin:<name>`(`slack-lookup`은 레거시 값으로 읽기만 하고 새로 쓰지 않는다. `EMAIL_LOOKUP` = 봇이 `users.lookupByEmail`로 찾고 DM 1통이 성공함, #332) |
 | active | bool default true | false면 담당 해석에서 빠지지만 배정 행은 유지(oncall R1-5) |
 | createdAt, updatedAt | | |
 

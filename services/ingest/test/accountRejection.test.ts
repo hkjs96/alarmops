@@ -138,6 +138,25 @@ describe('ingest rejects events of accounts it does not accept (#338)', () => {
     expect(t.logs.some((l) => l.level === 'warn' && l.msg === 'ingest.rejection_record_failed')).toBe(true);
   });
 
+  it('#376: after a recordRejection failure, no INSERT retry for 1 minute; one retry after; success starts the 1 hour window', async () => {
+    let calls = 0;
+    let failing = true;
+    let nowMs = new Date('2026-11-09T03:00:00Z').getTime();
+    const sources = { customerStatus: async () => 'ACTIVE', recordResidual: async () => {}, recordRejection: async () => { calls++; if (failing) throw new Error('slow'); } } as any;
+    const handler = makeEventBridgeHandler({ accounts: new AccountCustomerCache(async () => null) as any, queue: new FakeQueue(), sources, now: () => new Date(nowMs) });
+    for (let i = 0; i < 5; i++) { await handler(ev(UNM, `e${i}`)); nowMs += 5_000; } // 25 s, all rejected
+    expect(calls).toBe(1);
+    nowMs += 40_000; // 65 s after the failure
+    await handler(ev(UNM, 'late'));
+    expect(calls).toBe(2);
+    failing = false;
+    nowMs += 61_000;
+    await handler(ev(UNM, 'ok'));
+    expect(calls).toBe(3);
+    await handler(ev(UNM, 'again'));
+    expect(calls).toBe(3); // 1 hour window after success
+  });
+
   it('a normal account of an ACTIVE or SUSPENDED customer is queued once as before', async () => {
     for (const status of ['ACTIVE', 'SUSPENDED'] as const) {
       const t = setup({ status });
@@ -168,5 +187,42 @@ describe('account cache keeps customerId and disabled/purged together (#338)', (
     now = 700_000;
     expect(await c.get('1')).toEqual({ customerId: 'cus_1', disabled: true, purged: false }); // previous state kept
     await expect(c.get('2')).rejects.toThrow('db down');
+  });
+});
+
+describe('account cache max stale (#376)', () => {
+  it('a previous value older than 30 min past expiry is not used: the lookup error is thrown; the limit is a constructor argument', async () => {
+    let now = 0;
+    let fail = false;
+    const mk = (maxStale?: number) => new AccountCustomerCache(async () => { if (fail) throw new Error('db down'); return { customerId: 'cus_1', disabled: false, purged: false }; }, 300_000, () => now, maxStale);
+    const c = mk();
+    await c.get('1');
+    fail = true;
+    now = 300_000 + 30 * 60_000 - 1;
+    expect(await c.get('1')).toEqual({ customerId: 'cus_1', disabled: false, purged: false });
+    now = 300_000 + 30 * 60_000;
+    await expect(c.get('1')).rejects.toThrow('db down');
+    fail = false; now = 0;
+    const c2 = mk(60_000);
+    await c2.get('1');
+    fail = true;
+    now = 300_000 + 59_000;
+    await expect(c2.get('1')).resolves.toBeTruthy();
+    now = 300_000 + 60_000;
+    await expect(c2.get('1')).rejects.toThrow('db down');
+  });
+
+  it('clock moved backwards (age < 0): TTL and max stale are void; re-lookup, and on failure throw', async () => {
+    let now = 1_000_000;
+    let fail = false;
+    let calls = 0;
+    const c = new AccountCustomerCache(async () => { calls++; if (fail) throw new Error('db down'); return { customerId: 'cus_1', disabled: false, purged: false }; }, 300_000, () => now);
+    await c.get('1');
+    now = 500_000; // clock stepped back
+    await c.get('1');
+    expect(calls).toBe(2);
+    now = 100_000; // back again
+    fail = true;
+    await expect(c.get('1')).rejects.toThrow('db down');
   });
 });

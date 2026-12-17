@@ -11,14 +11,15 @@ import type { Role, RotationShiftOverride, RotationShiftRow } from "./api/types"
 import type { Failure } from "./errors";
 import { errorText } from "./errors";
 import { kstShort } from "./rotations";
+import { MSP_WIDE_NARROWED, narrowedAdmin } from "./msp-wide";
 
 import { HORIZON_DAYS, horizonOf } from "./override-horizon";
 export { HORIZON_DAYS, horizonOf };
 export const REQUEST_TTL_MS = 48 * 3_600_000;
 
-export interface OverrideUser { role: Role; kind?: "INTERNAL" | "CUSTOMER"; contactId?: string | null }
+export interface OverrideUser { role: Role; kind?: "INTERNAL" | "CUSTOMER"; contactId?: string | null; mspWide?: boolean }
 export type MyRole = "admin" | "operator" | "viewer";
-/** admin: ADMIN of the MSP (staff always see every customer, so there is no narrowed admin in the console). operator: OPERATOR. viewer: the rest (a portal user too). */
+/** admin: ADMIN (a narrowed one, GET /me mspWide≠true, is told apart by msp-wide.ts `narrowedAdmin`). operator: OPERATOR. viewer: the rest (a portal user too). */
 export function myRole(me: OverrideUser): MyRole {
   if (me.kind === "CUSTOMER") return "viewer";
   return me.role === "ADMIN" ? "admin" : me.role === "OPERATOR" ? "operator" : "viewer";
@@ -89,11 +90,15 @@ export function rowActions(row: RotationShiftRow, me: OverrideUser, nowMs: numbe
   const coverShown = coverParts.length > 0;
   const swapShown = role === "admin" ? others.length > 0 : mineHere.length === 0;
   const viewerWhy = roleReason(me, "OPERATOR", ASK_WHAT);
+  // every rotation of this screen is an MSP rotation: the server answers 403 FORBIDDEN to a request from an ADMIN whose range is narrowed (overridesApi createOverride)
+  const narrowed = narrowedAdmin(me);
+  const narrowedOff: ButtonState = { shown: true, on: false, why: MSP_WIDE_NARROWED };
 
-  const cover: ButtonState = !coverShown ? none : role === "viewer" ? { shown: true, on: false, why: viewerWhy } : { shown: true, on: true, why: null };
+  const cover: ButtonState = !coverShown ? none : narrowed ? narrowedOff : role === "viewer" ? { shown: true, on: false, why: viewerWhy } : { shown: true, on: true, why: null };
   let swap: ButtonState = none;
   if (swapShown) {
-    if (role === "viewer") swap = { shown: true, on: false, why: viewerWhy };
+    if (narrowed) swap = narrowedOff;
+    else if (role === "viewer") swap = { shown: true, on: false, why: viewerWhy };
     else if (!cid) swap = { shown: true, on: false, why: NOT_LINKED_WHY };
     else if (mine.length === 0) swap = { shown: true, on: false, why: NO_OWN_SHIFT_WHY };
     else swap = { shown: true, on: true, why: null };
@@ -157,11 +162,14 @@ export function pendingFor(rows: readonly RotationShiftRow[], me: OverrideUser):
       if (role !== "admin" && !toMe) continue;
       const viewerWhy = roleReason(me, "OPERATOR", ANSWER_WHAT);
       const viewer = role === "viewer";
+      // an ADMIN whose range is narrowed may answer only a request asked of them; the server answers 403 FORBIDDEN to the rest (overridesApi answer)
+      const closed = narrowedAdmin(me) && !toMe;
+      const narrowedOff: ButtonState = { shown: true, on: false, why: MSP_WIDE_NARROWED };
       out.push({
         id: o.id, kind: o.kind === "SWAP" ? "SWAP" : "COVER", main: o, swap: sides.get(o.id) ?? null, requester: o.requester,
         to: { contactId: o.toContactId, name: o.name }, toMe,
-        accept: viewer ? { shown: true, on: false, why: viewerWhy } : !o.requester ? { shown: true, on: false, why: OLD_REQUEST_WHY } : { shown: true, on: true, why: null },
-        decline: viewer ? { shown: true, on: false, why: viewerWhy } : { shown: true, on: true, why: null },
+        accept: closed ? narrowedOff : viewer ? { shown: true, on: false, why: viewerWhy } : !o.requester ? { shown: true, on: false, why: OLD_REQUEST_WHY } : { shown: true, on: true, why: null },
+        decline: closed ? narrowedOff : viewer ? { shown: true, on: false, why: viewerWhy } : { shown: true, on: true, why: null },
       });
     }
   }

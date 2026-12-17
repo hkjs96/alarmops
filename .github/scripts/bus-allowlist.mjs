@@ -7,7 +7,7 @@
 // With PARAMS_FILE set it also writes the update-stack parameters JSON there.
 // `add` of an account already in the list also succeeds.
 import { writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 
 const ID = /^[0-9]{12}$/;
 
@@ -35,7 +35,7 @@ export function updateParameters(list) {
   ];
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   try {
     const { list, changed } = nextAllowlist(process.env.CURRENT, process.env.ACTION, process.env.ACCOUNT_ID);
     console.error(`allow list: ${changed ? 'changed' : 'unchanged'}, ${list ? list.split(',').length : 0} account(s) after`);

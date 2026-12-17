@@ -1,0 +1,74 @@
+name: gate-ready-reset
+
+# D-60: `gate:ready` means "CI passed, security has no blocker, audit READY for the CURRENT commit". A new commit makes that
+# untrue, so this workflow takes the label off, puts `gate:needs-ci` on, and leaves one comment with the new head SHA (#394;
+# #365 and #372 kept the label after a new commit).
+#
+# Safety:
+#   - Trigger is pull_request (synchronize) only, never pull_request_target. The workflow file comes from the PR's merge commit,
+#     but nothing from the PR is checked out or run: there is no checkout and no other action, only the gh CLI of the runner
+#     with the PR number and head SHA passed in env: (no expressions inside run:).
+#   - Permissions: pull-requests: write and issues: write on the one job (labels and comments go through the issues API), nothing else.
+#   - A fork PR gets a read-only token, so it is skipped with a notice. A write that answers 403 (read-only token, e.g. Dependabot)
+#     ends as a warning, not a failure. Any other failed write fails the job, so a stale `gate:ready` does not go unnoticed.
+#   - The hub still sets `gate:needs-ci` -> `gate:ready` by hand after re-checking the new commit.
+
+on:
+  pull_request:
+    types: [synchronize]
+
+permissions: {}
+
+concurrency:
+  group: gate-ready-reset-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  reset:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Replace gate:ready with gate:needs-ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          case "$PR_NUMBER" in ''|*[!0-9]*) echo "bad PR number" >&2; exit 1 ;; esac
+          case "$HEAD_SHA" in *[!0-9a-f]*) echo "bad head sha" >&2; exit 1 ;; esac
+          [ "${#HEAD_SHA}" -eq 40 ] || { echo "bad head sha" >&2; exit 1; }
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "::notice::Fork PR: the token is read-only, so gate labels are not changed here."
+            exit 0
+          fi
+          err=$(mktemp)
+          # A write that fails with 403 (read-only token) is a warning; any other failure stops the job.
+          soft() {
+            if grep -qE 'HTTP 403|Resource not accessible' "$err"; then
+              echo "::warning::No write access to labels or comments (read-only token); gate:ready was not changed."
+              exit 0
+            fi
+            cat "$err" >&2
+            exit 1
+          }
+          labels=$(gh api "repos/$REPO/issues/$PR_NUMBER/labels" --paginate --jq '.[].name' 2>"$err") || soft
+          # No pipe into grep -q: with pipefail an early exit of grep fails the pipeline (#252).
+          nl=$'\n'
+          case "$nl$labels$nl" in
+            *"${nl}gate:ready${nl}"*) ;;
+            *) echo "gate:ready is not set; nothing to do."; exit 0 ;;
+          esac
+          # needs-ci first, so the PR is never left without a gate label.
+          gh api -X POST "repos/$REPO/issues/$PR_NUMBER/labels" -f 'labels[]=gate:needs-ci' >/dev/null 2>"$err" || soft
+          gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/gate%3Aready" >/dev/null 2>"$err" || {
+            if grep -q 'HTTP 404' "$err"; then echo "gate:ready was already removed."; else soft; fi
+          }
+          body="gate:ready를 뗐습니다. 새 커밋 ${HEAD_SHA}이 올라와 이전 CI·보안·감사 결과가 현재 커밋의 것이 아닙니다(D-60). gate:needs-ci로 되돌렸습니다. 현재 커밋 기준으로 다시 확인한 뒤 허브가 gate:ready를 붙입니다."
+          gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f "body=$body" >/dev/null 2>"$err" || soft
+          echo "gate:ready removed from #$PR_NUMBER at $HEAD_SHA"

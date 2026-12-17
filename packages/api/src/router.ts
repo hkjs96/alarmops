@@ -20,6 +20,7 @@ import { listContacts, createContact, patchContact, deleteContact, verifyContact
 import { createProject, createService, getCustomer, listCustomers, listProjects, listServices, patchCustomer, patchProject, patchService } from './orgApi.js';
 import { getResource, listManagedAlarms, listResources, postMonitoring } from './monitoringApi.js';
 import { createChannel, listChannels, patchChannel, testChannel } from './channelsApi.js';
+import { slackLookupRoute, type SlackLookupPort } from './slackLink.js';
 import { createStaffContact, createUser, getUser, listUsers, listUserContactLinks, patchUser } from './usersApi.js';
 import { createTemplate, listTemplates, patchTemplate, previewCustomerTemplate, previewTemplate, putCustomerTemplate } from './templatesApi.js';
 import { acceptOverride, createOverride, declineOverride } from './overridesApi.js';
@@ -48,10 +49,16 @@ export interface ApiDeps {
   slackSender?: NotificationSender;
   /** Gives up a channel test send after this many ms (reason TIMEOUT). Default 10000. */
   slackTestTimeoutMs?: number;
+  /** #332 Slack lookup + DM port (core `createSlackDirectory`). Without it POST /staff/{id}/slack-lookup is 503 NOT_CONFIGURED and the automatic attempts do nothing. */
+  slackLookup?: SlackLookupPort;
+  /** #332 company e-mail domains that may be looked up (from SSO_ALLOWED_DOMAINS). Empty or absent: not_configured (fail-closed). */
+  staffEmailDomains?: readonly string[];
+  /** #332 time limit of the automatic Slack attempt (and of each Slack call of the manual one). Default 8000. */
+  slackLinkTimeoutMs?: number;
   log?: (level: 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void;
 }
 
-type Handler = (req: ApiRequest, deps: { repo: ApiRepository; now: () => Date; config: ApiConfig; commands?: CommandPublisher; partition?: Partition; retention?: RetentionConfig; verification?: VerificationSender; verificationSecret?: string; slackSender?: NotificationSender; slackTestTimeoutMs?: number; log?: ApiDeps['log'] }, p: string[]) => Promise<ApiResponse>;
+type Handler = (req: ApiRequest, deps: { repo: ApiRepository; now: () => Date; config: ApiConfig; commands?: CommandPublisher; partition?: Partition; retention?: RetentionConfig; verification?: VerificationSender; verificationSecret?: string; slackSender?: NotificationSender; slackTestTimeoutMs?: number; slackLookup?: SlackLookupPort; staffEmailDomains?: readonly string[]; slackLinkTimeoutMs?: number; log?: ApiDeps['log'] }, p: string[]) => Promise<ApiResponse>;
 interface Route {
   method: ApiRequest['method']; pattern: string[]; run: Handler;
   /** true → no session is required (the credential is in the path: GET /verify/{token}). Everything else answers 401 without one. */
@@ -129,6 +136,8 @@ export const ROUTES: Route[] = [
   route('PATCH', '/notification-channels/:id', (r, d, p) => patchChannel(r, d, p[0]!)),
   route('POST', '/notification-channels/:id/test', (r, d, p) => testChannel(r, d, p[0]!), () => false),
   route('GET', '/staff', (r, d) => listStaff(r, d)),
+  // #332 Find in Slack. The answer is a code, but a second call is a second attempt (cooldown 429), never a replay.
+  route('POST', '/staff/:id/slack-lookup', (r, d, p) => slackLookupRoute(r, d, p[0]!), () => false),
   // D-35. The reveal response carries a contact value: never stored for replay (security review SQL R-7), a second call runs and is logged again.
   route('POST', '/contacts/:id/reveal', (r, d, p) => revealContact(r, d, p[0]!), () => false),
   route('GET', '/contact-reveals', (r, d) => listContactReveals(r, d)),
@@ -217,7 +226,7 @@ function checkedPartition(p: unknown): Partition {
 }
 
 export function createApi(deps: ApiDeps) {
-  const inner = { repo: deps.repo, now: deps.now ?? (() => new Date()), config: strictApiConfig(deps.config), commands: deps.commands, partition: deps.partition === undefined ? undefined : checkedPartition(deps.partition), retention: deps.retention, verification: deps.verification, verificationSecret: deps.verificationSecret, slackSender: deps.slackSender, slackTestTimeoutMs: deps.slackTestTimeoutMs, log: deps.log };
+  const inner = { repo: deps.repo, now: deps.now ?? (() => new Date()), config: strictApiConfig(deps.config), commands: deps.commands, partition: deps.partition === undefined ? undefined : checkedPartition(deps.partition), retention: deps.retention, verification: deps.verification, verificationSecret: deps.verificationSecret, slackSender: deps.slackSender, slackTestTimeoutMs: deps.slackTestTimeoutMs, slackLookup: deps.slackLookup, staffEmailDomains: deps.staffEmailDomains, slackLinkTimeoutMs: deps.slackLinkTimeoutMs, log: deps.log };
   async function handle(req: ApiRequest): Promise<ApiResponse> {
     try {
       const m = match(req.method, req.path);

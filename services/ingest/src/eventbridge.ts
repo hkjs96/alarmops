@@ -8,6 +8,9 @@ const HANDLED = new Set(['CloudWatch Alarm State Change', 'CloudWatch Alarm Conf
 
 const REJECT_WINDOW_MS = 60 * 60_000;
 const REJECT_WINDOW_MAX = 1000;
+// #376: after a failed recordRejection, skip the INSERT for this long. Without it a slow or failing DB gets one more INSERT
+// per rejected event (write amplification on the DB that is already struggling). 1 min: short enough to record soon after recovery.
+const REJECT_RECORD_BACKOFF_MS = 60_000;
 
 /**
  * B1 ingest-normalizer λ: central bus rule target. The account comes from the envelope `account` (bus policy only admits
@@ -26,22 +29,30 @@ export function makeEventBridgeHandler(deps: { accounts: AccountCustomerCache; q
   const TERMINATED_TTL_MS = 45_000;
   // awsAccountId -> start of the current rejection-record window (Map keeps insertion order: oldest first).
   const rejectWindow = new Map<string, number>();
+  // awsAccountId -> time of the last failed recordRejection (backoff, #376).
+  const rejectFailedAt = new Map<string, number>();
 
   async function reject(event: CloudWatchEventBridgeEvent, info: AccountInfo | null, reason: 'account_unmapped' | 'account_disabled' | 'account_purged', receivedAt: Date): Promise<{ queued: number }> {
     deps.metric?.('IngestAccountRejected', { source: 'CLOUDWATCH', reason });
     deps.log?.('warn', 'ingest.account_rejected', { reason, awsAccountId: event.account, customerId: info?.customerId ?? null });
     const t = receivedAt.getTime();
     const start = rejectWindow.get(event.account);
-    if (start === undefined || t - start >= REJECT_WINDOW_MS || t < start) {
+    const failedAt = rejectFailedAt.get(event.account);
+    const backingOff = failedAt !== undefined && t >= failedAt && t - failedAt < REJECT_RECORD_BACKOFF_MS;
+    if (!backingOff && (start === undefined || t - start >= REJECT_WINDOW_MS || t < start)) {
       try {
         await deps.sources.recordRejection?.({
           customerId: info?.customerId ?? null, kind: 'CLOUDWATCH', reason, awsAccountId: event.account,
           title: (event.detail?.alarmName ?? '').slice(0, 200) || null,
         });
+        rejectFailedAt.delete(event.account);
         rejectWindow.delete(event.account);
         rejectWindow.set(event.account, t);
         while (rejectWindow.size > REJECT_WINDOW_MAX) rejectWindow.delete(rejectWindow.keys().next().value as string);
       } catch (err) {
+        rejectFailedAt.delete(event.account);
+        rejectFailedAt.set(event.account, t);
+        while (rejectFailedAt.size > REJECT_WINDOW_MAX) rejectFailedAt.delete(rejectFailedAt.keys().next().value as string);
         // no throw: a failed audit row must not turn into a retry of an event that is rejected anyway
         deps.log?.('warn', 'ingest.rejection_record_failed', { reason, awsAccountId: event.account, error: safeError(err) });
         deps.metric?.('IngestRejectionRecordFailed', { source: 'CLOUDWATCH' });

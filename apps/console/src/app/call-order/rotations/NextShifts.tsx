@@ -10,6 +10,7 @@ import {
   bannerText, expiryOf, expiryText, fieldMessages, kstClock, kstEndClock, overrideErrorText, partsOf, pendingFor, rangeText, rowActions,
   type ButtonState, type Part, type Pending, type RowActions,
 } from "@/lib/overrides";
+import { MSP_WIDE_NARROWED, narrowedAdmin } from "@/lib/msp-wide";
 import { acceptOverride, declineOverride, requestOverride } from "./actions";
 
 const optionText = (p: Part): string => `${rangeText(p.start, p.end)}${p.name ? ` · ${p.name}` : ""}`;
@@ -46,6 +47,11 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
   const rows = allRows.slice(0, rotation.cadence === "DAILY" ? 8 : 4);
   const mine = partsOf(allRows, me.contactId, nowMs);
   const pending = pendingFor(allRows, me);
+
+  /** a narrowed ADMIN: the one reason (shown once above the banners and the list) that every off button points to instead of repeating it */
+  const narrowedWhyId = `${base}-narrowed`;
+  const narrowedShown = narrowedAdmin(me) && (rows.some((r) => { const a = rowActions(r, me, nowMs, mine); return [a.cover, a.swap].some((b) => b.why === MSP_WIDE_NARROWED); })
+    || pending.some((p) => [p.accept, p.decline].some((b) => b.why === MSP_WIDE_NARROWED)));
 
   const [open, setOpen] = useState<{ index: number; mode: Mode } | null>(null);
   const [notice, setNoticeText] = useState<string | null>(null);
@@ -103,9 +109,10 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
   return (
     <>
       {noticeRow === null ? noticeNode : null}
+      {narrowedShown ? <p className="sm mut" id={narrowedWhyId} data-testid="rot-narrowed-why">{MSP_WIDE_NARROWED}</p> : null}
       {pending.length > 0 ? (
         <div className="rt-banners" data-testid="rot-banners">
-          {pending.map((p) => <Banner key={p.id} p={p} me={me} error={bannerErr[p.id]} onAsk={(action) => { setNote(""); setAsk({ id: p.id, action }); }} />)}
+          {pending.map((p) => <Banner key={p.id} p={p} me={me} error={bannerErr[p.id]} narrowedWhyId={narrowedWhyId} onAsk={(action) => { setNote(""); setAsk({ id: p.id, action }); }} />)}
         </div>
       ) : null}
 
@@ -116,7 +123,8 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
             {rows.map((s, n) => {
               const act = rowActions(s, me, nowMs, mine);
               const whyId = `${base}-why-${n}`;
-              const reasons = [...new Set([act.cover, act.swap].flatMap((b) => (b.shown && !b.on && b.why ? [b.why] : [])))];
+              const reasons = [...new Set([act.cover, act.swap].flatMap((b) => (b.shown && !b.on && b.why && b.why !== MSP_WIDE_NARROWED ? [b.why] : [])))];
+              const whyFor = (b: ButtonState) => (b.why === MSP_WIDE_NARROWED ? narrowedWhyId : whyId);
               const isOpen = open?.index === n;
               return (
                 <li key={`${s.start}-${n}`} data-testid="rot-shift-row">
@@ -128,8 +136,8 @@ export function NextShifts({ rotation, shifts, staff, serverNow }: { rotation: R
                     {s.overrides.map((o) => <span key={`${o.id}-${o.side}`} className="rt-tag"><span aria-hidden="true">{o.status === "ACCEPTED" ? "✓ " : "… "}</span>{o.kind === "SWAP" ? "Swap" : "Cover"} {o.status === "ACCEPTED" ? "accepted" : "requested"}: {o.name}</span>)}
                   </span>
                   <span className="rt-btns">
-                    {act.cover.shown ? <RowButton label="Cover or swap" state={act.cover} whyId={whyId} refFn={(el) => { openers.current[`${n}:cover`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "cover" }); }} /> : null}
-                    {act.swap.shown ? <RowButton label="Swap with me" state={act.swap} whyId={whyId} refFn={(el) => { openers.current[`${n}:swap`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "swap" }); }} /> : null}
+                    {act.cover.shown ? <RowButton label="Cover or swap" state={act.cover} whyId={whyFor(act.cover)} refFn={(el) => { openers.current[`${n}:cover`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "cover" }); }} /> : null}
+                    {act.swap.shown ? <RowButton label="Swap with me" state={act.swap} whyId={whyFor(act.swap)} refFn={(el) => { openers.current[`${n}:swap`] = el; }} onPress={() => { setNotice(null); setOpen({ index: n, mode: "swap" }); }} /> : null}
                   </span>
                   {reasons.length > 0 ? <p className="sm mut rt-why" id={whyId} data-testid="rot-row-why">{reasons.join(" ")}</p> : null}
                   {notice && noticeRow === n ? noticeNode : null}
@@ -179,19 +187,20 @@ function RowButton({ label, state, whyId, refFn, onPress }: { label: string; sta
   );
 }
 
-function Banner({ p, me, error, onAsk }: { p: Pending; me: Parameters<typeof bannerText>[1]; error?: string; onAsk: (a: "accept" | "decline") => void }) {
+function Banner({ p, me, error, narrowedWhyId, onAsk }: { narrowedWhyId: string; p: Pending; me: Parameters<typeof bannerText>[1]; error?: string; onAsk: (a: "accept" | "decline") => void }) {
   const id = useId();
   const whyId = `${id}-why`;
   const why = [p.accept, p.decline].find((b) => !b.on)?.why ?? null;
+  const shared = why === MSP_WIDE_NARROWED;
   const btn = (label: "Accept" | "Decline", s: ButtonState, action: "accept" | "decline") => (
-    <button type="button" className={`btn${action === "accept" ? " pri" : ""}`} aria-disabled={s.on ? undefined : "true"} aria-describedby={s.on ? undefined : whyId} onClick={() => { if (s.on) onAsk(action); }}>{label}</button>
+    <button type="button" className={`btn${action === "accept" ? " pri" : ""}`} aria-disabled={s.on ? undefined : "true"} aria-describedby={s.on ? undefined : shared ? narrowedWhyId : whyId} onClick={() => { if (s.on) onAsk(action); }}>{label}</button>
   );
   return (
     <section className="rt-banner" data-testid="rot-banner" data-override-id={p.id} aria-label={`Request for ${p.kind === "SWAP" ? "a swap" : "a cover"}`}>
       <p className="rt-banner-t">{bannerText(p, me)}</p>
       <p className="sm mut rt-banner-x">{expiryText(p.main)}</p>
       <div className="rt-banner-b">{btn("Accept", p.accept, "accept")}{btn("Decline", p.decline, "decline")}</div>
-      {why ? <p className="sm mut" id={whyId}>{why}</p> : null}
+      {why && !shared ? <p className="sm mut" id={whyId}>{why}</p> : null}
       {error ? <p className="rt-bad" role="alert" data-testid="rot-banner-error">{error}</p> : null}
     </section>
   );

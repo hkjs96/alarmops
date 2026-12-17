@@ -93,7 +93,7 @@
    - 누가 답하나: 그 워크스페이스에 앱을 설치할 수 있는 관리자.
 2. MSP 공용 채널 이름을 정한다. 매일 10:00 요약이 이 채널로 간다(D-46).
    - 채널이 없으면 Slack에서 만든다.
-3. Slack 앱을 누가 만들지 정한다. 봇 토큰 스코프는 `chat:write` 하나다(D-66). 설치와 토큰 넣기는 5-2에서 한다.
+3. Slack 앱을 누가 만들지 정한다. 봇 토큰 스코프는 `chat:write`, `users:read`, `users:read.email`이다(D-66, 12/17 보충). 설치와 토큰 넣기는 5-2에서 한다.
 4. 허브에 말할 것: 워크스페이스 이름, 채널 이름, 앱을 만들 사람.
    - 말하지 않을 것: 봇 토큰. 5단계에서 직접 넣는다. 서명 비밀(Signing Secret)은 이번에는 넣지 않는다(버튼·상호작용 B6은 후속). 채널 멤버는 전 고객 범위 ADMIN·OPERATOR만 둔다(5-2의 5번).
 
@@ -597,6 +597,25 @@ http://localhost:3107/auth/dev-login?as=admin
    - 버스 허용 목록 역할 `AlarmOpsDeployBus`: 신뢰 `sub` = `repo:<GITHUB_REPO_SUBJECT>:environment:central-bus`. `bus-allowlist` 전용이다. 중앙 배포 역할에는 버스 스택 `DescribeStacks`만 둔다.
    - 배포 권한은 인라인이 아니라 **고객 관리형 정책**이다(`AlarmOpsDeployCentral-Cfn`·`-Iam`·`-Services`, `AlarmOpsDeployBus`). ISMS-P 감사에서 버전 이력과 독립 검토를 위해서이고 정책 하나는 6,144자 한도라 3개로 나눴다. 기존 스택을 갱신하면 인라인 정책은 삭제되고 관리형 정책이 붙는다(`deploy-role-policy.md` 5절).
    - 정책 JSON(신뢰, 권한, 경계)의 정본은 `deploy-role-policy.md`이고, 템플릿이 같은 내용을 만든다(`infra/test/test_central_bootstrap.py`가 비교한다).
+   - **H0: `DenyTrustAnchorRoles`를 반영하는 부트스트랩 갱신(이미 올린 스택, 1회, #135 PR-2a 병합 뒤).** 사람이 실행한다. 배포 역할 정책(`-Iam`)에 중앙 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)를 거부하는 문장이 더해진다. 이 갱신 전에는 그 Deny가 계정에 없다.
+     1. 어디서: **중앙 계정**, CloudFormation 콘솔, **서울**, SSO 로그인(별도 터미널·브라우저). 에이전트는 하지 않는다.
+     2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 **전부 이전 값**으로 둔다(바꾸지 않는다).
+     3. 변경 세트를 만들고 실행 전에 읽는다. **`AlarmOpsDeployCentral-Iam` 관리형 정책(`AWS::IAM::ManagedPolicy`) 한 건의 `Modify`만** 있어야 하고 `Replacement`가 `False`여야 한다. 그 밖의 줄이 하나라도 있거나 `Replacement`가 `True`이면 **실행하지 말고 변경 세트를 삭제한다**(스택 갱신 조건이 다르니 멈추고 알린다).
+     4. 실행 뒤 `UPDATE_COMPLETE`를 확인하고 증거를 PR에 붙인다(조회만 한다).
+        ```bash
+        # 사람이 SSO 세션에서만. <ACCOUNT_ID>는 중앙 계정 번호다.
+        ROLE=arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsDeployCentral
+        # (a) 임시 TrustChange 정책이 남아 있지 않다: PolicyNames가 빈 목록
+        aws iam list-role-policies --role-name AlarmOpsDeployCentral --profile <중앙 프로필>
+        # (b) 붙은 관리형 정책이 -Cfn·-Iam·-Services인지 본다
+        aws iam list-attached-role-policies --role-name AlarmOpsDeployCentral --profile <중앙 프로필>
+        # (c) 다섯 동작 모두 EvalDecision이 explicitDeny
+        aws iam simulate-principal-policy --policy-source-arn "$ROLE" \
+          --action-names iam:UpdateAssumeRolePolicy iam:PutRolePolicy iam:DeleteRole iam:UpdateRole iam:AttachRolePolicy \
+          --resource-arns arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-Engine arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-RemediatorCaller arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-VercelConsole \
+          --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
+        ```
+     5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. PR-3(역할을 부트스트랩으로 옮김) 전에는 `central.yaml`에서 이 세 역할을 바꾸지 않는다.
 
 - [ ] **Vercel 쪽 설정(D-49)**
 
@@ -880,8 +899,8 @@ http://localhost:3107/auth/dev-login?as=admin
 | `plan`: 파라미터 `VercelOidcProviderArn` 형식 오류 | ARN이 `…:oidc-provider/oidc.vercel.com` 또는 `…:oidc-provider/oidc.vercel.com/<팀 슬러그>`로 끝나야 한다. 4-1의 4번 |
 | `plan`: `the Team provider path in VERCEL_OIDC_PROVIDER_ARN does not equal VERCEL_TEAM_SLUG` | Team 모드 공급자 ARN 끝의 슬러그와 `VERCEL_TEAM_SLUG`가 다르다. 둘 중 틀린 쪽을 고친다(4-1의 3번). 신뢰 정책은 바뀌지 않았다 |
 | `plan`: `VERCEL_TEAM_SLUG must be lowercase letters, digits and hyphens` 또는 파라미터 `VercelTeamSlug` 패턴 위반 | 슬러그에 대문자·`_`·공백이 있다. Vercel 팀 슬러그(소문자·숫자·하이픈, 1~63자)로 `VERCEL_TEAM_SLUG`를 고친다. 4-1의 3번 |
-| 콘솔 "The check could not be queued", CloudTrail `AssumeRoleWithWebIdentity` AccessDenied, `identityProvider`가 `…/oidc.vercel.com/<팀>` | 신뢰 정책이 다른 공급자를 가리킨다. `aws iam get-role --role-name AlarmOpsCentral-VercelConsole`의 `Federated`와 조건 키를 본다. GitHub `central` 환경 변수 `VERCEL_OIDC_PROVIDER_ARN`을 실제 공급자 ARN(Team이면 `…/oidc.vercel.com/<팀>`)으로 바꾸고 deploy-central을 Run workflow로 다시 돌린다. 신뢰 정책이 바뀌므로 먼저 `infra/aws/deploy-role-policy.md` 4장의 임시 권한(`AlarmOpsDeployCentral-TrustChange`)을 붙인다 |
-| deploy-central `apply`가 `UPDATE_ROLLBACK_FAILED`, 알림 메일 `iam-denied` `UpdateAssumeRolePolicy` AccessDenied | 신뢰 정책 변경에 임시 권한이 없었다. 임시 권한을 붙이고 `aws cloudformation continue-update-rollback --stack-name alarmops-central`(리소스 건너뛰지 않음) → `UPDATE_ROLLBACK_COMPLETE` 확인 → Run workflow로 다시 배포 → 임시 권한 삭제 |
+| 콘솔 "The check could not be queued", CloudTrail `AssumeRoleWithWebIdentity` AccessDenied, `identityProvider`가 `…/oidc.vercel.com/<팀>` | 신뢰 정책이 다른 공급자를 가리킨다. `aws iam get-role --role-name AlarmOpsCentral-VercelConsole`의 `Federated`와 조건 키를 본다. GitHub `central` 환경 변수 `VERCEL_OIDC_PROVIDER_ARN`을 실제 공급자 ARN(Team이면 `…/oidc.vercel.com/<팀>`)으로 바꾸고 deploy-central을 Run workflow로 다시 돌린다. 신뢰 정책이 바뀌므로 먼저 `infra/aws/deploy-role-policy.md` 4장의 임시 권한(`AlarmOpsDeployCentral-TrustChange`)을 붙인다. 단 `AlarmOpsCentral-VercelConsole`은 배포 역할 `DenyTrustAnchorRoles`가 막으므로(#135 PR-2a, 부트스트랩 갱신 뒤) 임시 권한으로도 못 바꾼다. 그때는 사람이 bootstrap 스택으로 바꾼다 |
+| deploy-central `apply`가 `UPDATE_ROLLBACK_FAILED`, 알림 메일 `iam-denied` `UpdateAssumeRolePolicy` AccessDenied | 신뢰 정책 변경에 임시 권한이 없었다. (부트스트랩 갱신(H0) 뒤부터 `AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`은 `DenyTrustAnchorRoles` 때문에 임시 권한으로도 안 된다. 이 세 역할을 deploy-central로 바꾸지 않는다.) 임시 권한을 붙이고 `aws cloudformation continue-update-rollback --stack-name alarmops-central`(리소스 건너뛰지 않음) → `UPDATE_ROLLBACK_COMPLETE` 확인 → Run workflow로 다시 배포 → 임시 권한 삭제. **세 역할 중 하나가 원인이면(H0 뒤 `central.yaml`이 그 역할을 바꾼 경우, 예: `VercelConsole` 인라인 정책)** 알림 메일·CloudTrail에 `iam-denied`와 대상 역할 이름(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)이 나오고 임시 권한을 붙여도 같은 오류다(명시적 Deny가 이긴다). 이때는 임시 권한을 붙이지 말고 그 역할을 바꾸는 변경을 되돌리는 PR을 병합해 다시 배포한다. 스택이 `UPDATE_ROLLBACK_FAILED`이면 `continue-update-rollback`에서 그 역할 리소스를 건너뛰고(`--resources-to-skip`) 실패 원인을 확인한 뒤 사람이 부트스트랩 스택으로 그 역할을 맞춘다 |
 | `plan`: `SesFromAddress is required when SesIdentityArn is set` | `SES_FROM_ADDRESS`도 같이 넣는다 |
 | `apply`: 예약 동시성 관련 실패 | Lambda 동시 실행 한도가 140 미만이다. 4-1의 5번 |
 | `apply`: 코드 검증 단계에서 권한 거부 | 배포 역할에 `cloudformation:GetTemplate`이나 SAM 버킷 `s3:GetObject`가 없다. 4-1의 3번 |
@@ -1033,15 +1052,18 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
         scopes:
           bot:
             - chat:write
+            - users:read
+            - users:read.email
       settings:
         org_deploy_enabled: false
         socket_mode_enabled: false
         token_rotation_enabled: false
       ```
       - `token_rotation_enabled: false`는 바꾸지 않는다. 켜면 토큰이 12시간마다 만료되는데 콘솔·감시자는 갱신하지 않아 알림이 멈춘다.
-   3. "Review your app"에서 **What it can do in Slack (1)**이 `chat:write`(Post messages) 하나이고 **What it can respond to (0)**인지 보고 **Create and Install** → 설치 창에서 워크스페이스 확인 → **허용**(Allow). 워크스페이스가 관리자 승인을 요구하면 승인 요청이 나간다. 승인된 뒤 앱 설정의 **Install App**에서 다시 설치한다.
+   3. "Review your app"에서 **What it can do in Slack (3)**이 `chat:write`(Post messages)·`users:read`·`users:read.email`이고 **What it can respond to (0)**인지 보고 **Create and Install** → 설치 창에서 워크스페이스 확인 → **허용**(Allow). 워크스페이스가 관리자 승인을 요구하면 승인 요청이 나간다. 승인된 뒤 앱 설정의 **Install App**에서 다시 설치한다.
    - 확인: 앱 설정 → **OAuth & Permissions** → **OAuth Tokens**에 Bot User OAuth Token(`xoxb-`로 시작)이 보인다. **Copy**로 복사해 3번에서만 쓴다(채팅·파일에 붙이지 않는다).
    - 스코프를 나중에 바꾸면 다시 설치해야 하고 토큰이 바뀔 수 있다. 바뀌면 3번을 다시 한다.
+   - **이미 설치한 앱(#332, 직원 Slack 자동 연결)**: 앱 설정 → **OAuth & Permissions** → Bot Token Scopes에 `users:read`, `users:read.email`을 더한다 → 위쪽 안내 배너의 **Reinstall to Workspace**를 누르고 허용한다 → 토큰이 바뀌었으면 3번을 다시 한다. 이 작업 전에는 "Find in Slack"이 `missing_scope`로 실패한다(아래 표).
 3. **봇 토큰 넣기.** Secrets Manager(서울) → 비밀 `alarmops/central/slack-bot-token` → **비밀 값 검색**(또는 **비밀 값 설정**) → **편집** → **일반 텍스트**에 토큰만 붙이고 저장한다(4-4와 같은 화면). 터미널을 쓰면 토큰이 명령 기록에 남지 않게 한다.
    ```bash
    aws sso login --profile dev
@@ -1149,8 +1171,9 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 경보 `alarmops-monitor-watcher-errors`가 ALARM인데 메일이 안 옴 | `AlarmTopicArn`이 비었거나 구독 미확인이다. 5-2의 1번. 주제는 Slack·SES가 아닌 이메일 구독이어야 한다 |
 | 5-2를 다 했는데도 경보가 5분 넘게 ALARM | 위 `monitor.` 로그 중 하나를 찾아 해당 행을 따른다. 로그 그룹에 아무것도 없으면 `deploy-central`이 성공했는지(4-3), 함수 `alarmops-monitor-watcher`가 있는지 본다 |
 | 시험 버튼을 누르자 "Slack is not set up on the server yet (no bot token), so nothing was sent. …" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`(ARN 모양)·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지 본다(5-2의 9번, 4-5) |
-| 시험 결과가 "The test message was not sent: Slack is not set up on the server yet (no bot token)." | 콘솔에 발송기는 있지만 토큰을 쓰지 못했다. 봇 토큰 비밀 값이 비었거나(5-2의 3번), Slack이 토큰을 거부했다(무효·폐기·`chat:write` 없음: 5-2의 2번에서 다시 설치하고 새 토큰을 3번으로 넣는다) |
+| 시험 결과가 "The test message was not sent: Slack is not set up on the server yet (no bot token)." | 콘솔에 발송기는 있지만 토큰을 쓰지 못했다. 봇 토큰 비밀 값이 비었거나(5-2의 3번), Slack이 토큰을 거부했다(무효·폐기·필요한 스코프 없음: 5-2의 2번에서 다시 설치하고 새 토큰을 3번으로 넣는다) |
 | 시험 결과가 "…the channel ID is not valid…" | 채널 ID가 틀렸거나 **봇이 그 채널에 초대되지 않았다**(Slack이 같은 오류로 답한다). 5-2의 4번 `/invite` 뒤 1분 기다려 다시 시험한다 |
+| People의 "Find in Slack" 결과·감사 `contact.slack_link_failed`의 reason이 `missing_scope` | 봇 토큰에 `users:read.email` 등이 없다(범위를 더하기 전에 설치한 토큰). 5-2에서 범위를 더하고 재설치한 뒤 토큰이 바뀌었으면 3번을 다시 한다 |
 | 시험 결과가 "…Slack refused it…" | 그 밖의 거부. 채널 ID와 봇 초대(5-2의 4번)를 확인하고, 계속되면 허브에 시각을 알린다 |
 
 ## 6단계 — 알람 자동 생성 [에이전트]
