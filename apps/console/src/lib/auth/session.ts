@@ -68,6 +68,8 @@ export const DEV_USERS: Record<string, typeof DEV_USER> = {
   /** logins linked to no person in People, mock only: `admin-nolink`, `operator-nolink` (Call order › Rotations › cover and swap) */
   "admin-nolink": { sub: "usr-nolink-admin", email: "rowan@example.com", name: "Rowan Admin" },
   "operator-nolink": { sub: "usr-nolink-op", email: "robin@example.com", name: "Robin Operator" },
+  /** an ADMIN whose range is narrowed (GET /me mspWide false), mock only: the MSP-wide buttons are off for them (#362) */
+  "admin-narrow": { sub: "usr-narrow-admin", email: "nara@example.com", name: "Nara Scoped" },
   /** a portal (customer) user, mock only */
   portal: { sub: "usr-portal", email: "yuna@mirae.example", name: "Yuna Seo" },
 };

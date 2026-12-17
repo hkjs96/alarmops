@@ -12,6 +12,7 @@ import { VerifyStaffEmail } from "./VerifyEmail";
 import { canVerifyEmail, canVerifySlack, noSignInLinked, chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
 import { roleAtLeast } from "@/lib/roles";
 import { loadPeople } from "./load-people";
+import { MSP_WIDE_NARROWED, canManageMspWide, narrowedAdmin } from "@/lib/msp-wide";
 import { AddStaff } from "./AddStaff";
 import { EditStaff } from "./EditStaff";
 import { VerifyStaffSlack } from "./VerifySlack";
@@ -29,6 +30,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   const me = await api.me();
   if (me.kind === "CUSTOMER") notFound();
   const admin = roleAtLeast(me.role, "ADMIN");
+  const mspWide = canManageMspWide(me);
 
   let rows: PersonRow[] = [];
   let rotations: RotationSummary[] = [];
@@ -66,7 +68,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       <Card title="MSP staff">
         <div className="pp-bar">
           <p data-testid="pp-count">{failed ? "The list could not be loaded." : `${truncated ? `Showing ${rows.length} people (list cut at 1000 records)` : `${rows.length} ${rows.length === 1 ? "person" : "people"}`}. ${admin ? "E-mail addresses and numbers are shown masked." : "Contact details are not shown to your role."}`}</p>
-          <AddStaff canAdd={admin} reason="Adding staff needs the Admin role." />
+          <AddStaff canAdd={mspWide} reason={narrowedAdmin(me) ? MSP_WIDE_NARROWED : "Adding staff needs the Admin role."} />
         </div>
         {truncated && !failed ? (
           <p className="pp-note" role="status" data-testid="pp-truncated">This list shows the first 1000 staff records only; more exist. Search and filters come in a later change.</p>

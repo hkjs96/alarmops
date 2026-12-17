@@ -5,6 +5,7 @@ import { SubNav } from "@/components/SubNav";
 import { ScopeEcho } from "@/components/ShellContext";
 import type { SP } from "@/lib/query";
 import { parseScopeParams } from "@/lib/scope";
+import { canManageMspWide, mspWideReason } from "@/lib/msp-wide";
 
 /**
  * Customers: one card per customer with its status (never assumed ACTIVE: missing = unknown). The fuller list (sources,
@@ -16,7 +17,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   const api = await getApi();
   const [{ customers: all }, me] = await Promise.all([api.scopeTree(), api.me()]);
   // adding a customer is an Admin action (POST /customers); a portal user never sees this list's button
-  const canAdd = me.kind !== "CUSTOMER" && me.role === "ADMIN";
+  const canAdd = canManageMspWide(me);
+  // an admin whose range is narrowed gets the reason in words; a portal user and the other roles see no button and no note (as before)
+  const addWhy = !canAdd && me.kind !== "CUSTOMER" && me.role === "ADMIN" ? mspWideReason(me, "Adding a customer") : null;
   const addBtn = canAdd ? <Link className="btn pri" href="/customers/new" data-testid="new-customer">New customer</Link> : null;
   // the filter of the address (the tree) narrows the list, like on the other screens
   const customers = scope.sel.customer ? all.filter((c) => c.slug === scope.sel.customer) : scope.sel.mine ? all.filter((c) => c.mine) : all;
@@ -24,6 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     <div className="page">
       <div className="ph"><div><h1 tabIndex={-1}>Customers</h1><div className="desc">Each customer, its status and open incidents.</div></div><span className="sp" />{addBtn}</div>
       <SubNav />
+      {addWhy ? <p className="sm mut" data-testid="new-customer-why" role="note">{addWhy}</p> : null}
       <p className="sm mut">Showing <ScopeEcho />.</p>
       {customers.length === 0 ? <Card><EmptyState title="No customers yet" detail="Customers appear here once they are connected." action={addBtn} /></Card> : (
         <ul className="cust-list" data-testid="customer-list">

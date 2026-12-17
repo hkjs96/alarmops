@@ -6,6 +6,7 @@
 import type { MspChannel, MspChannelTest } from "./api/types";
 import { errorLine, type Failure } from "./errors";
 import { kstDateTime } from "./format";
+import { MSP_WIDE_FORBIDDEN } from "./msp-wide";
 
 /** at most 10 MSP rows, off ones included (the API answers 409 LIMIT_EXCEEDED for the 11th) */
 export const MAX_MSP_CHANNELS = 10;
@@ -51,6 +52,7 @@ export function channelErrorText(f: Failure, ctx: { what: string }): string {
       const s = typeof d.retryAfterSec === "number" && Number.isFinite(d.retryAfterSec) ? Math.max(1, Math.ceil(d.retryAfterSec)) : null;
       return `A test message was sent to this channel a moment ago and nothing was sent now. ${s !== null ? `Wait ${seconds(s)} before sending another.` : "Wait a minute before sending another."}`;
     }
+    case "FORBIDDEN": return MSP_WIDE_FORBIDDEN;
     case "NOT_VERIFIED": return "Nothing was changed. Send a test message first: a channel can be enabled only after a test message was delivered.";
     case "NOT_CONFIGURED": return "Slack is not set up on the server yet (no bot token), so nothing was sent. Ask the platform team to finish the Slack setup.";
     case "LIMIT_EXCEEDED": return `Nothing was added. There can be at most ${MAX_MSP_CHANNELS} MSP channels, including the ones that are off. Change the ID of one you no longer use instead.`;
