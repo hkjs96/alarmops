@@ -118,6 +118,16 @@ test('roles exist with the intended attributes and no password in the file', asy
   assert.equal(m.rows[0].n, 0);
 });
 
+test('(b) #338: ingest reads CloudAccount.disabled and connectionPurgedAt, still not externalId or SELECT *', async () => {
+  const { rows } = await ingest.query(`SELECT "awsAccountId", "customerId", "disabled", "connectionPurgedAt" FROM "CloudAccount" WHERE "awsAccountId" = $1 ORDER BY "id" LIMIT 1`, ['123456789012']);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].customerId, rows[0].disabled, rows[0].connectionPurgedAt], [ID, false, null]);
+  await denied(ingest.query('SELECT "externalId" FROM "CloudAccount"'), 'ingest externalId');
+  await denied(ingest.query('SELECT * FROM "CloudAccount"'), 'ingest SELECT *');
+  await denied(ingest.query(`UPDATE "CloudAccount" SET "disabled" = true WHERE false`), 'ingest writes disabled');
+  await denied(ingest.query(`UPDATE "CloudAccount" SET "connectionPurgedAt" = now() WHERE false`), 'ingest writes connectionPurgedAt');
+});
+
 test('(b) the tables each role can touch are exactly the documented list', async () => {
   const { rows: tables } = await owner.query(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') ORDER BY 1`);
   assert.ok(tables.length > 30, 'migrations applied');

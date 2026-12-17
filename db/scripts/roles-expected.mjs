@@ -34,7 +34,7 @@ export const SPEC = {
     AuditLog: { insert: AUDIT_INSERT_COLUMNS },
   },
   [INGEST]: {
-    Customer: { select: ['id', 'status'] }, CloudAccount: { select: ['id', 'customerId', 'awsAccountId', 'firstEventAt', 'lastEventAt'], update: ['firstEventAt', 'lastEventAt'] },
+    Customer: { select: ['id', 'status'] }, CloudAccount: { select: ['id', 'customerId', 'awsAccountId', 'disabled', 'connectionPurgedAt', 'firstEventAt', 'lastEventAt'], update: ['firstEventAt', 'lastEventAt'] },
     IntegrationSource: { select: ALL, update: ['lastReceivedAt'] }, SeverityMapping: { select: ALL }, SuppressionPolicy: { select: ALL }, MaintenanceWindow: { select: ALL },
     IngestRejection: { insert: ALL }, OffboardResidual: { select: ALL, insert: ALL, update: ['firstAt', 'lastAt', 'count'] },
     RawEvent: { select: ALL, insert: ALL, update: ['decision', 'decisionReason', 'groupId'] },
