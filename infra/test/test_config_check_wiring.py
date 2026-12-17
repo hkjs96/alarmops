@@ -66,10 +66,6 @@ class RiskClassifier(unittest.TestCase):
         self.assertEqual(classify([("M", "docs/research/a.md"), ("M", "docs/SETUP-VERCEL.md")])[0], "human")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CodeOwners(unittest.TestCase):
     def test_config_paths_have_the_same_owner_as_the_infra_entries(self):
         lines = (REPO / ".github" / "CODEOWNERS").read_text(encoding="utf-8").splitlines()
@@ -81,3 +77,7 @@ class CodeOwners(unittest.TestCase):
         for path in ("/config/", "/docs/CONFIG-VARIABLES.md", "/docs/SETUP-VERCEL.md"):
             self.assertIn(path, owners)
             self.assertEqual(owners[path], owners["/infra/"], path)
+
+
+if __name__ == "__main__":
+    unittest.main()
