@@ -305,6 +305,12 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
 }
 
 test.describe("who sees the page", () => {
+  test("an ADMIN with a narrowed range (#362) is told why, with no list and no write control", async ({ page }) => {
+    await signIn(page, "/settings/users", "admin-narrow");
+    await expect(page.getByTestId("users-unavailable")).toContainText("Accounts limited to some customers cannot change MSP-wide settings");
+    await expect(page.getByTestId("us-table")).toHaveCount(0);
+    await expect(page.getByTestId("us-add")).toHaveCount(0);
+  });
   for (const as of ["operator", "viewer"]) {
     test(`${as}: told in one sentence that the page is for admins; no list, no write control`, async ({ page }) => {
       await signIn(page, "/settings/users", as);

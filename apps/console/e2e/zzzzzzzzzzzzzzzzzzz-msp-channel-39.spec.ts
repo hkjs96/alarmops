@@ -133,6 +133,13 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
       expect(seen.has("mc-test")).toBe(true);
     });
 
+    test("an ADMIN with a narrowed range (#362) gets the 'not available' page with the narrowed-range reason", async ({ page }) => {
+      await signIn(page, "admin-narrow");
+      await expect(page.getByTestId("mc-unavailable")).toContainText("Accounts limited to some customers cannot change MSP-wide settings");
+      await expect(page.getByTestId("mc-row")).toHaveCount(0);
+      await noHScroll(page);
+    });
+
     test("an OPERATOR gets the plain 'not available' page, not the channels", async ({ page }) => {
       await signIn(page, "operator");
       await expect(page.getByTestId("mc-unavailable")).toContainText("Only admins with access to all customers");
