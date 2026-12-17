@@ -6,7 +6,7 @@ import { callAction } from "@/lib/session-ended";
 import { accountStatusAction, checkAccountAction, setCapabilityAction } from "@/app/customers/onboarding-actions";
 import { pollUntilChecked, POLL_INTERVAL_MS, POLL_MAX } from "@/lib/onboarding-poll";
 import {
-  CAP_KEY, checkHeadline, lastCheckedText, REMEDIATOR_WARNING, ROLE_ABOUT, ROLE_NAME, ROLE_OFF, kitMissing, kitParams, kitText, SOURCE_WORDS, onboardingError, roleLines, type CentralValues, type RoleLine,
+  CAP_KEY, CONNECTION_LABEL, checkHeadline, connectionTone, lastCheckedText, REMEDIATOR_WARNING, ROLE_ABOUT, ROLE_NAME, ROLE_OFF, kitMissing, kitParams, kitText, SOURCE_WORDS, onboardingError, roleLines, type CentralValues, type RoleLine,
 } from "@/lib/onboarding";
 import { kstDateTime } from "@/lib/format";
 import { describeBusAllowlist } from "@/lib/bus-status";
@@ -44,6 +44,9 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
   // ---- connection check ----
   const [phase, setPhase] = useState<Phase>("idle");
   const [checkErr, setCheckErr] = useState<string | null>(null);
+  // the server said 409 ACCOUNT_DISABLED while the page still held an enabled account: from then on it is disabled here too
+  const [refused, setRefused] = useState(false);
+  const disabled = account.disabled || status?.disabled === true || refused;
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -53,7 +56,7 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
     const baseline = status?.lastCheckedAt ?? null;
     const q = await callAction(() => checkAccountAction(account.id));
     if (!alive.current) return;
-    if (!q.ok) { setPhase("idle"); setCheckErr(onboardingError(q, "check", Date.now()) ); return; }
+    if (!q.ok) { if (q.code === "ACCOUNT_DISABLED") setRefused(true); setPhase("idle"); setCheckErr(onboardingError(q, "check", Date.now()) ); return; }
     setPhase("checking");
     const res = await pollUntilChecked({ baseline, cancelled: () => !alive.current, fetchStatus: () => callAction(() => accountStatusAction(account.id)) });
     if (!alive.current || res.kind === "cancelled") return;
@@ -66,13 +69,21 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
   const checking = phase === "queuing" || phase === "checking";
   const blank: AccountStatus = { accountId: account.id, customerId: account.customerId, awsAccountId: account.awsAccountId, lastCheckedAt: null, firstEventAt: null, lastEventAt: null, stackVersion: null, disabled: false,
     roles: (["reader", "eventForwarder", "alarmWriter", "tagWriter", "remediator"] as const).map((key) => ({ key, required: key === "reader" || key === "eventForwarder", enabled: key === "reader" || key === "eventForwarder" || account[CAP_KEY[key as "alarmWriter"]], status: "UNKNOWN" as const, basis: "CHECK" as const })) };
-  const lines: RoleLine[] = status || checking ? roleLines(status ?? blank) : [];
+  const lines: RoleLine[] = !disabled && (status || checking) ? roleLines(status ?? blank) : [];
   
   const failing = lines.filter((l) => l.tone === "fail");
   const bus = describeBusAllowlist(status?.busAllowlistStatus ?? account.busAllowlistStatus, { reader: status?.roles?.find((r) => r.key === "reader")?.status });
 
   return (
     <div className="stack" data-testid="conn-panel" data-account={account.awsAccountId}>
+      {disabled ? (
+        <Card title="Disabled account: no connection work">
+          <p className="sm" style={{ margin: 0 }} data-testid="disabled-note">
+            Disabled account: no connection work. {customerName}’s AWS account <b className="mono">{account.awsAccountId}</b> is disabled (its customer was terminated), so there is no kit to send, no stack to create and no check to run.
+          </p>
+        </Card>
+      ) : null}
+      {!disabled ? <>
       <Card title={`Connection kit for ${customerName}`}>
         <p className="sm" style={{ marginTop: 0 }}>
           Give these values to {customerName}’s AWS administrator. They create the stack from <code>infra/customer-stack/template.yaml</code> in account <b className="mono">{account.awsAccountId}</b>, region <b className="mono">ap-northeast-2</b> (Seoul).
@@ -150,20 +161,24 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
         </ol>
       </Card>
 
+      </> : null}
+
       <Card title="Check connection" actions={<span className="sm mut" data-testid="last-checked">{lastCheckedText(status)}</span>}>
         <div className="ob-actions">
-          <button type="button" className="btn pri" data-testid="check-btn" onClick={() => { void check(); }} disabled={!canWrite || checking} aria-describedby="check-status">
+          <button type="button" className="btn pri" data-testid="check-btn" onClick={() => { void check(); }} disabled={!canWrite || checking || disabled} aria-describedby={disabled ? "check-status check-why" : "check-status"}>
             {checking ? "Checking…" : "Check connection"}
           </button>
+          {disabled ? <span className="sm" id="check-why" data-testid="check-why">Not available: this account is disabled.</span> : null}
         </div>
         <div id="check-status" role="status" data-testid="check-status" className="sm" style={{ marginTop: 10, minHeight: 20 }} data-phase={phase}>
           {phase === "queuing" ? "Queuing the check…" : phase === "checking" ? `Checking… this usually takes a few seconds (up to ${Math.round((POLL_INTERVAL_MS * POLL_MAX) / 1000)} s).`
             : phase === "timeout" ? "The check was queued but no result has arrived yet. Wait a little and check again, or ask the platform team if the alarm engine is running."
+            : disabled ? <StateChip tone={connectionTone("DISABLED")} label={CONNECTION_LABEL.DISABLED} testid="check-state" />
             : status?.lastCheckedAt ? checkHeadline(status) : ""}
         </div>
         {checkErr ? <ErrorLine testid="check-error">{checkErr}</ErrorLine> : null}
 
-        {status || checking ? (
+        {!disabled && (status || checking) ? (
           <table className="rr-table ob-roles" data-testid="role-table" style={{ marginTop: 12 }}>
             <caption className="sr-only">Result per role for account {account.awsAccountId}</caption>
             <thead><tr><th scope="col">Role</th><th scope="col">Needed</th><th scope="col">Result</th><th scope="col">Next step</th></tr></thead>
@@ -185,6 +200,7 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
             <StateChip tone={bus.tone} label={bus.label} testid="bus-state" />
             {bus.reason ? <div className="sm" style={{ marginTop: 6 }}>{bus.reason}</div> : null}
             {bus.hint ? <div className="sm" style={{ marginTop: 4 }} data-testid="bus-hint">{bus.hint}</div> : null}
+            {disabled && bus.state === "ALLOWED" ? <div className="sm" style={{ marginTop: 4 }} data-testid="bus-removal-note">Removal pending after step 4: the engine removes it on its next sweep.</div> : null}
             {status?.busAllowlistStatus?.at ? <div className="sm mut">Recorded {kstDateTime(status.busAllowlistStatus.at)}{bus.code ? <> · code <code>{bus.code}</code></> : null}</div> : null}
           </dd>
         </dl>
