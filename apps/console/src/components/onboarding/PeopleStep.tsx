@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Card, ConfirmDialog } from "@alarmops/design-system";
 import type { ContactRecord, CustomerPersonRole, VerifyChannel } from "@/lib/api/types";
 import { callAction } from "@/lib/session-ended";
@@ -30,6 +30,7 @@ export function PeopleStep({ customerId, customerName, contacts, onContacts, can
   // the API default for a customer person is Notify only: nobody is called by accident
   const [role, setRole] = useState<CustomerPersonRole>("NOTIFY_ONLY");
   const [roles, setRoles] = useState<Record<string, CustomerPersonRole>>({});
+  const nameRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
@@ -52,8 +53,10 @@ export function PeopleStep({ customerId, customerName, contacts, onContacts, can
     if (!r.ok) { setErr(onboardingError(r, "contact")); return; }
     onContacts([...contacts, r.data]);
     setRoles((m) => ({ ...m, [r.data.id]: role }));
-    setAdded(`${r.data.name} added to ${customerName} as ${ROLE_LABEL[role]}, and listed in Call order. Their e-mail and number are stored and shown masked.`);
+    setAdded(`${r.data.name} added to ${customerName} as ${ROLE_LABEL[role]}, and listed in Call order${role === "PAGEABLE" ? "; paged once a channel is verified" : ""}. Their e-mail and number are stored and shown masked.`);
     setName(""); setEmail(""); setPhone("");
+    setRole("NOTIFY_ONLY"); // not sticky: the next person starts from the safe default
+    nameRef.current?.focus();
   }
 
   async function bulk() {
@@ -71,7 +74,7 @@ export function PeopleStep({ customerId, customerName, contacts, onContacts, can
       <Card title={`${customerName} · People`}>
         <p className="sm" style={{ marginTop: 0 }}>The customer’s own people, for notifications and portal sign-in. Verify a channel before anyone is paged on it. The role decides whether the person can be called; who is paged first is set later in Call order.</p>
         <form className="ob-form" onSubmit={(e) => { void add(e); }} noValidate data-testid="contact-form" autoComplete="off">
-          <Field id="ct-name" label="Name"><input id="ct-name" className="inp" data-testid="ct-name" value={name} maxLength={80} autoComplete="off" disabled={!canWrite} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field id="ct-name" label="Name"><input id="ct-name" ref={nameRef} className="inp" data-testid="ct-name" value={name} maxLength={80} autoComplete="off" disabled={!canWrite} onChange={(e) => setName(e.target.value)} /></Field>
           <div className="ob-grid2">
             <Field id="ct-email" label="E-mail"><input id="ct-email" className="inp" data-testid="ct-email" type="email" value={email} autoComplete="off" disabled={!canWrite} onChange={(e) => setEmail(e.target.value)} /></Field>
             <Field id="ct-phone" label="Phone" hint="For example 010-1234-5678."><input id="ct-phone" className="inp" data-testid="ct-phone" type="tel" value={phone} autoComplete="off" disabled={!canWrite} onChange={(e) => setPhone(e.target.value)} /></Field>
