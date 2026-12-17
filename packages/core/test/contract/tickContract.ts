@@ -915,4 +915,162 @@ export function tickContract(make: MakeFixture): void {
       expect(await fx.repo.getContact('ct_nobody')).toBeNull();
     });
   });
+
+  // D-72 (#386): SEV-4/5 are paged only in business hours (D-46). T0 is Monday 12:00 KST: at(400) is Monday 18:40 KST,
+  // at(1260) is Tuesday 09:00 KST. Modelled on 'maintenance windows' above.
+  describe('SEV-4/5 business hours (D-72)', () => {
+    const NIGHT = 400; const MORNING = 1260;
+    const offHoursEvents = async (id: string) => (await fx.events(id)).filter((e) => e.data?.note === 'DEFERRED_OFF_HOURS');
+
+    it('SEV-5 opened after 18:00: no step fires overnight, the step counter stays, one step goes at 09:00 and the ladder counts from there (acceptance 1, 3, 8)', async () => {
+      const seed = seedWorld(); seed.configs.push(PATTERNS.rotationThenCustomer());
+      const sim = await open(seed);
+      sim.now = at(NIGHT);
+      await sim.group({ customerId: 'cus_mirae', severity: 'SEV_5', at: at(NIGHT), alerts: [{ id: 'al_1', severity: 'SEV_5' }] });
+      await sim.tick();
+      for (const m of [NIGHT + 1, NIGHT + 11, 700, 1000, MORNING - 1]) { sim.now = at(m); await sim.tick(); }
+      const inc = await sim.incident();
+      expect(inc).toMatchObject({ severity: 'SEV_5', status: 'TRIGGERED', escalationStep: 0 });
+      expect(sim.allSent()).toHaveLength(0);
+      expect(await fx.jobs(inc.id)).toHaveLength(0);
+      // said once on the timeline, with the reason and the time it is held until
+      const held = await offHoursEvents(inc.id);
+      expect(held).toHaveLength(1);
+      expect(held[0]).toMatchObject({ kind: 'NOTE', data: { note: 'DEFERRED_OFF_HOURS', until: at(MORNING).toISOString() } });
+      sim.now = at(MORNING); await sim.tick();
+      sim.now = at(MORNING + 1); await sim.tick();
+      expect(await sim.timeline(inc.id)).toEqual([`${MORNING} SLACK_DM Haeun Kim`]); // one step only
+      sim.now = at(MORNING + 10); await sim.tick();
+      expect(await sim.timeline(inc.id)).toEqual([`${MORNING} SLACK_DM Haeun Kim`, `${MORNING + 10} VOICE Yuna Seo`]); // counted again from 09:00
+      expect(await sim.incident()).toMatchObject({ escalationStep: 2 });
+    });
+
+    it('SEV-4 opened on Friday evening is held over the weekend and goes out Monday 09:00 (acceptance 2)', async () => {
+      const seed = seedWorld(); seed.configs.push(PATTERNS.rotationThenCustomer());
+      const sim = await open(seed);
+      const fri18 = 4 * 1440 + 360; // T0 is Mon 12:00 KST: +4d = Fri 12:00, +6h = Fri 18:00
+      sim.now = at(fri18);
+      await sim.group({ customerId: 'cus_mirae', severity: 'SEV_4', at: at(fri18), alerts: [{ id: 'al_1', severity: 'SEV_4' }] });
+      await sim.tick();
+      const monday9 = 7 * 1440 - 180; // Monday 2026-11-16 09:00 KST = T0 + 7d - 3h
+      for (const m of [fri18 + 60, 5 * 1440, 6 * 1440, monday9 - 1]) { sim.now = at(m); await sim.tick(); }
+      expect(sim.allSent()).toHaveLength(0);
+      sim.now = at(monday9); await sim.tick();
+      expect(await sim.timeline()).toEqual([`${monday9} SLACK_DM Haeun Kim`]);
+    });
+
+    it('SEV-4 in business hours is paged as usual (the hold is only for off hours)', async () => {
+      const seed = seedWorld(); seed.configs.push(PATTERNS.rotationThenCustomer());
+      const sim = await open(seed);
+      await sim.group({ customerId: 'cus_mirae', severity: 'SEV_4', at: T0, alerts: [{ id: 'al_1', severity: 'SEV_4' }] });
+      await sim.tick();
+      expect(await sim.timeline()).toEqual(['0 SLACK_DM Haeun Kim']);
+    });
+
+    it.each(['SEV_1', 'SEV_2', 'SEV_3'] as Severity[])('%s at night is paged right away, exactly as before (acceptance 6)', async (sev) => {
+      const seed = seedWorld(); seed.configs.push(PATTERNS.rotationThenCustomer());
+      const sim = await open(seed);
+      sim.now = at(NIGHT);
+      await sim.group({ customerId: 'cus_mirae', severity: sev, at: at(NIGHT), alerts: [{ id: 'al_1', severity: sev }] });
+      await sim.tick();
+      expect(await sim.timeline()).toEqual([`${NIGHT} SLACK_DM Haeun Kim`]);
+      expect(await offHoursEvents((await sim.incident()).id)).toHaveLength(0);
+    });
+
+    it('a held SEV-4 incident that is raised to SEV-3 overnight is paged on the next tick (acceptance 4)', async () => {
+      const seed = seedWorld(); seed.configs.push(PATTERNS.rotationThenCustomer());
+      const sim = await open(seed);
+      sim.now = at(NIGHT);
+      await sim.group({ customerId: 'cus_mirae', severity: 'SEV_4', at: at(NIGHT), alerts: [{ id: 'al_1', severity: 'SEV_4' }] });
+      await sim.tick();
+      sim.now = at(700); await sim.tick();
+      expect(sim.allSent()).toHaveLength(0);
+      // a more severe member joins the same group key: the incident takes its severity (G-9)
+      sim.now = at(720);
+      await sim.group({ customerId: 'cus_mirae', severity: 'SEV_4', at: at(720), alerts: [{ id: 'al_2', severity: 'SEV_3' }] });
+      await sim.tick();
+      if (!sim.allSent().length) { sim.now = at(721); await sim.tick(); }
+      expect(await sim.incident()).toMatchObject({ severity: 'SEV_3' });
+      expect(sim.slack.sent).toHaveLength(1);
+      expect(sim.slack.sent[0]).toMatchObject({ severity: 'SEV_3' });
+    });
+
+    it('resolved while held: nothing is sent at 09:00 (acceptance 5)', async () => {
+      const seed = seedWorld(); seed.configs.push(PATTERNS.rotationThenCustomer());
+      const sim = await open(seed);
+      sim.now = at(NIGHT);
+      await sim.group({ customerId: 'cus_mirae', severity: 'SEV_5', at: at(NIGHT), alerts: [{ id: 'al_1', severity: 'SEV_5' }] });
+      await sim.tick();
+      const inc = await sim.incident();
+      await fx.repo.commitIncident({ row: { ...inc, status: 'RESOLVED', resolvedAt: at(800), resolvedVia: 'MANUAL' }, expectedVersion: inc.version, bump: true });
+      for (const m of [800, MORNING, MORNING + 1]) { sim.now = at(m); await sim.tick(); }
+      expect(sim.allSent()).toHaveLength(0);
+      expect(await fx.jobs(inc.id)).toHaveLength(0);
+    });
+
+    describe('a job that was queued in business hours and is claimed after 18:00', () => {
+      /** An incident opened at 17:00 KST (SEV-4, paged normally), then one more queued page for it at `due`. */
+      const queued = async (over: Partial<NotificationJob> = {}, due = at(NIGHT)) => {
+        const seed = seedWorld(); seed.configs.push(PATTERNS.rotationThenCustomer());
+        const sim = await open(seed);
+        sim.now = at(300);
+        await sim.group({ customerId: 'cus_mirae', severity: 'SEV_4', at: at(300), alerts: [{ id: 'al_1', severity: 'SEV_4' }] });
+        await sim.tick();
+        sim.now = at(310); await sim.tick();
+        const inc = await sim.incident();
+        const base = (await fx.jobs(inc.id)).find((j) => j.channel === 'SLACK_DM')!;
+        expect(base.status).toBe('SENT');
+        await fx.putJob({ ...structuredClone(base), id: 'job_late', idempotencyKey: `${base.idempotencyKey}#late`, purpose: 'ESCALATION', stepIndex: 3, repeat: 0, status: 'QUEUED', attempts: 0, claimSeq: 0, lastError: null,
+          providerMessageId: null, nextAttemptAt: due, dueAt: due, createdAt: due, ...over });
+        const before = sim.slack.sent.length;
+        return { sim, inc, before };
+      };
+
+      it('is DEFERRED with reason deferred_off_hours, nothing sent, said once; re-checked silently; sent at 09:00 (acceptance 1, 8)', async () => {
+        const { sim, inc, before } = await queued();
+        sim.now = at(NIGHT); await sim.tick();
+        const late = async () => (await fx.jobs(inc.id)).find((j) => j.id === 'job_late')!;
+        expect(await late()).toMatchObject({ status: 'QUEUED', attempts: 0, lastError: 'deferred_off_hours' });
+        for (const m of [NIGHT + 6, NIGHT + 12, 900, MORNING - 1]) { sim.now = at(m); await sim.tick(); }
+        expect(sim.slack.sent.length).toBe(before);
+        expect((await offHoursEvents(inc.id)).length).toBe(1);
+        expect((await offHoursEvents(inc.id))[0]).toMatchObject({ data: { until: at(MORNING).toISOString() } });
+        sim.now = at(MORNING); await sim.tick();
+        sim.now = at(MORNING + 1); await sim.tick();
+        expect(await late()).toMatchObject({ status: 'SENT', attempts: 1 });
+        expect(sim.slack.sent.length).toBe(before + 1);
+      });
+
+      it('resolved while it waits: skipped as incident_closed, never sent (acceptance 5)', async () => {
+        const { sim, inc, before } = await queued();
+        sim.now = at(NIGHT); await sim.tick();
+        const cur = await sim.incident();
+        await fx.repo.commitIncident({ row: { ...cur, status: 'RESOLVED', resolvedAt: at(800), resolvedVia: 'MANUAL' }, expectedVersion: cur.version, bump: true });
+        sim.now = at(MORNING); await sim.tick();
+        sim.now = at(MORNING + 1); await sim.tick();
+        expect((await fx.jobs(inc.id)).find((j) => j.id === 'job_late')).toMatchObject({ status: 'SKIPPED', lastError: 'incident_closed' });
+        expect(sim.slack.sent.length).toBe(before);
+      });
+
+      it('raised to SEV-3 while it waits: sent on the next re-check, judged by the incident severity now, not the one in the job (acceptance 4)', async () => {
+        const { sim, before } = await queued();
+        sim.now = at(NIGHT); await sim.tick();
+        expect(sim.slack.sent.length).toBe(before);
+        const cur = await sim.incident();
+        await fx.repo.commitIncident({ row: { ...cur, severity: 'SEV_3' }, expectedVersion: cur.version, bump: true });
+        for (const m of [NIGHT + 6, NIGHT + 7]) { sim.now = at(m); await sim.tick(); }
+        expect(sim.slack.sent.length).toBe(before + 1);
+      });
+
+      it('a manual escalation is sent at night, the same job without the mark is held (acceptance 7)', async () => {
+        const held = await queued();
+        held.sim.now = at(NIGHT); await held.sim.tick();
+        expect(held.sim.slack.sent.length).toBe(held.before);
+        await fx.close();
+        const manual = await queued({ payload: { title: 't', severity: 'SEV_4', text: 'x', stepLabel: 'Escalated manually', manual: true } });
+        manual.sim.now = at(NIGHT); await manual.sim.tick();
+        expect(manual.sim.slack.sent.length).toBe(manual.before + 1);
+      });
+    });
+  });
 }
