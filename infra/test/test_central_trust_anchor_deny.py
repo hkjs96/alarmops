@@ -10,6 +10,7 @@ Run from the repo root:  python -m unittest discover -s infra/test -v
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import unittest
@@ -61,6 +62,28 @@ def h(x) -> str:
 
 def as_list(x):
     return [x] if isinstance(x, str) else list(x or [])
+
+
+READ_OR_NOOP = {"iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListRoleTags",
+                "iam:ListInstanceProfilesForRole", "iam:PassRole", "iam:CreateRole"}
+
+
+def uncovered_allows(statements) -> dict:
+    """Sid -> actions of Allow statements that can reach one of the 3 role ARNs but are neither denied nor read-only."""
+    denied = set()
+    for s in statements:
+        if s.get("Sid") == SID:
+            denied = set(as_list(s["Action"]))
+    out = {}
+    for s in statements:
+        if s["Effect"] != "Allow":
+            continue
+        if not any(fnmatch.fnmatchcase(arn, pat) for pat in as_list(s["Resource"]) for arn in ROLE_ARNS):
+            continue
+        bad = [a for a in as_list(s["Action"]) if a not in denied and a not in READ_OR_NOOP]
+        if bad:
+            out[s["Sid"]] = bad
+    return out
 
 
 class DenyTrustAnchorRoles(unittest.TestCase):
@@ -117,11 +140,19 @@ class DenyTrustAnchorRoles(unittest.TestCase):
         (st,) = [s for s in doc["Statement"] if s.get("Sid") == SID]
         self.assertEqual(st, self.matches[0])
 
-    def test_deny_beats_the_remaining_allow_on_alarmops_central_roles(self):
+    def test_every_allow_that_can_reach_the_three_roles_is_covered_by_the_deny(self):
         # Permissions are not reduced (user decision 12/3): the broad Allow stays and only the Deny protects the three roles.
-        sids = [s["Sid"] for s in self.statements if s["Effect"] == "Allow"]
-        for sid in ("IamCreateRoleWithBoundary", "IamRolePoliciesWithBoundary", "IamChangeRoles", "IamPutBoundaryOnlyOurs"):
-            self.assertIn(sid, sids)
+        # Every Allow whose Resource can match one of the 3 ARNs may only grant actions the Deny lists (or reads / PassRole /
+        # CreateRole, which cannot change an existing role). Wildcard actions on such an Allow would escape the check, so fail.
+        self.assertEqual(uncovered_allows(self.statements), {})
+
+    def test_the_coverage_check_sees_a_gap(self):
+        # The check itself must fail when the Deny loses an action or an Allow gains a wildcard.
+        weaker = [dict(s, Action=[a for a in as_list(s["Action"]) if a != "iam:TagRole"]) if s.get("Sid") == SID else s
+                  for s in self.statements]
+        self.assertEqual(uncovered_allows(weaker), {"IamChangeRoles": ["iam:TagRole"]})
+        wild = self.statements + [{"Sid": "X", "Effect": "Allow", "Action": "iam:*", "Resource": "*"}]
+        self.assertEqual(uncovered_allows(wild), {"X": ["iam:*"]})
 
 
 class NothingElseChanged(unittest.TestCase):
