@@ -265,7 +265,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 어디에 | 값 | 사용자 | 포트 | 끝에 붙일 것 |
 |---|---|---|---|---|
 | Vercel(Production) `DATABASE_URL` | 3단계의 `DATABASE_URL` | `postgres.<프로젝트ID>`(소유자) | 6543 | `?pgbouncer=true&connection_limit=1` |
-| Vercel(Production) `DATABASE_POOLER` | `transaction` | | | |
+| `config/production.json`의 `console.DATABASE_POOLER`(Vercel에 넣지 않는다, D-69) | `transaction` | | | |
 | AWS 비밀 `EngineDbSecretArn` | 아래 만드는 주소 | `alarmops_engine.<프로젝트ID>` | **5432** (Session pooler) | `?sslmode=require` |
 | AWS 비밀 `IngestDbSecretArn` | 아래 만드는 주소 | `alarmops_ingest.<프로젝트ID>` | 6543 (Transaction pooler) | `?sslmode=require` |
 | AWS 비밀 `MonitorDbSecretArn`(비밀 이름 `alarmops/central/monitor-database-url`) | 아래 만드는 주소 | `alarmops_monitor.<프로젝트ID>` | 6543 (Transaction pooler) | `?sslmode=require` |
@@ -296,8 +296,8 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    **확인:** 세 번 모두 `VersionId`가 출력된다. 그 즉시 파일과 폴더를 **삭제**하고 휴지통도 비운다.
    > **주의** `--secret-string`에 주소를 직접 쓰지 않는다. 직접 쓰면 셸 기록에 비밀번호가 남는다.
 3. **어디서:** Vercel 프로젝트 > Settings > Environment Variables (Production).
-   **값:** `DATABASE_URL`에 3단계의 `DATABASE_URL`(소유자, 6543, `?pgbouncer=true&connection_limit=1`), `DATABASE_POOLER`에 `transaction`. 나머지 변수는 `docs/SETUP-VERCEL.md` 8단계 표를 따른다.
-   **확인:** 변수 목록에 두 이름이 Production 범위로 있다.
+   **값:** `DATABASE_URL`에 3단계의 `DATABASE_URL`(소유자, 6543, `?pgbouncer=true&connection_limit=1`). Vercel에는 `DATABASE_URL`만 넣는다. `DATABASE_POOLER=transaction`은 `config/production.json`의 `console.DATABASE_POOLER`다(값을 바꾸려면 config/production.json의 `DATABASE_POOLER`, GO-LIVE 3-3). 나머지 변수는 `docs/SETUP-VERCEL.md` 8단계 표를 따른다.
+   **확인:** 변수 목록에 `DATABASE_URL`이 Production 범위로 있다.
    > **주의** 콘솔에는 `alarmops_engine`·`alarmops_ingest` 주소를 넣지 않는다. 콘솔은 사용자·연락처·인시던트 등 모든 테이블을 읽고 써야 해서 소유자로 접속한다. 소유자가 아니면 BYPASSRLS가 있어도 이 권한 목록 밖의 테이블에서 `permission denied`가 난다.
 
 ## 8. 잘 됐는지 확인

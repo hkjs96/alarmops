@@ -60,7 +60,10 @@ class Template(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_passed_like_the_other_optional_variables(self):
-        self.assertIn("SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}", WF)
+        # #333 PR A [기존 기대 변경]: the value now comes from config/production.json (GITHUB_ENV, set before AWS credentials), not from vars.*
+        self.assertNotIn("SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}", WF)
+        self.assertIn("config-check.mjs get SSO_ALLOWED_DOMAINS", WF)
+        self.assertIn('echo "SSO_ALLOWED_DOMAINS=$sso" >> "$GITHUB_ENV"', WF)
         self.assertIn('[ -n "$SSO_ALLOWED_DOMAINS" ] && params+=("SsoAllowedDomains=${SSO_ALLOWED_DOMAINS}")', WF)
 
 

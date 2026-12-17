@@ -57,24 +57,22 @@
 4. 만들면 나오는 **Client ID**와 **Client secret**을 비밀번호 관리자에 저장한다.
    - 확인: Client ID가 `….apps.googleusercontent.com`으로 끝난다.
 
-## 2. Vercel에 값 네 개 넣기
+## 2. 값 네 개 넣기 (두 곳: 설정 파일 둘, Vercel 둘)
 
-1. 어디서: Vercel 프로젝트 › Settings › Environment Variables, 환경은 **Production**.
-2. 아래 표대로 넣는다.
+1. 설정 파일(`config/production.json`, D-69): `GOOGLE_CLIENT_ID`(1단계의 Client ID)와 `SSO_ALLOWED_DOMAINS`(예: `mz.co.kr,megazone.com`, 쉼표로만 구분, 공백 없이)는 Vercel에 넣지 않는다. 저장소의 설정 파일을 고치는 PR로 넣는다(GO-LIVE 3-3). 값을 바꾸려면 config/production.json의 `GOOGLE_CLIENT_ID` · `SSO_ALLOWED_DOMAINS`. 중앙 스택의 `SsoAllowedDomains`도 같은 줄에서 온다(`central` 환경 변수는 없어졌다).
+2. Vercel(Settings › Environment Variables, 환경은 **Production**)에는 아래 둘만 넣는다.
 
 | 이름 | 값 | 종류 |
 |---|---|---|
-| `GOOGLE_CLIENT_ID` | 1단계의 Client ID | **Config** |
 | `GOOGLE_CLIENT_SECRET` | 1단계의 Client secret | **Secret** |
-| `SSO_ALLOWED_DOMAINS` | `mz.co.kr,megazone.com` (쉼표로만 구분, 공백 없이. `central` 환경에도 같은 값을 쓴다) | **Config** |
 | `SSO_ALLOWED_EMAILS` | 예외 주소, 쉼표로 구분. 없으면 이 변수를 만들지 않는다 | **Secret** 권장 |
 
-> **참고** Vercel 화면의 **Type**은 이제 **Config**(예전 Plain)/**Secret**(예전 Sensitive)이다. 배포 점검(`check-console-deploy-env.mjs`)은 Vercel이 내려 주는 값을 읽는다. Sensitive 값은 내려오지 않으므로, 점검해야 하는 `GOOGLE_CLIENT_ID`와 `SSO_ALLOWED_DOMAINS`는 Plain으로 둔다. 비밀 값(`GOOGLE_CLIENT_SECRET`)과 개인 주소는 Sensitive로 둔다. 비밀은 어느 경우에도 빌드에 전달되지 않는다.
+> **참고** Vercel 화면의 **Type**은 이제 **Config**(예전 Plain)/**Secret**(예전 Sensitive)이다. 배포 점검(`check-console-deploy-env.mjs`)은 Vercel이 내려 주는 값과 설정 파일의 값을 합쳐 본다. Secret 값은 내려오지 않는다. 비밀 값(`GOOGLE_CLIENT_SECRET`)과 개인 주소는 Secret으로 둔다. 비밀은 어느 경우에도 빌드에 전달되지 않는다.
 
 > **주의** 도메인에는 `*`, `*.mz.co.kr`, `@mz.co.kr`, 공백 섞인 값을 쓰지 않는다. 그런 항목은 무시되고(경고 로그), 유효한 항목이 하나도 없으면 로그인이 꺼진다. "모두 허용"은 없다.
 
 3. 값을 바꿨으면 다시 배포한다(GitHub Actions의 배포 워크플로).
-   - 확인: 배포 점검 단계가 통과한다. `GOOGLE_CLIENT_ID is not set` 또는 `SSO_ALLOWED_DOMAINS is not set`이 나오면 1~2번을 다시 본다.
+   - 확인: 배포 점검 단계가 통과한다. `GOOGLE_CLIENT_ID is not set` 또는 `SSO_ALLOWED_DOMAINS is not set`이 나오면 설정 파일의 해당 키가 비었다(2단계 1번). 스모크가 "Google sign-in is not set up"으로 실패하면 `GOOGLE_CLIENT_SECRET`도 본다.
 
 ## 3. 첫 관리자(ADMIN) 사용자 행 만들기
 
@@ -114,11 +112,11 @@ VALUES ('usr_' || substr(md5(random()::text), 1, 12), 'you@mz.co.kr', 'Your Name
 
 ## 5. 나중에 도메인이나 예외 주소 바꾸기
 
-코드는 바꾸지 않는다. Vercel 변수와, `SSO_ALLOWED_DOMAINS`는 GitHub `central` 환경 변수도 바꾼다.
+코드는 바꾸지 않는다. `SSO_ALLOWED_DOMAINS`는 설정 파일(PR), `SSO_ALLOWED_EMAILS`는 Vercel 변수다.
 
-1. 도메인 추가·삭제: `SSO_ALLOWED_DOMAINS` 값을 고친다. 예: `mz.co.kr,megazone.com,newco.com`. 같은 값을 GitHub `central` 환경 변수 `SSO_ALLOWED_DOMAINS`에도 넣는다(쉼표 뒤 공백 없이, GO-LIVE 4-2).
+1. 도메인 추가·삭제: 값을 바꾸려면 config/production.json의 `SSO_ALLOWED_DOMAINS`를 고치는 PR을 낸다. 예: `mz.co.kr,megazone.com,newco.com`(쉼표 뒤 공백 없이). 도메인을 늘리면 CI 요약에 경고가 뜨고 소유자 승인이 필요하다. 병합하면 중앙 스택과 콘솔에 함께 반영된다.
 2. 예외 주소 추가·삭제: `SSO_ALLOWED_EMAILS` 값을 고친다. 정확한 주소 전체를 쓴다(도메인 전체를 열지 않는다).
-3. 다시 배포한다(도메인을 바꿨으면 `deploy-central`도 다시 실행한다. 안 하면 감시자 요약 이메일 사본이 옛 도메인으로 나가거나 새 도메인 직원이 받지 못한다). 확인: 새 주소로 로그인된다. 뺀 주소는 다음 로그인부터 거절되며, 이미 로그인한 세션은 최대 8시간 남는다. 바로 끊어야 하면 **Settings › Users에서 비활성화**한다(요청마다 확인한다). 화면을 쓸 수 없을 때만 DB에서 그 사용자 행의 `status`를 `DISABLED`로 바꾼다(SQL은 예비 수단).
+3. 병합하면 `deploy-console`과 `deploy-central`이 자동으로 돈다(예외 주소를 바꿨으면 `deploy-console`을 Run workflow로 실행한다. Vercel Redeploy는 안 된다). 확인: 새 주소로 로그인된다. 뺀 주소는 다음 로그인부터 거절되며, 이미 로그인한 세션은 최대 8시간 남는다. 바로 끊어야 하면 **Settings › Users에서 비활성화**한다(요청마다 확인한다). 화면을 쓸 수 없을 때만 DB에서 그 사용자 행의 `status`를 `DISABLED`로 바꾼다(SQL은 예비 수단).
 4. 도메인이나 주소를 허용해도 **사용자 행이 없으면 로그인되지 않는다.** 직원은 ADMIN이 Settings › Users › Add user에서 등록한다(역할 ADMIN/OPERATOR/VIEWER). 화면은 직원 주소가 허용 도메인 밖이면 등록 전에 경고한다.
 
 ## 6. 알려진 빈틈
@@ -144,11 +142,11 @@ VALUES ('usr_' || substr(md5(random()::text), 1, 12), 'you@mz.co.kr', 'Your Name
 | `unavailable`이고 로그에 `user store did not answer at <lookup/enrol/bind> (sqlstate 28P01)` | DB 비밀번호가 틀렸다 | `DATABASE_URL`을 다시 입력하고 다시 배포한다 |
 | 같은 로그에 `sqlstate 42P01` 또는 `42703` | 테이블이나 열이 없다. dev-db 마이그레이션이 빠졌다 | dev-db에 마이그레이션을 적용한다 |
 | 같은 로그에 `(Error)` 같은 클래스 이름만 있고 sqlstate가 없다 | DB에 연결하지 못했다 | `DATABASE_URL`의 주소·포트·호스트를 확인한다. DB가 떠 있는지 본다 |
-| 버튼이 비활성이거나 "Google sign-in is unavailable" | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SSO_ALLOWED_*`, `SESSION_SECRET` 중 런타임에 없는 것이 있다 | 2단계 표를 확인하고 다시 배포한다. 서버 로그의 `[sso] … unavailable: <이유>`를 본다 |
+| 버튼이 비활성이거나 "Google sign-in is unavailable" | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SSO_ALLOWED_*`, `SESSION_SECRET` 중 런타임에 없는 것이 있다 | 2단계(설정 파일의 두 키와 Vercel의 Secret)를 확인하고 다시 배포한다. 서버 로그의 `[sso] … unavailable: <이유>`를 본다 |
 | 허용한 주소인데 "can't sign in" | DB에 그 주소의 활성 사용자 행이 없다. 고객이 중지된 포털 사용자도 같다 | Settings › Users에서 행과 상태를 본다(없으면 3단계의 확인 SELECT). 서버 로그에 `no_user` (로그인 도메인 자동 등록이 거절되었으면 `(enrol DOMAIN_UNKNOWN 등)`이 붙는다) |
 | 사용자는 있는데 거절되고 로그에 `sub_mismatch` | 그 행에 다른 Google 계정이 묶여 있다(또는 그 Google 계정이 다른 사용자에 묶여 있다) | 본인 계정이 맞으면 다른 ADMIN이 Users 화면에서 Clear Google link 후 다시 로그인한다 |
 | 직원인데 거절되고 로그에 `staff_outside_fence` | 주소가 허용 도메인·예외 주소에 없다 | 5단계로 목록에 추가한다 |
 | "Sign-in didn't complete. Try again." | 로그인 중간에 10분이 지났거나 쿠키가 막혔다 | 처음부터 다시 한다. 다른 사이트에서 열었다면 콘솔 주소로 직접 들어간다 |
-| 배포 점검 실패: `SSO_ALLOWED_DOMAINS …` | 값이 비었거나 `*`, 공백, `@` 항목이 있다 | 2단계 주의를 본다 |
+| 배포 점검 또는 CI `config` 작업 실패: `SSO_ALLOWED_DOMAINS …` | 값이 비었거나 `*`, 공백, `@` 항목이 있다 | config/production.json의 `SSO_ALLOWED_DOMAINS`를 고친다(형식은 config/schema.json) |
 | 로그인 직후 `/login?ended=1` | 세션은 만들어졌지만 사용자가 비활성이 되었다 | 사용자 행 `status`를 확인한다 |
 | "This Google account can't sign in"인데 사용자 행과 허용 도메인이 있다 | 회사 별칭 도메인이다. 예: 메일은 `@megazone.com`이지만 Google 계정 주소는 `@mz.co.kr`이다. 콘솔은 Google이 돌려주는 주소로 찾는다 | Google 계정 화면에 보이는 주소로 `User.email`을 고친다: `UPDATE "User" SET "email"='<그 주소>' WHERE "email"='<넣었던 주소>';` (11/26 실제) |

@@ -7,6 +7,8 @@
 #   - deployment branches: custom policy with main only
 #   - variables: given with --var ENV:NAME=VALUE, or read from the stack outputs with --from-stack
 # Safe to run again: environments, branch policies and variables are updated in place.
+# Settings that live in config/production.json (SSO_ALLOWED_DOMAINS and the console settings, D-69) are NOT set here: a --var for
+# central:SSO_ALLOWED_DOMAINS is refused. 값을 바꾸려면 config/production.json의 SSO_ALLOWED_DOMAINS (PR, 소유자 승인 뒤 병합).
 # Secrets (VERCEL_TOKEN and so on) are never handled here. Set them yourself with `gh secret set` (printed at the end).
 #
 # Needs: gh (logged in with admin rights on the repo). --from-stack also needs the aws CLI and a session that you opened
@@ -30,6 +32,8 @@ Usage: setup-github-environments.sh --repo OWNER/REPO --reviewer GITHUB_LOGIN [o
   --dry-run               print what would be done, call nothing
   -h, --help
 A --var for the same variable wins over --from-stack.
+Not set by this script, on purpose: SSO_ALLOWED_DOMAINS and the console settings (CONSOLE_ORIGIN, TRUSTED_PROXY, GOOGLE_CLIENT_ID,
+DATABASE_POOLER, BUS_ALLOWLIST_GUARD, AWS_PARTITION). 값을 바꾸려면 config/production.json의 <키> (docs/GO-LIVE.md 3-3).
 EOF
 }
 
@@ -98,6 +102,11 @@ fi
 for kv in "${vars[@]+"${vars[@]}"}"; do
   [[ "$kv" =~ ^([A-Za-z0-9._-]+):([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || { echo "bad --var (want ENV:NAME=VALUE): ${kv%%=*}" >&2; exit 2; }
   kv_env="${BASH_REMATCH[1]}" kv_name="${BASH_REMATCH[2]}" kv_value="${BASH_REMATCH[3]}"
+  case "$kv_name" in
+    SSO_ALLOWED_DOMAINS|CONSOLE_ORIGIN|TRUSTED_PROXY|GOOGLE_CLIENT_ID|DATABASE_POOLER|BUS_ALLOWLIST_GUARD|AWS_PARTITION)
+      echo "refusing $kv_name: it is not a GitHub variable any more. 값을 바꾸려면 config/production.json의 ${kv_name} (PR로 바꾸고 소유자가 승인한다, docs/GO-LIVE.md 3-3)." >&2
+      exit 2 ;;
+  esac
   shopt -s nocasematch
   if [[ "$kv_name" =~ (TOKEN|SECRET|PASSWORD|PASS|PRIVATE|KEY|CREDENTIAL|AUTH|CERT|APIKEY) ]]; then
     shopt -u nocasematch
@@ -114,6 +123,7 @@ for kv in "${vars[@]+"${vars[@]}"}"; do
 done
 
 if [ "$dry" = 1 ]; then
+  echo "DRY-RUN: not set here (config/production.json): SSO_ALLOWED_DOMAINS and the console settings. 값을 바꾸려면 config/production.json의 <키>"
   reviewer_id="<id of $reviewer>"
 else
   reviewer_id="$(gh api "users/$reviewer" --jq .id)"
@@ -179,4 +189,5 @@ Done. Not done by this script (secrets; run them yourself, the value is read fro
   gh secret set VERCEL_ORG_ID     --repo $repo --env production
   gh secret set VERCEL_PROJECT_ID --repo $repo --env production
 Also set by hand: central:VERCEL_TEAM_SLUG and central:VERCEL_PROJECT_NAME (--var), and the optional variables listed in docs/GO-LIVE.md 4-2.
+SSO_ALLOWED_DOMAINS and the console settings are not variables: 값을 바꾸려면 config/production.json의 SSO_ALLOWED_DOMAINS (docs/GO-LIVE.md 3-3).
 EOF

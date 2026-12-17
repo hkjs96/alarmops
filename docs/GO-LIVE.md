@@ -106,7 +106,7 @@
 1. 지금은 3단계에서 Vercel이 주는 `*.vercel.app` 주소를 쓴다. 할 일이 없다.
 2. 파일럿 전에 확인할 것: 회사 도메인의 DNS를 누가 바꿀 수 있는가.
    - 누가 답하나: 회사 IT·도메인 담당.
-   - 무엇을 막나: 7단계 전에 `CONSOLE_ORIGIN`을 `https://console.<도메인>`으로 바꾸는 일, SES 도메인 인증(1-2).
+   - 무엇을 막나: 7단계 전에 `config/production.json`의 `CONSOLE_ORIGIN`을 `https://console.<도메인>`으로 바꾸는 PR, SES 도메인 인증(1-2).
    - 허브에 말할 것: DNS 담당자가 누구인지, 쓸 도메인.
 
 ### 1-5. Google SSO 연결 시점
@@ -348,7 +348,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 - [ ] **Vercel 프로젝트 만들기**(회사 팀, Root Directory `apps/console`)
 - [ ] **Git 자동 배포 끄기**(D-53, 우회 방지)
-- [ ] **production 주소 적어 두기**(3-3의 `CONSOLE_ORIGIN`에 쓴다)
+- [ ] **production 주소 적어 두기**(3-3의 설정 파일 `CONSOLE_ORIGIN`에 쓴다)
 
 > **참고** 화면별 클릭 순서는 `docs/SETUP-VERCEL.md` 1~4단계
 
@@ -368,10 +368,11 @@ http://localhost:3107/auth/dev-login?as=admin
 
 ### 3-3. [사람] Vercel 환경변수 넣기 (15분)
 
-어디서: Google Cloud 콘솔 → 본인 터미널(Git Bash) → Vercel 프로젝트의 환경변수 설정(Production)
+어디서: Google Cloud 콘솔 → 본인 터미널(Git Bash)과 GitHub(설정 파일 PR) → Vercel 프로젝트의 환경변수 설정(Production)
 
 - [ ] **Google OAuth 클라이언트**(`GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`의 출처, 3-1에서 적어 둔 주소가 있어야 한다)
-- [ ] **Vercel 환경변수(Production)**
+- [ ] **설정 파일 PR 1회**(첫 배포 전에 `config/production.json`의 자리표시자를 실제 값으로 채운다, D-69)
+- [ ] **Vercel 환경변수(Production)**: 비밀과 중앙 출력 값만(설정 파일 값은 넣지 않는다)
 
 먼저 Google에서 클라이언트를 만든다. 리디렉션 주소에 3-1에서 적어 둔 `CONSOLE_ORIGIN`을 쓴다.
 
@@ -379,7 +380,45 @@ http://localhost:3107/auth/dev-login?as=admin
 
 <!-- include: docs/SETUP-GOOGLE-SSO.md 1 -->
 
-그다음 Vercel에 변수를 넣는다. 넣을 변수 표는 아래 8-3 하나다.
+그다음 **설정 파일 PR**을 한다. 사람이 정하지만 비밀이 아닌 값(`SSO_ALLOWED_DOMAINS`, `CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `GOOGLE_CLIENT_ID`, `DATABASE_POOLER`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)은 Vercel이 아니라 저장소의 `config/production.json`에 두고, 배포가 콘솔에 넣는다. 값을 바꾸려면 config/production.json의 `<키>`를 고치는 PR을 낸다. 지금 파일에는 자리표시자 `CHANGE_ME`가 들어 있어서 CI가 일부러 실패한다. 아래 순서로 채운다(본인 PC, Git Bash).
+
+1. 최신 코드를 받고 브랜치를 만든다.
+   ```bash
+   cd <저장소 폴더>
+   git switch main && git pull
+   git switch -c config/fill-production
+   ```
+2. 편집기로 연다. `notepad config/production.json`(또는 `code config/production.json`). `CHANGE_ME`를 아래 표대로 바꾼다. 따옴표 안만 바꾸고, 값에 공백·따옴표·`$`를 넣지 않는다.
+
+   | 키 | 값 | 찾는 곳 |
+   |---|---|---|
+   | `SSO_ALLOWED_DOMAINS` | 회사 메일 도메인, 쉼표로만 구분(예: `mz.co.kr,megazone.com`). gmail.com 같은 개인 메일은 거부된다 | `docs/SETUP-GOOGLE-SSO.md` 2단계 |
+   | `console.CONSOLE_ORIGIN` | `https://<프로젝트>.vercel.app`(끝 `/` 없이) | 3-1에서 적어 둔 주소 |
+   | `console.GOOGLE_CLIENT_ID` | `….apps.googleusercontent.com` | Google Cloud 콘솔 → 사용자 인증 정보(위에서 만든 클라이언트) |
+   | `console.DATABASE_POOLER` | `transaction`(6543 포트 주소를 쓰면) 또는 `direct`. 쓰지 않으면 줄을 지운다 | Vercel의 지금 `DATABASE_POOLER` 값 |
+   | `console.BUS_ALLOWLIST_GUARD` | `true` 또는 `false`. 줄을 지우면 꺼짐. #327 H2(`infra/aws/MIGRATE-CENTRAL.md` 7절)가 끝나기 전에는 `false` | Vercel의 지금 `BUS_ALLOWLIST_GUARD` 값 |
+   | `console.AWS_PARTITION` | `aws`·`aws-cn`·`aws-us-gov`. 상용이면 줄을 지운다 | Vercel의 지금 `AWS_PARTITION` 값 |
+
+   `TRUSTED_PROXY`(`1`)와 `centralOutputs`(`skip`)는 이미 채워져 있다. 처음 설치는 `skip`으로 둔다(4단계가 끝나면 `required`로 바꾸는 PR을 낸다, 4-5). 줄을 지울 때는 앞 줄 끝의 쉼표도 맞춘다.
+3. 검사한다. 값은 출력되지 않는다.
+   ```bash
+   node .github/scripts/config-check.mjs check config/production.json
+   ```
+   `통과`가 나오면 된다. 실패하면 메시지의 파일·키·이유·기대 형식·예를 보고 그 키를 고친다.
+4. 커밋하고 올린다.
+   ```bash
+   git add config/production.json
+   git commit -m "config: production 설정 값 채움"
+   git push -u origin config/fill-production
+   ```
+5. GitHub에서 PR을 연다(제목 예: `config: production 설정 값 채움`). CI의 `config` 작업이 초록이 될 때까지 기다린다. 요약에 "SSO_ALLOWED_DOMAINS에 도메인 N개가 늘었다" 경고가 나오는 것은 정상이다(처음이므로 전부 늘어난 것으로 센다).
+6. **승인 대기.** 이 파일은 코드 소유자(저장소 주인)가 승인해야 병합된다. 승인 전에는 병합 버튼이 막혀 있다. 승인하고 병합하면 `deploy-console`이 자동으로 시작된다(`production` 승인 대기가 뜬다. 3-4의 첫 배포와 같은 실행이다). 4단계 전이라 `central` 환경 변수가 없으면 `deploy-central`은 `Environment variable for … is not set`으로 멈춘다. 4단계가 끝나기 전에는 정상이다.
+
+> **참고** 이미 Vercel에 위 변수를 넣어 둔 환경(개발 환경)이면 값을 Vercel에서 그대로 옮겨 PR을 낸다. 병합 뒤 첫 `deploy-console`은 **배포 전 검사에서 실패하는 것이 정상**이다(같은 이름이 Vercel에도 남아 있어서). 요약의 이름 목록을 Vercel → 프로젝트 → Settings → Environment Variables → Production에서 지우고, Actions → `deploy-console` → Run workflow를 누른다(Vercel의 Redeploy는 안 된다). 운영 중인 콘솔은 그대로다. 자세히는 `docs/SETUP-VERCEL.md` 막혔을 때 첫 행.
+
+> **참고** 설정 파일 값은 Production 배포에만 적용된다. Vercel의 Preview·Development 환경은 이 파일과 무관하다. 설정만 바꾸는 PR과 코드 PR은 섞지 않는다(되돌리면 설정 값도 그 배포 때 값으로 돌아간다).
+
+그다음 Vercel에 나머지 변수를 넣는다(비밀과 중앙 출력 값). 넣을 변수 표는 아래 8-3 하나다. 설정 파일 값은 표에서 "설정 파일" 행이므로 넣지 않는다.
 
 > **참고** 화면별 클릭 순서는 `docs/SETUP-VERCEL.md` 8단계
 
@@ -417,7 +456,7 @@ http://localhost:3107/auth/dev-login?as=admin
 2. Supabase Vault에 `tick_secret`을 저장한다. (Vercel이 아니라 **Supabase** 대시보드다. 왼쪽 **Integrations** → **Vault** → **Secrets** 탭 → **Add new secret**. 11/19 실제 화면 확인)
    - 이름: 정확히 `tick_secret`
    - 값: 3-3에서 만든 `TICK_SECRET`과 **같은 값**
-3. **dev**: 2번 뒤 GitHub **Settings > Environments > dev > Variables**에 `CONSOLE_ORIGIN`=`https://<프로젝트>.vercel.app`(Vercel의 `CONSOLE_ORIGIN`과 같은 값. 끝에 `/`를 붙이지 않는다. 예: `https://alarmops.vercel.app`)을 넣고, `dev-db`를 Run workflow(`confirm`에 `migrate`)로 실행한다(`docs/SETUP-SUPABASE.md` 6단계, 승인 없음). 요약에 `tick registered`가 나온다. 이 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다(경고). PR 병합으로 `dev-db`가 먼저 돌았으면 변수를 넣은 뒤 Run workflow로 한 번 더 실행한다. **운영·수동**: 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 아래 명령을 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
+3. **dev**: 2번 뒤 GitHub **Settings > Environments > dev > Variables**에 `CONSOLE_ORIGIN`=`https://<프로젝트>.vercel.app`(`config/production.json`의 `CONSOLE_ORIGIN`과 같은 값. 끝에 `/`를 붙이지 않는다. 예: `https://alarmops.vercel.app`)을 넣고, `dev-db`를 Run workflow(`confirm`에 `migrate`)로 실행한다(`docs/SETUP-SUPABASE.md` 6단계, 승인 없음). 요약에 `tick registered`가 나온다. 이 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다(경고). PR 병합으로 `dev-db`가 먼저 돌았으면 변수를 넣은 뒤 Run workflow로 한 번 더 실행한다. **운영·수동**: 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 아래 명령을 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
    ```bash
    psql "<접속 주소>" -v console_host=<프로젝트>.vercel.app -f db/sql/tick-cron.sql
    ```
@@ -469,13 +508,15 @@ http://localhost:3107/auth/dev-login?as=admin
 |---|---|
 | `deploy-console` 작업이 시작도 안 하고 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다. `main`을 골라 다시 실행한다 |
 | `Secret VERCEL_… is not set in the production environment` | 시크릿을 저장소 시크릿에 넣었거나 이름이 다르다. `docs/SETUP-VERCEL.md` 7단계 5번을 다시 본다 |
-| 환경 검사에서 `CONSOLE_ORIGIN`·`TRUSTED_PROXY`가 "없음" | 두 변수를 Sensitive로 넣었다. Config(Plain)로 다시 만든다(`docs/SETUP-VERCEL.md` 8-2) |
-| 환경 검사에서 `MOCK_API` 또는 `E2E_ALLOW_MOCK` | Vercel 변수 목록에서 지운다. 빈 값이어도 있으면 안 된다 |
-| 환경 검사에서 `CONSOLE_ORIGIN` 형식 오류 | `https://호스트`까지만 쓴다. 끝의 `/`와 경로를 지운다 |
+| `Check no config-owned variable is left in Vercel`에서 멈추고 요약에 "처음 나오면 정상" | PR A 병합 뒤 처음이면 정상이다. 요약의 이름을 Vercel → Settings → Environment Variables → Production에서 지우고 Actions → `deploy-console` → Run workflow(Redeploy는 안 된다). 설정 파일 값이 쓰인다(`docs/SETUP-VERCEL.md` 막혔을 때) |
+| 환경 검사에서 `CONSOLE_ORIGIN`·`TRUSTED_PROXY`가 "없음" | `config/production.json`의 `console` 아래 키가 비었다. 값을 바꾸려면 config/production.json의 `CONSOLE_ORIGIN`·`TRUSTED_PROXY`(PR) |
+| 환경 검사에서 `MOCK_API` 또는 `E2E_ALLOW_MOCK` | Vercel 변수 목록에서 지운다. 빈 값이어도 있으면 안 된다. 설정 파일에는 넣을 수 없다 |
+| 스모크: "Google sign-in is not set up" | 설정 파일의 `SSO_ALLOWED_DOMAINS`·`GOOGLE_CLIENT_ID` 또는 Vercel의 `GOOGLE_CLIENT_SECRET`이 배포된 콘솔에 없다. 자동 되돌리기가 이미 돌았다. 값을 확인하고 다시 배포한다 |
+| 환경 검사 또는 CI `config` 작업에서 `CONSOLE_ORIGIN` 형식 오류, 또는 `CHANGE_ME`(자리표시자) | config/production.json의 `CONSOLE_ORIGIN`을 `https://호스트`까지만 쓴다. 끝의 `/`와 경로를 지운다. 자리표시자는 3-3의 설정 파일 PR로 채운다 |
 | 스모크: `/api/internal/tick`이 503 | Vercel에 `TICK_SECRET`이 없거나 32자 미만이다. 넣고 다시 배포한다 |
 | 스모크: 401인데 콘솔의 응답이 아님 | Deployment Protection이 막고 있다. `docs/SETUP-VERCEL.md` 10단계 |
 | 스모크: `/login`에 mock 표식 | `MOCK_API`가 들어갔다. 지우고 다시 배포한다 |
-| 모든 주소가 503 | `CONSOLE_ORIGIN`이 없거나 `https://…` 모양이 아니다 |
+| 모든 주소가 503 | `config/production.json`의 `CONSOLE_ORIGIN`이 없거나 `https://…` 모양이 아니다(PR로 고친다) |
 | 실행 요약에 `Rollback FAILED` 또는 `no previous production deployment` (자동 되돌리기 실패) | production은 아직 새(고장난) 배포다. Vercel 대시보드 → 프로젝트 → Deployments → 마지막 정상 production 배포 → `⋮` → Promote. 그 뒤 `curl -s -o /dev/null -w "%{http_code}" https://<콘솔>/login`이 `200`인지 본다. 원인을 고쳐 다시 배포한다 |
 | 실행 요약에 "restored deployment ALSO fails" | 이전 배포도 고장이다(환경변수·`TICK_SECRET` 등 Vercel 설정). 설정을 고치고 `deploy-console`을 Run workflow로 다시 실행한다 |
 | `TickHeartbeat`가 안 바뀜. SQL Editor에서 `select status_code, left(coalesce(error_msg, content::text), 120), created from net._http_response order by created desc limit 5;`로 본다 | `401`: Vault의 `tick_secret`과 Vercel의 `TICK_SECRET`이 다르다. 두 값을 맞춘다(스크립트는 다시 안 해도 된다). `404`이거나 `error_msg`가 `Could not resolve host` 류: 호스트 오타다(스크립트는 형식만 본다). 호스트를 고친다. dev는 GitHub dev 환경 변수 `CONSOLE_ORIGIN`을 고치고 `dev-db`를 다시 실행하고, 운영·수동은 3번 명령을 다시 실행한다(다시 해도 1개만 남는다). `alarmops-tick`이 다른 소유자 것이라는 메시지면 그 사용자로 `cron.unschedule`한 뒤 다시 실행한다. 먼저 `preflight`(4-7)를 실행하면 cron 작업·최근 응답(401 포함)·Vault 이름·TickHeartbeat를 한 번에 본다 |
@@ -507,15 +548,17 @@ http://localhost:3107/auth/dev-login?as=admin
 3. `vercel pull --yes --environment=production`
    - 토큰은 환경변수 `VERCEL_TOKEN`으로만 준다.
    - 토큰은 pull·deploy 단계에만 준다.
-4. 받은 `.vercel/.env.production.local`을 `check-console-deploy-env.mjs`로 검사한다. 값은 출력하지 않는다.
-5. **비밀 제거**: `strip-deploy-env.mjs`가 `CONSOLE_ORIGIN`·`TRUSTED_PROXY`·`NEXT_PUBLIC_*`만 남긴다.
-6. `vercel build --prod`(토큰 없음)
-7. `vercel deploy --prebuilt --prod`
-8. 스모크 검사(`.github/scripts/smoke-console.mjs`)
+4. **겹침 검사**(pull 바로 뒤, 어떤 배포 단계보다 앞): `config/production.json`이 관리하는 이름이 Vercel에도 있으면 멈춘다(`console-config.mjs overlap`).
+5. 받은 `.vercel/.env.production.local`과 설정 파일의 값을 합쳐 `check-console-deploy-env.mjs` 검사를 한다. 값은 출력하지 않는다.
+6. **비밀 제거**: `strip-deploy-env.mjs`가 `CONSOLE_ORIGIN`·`TRUSTED_PROXY`·`NEXT_PUBLIC_*`만 남긴다. 그 뒤 설정 파일의 `CONSOLE_ORIGIN`·`TRUSTED_PROXY`를 이 파일에 다시 쓴다(빌드·스모크·롤백이 읽는다).
+7. `vercel build --prod`(토큰 없음)
+8. 설정 파일 검사를 한 번 더 하고 `vercel deploy --prebuilt --prod --env 이름 …`(설정 값은 명령줄이 아니라 자식 프로세스 환경으로 넘긴다. 셸 없음, 로그에는 이름만)
+9. 스모크 검사(`.github/scripts/smoke-console.mjs`)
    - `/login` 200·mock 표식 없음
    - CSP에 nonce가 있고 script-src에 `'unsafe-inline'` 없음
    - 인증 없는 `POST /api/internal/tick`이 401
    - 503이면 `TICK_SECRET` 미설정이라 실패
+   - `/login`에 "Google sign-in is not set up"이 있으면 실패(설정이 콘솔에 안 들어갔다는 뜻, 자동 되돌리기가 돈다)
 
 > **참고** 받은 환경 파일은 실패해도 지운다.
 
@@ -524,7 +567,7 @@ http://localhost:3107/auth/dev-login?as=admin
 #### 남는 위험(R4)
 
 - 받은 환경 파일에는 `DATABASE_URL`·`SESSION_SECRET`·`TICK_SECRET`·`VERCEL_OIDC_TOKEN`이 들어 있다.
-- 받은 직후 검사·비밀 제거 두 단계가 돈다. 이 둘은 저장소의 검증된 스크립트만 쓴다.
+- 받은 직후 겹침 검사·환경 검사·비밀 제거 단계가 돈다. 이 둘은 저장소의 검증된 스크립트만 쓴다.
 - 그 뒤에야 빌드(저장소·npm 코드)가 돈다. 빌드에는 비밀이 없다.
 - `npm ci`·CLI 설치는 pull **앞**이라 토큰을 보지 못한다.
 
@@ -642,7 +685,7 @@ http://localhost:3107/auth/dev-login?as=admin
    infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <본인 GitHub ID> --from-stack \
      --var central:VERCEL_TEAM_SLUG=<팀 슬러그> --var central:VERCEL_PROJECT_NAME=<Vercel 프로젝트 이름>
    ```
-3. 스크립트가 하는 일
+3. 스크립트가 하는 일(설정 파일 값 — `SSO_ALLOWED_DOMAINS`와 콘솔 설정 — 은 하지 않는다. `--dry-run` 출력에도 "값을 바꾸려면 config/production.json의 <키>" 안내가 나온다)
    - 환경 `central`, `central-bus`, `production`을 만든다. 필수 승인자는 본인 한 명이고, **Prevent self-review는 끈다**(승인자가 1인이다). 배포 브랜치는 사용자 지정 정책으로 `main`만 둔다.
    - 변수: `central`에 `CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `SAM_ARTIFACT_BUCKET`, `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`(스택 출력에서). 두 ARN은 서로 다르다. `central` 환경에는 `CENTRAL_BUS_DEPLOY_ROLE_ARN`을 두지 않는다.
    - 이미 있는 환경과 변수는 덮어쓴다(여러 번 실행해도 된다).
@@ -658,7 +701,7 @@ http://localhost:3107/auth/dev-login?as=admin
    | `ALARM_TOPIC_ARN` | 선택(5단계부터 사실상 필수) | DLQ가 비어 있지 않을 때, 감시자 오류·DB 연결 실패 때 알릴 SNS 주제 ARN(`--var`) |
    | `CENTRAL_BUS_NAME` | 선택 | 기본 `alarmops-central`. 버스 이름을 바꾸지 않았으면 넣지 않는다 |
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
-   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). 스크립트로는 `--var central:SSO_ALLOWED_DOMAINS=<도메인,도메인>`으로 넣는다. 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 한 번 넣은 뒤 변수를 지워도 스택 값이 남을 수 있다(배포 도구가 넘기지 않은 파라미터에 이전 값을 쓸 수 있고, 이 환경에서는 확인하지 못했다). 끄려면 변수를 지우지 말고 어느 직원 주소와도 겹치지 않는 값(예: `none.invalid`)으로 바꾸고 `deploy-central`을 다시 실행한다. |
+   | `SSO_ALLOWED_DOMAINS` | **이 변수는 없어졌다** | 요약 이메일 사본을 받을 수 있는 회사 도메인은 `config/production.json`의 `SSO_ALLOWED_DOMAINS`에서 온다(콘솔과 같은 값 한 곳, 템플릿 파라미터 `SsoAllowedDomains`). 값을 바꾸려면 config/production.json의 `SSO_ALLOWED_DOMAINS`(3-3의 설정 파일 PR 절차). 스크립트는 `--var central:SSO_ALLOWED_DOMAINS=…`를 거부한다. 예전에 넣은 `central` 변수가 남아 있으면 `deploy-central` 요약에 "이제 config/production.json의 SSO_ALLOWED_DOMAINS에서 바꾼다. 이 변수는 지워도 된다"는 경고만 나온다(값은 읽지 않는다). 한 번 넣은 도메인을 지워도 스택 값이 남을 수 있다(배포 도구가 넘기지 않은 파라미터에 이전 값을 쓸 수 있다). 끄려면 `none.invalid`처럼 어느 직원 주소와도 겹치지 않는 값으로 바꾸고 병합한다 |
 
 5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.
 
@@ -963,11 +1006,11 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 ### 5-2. [사람] 키·연결 넣기 (#39 infra PR 병합 → `deploy-central` 성공 → 4-3 출력표에 `SlackBotTokenSecretArn`이 보인 뒤, 1시간. 8번은 먼저 시작)
 
-어디서: Slack 앱 관리 화면(api.slack.com), AWS 콘솔(중앙 계정, 서울) 또는 본인 터미널, Supabase(개발 프로젝트), 콘솔, Vercel 프로젝트의 환경변수 설정(Production), GitHub `central` 환경 변수.
+어디서: Slack 앱 관리 화면(api.slack.com), AWS 콘솔(중앙 계정, 서울) 또는 본인 터미널, Supabase(개발 프로젝트), 콘솔, Vercel 프로젝트의 환경변수 설정(Production), GitHub `central` 환경 변수, 설정 파일 PR(`config/production.json`).
 
 이 단계는 **개발 환경(PoC)** 기준이다. 콘솔과 감시자가 쓰는 DB는 2-3의 개발 DB다.
 
-순서: 8번(SES 도메인)을 먼저 시작한다 → 아래 "받는 사람 준비"(가·나) → `central` 환경 변수 `SSO_ALLOWED_DOMAINS`(4-2 표, 없으면 넣고 `deploy-central` 다시 실행) → 1~5번 → 9번의 Slack 변수와 콘솔 재배포 → 6~7번 → 9번의 SES 변수(8번 인증 뒤).
+순서: 8번(SES 도메인)을 먼저 시작한다 → 아래 "받는 사람 준비"(가·나) → 설정 파일의 `SSO_ALLOWED_DOMAINS`(3-3의 PR로 채웠다. 값을 바꾸려면 config/production.json의 `SSO_ALLOWED_DOMAINS`, 병합하면 `deploy-central`이 자동으로 돈다) → 1~5번 → 9번의 Slack 변수와 콘솔 재배포 → 6~7번 → 9번의 SES 변수(8번 인증 뒤).
 
 > **주의** 키·토큰·DB 비밀번호는 Slack·AWS·Supabase·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
 
@@ -1008,7 +1051,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    3. **이메일 확인.** 요약 이메일은 **확인된** 회사 도메인 주소로만 간다(감시자는 미확인 주소에도 보낸다).
       - **1번으로 만든 사람**은 그 사람이 콘솔에 **처음** Google로 로그인할 때 자동으로 확인된다(로그인 메일과 staff member 메일이 같을 때).
       - **이미 Google로 로그인한 적이 있는 계정**(Users 목록에서 Google linked가 Yes인 본인·기존 직원, 로그인한 뒤에 2번으로 연결한 사람)은 다시 로그인해도 자동 확인되지 않는다. Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인 표시한다(감사 기록이 남는다). SQL로 고치지 않는다.
-   4. **회사 도메인 제한.** 요약 이메일 사본은 `central` 환경 변수 `SSO_ALLOWED_DOMAINS`(4-2 표)의 도메인 주소로만 간다(12/6 사용자 결정, 감시자가 막는다). 이 변수가 없으면 사본이 하나도 나가지 않는다. 개인 메일(Gmail 등)로 만든 사람은 사본을 받지 못한다.
+   4. **회사 도메인 제한.** 요약 이메일 사본은 설정 파일 `config/production.json`의 `SSO_ALLOWED_DOMAINS`(3-3)의 도메인 주소로만 간다(12/6 사용자 결정, 감시자가 막는다). 이 값이 비면(스키마가 막는다) 사본이 하나도 나가지 않는다. 개인 메일(Gmail 등)로 만든 사람은 사본을 받지 못한다.
    5. (선택) 당번을 정한다. **Call order › Rotations** → **New shared rotation**으로 MSP 공용 교대표를 만들고 직원을 넣으면 감시자는 지금 당번에게만 보낸다. 교대표가 없으면 Admin 직원 모두에게 간다. 파일럿 전에는 이것으로 충분하다.
    6. **기존 직원의 Slack id 넣기·확인 표시.** 전 고객 범위 Admin이 **People** → MSP staff의 그 사람 행 → **Edit…** → **Slack user id**에 `U…`(1번의 Copy member ID 값)를 넣고 **Save**. 저장 전에 "A new Slack user id starts not verified" 안내가 나오고, 저장하면 그 행에 `Slack: Needs action: not verified`가 붙는다. 그 Slack 계정이 그 사람 것임을 알면 같은 행의 **Mark Slack verified…** → **Mark Slack verified**(메모는 선택, 주소·번호·Slack ID는 적지 않는다). SQL로 넣지 않는다(감사 기록이 남지 않는다).
       - 확인: 그 행의 Channels needing action이 `None`(다른 채널이 남았으면 그 채널만). 저장·확인 직후 토스트에 "Recorded in the audit log"가 뜬다(DB 감사 기록 `contact.update`·`contact.verify.manual`). 콘솔 Settings › Audit log 화면에는 아직 이 기록이 보이지 않는다(연락처 열람·로그인 연결 기록만 보인다).
@@ -1085,19 +1128,18 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.
    - SES 계정 대시보드에서 프로덕션 액세스(sandbox 해제)를 요청한다. 용도는 "사내 직원에게 장애 알림, 받는 사람은 회사 직원만"으로 적는다. 답이 오기까지 하루 이상 걸릴 수 있다.
-   - 인증되면 `central` 환경의 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). Vercel의 같은 이름 변수도 바꾼다(9번).
+   - 인증되면 `central` 환경의 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). **SES 값은 설정 파일에 없다. 지금은 두 곳**(GitHub `central` 변수와 Vercel 변수)에서 같은 값으로 바꾼다(9번). 두 곳을 한 곳으로 줄이는 변경은 #333 PR B이고, 그 PR이 병합되기 전까지 이 두 곳 방식이 맞다.
    - **sandbox가 풀리기 전**에는 받는 주소도 SES(서울)에 인증된 신원이어야 한다. 나에서 넣은 직원 이메일마다 SES → 신원 생성 → 이메일 주소로 등록하고, 그 사람이 받은 메일의 링크를 누른다. 회사 도메인 신원이 인증됐으면 그 도메인 주소는 따로 하지 않아도 된다. 요약 사본은 회사 도메인 주소로만 받으므로(나의 2번) 도메인 인증이 끝나면 이 일은 없어진다.
      - 하지 않으면 그 주소로 가는 감시자 알림과 요약 사본이 거절된다(`MessageRejected`). 업무일마다 10:00에 `monitor.digest_failed`(경보 `alarmops-monitor-watcher-errors`)가 나고, 10:30부터 감시자가 직원에게 "10시 요약 발송" 이상 알림을 보낸다. sandbox를 풀거나 주소를 인증할 때까지 이 경보는 예상된 것이다.
-9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 환경변수만 바꾼 것은 자동 배포가 돌지 않으므로 손으로 실행한다. 실행 뒤 **Review deployments**가 뜨면 승인한다(4-2 스크립트가 배포 환경에 필수 승인자를 둔다). Vercel 화면의 Redeploy로는 바뀐 변수가 반영되지 않는다. Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
+9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고(설정 파일 값은 넣지 않는다) 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 환경변수만 바꾼 것은 자동 배포가 돌지 않으므로 손으로 실행한다. 실행 뒤 **Review deployments**가 뜨면 승인한다(4-2 스크립트가 배포 환경에 필수 승인자를 둔다). Vercel 화면의 Redeploy로는 바뀐 변수가 반영되지 않는다. Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
 
    | Vercel 변수 | 값 |
    |---|---|
    | `SLACK_BOT_TOKEN_SECRET_ARN` | 4-3 출력 `SlackBotTokenSecretArn` |
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 4-2에 넣은 값과 같게(둘을 같이) |
-   | `SSO_ALLOWED_DOMAINS` | 이미 SETUP-VERCEL 표대로 넣은 값. 4-2의 `central` 환경 `SSO_ALLOWED_DOMAINS`와 **같아야** 한다. 도메인을 바꾸면 두 곳을 같이 바꾸고 `deploy-central`을 다시 실행한다 |
 
    - 확인: 실행이 초록 체크로 끝난다(스모크 검사 포함).
-   - 4-2·4-3을 이미 끝냈다면: `central` 환경에 `SSO_ALLOWED_DOMAINS`가 없을 때 4-2 표대로 넣고 `deploy-central`을 다시 실행한다(5-2의 `ALARM_TOPIC_ARN`과 같은 방식).
+   - `SSO_ALLOWED_DOMAINS`는 이 표에 없다. 설정 파일 하나가 콘솔과 `deploy-central` 둘 다에 쓰인다. 값을 바꾸려면 config/production.json의 `SSO_ALLOWED_DOMAINS`.
    - 이메일(SES)은 키가 없다. IAM으로 보낸다(D-52).
    - 문자·전화 업체 키는 #10 PR이 정한 이름으로 나중에 넣는다.
 
@@ -1128,7 +1170,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 증상 | 원인과 할 일 |
 |---|---|
 | (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
-| 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 `central`의 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
+| 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 스택 파라미터가 아직 반영되지 않았다(설정 파일 `SSO_ALLOWED_DOMAINS`는 비울 수 없다. `deploy-central` 요약의 change set에 `SsoAllowedDomains`가 있는지 보고, 없으면 Actions에서 `deploy-central`을 Run workflow로 다시 실행한다). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
 | 로그에 `monitor.store_dropped` (`code` 필드) | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. `code`로 가른다. `SELF_SIGNED_CERT_IN_CHAIN`·`DEPTH_ZERO_SELF_SIGNED_CERT`·`CERT_HAS_EXPIRED`·`UNABLE_TO_*`(TLS 인증서)면 허브에 알린다. 번들한 Supabase Root 2021 CA(2031-04-26까지 유효)와 서버 인증서가 맞지 않거나 만료된 것이라 CA 상수 교체 PR과 재배포가 필요하다. `ERR_TLS_CERT_ALTNAME_INVALID`면 비밀 주소의 호스트가 pooler 인증서 이름과 다르다. CA 교체가 아니라 5-2의 7번 5대로 호스트를 Connect 화면 값 그대로 다시 넣는다. `28xxx`(`28P01` 등)이면 비밀번호·사용자가 틀렸으니 5-2의 7번 4·5를 다시 한다. `ENOTFOUND`·`EAI_AGAIN`이면 호스트 이름이 틀렸거나 DNS 문제다. 5-2의 7번 5의 호스트를 확인한다. `08xxx`·`57Pxx`·`ECONN*`·`ETIMEDOUT`·`EPIPE`·`EHOSTUNREACH`·`ENETUNREACH`면 DB 상태(Supabase 일시 중지·재시작·네트워크)를 본다. `UNKNOWN`이면 오류 메시지만으로 연결 실패로 판정된 경우다(코드 없음). 허브에 로그 시각을 알린다. 비밀·DB 원인이면 고친 뒤 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
 | 인시던트 호출 이메일이 안 옴. `NotificationJob.lastError`(또는 콘솔 로그)가 `No EMAIL sender is configured`. Slack DM·채널은 옴 | 콘솔(Vercel)에 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(호출 메일은 콘솔이 보낸다. 감시자 메일은 중앙이 보내므로 따로 온다). 5-2의 9번 표대로 두 값을 Config로 넣고 **Actions → `deploy-console` → Run workflow**를 손으로 실행한다(변수만 바꾸면 자동 배포가 돌지 않는다). `AWS_ROLE_ARN`이 없으면 이메일뿐 아니라 Slack도 `No SLACK sender is configured`로 실패한다(4-5, `docs/SETUP-VERCEL.md` 변수 표). 같은 값 두 번 입력을 없애는 개선은 #330(12/14 리허설) |
 | 감시자·호출 메일에 Gmail "주의해야 할 메일" 경고(보낸 사람이 받는 사람 자신으로 보임) | `SES_FROM_ADDRESS`가 개인 주소의 이메일 신원이라 SPF·DKIM이 맞지 않는다. 개발에서는 무시해도 된다. 파일럿 전에 5-2의 8번(도메인은 1-4)대로 회사 도메인 신원(Easy DKIM)을 인증하고 sandbox 해제를 신청한다. 전용 주소(예: `alarmops@<도메인>`)로 `central`·Vercel의 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`를 같이 바꾼 뒤 `deploy-central`·`deploy-console`을 실행한다 |

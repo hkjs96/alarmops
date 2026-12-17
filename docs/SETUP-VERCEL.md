@@ -84,12 +84,12 @@
    - 실제 빌드는 Vercel이 아니라 GitHub Actions가 한다. 워크플로가 저장소 루트에서 `npm ci --ignore-scripts`를 먼저 돌리고 `vercel build --prod`를 실행한다.
 
 9. **어디서:** **Environment Variables**(접힌 칸).
-   **입력할 것:** 비워 둔다. 펼쳐 봤다면 **Key**·**Value** 칸을 비운 채 두면 되고, **Import .env**·**Add More**도 누르지 않는다. 값은 8단계에서 넣는다.
+   **입력할 것:** 비워 둔다. 펼쳐 봤다면 **Key**·**Value** 칸을 비운 채 두면 되고, **Import .env**·**Add More**도 누르지 않는다. 값은 8단계에서 넣는다(설정 파일 값은 Vercel에 넣지 않는다, 8단계 첫 안내).
 
 10. **누를 것:** **Deploy**.
     **확인:** 첫 자동 배포가 시작된다.
     - **Verify Your Identity** 창이 뜨면 Vercel 계정 메일로 온 6자리 코드를 넣고 **Verify Code**를 누른다. 정상 본인 확인이다.
-    - 1~2분 뒤 **Deployed to Production**이 나오고 미리보기에 `Misconfigured: CONSOLE_ORIGIN is required in production.`이 보이면 **예상된 결과**다(환경변수가 아직 없음). 8단계 뒤에 사라진다. **Onboard Your Agent**, **Add Domain**, **Enable Speed Insights**는 누르지 않는다. **Continue to Project**로 넘어간다(11/19 실제 화면 확인).
+    - 1~2분 뒤 **Deployed to Production**이 나오고 미리보기에 `Misconfigured: CONSOLE_ORIGIN is required in production.`이 보이면 **예상된 결과**다(콘솔 설정이 아직 배포되지 않음). 9단계 첫 배포 뒤에 사라진다. **Onboard Your Agent**, **Add Domain**, **Enable Speed Insights**는 누르지 않는다. **Continue to Project**로 넘어간다(11/19 실제 화면 확인).
 
 11. **어디서:** 배포 진행 화면 또는 프로젝트 → **Deployments** → 진행 중인 배포의 `⋮` 메뉴.
     **누를 것:** 취소(Cancel) **(화면 이름 확인 필요)**.
@@ -128,7 +128,7 @@
 
 1. **어디서:** 프로젝트 → **Settings** → **Domains**(또는 프로젝트 첫 화면의 Domains 칸).
    **확인:** `<프로젝트>.vercel.app` 모양 주소가 있다.
-2. **입력할 것:** `https://<프로젝트>.vercel.app`를 메모한다. 8단계 `CONSOLE_ORIGIN`에 그대로 쓴다. 스모크 검사가 이 주소를 부른다.
+2. **입력할 것:** `https://<프로젝트>.vercel.app`를 메모한다. `config/production.json`의 `CONSOLE_ORIGIN`에 그대로 쓴다(GO-LIVE 3-3의 설정 파일 PR). 스모크 검사가 이 주소를 부른다.
 
    > **주의** 배포마다 생기는 긴 주소(`<프로젝트>-<글자>-<팀>.vercel.app`)가 아니다. Domains에 있는 짧은 production 주소를 쓴다. 긴 주소는 10단계의 보호를 받는다.
 
@@ -212,6 +212,8 @@
 
 ## 8. Vercel 환경변수 넣기 (Production만)
 
+> **참고 — 설정 값은 Vercel에 넣지 않는다 (D-69, #333)** 사람이 정하지만 비밀이 아닌 값 7개(`SSO_ALLOWED_DOMAINS`, `CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `GOOGLE_CLIENT_ID`, `DATABASE_POOLER`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)는 저장소의 `config/production.json`에 있고, `deploy-console`이 배포마다 콘솔에 넣는다. 값을 바꾸려면 config/production.json의 `<키>`를 고치는 PR을 낸다(소유자 승인 뒤 병합하면 자동 반영). 이 값들의 형식과 "언제 넣는가"는 `config/schema.json`의 `description`에 있다. 같은 이름이 Vercel 프로젝트(Production)에도 있으면 `deploy-console`이 배포 전에 멈춘다(아래 "막혔을 때"). Vercel에는 아래 표에서 종류가 Config·Secret인 나머지만 넣는다. 설정 값은 Production 배포에만 적용된다. Vercel의 Preview·Development 환경은 이 파일과 무관하다. 설정 값은 배포 정보(Vercel 배포 메타데이터)에 남으므로 비밀이 아닌 값만 넣는다. 설정만 바꾸는 PR과 코드 PR은 섞지 않는다(되돌리면 설정 값도 그 배포 때 값으로 돌아간다).
+
 > **참고** Vercel은 예전 **Sensitive** 스위치를 **Type**의 **Config**/**Secret** 두 가지로 바꿨다. 이 저장소 문서의 "Plain"은 **Config**, "Sensitive"는 **Secret**이다. 예전에 만든 Sensitive 변수는 Secret으로 보인다.
 
 ### 8-1. 비밀 만들기
@@ -234,7 +236,7 @@
 5. **누를 것:** **Save**.
    **확인:** 목록에 이름, 환경 `Production`, **Config** 또는 **Secret** 표시가 보인다.
 
-   > **주의** **Secret 값은 저장 뒤 읽을 수 없고 `vercel pull`로 내려오지 않는다.** 배포 전 검사(`check-console-deploy-env.mjs`)는 내려온 값만 본다. 그래서 검사가 읽는 변수(`CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `GOOGLE_CLIENT_ID`, `SSO_ALLOWED_DOMAINS`)는 반드시 **Config**다. Secret으로 넣으면 검사가 "not set"으로 실패한다.
+   > **주의** **Secret 값은 저장 뒤 읽을 수 없고 `vercel pull`로 내려오지 않는다.** 이름은 `[SENSITIVE]`로 남는다(코드 기준, 첫 배포에서 확인). 배포 전 검사(`check-console-deploy-env.mjs`)는 내려온 값과 `config/production.json`의 값을 합쳐 본다. 설정 파일의 값은 Vercel 변수가 아니므로 Config·Secret 선택과 상관없다.
 
    > **주의** 저장한 Secret을 Config로 바꿀 수 없다. 잘못 넣었으면 지우고 Config로 새로 만든다.
 
@@ -244,25 +246,25 @@
 
 | 변수 | 값 | 종류 | 언제 |
 |---|---|---|---|
-| `CONSOLE_ORIGIN` | `https://<프로젝트>.vercel.app` (4단계) | **Config 필수** | 지금 |
-| `TRUSTED_PROXY` | `1` | **Config 필수** | 지금 |
+| `CONSOLE_ORIGIN` | `config/production.json`의 `console.CONSOLE_ORIGIN`. 값을 바꾸려면 config/production.json의 `CONSOLE_ORIGIN`. 우선 `https://<프로젝트>.vercel.app`(4단계), 파일럿 전에 `https://console.<도메인>`(GO-LIVE 1-4) | 설정 파일 | 3-3의 설정 파일 PR |
+| `TRUSTED_PROXY` | `config/production.json`의 `console.TRUSTED_PROXY`(`1`). 값을 바꾸려면 config/production.json의 `TRUSTED_PROXY` | 설정 파일 | 3-3의 설정 파일 PR |
 | `DATABASE_URL` | 운영 DB Transaction pooler(6543) 주소. **PoC 동안(D-57)은 개발 DB 주소**(회사 PC 설정의 `DATABASE_URL`과 같은 값) | Secret | 지금 |
-| `DATABASE_POOLER` | `transaction` | Config | 지금 |
+| `DATABASE_POOLER` | `config/production.json`의 `console.DATABASE_POOLER`(`transaction`). 값을 바꾸려면 config/production.json의 `DATABASE_POOLER` | 설정 파일 | 3-3의 설정 파일 PR |
 | `SESSION_SECRET` | 8-1의 값 | Secret | 지금 |
 | `TICK_SECRET` | 8-1의 값. GO-LIVE 3-5에서 Supabase Vault `tick_secret`에 같은 값을 넣는다 | Secret | 지금 |
 | `VERIFY_HASH_SECRET` | 8-1의 값. 연락처 확인 링크 한도 계산에 쓴다(#63에서 연결) | Secret | 지금 |
-| `GOOGLE_CLIENT_ID` | `docs/SETUP-GOOGLE-SSO.md` | **Config 필수** | 지금 |
+| `GOOGLE_CLIENT_ID` | `config/production.json`의 `console.GOOGLE_CLIENT_ID`(출처: `docs/SETUP-GOOGLE-SSO.md`). 값을 바꾸려면 config/production.json의 `GOOGLE_CLIENT_ID` | 설정 파일 | 3-3의 설정 파일 PR |
 | `GOOGLE_CLIENT_SECRET` | 같은 가이드 | Secret | 지금 |
-| `SSO_ALLOWED_DOMAINS` | 같은 가이드 | **Config 필수** | 지금 |
+| `SSO_ALLOWED_DOMAINS` | `config/production.json`의 `SSO_ALLOWED_DOMAINS`(중앙 스택 파라미터와 같은 값을 한 곳에서 쓴다). 값을 바꾸려면 config/production.json의 `SSO_ALLOWED_DOMAINS`. 도메인을 늘리는 PR은 CI 요약에 경고가 뜨고 소유자 승인이 필요하다 | 설정 파일 | 3-3의 설정 파일 PR |
 | `SSO_ALLOWED_EMAILS` | 예외 주소(없으면 만들지 않음) | Secret 권장 | 선택 |
 | `ALARM_COMMANDS_QUEUE_URL` | GO-LIVE 4-5 | Config | 4단계 후 |
 | `ALARM_COMMANDS_EXPECTED_ACCOUNT` | GO-LIVE 4-5 | Config | 4단계 후 |
 | `AWS_ROLE_ARN` | GO-LIVE 4-5(Vercel OIDC 역할, D-49). 명령 큐뿐 아니라 Slack·이메일 어댑터도 이 역할로 AWS를 부른다. 이 값이 없으면 Slack·이메일은 켜지지 않는다 | Config | 4단계 후 |
 | `SLACK_BOT_TOKEN_SECRET_ARN` | 중앙 배포 출력 `SlackBotTokenSecretArn`(ARN이다. 토큰이 아니다). 토큰은 Vercel에 넣지 않는다: 콘솔이 이 ARN의 비밀을 Secrets Manager에서 직접 읽는다(GO-LIVE 5-2). 없으면 Slack 발송은 `NOT_CONFIGURED`로 남는다 | Config | GO-LIVE 5-2 후 |
-| `SES_IDENTITY_ARN` | 중앙 스택 파라미터 `SesIdentityArn`과 같은 값. `SES_FROM_ADDRESS`와 둘 다 있어야 이메일이 켜진다 | Config | GO-LIVE 5-2 후 |
-| `SES_FROM_ADDRESS` | 중앙 스택 파라미터 `SesFromAddress`와 같은 값(IAM 조건이 이 주소로 고정돼 있다) | Config | GO-LIVE 5-2 후 |
-| `BUS_ALLOWLIST_GUARD` | `true`. 계정 삭제 전에 버스 허용 목록 제거(`busRemovedAt`)를 요구한다(D-68, 409 `BUS_ALLOWLIST_PENDING`). 엔진이 허용 목록 함수를 부를 수 있게 된 뒤에만 켠다: #327(PR #341) 병합과 그 사람 단계 H2(중앙 부트스트랩 갱신, #341이 `infra/aws/MIGRATE-CENTRAL.md` 7절에 적는다)가 끝난 뒤. 먼저 켜면 계정 삭제가 영구히 막힌다. `true` 외의 값은 꺼짐이다 | Config | #327 H2 후 |
-| `AWS_PARTITION` | `aws`·`aws-cn`·`aws-us-gov`. 기본 `aws`이므로 상용 파티션이면 넣지 않는다. 넣지 않으면 큐 URL의 파티션을 쓴다. 세 값이 아니면(예: 대문자 `AWS`) 또는 큐 URL의 파티션과 다르면 콘솔이 시작하지 않는다(D-58). 넣을 때 Vercel이 예약 이름이라며 거부하면 넣지 말고 큐 URL만으로 파티션을 정한다(`.amazonaws.com.cn`→`aws-cn`, `us-gov-*`→`aws-us-gov`). | Config | 선택 |
+| `SES_IDENTITY_ARN` | 중앙 스택 파라미터 `SesIdentityArn`과 같은 값(지금은 GitHub `central` 변수와 이 Vercel 변수 **두 곳**에서 바꾼다. 중앙 출력을 읽어 오게 하는 변경은 별도 PR이다, #333 PR B). `SES_FROM_ADDRESS`와 둘 다 있어야 이메일이 켜진다 | Config | GO-LIVE 5-2 후 |
+| `SES_FROM_ADDRESS` | 중앙 스택 파라미터 `SesFromAddress`와 같은 값(지금은 `central` 변수와 이 Vercel 변수 **두 곳**에서 바꾼다. IAM 조건이 이 주소로 고정돼 있다) | Config | GO-LIVE 5-2 후 |
+| `BUS_ALLOWLIST_GUARD` | `config/production.json`의 `console.BUS_ALLOWLIST_GUARD`. 값을 바꾸려면 config/production.json의 `BUS_ALLOWLIST_GUARD`. `true`는 #327 H2(`infra/aws/MIGRATE-CENTRAL.md` 7절) 뒤에만 쓴다(먼저 켜면 계정 삭제가 영구히 막힌다, D-68). 키를 빼면 꺼짐이다 | 설정 파일 | #327 H2 후 |
+| `AWS_PARTITION` | `config/production.json`의 `console.AWS_PARTITION`(선택, 키를 빼면 `aws`). 값을 바꾸려면 config/production.json의 `AWS_PARTITION`. 값 규칙은 `config/schema.json`(D-58) | 설정 파일 | 선택 |
 | `CENTRAL_ROLE_ARN` | 중앙 배포 출력 `CentralRoleArn`. 고객 연결 키트에 쓴다(`apps/console/README.md`) | Config | 4단계 후 |
 | `CENTRAL_EVENT_BUS_ARN` | 중앙 배포 출력 `CentralBusArn`. 고객 연결 키트에 쓴다 | Config | 4단계 후 |
 | `REMEDIATOR_CALLER_ROLE_ARN` | 중앙 배포 출력 | Config | 4단계 후, Remediator 쓸 때만 |
@@ -270,13 +272,11 @@
 
 값 규칙:
 
-- `CONSOLE_ORIGIN`: 우선 `https://<프로젝트>.vercel.app`(D-54). 파일럿 전에 `https://console.<도메인>`으로 바꾼다(GO-LIVE 1-4). `https://호스트`까지만 쓴다. 끝의 `/`, 경로, `?`, `#`, 사용자 정보가 있으면 검사가 실패한다. `http://`도 안 된다.
-- `TRUSTED_PROXY`: 정확히 `1`. `true`나 ` 1`(공백)은 안 된다.
+- 설정 파일 7개(`CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `DATABASE_POOLER`, `GOOGLE_CLIENT_ID`, `SSO_ALLOWED_DOMAINS`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)의 형식과 "언제 넣는가"는 `config/schema.json`의 `description`·`pattern`에 있다. CI와 `deploy-console`이 같은 검사를 하고, 틀리면 파일 경로·키·이유·기대 형식·예를 알려 준다(값은 출력하지 않는다). 값에는 공백·따옴표·`$`·줄바꿈을 쓸 수 없다. 비밀(`SECRET`·`TOKEN`·`KEY` 같은 이름이나 키 모양 값)과 개인 메일 도메인(gmail.com 등)은 거부된다.
 - `DATABASE_URL`: 끝에 `?pgbouncer=true&connection_limit=1`. 만드는 법은 `docs/SETUP-PROD-DB.md` 3단계.
-- `SSO_ALLOWED_DOMAINS`: 쉼표 구분 도메인. `*`, 공백 섞인 항목, `@`가 든 항목은 안 된다. 같은 값을 GitHub `central` 환경 변수 `SSO_ALLOWED_DOMAINS`에도 넣는다(GO-LIVE 4-2). 감시자 요약 이메일 사본의 수신 도메인 제한에 쓰이며, 거기서는 쉼표 뒤에 공백을 두지 않는다.
 - `SSO_ALLOWED_EMAILS`: Config로 넣으면 검사가 항목마다 정확한 주소인지 본다. Secret으로 두면 검사하지 않는다.
 - Secret 변수(`DATABASE_URL`, `SESSION_SECRET`, `TICK_SECRET`, `VERIFY_HASH_SECRET`, `GOOGLE_CLIENT_SECRET`)는 검사가 볼 수 없다. 빠지면 배포는 통과하고 실행 중에 실패한다(로그인 unavailable, 틱 503). 그래서 넣은 뒤 목록에서 이름을 눈으로 확인한다.
-- "4단계 후" 변수는 지금 넣지 않는다. GO-LIVE 4-5에서 넣는다.
+- "설정 파일"인 행은 Vercel에 넣지 않는다. "4단계 후" 변수는 지금 넣지 않는다. GO-LIVE 4-5에서 넣는다.
 
 6. **확인:** 목록에 `MOCK_API`, `E2E_ALLOW_MOCK`이 **없다**. 값이 비어 있어도 있으면 검사가 실패한다.
 
@@ -292,7 +292,7 @@ DB가 서울이라 함수도 서울에 둔다. 기본값(`iad1`, 미국 동부)�
 
 ## 9. 첫 배포
 
-> **참고** 시작 전에 4단계에서 적어 둔 주소와 8단계에 넣은 `CONSOLE_ORIGIN`이 같은지 본다. 스모크 검사는 이 주소를 부른다.
+> **참고** 시작 전에 4단계에서 적어 둔 주소와 `config/production.json`의 `CONSOLE_ORIGIN`(GO-LIVE 3-3의 설정 파일 PR로 병합된 값)이 같은지 본다. 스모크 검사는 이 주소를 부른다.
 
 1. **어디서:** GitHub 저장소 → **Actions** 탭 → 왼쪽 목록 **deploy-console**.
    **누를 것:** 실행 목록 위의 **Run workflow**.
@@ -309,8 +309,10 @@ DB가 서울이라 함수도 서울에 둔다. 기본값(`iad1`, 미국 동부)�
 4. **어디서:** 실행 로그. 아래 단계가 차례로 초록이어야 한다.
    - `Check the Vercel settings are present`
    - `Pull the production environment from Vercel`
-   - `Check the console deploy environment` → `console deploy environment ok (...)`
+   - `Check no config-owned variable is left in Vercel (fails before any deploy step)` → `no console-managed variable is left in the Vercel project (Production)`. **PR A(설정을 코드로) 병합 뒤 처음 나오는 실패는 정상이다**(아래 "막혔을 때"의 첫 행). 이 단계는 Vercel에 `config/production.json`이 관리하는 이름이 남아 있으면 배포 전에 멈춘다.
+   - `Check the console deploy environment (pull + config/production.json)` → `console deploy environment ok (pulled variables + config/production.json)`
    - `Strip secrets from the pulled environment` → `kept N variable(s): ...`
+   - `Write CONSOLE_ORIGIN and TRUSTED_PROXY from the config for the build, smoke check and rollback`
    - `Build (prebuilt output, production), without the token`
    - `Deploy the prebuilt output`
    - `Smoke check` → `smoke ok (...)`
@@ -323,6 +325,7 @@ DB가 서울이라 함수도 서울에 둔다. 기본값(`iad1`, 미국 동부)�
    - `GET /login`이 200이고 mock 표식이 없다.
    - CSP `script-src`에 nonce가 있고 `'unsafe-inline'`·`'unsafe-eval'`이 없다. 두 번 요청한 nonce가 다르다.
    - 인증 없는 `POST /api/internal/tick`이 콘솔 자신의 401(`UNAUTHENTICATED`)이다.
+   - `/login`에 "Google sign-in is not set up in this environment"가 없다(`SSO_ALLOWED_DOMAINS`·`GOOGLE_CLIENT_ID`는 설정 파일, `GOOGLE_CLIENT_SECRET`은 Vercel Secret이 배포된 콘솔에 들어갔다는 확인). 있으면 스모크가 실패하고 자동 되돌리기가 돈다.
 
 6. **어디서:** 브라우저.
    **입력할 것:** `https://<프로젝트>.vercel.app/login`.
@@ -392,23 +395,26 @@ DB가 서울이라 함수도 서울에 둔다. 기본값(`iad1`, 미국 동부)�
 | `SSO_ALLOWED_EMAILS entry #1 is not an exact e-mail address` (Secret으로 넣었는데) | `vercel pull`은 Secret 값 대신 `[SENSITIVE]`를 쓴다. #151 이후 점검은 이 값을 건너뛴다. #151 이전 커밋이면 main을 최신으로 배포한다. Config로 넣었다면 삭제하고 Secret으로 다시 만든다(11/26 실제) |
 | `Secret VERCEL_TOKEN is not set in the production environment` (ORG_ID, PROJECT_ID도 같은 모양) | 저장소 시크릿에 넣었거나 이름이 다르다. 7단계 5번 |
 | `Pull the production environment` 단계 실패 | 토큰 만료·범위 오류, 또는 ID가 다른 팀·프로젝트 것. 5·6단계 |
-| `CONSOLE_ORIGIN is not set (...)` | 없거나 Secret으로 넣었다. Config로 다시 만든다. 8-2 |
-| `CONSOLE_ORIGIN is not a URL` / `must be an https origin` | `https://<프로젝트>.vercel.app` 모양으로 고친다 |
-| `CONSOLE_ORIGIN must be only scheme://host[:port], ...` | 끝의 `/`나 경로를 지운다 |
-| `TRUSTED_PROXY must be exactly 1` | Config로 `1`. 공백 없이 |
-| `MOCK_API must not be present ...` / `E2E_ALLOW_MOCK must not be present ...` | 변수 자체를 지운다. 빈 값도 안 된다 |
-| `GOOGLE_CLIENT_ID is not set (...)` | Config로 넣는다 |
-| `SSO_ALLOWED_DOMAINS is not set or empty ...` | Config로 넣는다 |
-| `SSO_ALLOWED_DOMAINS entry #N is not a plain domain ...` | N번째 항목의 `*`·공백·`@`를 없앤다 |
+| `deploy-console` 실행이 `Check no config-owned variable is left in Vercel`에서 빨갛게 멈추고 요약에 "처음 나오면 정상" | **PR A 병합 뒤 처음 나오면 정상이다. 운영 중인 콘솔은 그대로다.** 요약의 이름 목록을 Vercel → 프로젝트 → Settings → Environment Variables → **Production**에서 지운다(Preview·Development는 그대로). 그다음 GitHub → Actions → deploy-console → **Run workflow**를 누른다. **Vercel의 Redeploy는 안 된다**(미리 빌드한 배포라 다시 배포가 안 된다). 지운 변수 대신 `config/production.json`의 값이 쓰인다. 값이 다르면 설정 파일 값이 이긴다 |
+| `CONSOLE_ORIGIN is not set (...)` | `config/production.json`의 `console.CONSOLE_ORIGIN`이 빠졌다. 값을 바꾸려면 config/production.json의 `CONSOLE_ORIGIN`(PR). Vercel에는 넣지 않는다 |
+| `CONSOLE_ORIGIN is not a URL` / `must be an https origin` | config/production.json의 `CONSOLE_ORIGIN`을 `https://<프로젝트>.vercel.app` 모양으로 고치는 PR을 낸다 |
+| `CONSOLE_ORIGIN must be only scheme://host[:port], ...` | config/production.json의 `CONSOLE_ORIGIN`에서 끝의 `/`나 경로를 지운다 |
+| `TRUSTED_PROXY must be exactly 1` | config/production.json의 `TRUSTED_PROXY`를 `1`로 한다(공백 없이) |
+| `MOCK_API must not be present ...` / `E2E_ALLOW_MOCK must not be present ...` | Vercel 변수 자체를 지운다. 빈 값도 안 된다. 설정 파일에는 넣을 수 없다(스키마가 거부한다) |
+| CI `config` 작업 또는 `deploy-console`이 `config/production.json`의 키·이유를 알려 주며 실패(예: 자리표시자 `CHANGE_ME`가 남음) | 메시지의 키를 `config/schema.json`의 기대 형식·예에 맞게 고치는 PR을 낸다. 값은 메시지에 나오지 않는다 |
+| `GOOGLE_CLIENT_ID is not set (...)` | config/production.json의 `GOOGLE_CLIENT_ID`를 채우는 PR을 낸다 |
+| `SSO_ALLOWED_DOMAINS is not set or empty ...` | config/production.json의 `SSO_ALLOWED_DOMAINS`를 채우는 PR을 낸다 |
+| `SSO_ALLOWED_DOMAINS entry #N is not a plain domain ...` | config/production.json의 `SSO_ALLOWED_DOMAINS` N번째 항목의 `*`·공백·`@`를 없앤다 |
 | `SSO_ALLOWED_EMAILS entry #N is not an exact e-mail address` | N번째 주소를 고치거나 Secret으로 다시 만든다 |
 | `unexpected output from vercel deploy (...)` | 허브에 실행 링크를 알린다. 11단계 2번으로 확인 |
-| `smoke: GET /login answered 503, expected 200` | 실행 중 `CONSOLE_ORIGIN`이 빠졌다. 8단계 확인 후 11단계 |
+| `smoke: GET /login answered 503, expected 200` | 실행 중 `CONSOLE_ORIGIN`이 빠졌다. `config/production.json`을 확인하고 11단계 |
 | 실행 요약에 `Rollback FAILED` 또는 `no previous production deployment` | 자동 되돌리기가 실패했다. 11단계 1번을 사람이 한다(Deployments → 마지막 정상 production 배포 → Promote) |
 | `smoke: GET /login contains a mock marker (...)` | `MOCK_API`가 들어갔다. 지우고 11단계 |
 | `smoke: POST /api/internal/tick answered 503: TICK_SECRET is not configured ...` | `TICK_SECRET`이 없거나 32자 미만. 넣고 11단계 → 9단계 |
 | `smoke: POST /api/internal/tick answered 401 but not with the console error body (...)` | Deployment Protection이 막고 있다. 10단계 |
 | `smoke: CSP ...` / `two requests got the same CSP nonce (HTML cached?)` | 허브에 알린다. CDN을 뒀으면 GO-LIVE 3-7 |
 | `smoke: request failed after 5 tries: ...` | 주소가 틀렸거나 배포가 안 떴다. 4단계 주소와 `CONSOLE_ORIGIN` 비교 |
+| `smoke: GET /login says Google sign-in is not set up ...` | `SSO_ALLOWED_DOMAINS`·`GOOGLE_CLIENT_ID`(설정 파일) 또는 `GOOGLE_CLIENT_SECRET`(Vercel Secret)이 배포된 콘솔에 없다. 설정 파일 값과 Vercel 목록의 Secret 이름을 확인한다. 자동 되돌리기가 이미 돌았다 |
 | `/login`에 "unavailable"이 보임 | `GOOGLE_CLIENT_SECRET`·`SESSION_SECRET`(Secret)이 빠졌다. 8단계 목록 확인 |
 | 새로 배포했는데 주소가 예전 화면 | 되돌리기 상태다. 11단계 4번 |
 | main 머지 뒤 Vercel에 새 배포가 Ready로 생김 | Git 자동 배포가 켜져 있다. 3단계 |

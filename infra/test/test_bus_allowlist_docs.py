@@ -26,14 +26,14 @@ class GoLive(unittest.TestCase):
         return GOLIVE.read_text(encoding="utf-8").splitlines()
 
     def test_the_pinned_constants_of_the_alert_tests_are_unchanged(self):
-        self.assertEqual(tca.GOLIVE_D57_LINE_NO, 596)
-        self.assertEqual(tca.GOLIVE_CHECKBOX_COUNT, 40)
+        self.assertEqual(tca.GOLIVE_D57_LINE_NO, 639)
+        self.assertEqual(tca.GOLIVE_CHECKBOX_COUNT, 41)
 
     def test_d57_line_and_checkbox_count(self):
         lines = self.lines()
-        self.assertEqual(lines[596 - 1], tca.GOLIVE_D57_LINE)
+        self.assertEqual(lines[639 - 1], tca.GOLIVE_D57_LINE)
         boxes = [l for l in lines if re.match(r"\s*- \[[ xX]\]", l)]
-        self.assertEqual(len(boxes), 40)
+        self.assertEqual(len(boxes), 41)
 
     def test_section_7_4_heading_has_the_new_order(self):
         (head,) = [l for l in self.lines() if l.startswith("### 7-4.")]
