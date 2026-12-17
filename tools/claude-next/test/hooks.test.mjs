@@ -474,3 +474,25 @@ test('guard: GraphQL merge mutations are blocked (#394)', () => {
   ]) denied(guardBash(c), c);
   ok(guardBash(`gh api graphql -f query='query { viewer { login } }'`));
 });
+
+// ---------------- #394 review round 2 ----------------
+test('guard: --input on a merge-capable PUT is blocked even with a literal sha (#394)', () => {
+  for (const c of [
+    `gh api -X PUT ${MERGE} --input body.json -f sha=${SHA}`,
+    `gh api --input - -X PUT ${MERGE} -f sha=${SHA}`,
+    `gh api -X PUT "$P" --input=body.json -f sha=${SHA}`,
+    `gh api --method PUT ${MERGE} --input body.json -f sha=${SHA}`,
+  ]) denied(guardBash(c), c);
+  ok(guardBash(`gh api -X PUT ${MERGE} -f sha=${SHA}`));
+  ok(guardBash(`gh api ${MERGE} --input body.json`)); // no PUT: GET with --input is not a merge
+});
+
+test('guard: gh api graphql with a query from @file or --input is blocked (#394)', () => {
+  for (const c of [
+    'gh api graphql -F query=@q.graphql',
+    'gh api graphql -f query=@q.graphql',
+    'gh api graphql --input q.json',
+    'gh api graphql --input -',
+  ]) denied(guardBash(c), c);
+  ok(guardBash(`gh api graphql -f query='query { viewer { login } }'`));
+});
