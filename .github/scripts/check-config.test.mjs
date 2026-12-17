@@ -335,6 +335,36 @@ test('the same 12 digits or 32-char token in another key are caught', () => {
   fail(r); assert.match(r.out, /high-entropy/); noValue(r, TOKEN32);
 });
 
+// Split-up digits must not get past the account-id and long-number rules: separators are removed and the rules run once more.
+test('digits split by - _ . or space are caught in a value, a key name, a pending item and an off item', () => {
+  const a = ['1234', '5678', '9012'];
+  const long = ['1234567890', '1234567890', '1234567890', '12'];
+  const cases = [
+    [a.join('-'), 'account-id'], [['123456', '789012'].join('.'), 'account-id'], [a.join('_'), 'account-id'], [a.join(' '), 'account-id'],
+    [long.join('-'), 'high-entropy'], [long.join('.'), 'high-entropy'], [long.join(' '), 'high-entropy'],
+  ];
+  for (const [v, code] of cases) {
+    const flat = v.replace(/[-_. ]/g, '');
+    let r = check(cfg({ values: { CENTRAL_BUS_NAME: v } }));
+    fail(r, `value ${code}`);
+    noValue(r, v, flat);
+    assert.ok(errorLines(r).some((l) => l.includes('CENTRAL_BUS_NAME') && hasCode(l, code)), `${code} expected in a value\n${r.out}`);
+    r = check(cfg({ values: { [v]: 'x' } }));
+    fail(r, 'key name'); noValue(r, v, flat);
+    assert.ok(errorLines(r).some((l) => /values\[\d+\]/.test(l) && hasCode(l, code)), `${code} expected in a key name\n${r.out}`);
+    for (const section of ['pending', 'off']) {
+      const c = cfg(); c[section].push(v);
+      r = check(c);
+      fail(r, section); noValue(r, v, flat);
+      assert.ok(errorLines(r).some((l) => l.includes(`${section}[`) && hasCode(l, code)), `${code} expected in ${section}\n${r.out}`);
+    }
+  }
+});
+
+test('GOOGLE_CLIENT_ID in its own format stays exempt after the separator rule', () => {
+  ok(check(cfg({ values: { GOOGLE_CLIENT_ID: GOOGLE_ID } })));
+});
+
 test('a GOOGLE_CLIENT_ID off by one character is not exempt: the rules fire on it', () => {
   // The exemption must apply to the exact format only. Each near miss still holds the 12 digits (account-id) or the 32-char token
   // (high-entropy), so the code proves the rule ran; a format check on the key alone would not print these codes.

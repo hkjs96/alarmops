@@ -56,9 +56,28 @@ class RiskClassifier(unittest.TestCase):
         for st in ("M", "A"):
             self.assertEqual(classify([(st, "config/dev.json")])[0], "human", st)
 
+    def test_config_file_rule_is_always_human(self):
+        for st in ("M", "A", "D"):
+            risk, reasons = classify([(st, "config/dev.json")])
+            self.assertEqual(risk, "human", st)
+            self.assertEqual([r["rule"] for r in reasons], ["always-human"], (st, reasons))
+
     def test_a_config_document_makes_a_mixed_change_human(self):
         self.assertEqual(classify([("M", "docs/research/a.md"), ("M", "docs/SETUP-VERCEL.md")])[0], "human")
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodeOwners(unittest.TestCase):
+    def test_config_paths_have_the_same_owner_as_the_infra_entries(self):
+        lines = (REPO / ".github" / "CODEOWNERS").read_text(encoding="utf-8").splitlines()
+        owners = {}
+        for ln in lines:
+            parts = ln.split()
+            if parts and not ln.startswith("#"):
+                owners[parts[0]] = parts[1:]
+        for path in ("/config/", "/docs/CONFIG-VARIABLES.md", "/docs/SETUP-VERCEL.md"):
+            self.assertIn(path, owners)
+            self.assertEqual(owners[path], owners["/infra/"], path)
