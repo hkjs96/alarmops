@@ -13,6 +13,8 @@ export class MemoryStore implements AlertRepository, SourceRepository {
   groups = new Map<string, GroupRow>();
   sources: IntegrationSourceRow[] = [];
   accounts = new Map<string, string>();
+  /** #338: per awsAccountId flags; absent = enabled and connected. */
+  accountStates = new Map<string, { disabled: boolean; purged: boolean }>();
   rejections: IngestRejectionInput[] = [];
   /** D-43: absent = ACTIVE. */
   statuses = new Map<string, CustomerStatus>();
@@ -95,6 +97,12 @@ export class MemoryStore implements AlertRepository, SourceRepository {
   async touchSource(sourceId: string, at: Date) { this.touched.push({ sourceId, at }); }
   async recordRejection(r: IngestRejectionInput) { this.rejections.push(r); }
   async customerForAccount(a: string) { return this.accounts.get(a) ?? null; }
+  async accountInfo(a: string) {
+    const customerId = this.accounts.get(a);
+    if (!customerId) return null;
+    const st = this.accountStates.get(a);
+    return { customerId, disabled: !!st?.disabled, purged: !!st?.purged };
+  }
   async severityTable() { return this.table; }
   async customerStatus(customerId: string) { return this.statuses.get(customerId) ?? 'ACTIVE'; }
   async recordResidual(r: { customerId: string; sourceKey: string; at: Date; count: number }) {

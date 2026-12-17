@@ -30,10 +30,10 @@
 
 ## 2. 미매핑 계정
 
-**R2-1. 매핑되지 않은 계정의 알람도 받는다.** 받은 알람에는 `customerId=null`이 붙고, 스냅샷도 담당도 없다. 아무에게도 페이징하지 않는다(에스컬레이션도 없음). 고객사 채널 대신 전사 기본 Slack 채널로 나가고, 메시지에 "계정 미매핑"이라고 표시한다 **(추정: 팬아웃 자체는 일어나고, targets가 비어 전사 기본으로 간다)**. 미매핑 알람은 새 계정을 매핑하는 입구로 쓰인다.
+**R2-1. 매핑되지 않은 계정의 알람은 #338부터 받지 않는다(D-71).** 아래 설명은 #338 이전 동작이고 과거 행에만 남아 있다. 새 이벤트는 수집에서 거절하고 지표·경고 로그·IngestRejection(`account_unmapped`)만 남긴다. 받은 알람에는 `customerId=null`이 붙고, 스냅샷도 담당도 없다. 아무에게도 페이징하지 않는다(에스컬레이션도 없음). 고객사 채널 대신 전사 기본 Slack 채널로 나가고, 메시지에 "계정 미매핑"이라고 표시한다 **(추정: 팬아웃 자체는 일어나고, targets가 비어 전사 기본으로 간다)**. 미매핑 알람은 새 계정을 매핑하는 입구로 쓰인다.
 근거: `AH src/server/alerts.ts:101-105`, `AH src/lib/ingest-guard.ts:9-10`, `AH src/lib/notify/slack-format.ts:118-120`.
 
-**R2-2. 미매핑 알람은 전체 범위(ADMIN이나 seeAll)를 가진 사람만 본다.** 대시보드에 "미매핑 AWS 계정 알람 N건" 배너가 뜨고, 그 행에서 바로 매핑할 수 있다(`/admin/map-account`).
+**R2-2. 미매핑 알람(#338 이전 과거 행)은 전체 범위(ADMIN이나 seeAll)를 가진 사람만 본다.** 배너와 `/admin/map-account`는 과거 행용이고 #338 뒤 새 행은 생기지 않는다. 대시보드에 "미매핑 AWS 계정 알람 N건" 배너가 뜨고, 그 행에서 바로 매핑할 수 있다(`/admin/map-account`).
 근거: `AH src/lib/scope.ts:39-42`, `AH src/app/(app)/page.tsx:122, 172-174, 290-303`, `AH src/app/(app)/admin/map-account/page.tsx:9`.
 
 ## 3. 범위 규칙 (scope)
@@ -92,7 +92,7 @@
 1. 고객사 전용 주소로 온 알람의 계정이 다른 고객사에 매핑돼 있으면 거부한다.
 2. 등록된 고객사 계정을 내세운 알람이 **SNS로 왔다면**, 서명된 TopicArn의 계정도 같은 고객사에 매핑돼 있어야 한다. 알람 본문의 계정(AlarmArn)은 보낸 쪽이 적는 값이라 믿을 수 없고, TopicArn은 SNS가 서명한 값이라 믿을 수 있다.
 
-미매핑 계정의 알람은 통과시킨다. 거부한 알람은 IngestRejection(kind, reason, account, topicArn, title, customerId)에 남기고, 나머지는 계속 받는다.
+미매핑 계정의 알람은 #338부터 B1(EventBridge) 경로에서 거절한다(D-71). 판정 순서는 미매핑 → (매핑된 계정) 고객 상태 TERMINATED면 D-43 잔여 → 계정 `connectionPurgedAt`(`account_purged`) → `disabled`(`account_disabled`) 순이다. 거부한 알람은 IngestRejection(kind, reason, account, topicArn, title, customerId)에 남기고, 나머지는 계속 받는다.
 근거: `AH src/lib/ingest-guard.ts:1-46`, `AH src/server/ingest-guard.ts:26-78`.
 
 **R5-4. 구독 확인(`checkSubscription`).** 고객사 전용 주소라면 주제의 계정이 그 고객사에 매핑돼 있어야 받는다. 공용 주소는 받는다. 미매핑 알람은 페이징하지 않으므로 위험이 작다고 보았다.
@@ -120,6 +120,7 @@
 
 ## 새 구현에서 바꿀 점
 
+0. **(#338, D-71) 미매핑·비활성 계정의 버스 이벤트는 수집에서 거절한다.** CloudAccount 행이 없거나, ACTIVE·SUSPENDED 고객의 계정이 `disabled` 또는 `connectionPurgedAt`이면 큐에 넣지 않고 인시던트·Slack·RawEvent 원문을 남기지 않는다. 남기는 것은 지표 `IngestAccountRejected`, 경고 로그, IngestRejection(인스턴스별 같은 계정 1시간에 1건)뿐이다. 계정 상태는 5분 캐시라 비활성·재활성 반영이 최대 5분 늦다. TERMINATED 고객은 계정 상태와 무관하게 D-43 잔여로 센다. 웹훅(B2)은 소스 토큰 기준이라 바뀌지 않는다.
 1. **위조 방지 공백(R5-5)을 막는다.** 등록된 고객사 계정을 내세우는 알람은 신뢰할 수 있는 출처 증거가 있을 때만 받는다. 증거는 SNS 서명과 같은 고객사의 TopicArn, 또는 그 고객사 전용 토큰 중 하나다. 공용 토큰으로 직접 POST한 알람은 미매핑으로 강등하거나 거부한다. 공용 토큰이 설정되지 않았으면 서버가 시작하지 않게 한다(fail-closed). 이 규칙은 security 검토의 [차단] 항목으로 둔다.
 2. **범위 판정은 백엔드 한 곳에서 한다.** D-09 원칙에 따라 `auth.uid()`나 RLS를 쓰지 않고, 앱 계층에서 고객사 id 집합을 구해 모든 질의에 적용한다. 미매핑 알람은 전체 범위만 본다는 규칙은 그대로 둔다. 범위 조회가 실패하면 닫는 쪽(AAM)을 따른다.
 3. **역할 3종, 고객사 담당자 VIEWER 강제, portalGrants 항목별 허용, 세션 customerId만 신뢰, 소유 재확인은 그대로 옮긴다.**

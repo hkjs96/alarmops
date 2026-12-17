@@ -7,6 +7,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { normalizeCloudWatch, type CloudWatchEventBridgeEvent, type CustomerStatus, type GroupRow, type MaintenanceWindow, type NormalizedEvent, type Severity } from '@alarmops/core';
 import { processMessage } from '../../src/consumer.js';
+import { AccountCustomerCache } from '../../src/accountCache.js';
+import { makeEventBridgeHandler } from '../../src/eventbridge.js';
 import type { AlertRepository, AlertRow, IntegrationSourceRow, SourceRepository } from '../../src/ports.js';
 import { coreFixture, FakeQueue, sha } from '../helpers.js';
 
@@ -18,6 +20,8 @@ export interface IngestSeed {
   windows: MaintenanceWindow[];
   /** D-43: absent = ACTIVE. */
   statuses?: Record<string, CustomerStatus>;
+  /** #338: per awsAccountId; absent = enabled and connected. `purged` = connectionPurgedAt set. */
+  accountStates?: Record<string, { disabled?: boolean; purged?: boolean }>;
 }
 export interface IngestFixture {
   repo: AlertRepository & SourceRepository;
@@ -112,6 +116,35 @@ export function ingestContract(make: MakeIngestFixture): void {
       fx = await make({ ...SEED, statuses: { cus_1: 'TERMINATED' } });
       await fx.repo.recordResidual({ customerId: 'cus_1', sourceKey: 'aws:123456789012', at: new Date('2026-11-09T03:00:00Z'), count: 1 });
       expect(await fx.counts()).toMatchObject({ rawEvents: 0, alerts: 0, groups: 0 });
+    });
+  });
+
+  describe('account state and rejection (#338)', () => {
+    const ST: IngestSeed = {
+      ...SEED,
+      accounts: [['123456789012', 'cus_1'], ['210000000001', 'cus_1'], ['210000000002', 'cus_1'], ['210000000003', 'cus_1']],
+      accountStates: { '210000000001': { disabled: true }, '210000000002': { purged: true }, '210000000003': { disabled: true, purged: true } },
+    };
+    it('accountInfo tells normal, disabled, purged and unmapped accounts apart', async () => {
+      fx = await make(ST);
+      const r = fx.repo as any;
+      expect(await r.accountInfo('123456789012')).toEqual({ customerId: 'cus_1', disabled: false, purged: false });
+      expect(await r.accountInfo('210000000001')).toEqual({ customerId: 'cus_1', disabled: true, purged: false });
+      expect(await r.accountInfo('210000000002')).toEqual({ customerId: 'cus_1', disabled: false, purged: true });
+      expect(await r.accountInfo('210000000003')).toEqual({ customerId: 'cus_1', disabled: true, purged: true });
+      expect(await r.accountInfo('999999999999')).toBeNull();
+    });
+    it('the rejection path stores no RawEvent and no Alert; a normal account is still queued', async () => {
+      fx = await make(ST);
+      const queue = new FakeQueue();
+      const h = makeEventBridgeHandler({ accounts: new AccountCustomerCache((a) => (fx.repo as any).accountInfo(a)) as any, queue, sources: fx.repo, now: () => new Date('2026-11-09T03:06:00Z') });
+      const ev = (account: string) => ({ ...coreFixture<CloudWatchEventBridgeEvent>('cloudwatch-managed.json'), account });
+      expect(await h(ev('999999999999'))).toEqual({ queued: 0 });
+      expect(await h(ev('210000000001'))).toEqual({ queued: 0 });
+      expect(await h(ev('210000000002'))).toEqual({ queued: 0 });
+      expect(queue.sent).toEqual([]);
+      expect(await fx.counts()).toEqual({ rawEvents: 0, alerts: 0, groups: 0, rejections: 3 });
+      expect(await h(ev('123456789012'))).toEqual({ queued: 1 });
     });
   });
 
