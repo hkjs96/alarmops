@@ -25,7 +25,7 @@ export interface SlackLinkDeps {
   slackLookup?: SlackLookupPort;
   /** Company e-mail domains that may be looked up (lower-case). Empty or absent: `not_configured` (fail-closed). */
   staffEmailDomains?: readonly string[];
-  /** The whole automatic attempt, and each Slack call of a manual one, ends within this. Default 8000. */
+  /** The Slack calls of an automatic attempt (lookup and DM together) end within this, each Slack call of a manual one too. Default 8000. */
   slackLinkTimeoutMs?: number;
   log?: (level: 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void;
 }
@@ -57,7 +57,7 @@ async function within<T>(ms: number, fn: () => Promise<T>): Promise<{ value: T }
  * One attempt. `manual` answers every outcome; the automatic triggers skip a Contact that is not a target and a cooling one (no audit row, no noise).
  * Slack failures are codes. A failure of the store itself is not caught here (manual: 500; the automatic attempt catches it above).
  */
-export async function linkStaffSlack(deps: SlackLinkDeps, contactId: string, trigger: SlackLinkTrigger, by: { userId: string | null; requestId?: string | null } = { userId: null }, stop: { stopped: boolean } = { stopped: false }): Promise<SlackLinkResult> {
+export async function linkStaffSlack(deps: SlackLinkDeps, contactId: string, trigger: SlackLinkTrigger, by: { userId: string | null; requestId?: string | null } = { userId: null }, deadline?: number): Promise<SlackLinkResult> {
   const port = deps.slackLookup;
   if (!port) return { kind: 'SKIPPED' };
   const manual = trigger === 'manual';
@@ -67,7 +67,8 @@ export async function linkStaffSlack(deps: SlackLinkDeps, contactId: string, tri
   const base = { actorType: (manual ? 'USER' : 'SYSTEM') as 'USER' | 'SYSTEM', actorId: manual ? by.userId : null, targetType: 'Contact', requestId: by.requestId ?? null };
   const failed = (stage: Stage, reason: string): AuditTemplate => ({ ...base, at: now, action: 'contact.slack_link_failed', before: null, after: { reason, stage, trigger } });
   const notLinked = async (stage: Stage, reason: string): Promise<SlackLinkResult> => {
-    await deps.repo.recordSlackLinkFailure(contactId, failed(stage, reason));
+    // A Contact keeps its own customerId on the audit row (a customer Contact asked for by mistake is audited in that customer's scope, not MSP-wide).
+    await deps.repo.recordSlackLinkFailure(contactId, failed(stage, reason), c.customerId ?? null);
     return { kind: 'NOT_LINKED', reason, stage };
   };
 
@@ -88,12 +89,16 @@ export async function linkStaffSlack(deps: SlackLinkDeps, contactId: string, tri
     return notLinked('eligibility', eligible && domains.length === 0 ? 'not_configured' : 'not_eligible');
   }
 
+  // The Slack legs are what the time limit bounds: an automatic attempt shares one deadline across lookup and DM (each leg gets what is left),
+  // a manual one gives each leg the full limit. Once the DM went out the write ALWAYS follows (nothing may cancel it), and every attempt ends
+  // in exactly one audit row.
   const ms = timeoutOf(deps);
+  const left = (): number => (deadline === undefined ? ms : deadline - Date.now());
   // 3. lookup
   let lookup: SlackLookupOutcome;
-  const l = await within(ms, async () => { try { return await port.lookupByEmail(email); } catch { return { ok: false, reason: 'slack_error' } as SlackLookupOutcome; } });
+  if (left() <= 0) return notLinked('lookup', 'timeout');
+  const l = await within(left(), async () => { try { return await port.lookupByEmail(email); } catch { return { ok: false, reason: 'slack_error' } as SlackLookupOutcome; } });
   lookup = l === 'timeout' ? { ok: false, reason: 'timeout' } : l.value;
-  if (stop.stopped) return { kind: 'SKIPPED' };
   if (!lookup.ok) return notLinked('lookup', LOOKUP_REASONS.includes(lookup.reason) ? lookup.reason : 'slack_error');
   const user = lookup.user;
   if (!user || typeof user.id !== 'string' || !SLACK_ID_RE.test(user.id)) return notLinked('lookup', 'slack_error');
@@ -101,10 +106,9 @@ export async function linkStaffSlack(deps: SlackLinkDeps, contactId: string, tri
   if (await deps.repo.slackUserIdInUse(user.id, contactId)) return notLinked('lookup', 'already_linked');
 
   // 4. one DM; a failure of any kind writes nothing to the Contact
-  if (stop.stopped) return { kind: 'SKIPPED' };
-  const d = await within(ms, async () => { try { return await port.sendDm(user.id); } catch { return { ok: false, reason: 'dm_failed' } as const; } });
+  if (left() <= 0) return notLinked('dm', 'timeout');
+  const d = await within(left(), async () => { try { return await port.sendDm(user.id); } catch { return { ok: false, reason: 'dm_failed' } as const; } });
   const dm = d === 'timeout' ? ({ ok: false, reason: 'timeout' } as const) : d.value;
-  if (stop.stopped) return { kind: 'SKIPPED' };
   if (!dm || dm.ok !== true) return notLinked('dm', dm && !dm.ok && DM_REASONS.includes(dm.reason) ? dm.reason : 'dm_failed');
 
   // 5. the write (re-checks inside one transaction)
@@ -123,16 +127,17 @@ export async function linkStaffSlack(deps: SlackLinkDeps, contactId: string, tri
  * takes longer than `slackLinkTimeoutMs`; a failure is one log line with a code. Call it AFTER the request that caused it was committed.
  */
 export async function trySlackAutoLink(deps: SlackLinkDeps, contactId: string, trigger: Exclude<SlackLinkTrigger, 'manual'> = 'sso_verify'): Promise<void> {
-  const stop = { stopped: false };
   const log = (reason: string) => { try { deps.log?.('warn', 'contact.slack_autolink_failed', { reason }); } catch { /* a logger must not break the attempt */ } };
   try {
     if (!deps.slackLookup) return;
-    const r = await within(timeoutOf(deps), () => linkStaffSlack(deps, contactId, trigger, { userId: null }, stop));
-    if (r === 'timeout') { stop.stopped = true; log('timeout'); return; }
+    const ms = timeoutOf(deps);
+    // The Slack legs share the deadline `ms`; the write and the audit row that follow are not cancelled. The outer limit is only a safety net
+    // for a store that hangs: it returns to the caller, it does not stop the attempt.
+    const r = await within(ms * 2, () => linkStaffSlack(deps, contactId, trigger, { userId: null }, Date.now() + ms));
+    if (r === 'timeout') { log('timeout'); return; }
     if (r.value.kind === 'NOT_LINKED') log(r.value.reason);
     else if (r.value.kind === 'BUSY') log('busy');
   } catch {
-    stop.stopped = true;
     log('error');
   }
 }

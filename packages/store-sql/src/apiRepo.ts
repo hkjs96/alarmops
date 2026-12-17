@@ -759,7 +759,7 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
     }
   }
   async lastSlackLinkAttempt(contactId: string): Promise<Date | null> {
-    const [r] = await this.sql.query(`SELECT max("at") AS "at" FROM "AuditLog" WHERE "customerId" IS NULL AND "targetType" = 'Contact' AND "targetId" = $1 AND "action" IN ('contact.slack_linked', 'contact.slack_link_failed')`, [contactId]);
+    const [r] = await this.sql.query(`SELECT max("at") AS "at" FROM "AuditLog" WHERE "targetType" = 'Contact' AND "targetId" = $1 AND "action" IN ('contact.slack_linked', 'contact.slack_link_failed')`, [contactId]);
     return r?.at ? new Date(r.at as string | Date) : null;
   }
   async slackUserIdInUse(slackUserId: string, exceptContactId: string): Promise<boolean> {
@@ -787,8 +787,8 @@ export class SqlApiStore extends SqlTickStore implements ApiRepository {
       throw err;
     }
   }
-  async recordSlackLinkFailure(contactId: string, audit: AuditTemplate): Promise<void> {
-    await this.sql.transaction((tx) => insertAudit(tx, { ...audit, customerId: null, targetId: contactId }));
+  async recordSlackLinkFailure(contactId: string, audit: AuditTemplate, customerId: string | null = null): Promise<void> {
+    await this.sql.transaction((tx) => insertAudit(tx, { ...audit, customerId, targetId: contactId }));
   }
   async touchLastLogin(userId: string, at: Date): Promise<void> {
     await this.sql.query(`UPDATE "User" SET "lastLoginAt" = $2::timestamptz WHERE "id" = $1`, [userId, iso(at)]);

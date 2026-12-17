@@ -23,6 +23,7 @@ import { narrowedMspContract } from './contract/narrowedMspContract.js';
 import { narrowedContactsContract } from './contract/narrowedContactsContract.js';
 import { scopedR6Contract } from './contract/scopedR6Contract.js';
 import { slackAutoLinkContract } from './contract/slackAutoLinkContract.js';
+import { slackAutoLinkGapsContract } from './contract/slackAutoLinkGaps.js';
 
 describe('api store contract: memory', () => {
   apiContract(async (seed) => memoryFixture(seed as MemoryApiStore));
@@ -46,4 +47,5 @@ describe('api store contract: memory', () => {
   narrowedContactsContract(async (seed) => memoryFixture(seed as MemoryApiStore));
   scopedR6Contract(async (seed) => memoryFixture(seed as MemoryApiStore));
   slackAutoLinkContract(async (seed) => memoryFixture(seed as MemoryApiStore));
+  slackAutoLinkGapsContract(async (seed) => memoryFixture(seed as MemoryApiStore));
 });

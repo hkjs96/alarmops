@@ -743,7 +743,7 @@ export interface ApiRepository {
    */
   createStaffContact(userId: string, slackUserId: string | null, now: Date, audit: AuditTemplate, via?: 'manual' | 'add_user'): Promise<StaffContactOutcome>;
   // ── Slack auto-link of a staff Contact (#332) ──
-  /** `at` of the newest `contact.slack_linked` / `contact.slack_link_failed` audit row of this Contact (the 60 s cooldown), or null. INTERNAL Contacts only (customerId NULL). */
+  /** `at` of the newest `contact.slack_linked` / `contact.slack_link_failed` audit row of this Contact (the 60 s cooldown), or null. Any Contact (the row is found by its id, whatever customerId it carries). */
   lastSlackLinkAttempt(contactId: string): Promise<Date | null>;
   /** True when a Contact other than `exceptContactId` already holds this Slack user id (the unique index decides in the end). */
   slackUserIdInUse(slackUserId: string, exceptContactId: string): Promise<boolean>;
@@ -753,8 +753,8 @@ export interface ApiRepository {
    * 'NOT_ELIGIBLE' / 'ALREADY_LINKED' (also a 23505 on the Slack id index): the Contact is unchanged and ONE `failAudit(reason)` row is written. 'BUSY': nothing at all is written.
    */
   linkContactSlack(contactId: string, expectEmail: string, slackUserId: string, at: Date, audit: AuditTemplate, failAudit: (reason: 'not_eligible' | 'already_linked') => AuditTemplate): Promise<'LINKED' | 'NOT_ELIGIBLE' | 'ALREADY_LINKED' | 'BUSY'>;
-  /** One failure audit row (`contact.slack_link_failed`, targetType Contact, customerId null) for an attempt that wrote nothing else. */
-  recordSlackLinkFailure(contactId: string, audit: AuditTemplate): Promise<void>;
+  /** One failure audit row (`contact.slack_link_failed`, targetType Contact) for an attempt that wrote nothing else. `customerId` is the Contact's own (null for staff; a customer Contact keeps its customer, so a customer-scoped audit read still sees the row). */
+  recordSlackLinkFailure(contactId: string, audit: AuditTemplate, customerId?: string | null): Promise<void>;
   /** Sets `lastLoginAt` (no audit row; the console calls it after a successful sign-in). No-op for an unknown id. */
   touchLastLogin(userId: string, at: Date): Promise<void>;
   /** Login-domain enrolment (D-55 b). See EnrolOutcome. Idempotent and safe under parallel calls: one row per e-mail. */

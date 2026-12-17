@@ -930,7 +930,7 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     return { contactId: id, emailVerified };
   }
   async lastSlackLinkAttempt(contactId: string): Promise<Date | null> {
-    const ts = this.audits.filter((a) => a.customerId === null && a.targetType === 'Contact' && a.targetId === contactId && (a.action === 'contact.slack_linked' || a.action === 'contact.slack_link_failed')).map((a) => a.at.getTime());
+    const ts = this.audits.filter((a) => a.targetType === 'Contact' && a.targetId === contactId && (a.action === 'contact.slack_linked' || a.action === 'contact.slack_link_failed')).map((a) => a.at.getTime());
     return ts.length ? new Date(Math.max(...ts)) : null;
   }
   async slackUserIdInUse(slackUserId: string, exceptContactId: string): Promise<boolean> {
@@ -945,8 +945,8 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     this.audits.push({ ...audit, customerId: null, targetId: contactId });
     return 'LINKED';
   }
-  async recordSlackLinkFailure(contactId: string, audit: AuditTemplate): Promise<void> {
-    this.audits.push({ ...audit, customerId: null, targetId: contactId });
+  async recordSlackLinkFailure(contactId: string, audit: AuditTemplate, customerId: string | null = null): Promise<void> {
+    this.audits.push({ ...audit, customerId, targetId: contactId });
   }
   async touchLastLogin(userId: string, at: Date): Promise<void> {
     const u = this.users.get(userId);

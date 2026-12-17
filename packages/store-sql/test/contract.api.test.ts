@@ -21,6 +21,7 @@ import { narrowedMspContract } from '../../api/test/contract/narrowedMspContract
 import { narrowedContactsContract } from '../../api/test/contract/narrowedContactsContract.js';
 import { scopedR6Contract } from '../../api/test/contract/scopedR6Contract.js';
 import { slackAutoLinkContract } from '../../api/test/contract/slackAutoLinkContract.js';
+import { slackAutoLinkGapsContract } from '../../api/test/contract/slackAutoLinkGaps.js';
 import { openTestDb, type TestDb } from './db.js';
 import { sqlFixture } from './sqlFixture.js';
 
@@ -50,4 +51,5 @@ describe(`api store contract: sql (${process.env.TEST_DATABASE_URL ? 'postgres' 
   narrowedContactsContract((seed) => sqlFixture(db, seed));
   scopedR6Contract((seed) => sqlFixture(db, seed));
   slackAutoLinkContract((seed) => sqlFixture(db, seed));
+  slackAutoLinkGapsContract((seed) => sqlFixture(db, seed));
 });
