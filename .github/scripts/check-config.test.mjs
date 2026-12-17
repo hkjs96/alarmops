@@ -587,3 +587,25 @@ test('a top-level key name gets the content rules too, shown by position', () =>
   assert.ok(errorLines(plain).some((l) => reasonText(l).includes('top-level[') && hasCode(l, 'unexpected-key')), plain.out);
   assert.ok(!errorLines(plain).some((l) => reasonText(l).includes('top-level[') && !hasCode(l, 'unexpected-key')), 'a harmless key gets no content code');
 });
+
+// ---- directory entries other than dev.json / prod.json -------------------------------------------------------------------
+test('--dir: a staging.json file next to dev.json is an unexpected entry (exit 1, reason code, no value text)', () => {
+  const dir = mk();
+  writeFileSync(join(dir, 'dev.json'), canon(cfg()));
+  writeFileSync(join(dir, 'staging.json'), canon(cfg({ env: 'dev', values: { CENTRAL_BUS_NAME: TOKEN32 } })));
+  const r = runCli(['--dir', dir]);
+  fail(r);
+  assert.ok(errorLines(r).some((l) => hasCode(l, 'unexpected-file')), `no unexpected-file line\n${r.out}`);
+  noValue(r, TOKEN32);
+  assertFormat(r);
+});
+
+test('--dir: a directory named x.json is an unexpected entry (exit 1, reason code)', () => {
+  const dir = mk();
+  writeFileSync(join(dir, 'dev.json'), canon(cfg()));
+  mkdirSync(join(dir, 'x.json'));
+  const r = runCli(['--dir', dir]);
+  fail(r);
+  assert.ok(errorLines(r).some((l) => hasCode(l, 'unexpected-file')), `no unexpected-file line\n${r.out}`);
+  assertFormat(r);
+});
