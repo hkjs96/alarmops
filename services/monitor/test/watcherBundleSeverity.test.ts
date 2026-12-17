@@ -8,7 +8,7 @@ const claim = (name: string, kind: Claim['kind'] = 'open'): Claim => ({ kind, na
 const item = (name: string, kind: Claim['kind'] = 'open') => ({ claim: claim(name, kind), problem: kind === 'recover' ? undefined : { name, reason: 'r' } });
 const slack: Target = { channel: 'SLACK_DM', to: 'U01', targetId: 'oncall' };
 const email: Target = { channel: 'EMAIL', to: ADDRESS.oncall, targetId: 'oncall' };
-const NOTE_PART = '문자·전화 알림이 늦거나';
+const NOTE_PART = '호출 알림이 늦거나';
 
 describe('bundle severity and note', () => {
   for (const kind of ['open', 'repeat'] as const) {
@@ -42,5 +42,18 @@ describe('bundle head line (the Slack DM sends the text only)', () => {
     const a = buildBundleMessage([item('group'), item('notify')], slack).text;
     const b = buildBundleMessage([item('group', 'repeat'), item('notify', 'repeat')], slack).text;
     expect(a).not.toBe(b);
+  });
+});
+
+describe('channel-neutral wording (#379: the pilot channels are Slack and e-mail only)', () => {
+  const words = /문자|전화/;
+  it.each(['open', 'repeat', 'recover'] as const)('%s: title and body of single and bundled messages have no SMS/phone wording', (kind) => {
+    for (const t of [slack, email]) {
+      for (const items of [[item('notify', kind)], [item('group', kind), item('notify', kind)]]) {
+        const m = buildBundleMessage(items, t);
+        expect(m.title).not.toMatch(words);
+        expect(m.text).not.toMatch(words);
+      }
+    }
   });
 });

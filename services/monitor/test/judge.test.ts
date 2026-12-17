@@ -11,6 +11,8 @@ describe('judgeHeartbeats (D-44, API-CONTRACT 5.2)', () => {
     const out = judgeHeartbeats(healthy().map((r) => (r.name === 'notify' ? hb('notify', { lastStatus: 'DEGRADED' }) : r)));
     expect(out.map((p) => p.name)).toEqual(['notify']);
     expect(out[0]!.reason).toMatch(/DEGRADED/);
+    expect(out[0]!.reason).not.toMatch(/문자|전화/);
+    expect(out[0]!.reason).toContain('발송 채널에 부분 장애');
   });
 
   it('stale means MORE than 3 minutes: 180 s is fine, 180.001 s is not', () => {
