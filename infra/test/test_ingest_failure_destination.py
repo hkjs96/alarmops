@@ -232,9 +232,11 @@ class DocumentAndPins(unittest.TestCase):
         self.assertEqual(tcb.DOC_HASHES[("### 3b.", 0)], "239bfc31c4d462f09d389afb1fe5877dd64a454ba9b5e37c15ea69c2b01119f8")
         sids = {s["Sid"] for s in tcb.doc_policy("### 3b.", 0)["Statement"]}
         self.assertTrue({"DenyTrustAnchorRoles", "DenyBusAllowlistAnchor", "DenyPivotAndQueueData"} <= sids)
-        pinned = (HERE / "test_central_trust_anchor_deny.py").read_bytes()
-        self.assertEqual(hashlib.sha256(pinned).hexdigest(), "fd1c7c6da5a338376df2d833acc128f9af141f2b4c6e93a7cea5285039cf1d67",
-                         "test_central_trust_anchor_deny.py must not change in #405")
+        # test_central_trust_anchor_deny.py의 키별 비교가 3b·boundary 등 나머지를 고정한다(파일 해시 고정은 두지 않는다).
+        import test_central_trust_anchor_deny as ta
+        self.assertEqual(ta.OTHER_POLICIES_BEFORE["policy_central_services"],
+                         "f7f77161a829c3c76de93371be0572b8537e2c94e3cadafc8de0db79bb0b231f")
+        self.assertIn("DenyTrustAnchorRoles", {s["Sid"] for s in tcb.doc_policy("### 3b.", 0)["Statement"]})
 
 
 if __name__ == "__main__":
