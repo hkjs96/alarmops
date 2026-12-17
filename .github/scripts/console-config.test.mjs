@@ -285,3 +285,22 @@ test('deploy cli: the optional keys left out of the config are left out of --env
   const args = readFileSync(join(d, 'args.txt'), 'utf8');
   assert.ok(!args.includes('DATABASE_POOLER'));
 });
+
+test('runDeploy: the child gets the Vercel credentials and the config values, not the rest of the job environment', async () => {
+  let seen;
+  const exec = (file, args, opts, cb) => {
+    seen = opts.env;
+    cb(null, 'https://x.vercel.app\n', '');
+  };
+  await runDeploy({
+    bin: 'v',
+    configEnv: ENVV,
+    env: { PATH: '/bin', VERCEL_TOKEN: 't', VERCEL_ORG_ID: 'o', VERCEL_PROJECT_ID: 'p', GITHUB_TOKEN: 'ghs_x', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'x', SOME_SECRET: 's' },
+    execFileImpl: exec,
+  });
+  assert.equal(seen.VERCEL_TOKEN, 't');
+  assert.equal(seen.VERCEL_ORG_ID, 'o');
+  assert.equal(seen.VERCEL_PROJECT_ID, 'p');
+  assert.equal(seen.PATH, '/bin');
+  for (const k of ['GITHUB_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'SOME_SECRET']) assert.ok(!(k in seen), k);
+});

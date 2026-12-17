@@ -69,12 +69,15 @@ const mask = (text, values) => {
   return t;
 };
 
+/** The child (the pinned Vercel CLI) gets only what it needs, not the whole job environment: the Vercel credentials, the telemetry switches and the usual process basics. */
+export const CHILD_ENV_KEEP = ['PATH', 'HOME', 'USER', 'TMPDIR', 'LANG', 'LC_ALL', 'CI', 'TERM', 'VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID', 'VERCEL_TELEMETRY_DISABLED', 'NEXT_TELEMETRY_DISABLED'];
+
 /** @returns {Promise<{stdout: string, stderr: string}>} stderr already masked. Rejects with an error that carries no config value. */
 export function runDeploy({ bin, configEnv, env = process.env, execFileImpl = execFile }) {
   const names = Object.keys(configEnv).filter((k) => typeof configEnv[k] === 'string' && configEnv[k] !== '');
   const args = buildDeployArgs(names);
   const values = names.map((k) => configEnv[k]);
-  const childEnv = { ...env };
+  const childEnv = Object.fromEntries(CHILD_ENV_KEEP.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
   for (const k of names) childEnv[k] = configEnv[k];
   return new Promise((resolve, reject) => {
     execFileImpl(bin, args, { env: childEnv, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {

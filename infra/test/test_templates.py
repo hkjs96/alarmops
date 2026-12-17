@@ -925,6 +925,16 @@ class DeployConsoleWorkflow(unittest.TestCase):
         by_name = {st.get("name"): st for st in self.wf["jobs"]["deploy"]["steps"]}
         for name in with_token[2:]:
             run = by_name[name]["run"]
+            if name == "Deploy the prebuilt output":
+                # #333 PR A [기존 기대 변경]: the config values must reach `vercel deploy --env NAME` through the child's environment
+                # (Node execFile, no shell), so this ONE step runs two repository scripts (standard library only, CODEOWNERS-owned,
+                # from the commit that passed ci on main). Nothing else about node/npm/npx is allowed here.
+                rest = run.replace("node .github/scripts/config-check.mjs check config/production.json", "").replace(
+                    "node .github/scripts/console-config.mjs deploy config/production.json", ""
+                )
+                self.assertIn("node .github/scripts/console-config.mjs deploy config/production.json", run)
+                self.assertNotRegex("\n".join(l for l in rest.splitlines() if not l.lstrip().startswith("#")), r"\bnode\b|\bnpm\b|\bnpx\b")
+                continue
             self.assertNotRegex(run, r"\bnode\b|\bnpm\b|\bnpx\b")  # only the pinned CLI runs with the token
 
     def test_rollback_after_failed_smoke(self):
@@ -986,8 +996,12 @@ class DeployConsoleWorkflow(unittest.TestCase):
 
         self.assertLess(idx("npm ci --ignore-scripts"), idx("--prefix tools/vercel-cli"))
         self.assertLess(idx("--prefix tools/vercel-cli"), idx("pull --yes --environment=production"))
-        self.assertLess(idx("pull --yes"), idx("check-console-deploy-env.mjs .vercel/.env.production.local"))
-        self.assertLess(idx("check-console-deploy-env.mjs"), idx("strip-deploy-env.mjs"))
+        # #333 PR A [기존 기대 변경]: the overlap check follows the pull directly, and the env check runs on pull + config values
+        self.assertLess(idx("pull --yes"), idx("console-config.mjs overlap .vercel/.env.production.local"))
+        self.assertLess(idx("console-config.mjs overlap"), idx("console-config.mjs final-check .vercel/.env.production.local"))
+        self.assertLess(idx("console-config.mjs final-check"), idx("strip-deploy-env.mjs"))
+        self.assertLess(idx("strip-deploy-env.mjs"), idx("console-config.mjs write-env"))
+        self.assertLess(idx("console-config.mjs write-env"), idx("build --prod"))
         self.assertLess(idx("strip-deploy-env.mjs"), idx("build --prod"))
         self.assertLess(idx("build --prod"), idx("deploy --prebuilt --prod"))
         self.assertLess(idx("deploy --prebuilt --prod"), idx("smoke-console.mjs"))
