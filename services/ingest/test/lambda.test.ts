@@ -141,7 +141,7 @@ describe('eventbridge entry', () => {
     const h = makeEventBridgeEntry(async () => runtimeOf(), silent, silent);
     expect(await h({ ...(cwEvent('1') as object), source: 'aws.ec2' } as never)).toEqual({ queued: 0 });
     const bad = makeEventBridgeEntry(async () => { throw new Error('db down'); }, silent, silent);
-    // [기존 기대 변경 #405] the error still propagates (async retry + failure queue) but its message is no longer the original text
+    // 바뀜, 완화 아님 (#405): 정제된 오류를 던진다. the error still propagates (async retry + failure queue) but its message is no longer the original text
     const err = await bad(cwEvent('1')).then(() => undefined, (e: unknown) => e as Error);
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).not.toContain('db down');
