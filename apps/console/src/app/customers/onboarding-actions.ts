@@ -100,6 +100,16 @@ export async function accountStatusAction(accountId: string): Promise<ActionResu
   return run("VIEWER", async () => (await getApi()).getAccountStatus(assertId(accountId, "account")), false);
 }
 
+/** The record of a person just made, from what was sent (masked as the API masks; new values are not verified yet). Used only when the list does not show the person. */
+function newPerson(id: string, name: string, email: string, phone: string): ContactRecord {
+  const digits = phone.replace(/\D/g, "");
+  const set = (v: boolean) => ({ status: (v ? "UNVERIFIED" : "NOT_SET") as "UNVERIFIED" | "NOT_SET", via: null, at: null, expiresAt: null });
+  return {
+    id, kind: "CUSTOMER", name, active: true, emailMasked: email ? `${email[0]}•••@${email.split("@")[1] ?? ""}` : null, phoneMasked: phone ? `${digits.slice(0, 3)}-••••-${digits.slice(-4)}` : null,
+    hasSlack: false, channels: { EMAIL: set(Boolean(email)), SMS: set(Boolean(phone)), VOICE: set(Boolean(phone)), SLACK: set(false) }, needsAction: true, canReveal: false, revealRequiresReason: true,
+  };
+}
+
 /**
  * Step 5: a customer person. Without `role` it is POST /contacts (a Contact only). With a `role` it is POST /customers/{id}/responders
  * (API-CONTRACT "Responders"): that one call makes the Contact and the Responder row, so Call order lists the person with the role. If-Match is
@@ -122,9 +132,9 @@ export async function createContactAction(customerId: string, input: { name: str
     for (let attempt = 0; ; attempt++) {
       try {
         const { contactId } = await api.addResponder(id, body, { version });
-        const made = (await api.listContacts({ customerId: id })).items.find((c) => c.id === contactId);
-        if (!made) throw new ApiError(404, "NOT_FOUND", "Not found.", "");
-        return made;
+        // the write is done: nothing below may turn it into an error. The re-read can miss the person (the API pages at 50) or fail.
+        const made = await api.listContacts({ customerId: id }).then((l) => l.items.find((c) => c.id === contactId), () => undefined);
+        return made ?? newPerson(contactId, name, email, phone);
       } catch (e) {
         const cur = e instanceof ApiError && e.code === "VERSION_CONFLICT" ? e.details.currentVersion : undefined;
         if (attempt === 0 && typeof cur === "number") { version = cur; continue; }
