@@ -583,6 +583,25 @@ http://localhost:3107/auth/dev-login?as=admin
    - 이미 손으로 만든 경계 정책·역할이 있으면 이름이 겹쳐 생성이 실패한다. 지우고 스택으로 만든다(`deploy-role-policy.md` 5-3). 공급자와 버킷은 지우지 않고 파라미터로 넘긴다.
    - 이 스택은 배포 역할이 고칠 수 없다(`deploy-role-policy.md` 5-5). 갱신은 사람이 한다. 버스 허용 목록 함수·전용 역할 `AlarmOpsBusAllowlist`도 이 스택에 있고 배포 역할이 못 바꾼다(`DenyBusAllowlistAnchor`, 같은 문서 3-3).
    - 버스 스택(1~2번)은 이 스택에 합치지 않는다. `AlarmOpsDeployBus`가 아직 그 스택의 `UpdateStack` 권한을 갖기 때문이다(후속 정리).
+   - **H0: `DenyTrustAnchorRoles`를 반영하는 부트스트랩 갱신(이미 올린 스택, 1회, #135 PR-2a 병합 뒤).** 사람이 실행한다. 배포 역할 정책(`-Iam`)에 중앙 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)를 거부하는 문장이 더해진다. 이 갱신 전에는 그 Deny가 계정에 없다.
+     1. 어디서: **중앙 계정**, CloudFormation 콘솔, **서울**, SSO 로그인(별도 터미널·브라우저). 에이전트는 하지 않는다.
+     2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 **전부 이전 값**으로 둔다(바꾸지 않는다).
+     3. 변경 세트를 만들고 실행 전에 읽는다. **`AlarmOpsDeployCentral-Iam` 관리형 정책(`AWS::IAM::ManagedPolicy`) 한 건의 `Modify`만** 있어야 하고 `Replacement`가 `False`여야 한다. 그 밖의 줄이 하나라도 있거나 `Replacement`가 `True`이면 **실행하지 말고 변경 세트를 삭제한다**(스택 갱신 조건이 다르니 멈추고 알린다).
+     4. 실행 뒤 `UPDATE_COMPLETE`를 확인하고 증거를 PR에 붙인다(조회만 한다).
+        ```bash
+        # 사람이 SSO 세션에서만. <ACCOUNT_ID>는 중앙 계정 번호다.
+        ROLE=arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsDeployCentral
+        # (a) 임시 TrustChange 정책이 남아 있지 않다: PolicyNames가 빈 목록
+        aws iam list-role-policies --role-name AlarmOpsDeployCentral --profile <중앙 프로필>
+        # (b) 붙은 관리형 정책이 -Cfn·-Iam·-Services인지 본다
+        aws iam list-attached-role-policies --role-name AlarmOpsDeployCentral --profile <중앙 프로필>
+        # (c) 다섯 동작 모두 EvalDecision이 explicitDeny
+        aws iam simulate-principal-policy --policy-source-arn "$ROLE" \
+          --action-names iam:UpdateAssumeRolePolicy iam:PutRolePolicy iam:DeleteRole iam:UpdateRole iam:AttachRolePolicy \
+          --resource-arns arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-Engine arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-RemediatorCaller arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-VercelConsole \
+          --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
+        ```
+     5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. PR-3(역할을 부트스트랩으로 옮김) 전에는 `central.yaml`에서 이 세 역할을 바꾸지 않는다.
 
    스택이 만드는 배포 역할의 요약:
    - 배포 역할 `AlarmOpsDeployCentral`: 신뢰 `sub` = `repo:<GITHUB_REPO_SUBJECT>:environment:central`(와일드카드 금지. `<GITHUB_REPO_SUBJECT>`는 GitHub가 보내는 불변 ID 형식 `owner@ID/repo@ID`, 이 저장소는 `hkjs96@75015048/alarmops@1451138684`), 최대 세션 1시간. 권한은 `infra/aws/README.md`의 "실행과 사람이 하는 일" 범위다.
@@ -881,7 +900,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | `plan`: `the Team provider path in VERCEL_OIDC_PROVIDER_ARN does not equal VERCEL_TEAM_SLUG` | Team 모드 공급자 ARN 끝의 슬러그와 `VERCEL_TEAM_SLUG`가 다르다. 둘 중 틀린 쪽을 고친다(4-1의 3번). 신뢰 정책은 바뀌지 않았다 |
 | `plan`: `VERCEL_TEAM_SLUG must be lowercase letters, digits and hyphens` 또는 파라미터 `VercelTeamSlug` 패턴 위반 | 슬러그에 대문자·`_`·공백이 있다. Vercel 팀 슬러그(소문자·숫자·하이픈, 1~63자)로 `VERCEL_TEAM_SLUG`를 고친다. 4-1의 3번 |
 | 콘솔 "The check could not be queued", CloudTrail `AssumeRoleWithWebIdentity` AccessDenied, `identityProvider`가 `…/oidc.vercel.com/<팀>` | 신뢰 정책이 다른 공급자를 가리킨다. `aws iam get-role --role-name AlarmOpsCentral-VercelConsole`의 `Federated`와 조건 키를 본다. GitHub `central` 환경 변수 `VERCEL_OIDC_PROVIDER_ARN`을 실제 공급자 ARN(Team이면 `…/oidc.vercel.com/<팀>`)으로 바꾸고 deploy-central을 Run workflow로 다시 돌린다. 신뢰 정책이 바뀌므로 먼저 `infra/aws/deploy-role-policy.md` 4장의 임시 권한(`AlarmOpsDeployCentral-TrustChange`)을 붙인다. 단 `AlarmOpsCentral-VercelConsole`은 배포 역할 `DenyTrustAnchorRoles`가 막으므로(#135 PR-2a, 부트스트랩 갱신 뒤) 임시 권한으로도 못 바꾼다. 그때는 사람이 bootstrap 스택으로 바꾼다 |
-| deploy-central `apply`가 `UPDATE_ROLLBACK_FAILED`, 알림 메일 `iam-denied` `UpdateAssumeRolePolicy` AccessDenied | 신뢰 정책 변경에 임시 권한이 없었다. (`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`은 `DenyTrustAnchorRoles` 때문에 임시 권한으로도 안 된다. 이 세 역할을 deploy-central로 바꾸지 않는다.) 임시 권한을 붙이고 `aws cloudformation continue-update-rollback --stack-name alarmops-central`(리소스 건너뛰지 않음) → `UPDATE_ROLLBACK_COMPLETE` 확인 → Run workflow로 다시 배포 → 임시 권한 삭제 |
+| deploy-central `apply`가 `UPDATE_ROLLBACK_FAILED`, 알림 메일 `iam-denied` `UpdateAssumeRolePolicy` AccessDenied | 신뢰 정책 변경에 임시 권한이 없었다. (부트스트랩 갱신(H0) 뒤부터 `AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`은 `DenyTrustAnchorRoles` 때문에 임시 권한으로도 안 된다. 이 세 역할을 deploy-central로 바꾸지 않는다.) 임시 권한을 붙이고 `aws cloudformation continue-update-rollback --stack-name alarmops-central`(리소스 건너뛰지 않음) → `UPDATE_ROLLBACK_COMPLETE` 확인 → Run workflow로 다시 배포 → 임시 권한 삭제. **세 역할 중 하나가 원인이면(H0 뒤 `central.yaml`이 그 역할을 바꾼 경우, 예: `VercelConsole` 인라인 정책)** 알림 메일·CloudTrail에 `iam-denied`와 대상 역할 이름(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)이 나오고 임시 권한을 붙여도 같은 오류다(명시적 Deny가 이긴다). 이때는 임시 권한을 붙이지 말고 그 역할을 바꾸는 변경을 되돌리는 PR을 병합해 다시 배포한다. 스택이 `UPDATE_ROLLBACK_FAILED`이면 `continue-update-rollback`에서 그 역할 리소스를 건너뛰고(`--resources-to-skip`) 실패 원인을 확인한 뒤 사람이 부트스트랩 스택으로 그 역할을 맞춘다 |
 | `plan`: `SesFromAddress is required when SesIdentityArn is set` | `SES_FROM_ADDRESS`도 같이 넣는다 |
 | `apply`: 예약 동시성 관련 실패 | Lambda 동시 실행 한도가 140 미만이다. 4-1의 5번 |
 | `apply`: 코드 검증 단계에서 권한 거부 | 배포 역할에 `cloudformation:GetTemplate`이나 SAM 버킷 `s3:GetObject`가 없다. 4-1의 3번 |
