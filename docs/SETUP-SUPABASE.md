@@ -264,7 +264,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 - 뜻: 마이그레이션과 1분 틱 등록이 모두 성공했다.
 - 할 일: GO-LIVE 3-5의 4번으로 TickHeartbeat 확인
 
-**빨간 X, 마지막 단계(틱 등록)에서 `tick was not registered`, `CONSOLE_ORIGIN … is not https://<host>`, `DEV_DIRECT_URL … is missing`, `sslmode … is below require` 또는 `psql was not found`**(같은 원인이면 roles 단계도 위 `roles.sql was not run`으로 함께 실패한다)
+**빨간 X, 마지막 단계(틱 등록)에서 `tick was not registered`, `CONSOLE_ORIGIN … is not https://<host>`(요약의 `reason=` 코드 확인), `DEV_DIRECT_URL … is missing`, `sslmode … is below require` 또는 `psql was not found`**(같은 원인이면 roles 단계도 위 `roles.sql was not run`으로 함께 실패한다)
 - 뜻: 마이그레이션은 이미 적용됐다. 틱 작업(cron)만 바뀌지 않았다. 위 "Apply migrations" 실패와 다르다.
 - 할 일: GO-LIVE "막혔을 때" 표의 해당 행을 따르고 고친 뒤 다시 실행해도 된다(다시 해도 틱은 1개만 남는다)
 - 참고: roles 단계가 실패해도 틱 단계는 돈다(두 단계는 서로 막지 않는다). `Status after`·`Applied migrations` 단계가 실패해도 마이그레이션이 적용됐으면 틱 단계는 돈다. 마이그레이션이 실패하면 roles·틱 둘 다 건너뛴다. 하나라도 실패하면 실행은 빨간색이다
