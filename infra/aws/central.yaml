@@ -164,8 +164,9 @@ Parameters:
     Default: ""
     AllowedPattern: '^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$'
     Description: >-
-      Optional break-glass role that may receive/delete messages in the alarm-commands DLQ (redrive, inspection).
-      Without it nobody but the central role can read the DLQ (the Deny also blocks StartMessageMoveTask).
+      Optional break-glass role that may receive/delete messages in BOTH the alarm-commands DLQ and the ingest-eventbridge
+      failure queue (#405) (redrive, inspection). Use a temporary role granted only what the task needs. Without it nobody but
+      the central role can read those queues (the Deny also blocks StartMessageMoveTask).
   RemediationExecution:
     Type: String
     Default: "false"

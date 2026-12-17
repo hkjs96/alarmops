@@ -1515,7 +1515,7 @@ aws secretsmanager describe-secret --region ap-northeast-2 \
 | `IamPassRoleToLambdaOnly` | deploy-central | `apply` / 실행 | 함수 생성 시 실행 역할 전달(Lambda 서비스로만) |
 | `LambdaFunctions`, `LambdaEventSourceMappings*` 3개 | deploy-central | `apply` / 실행 | 함수 5개, SQS 이벤트 소스 2개, 규칙 호출 권한 |
 | `LambdaIngestEventInvokeConfig` | deploy-central | `apply` / 실행 | `ingest-eventbridge` 함수의 비동기 실패 목적지(`AWS::Lambda::EventInvokeConfig`) 생성·수정·삭제(#405) |
-| `Sqs` | deploy-central | `apply` / 실행 | 큐 7개와 큐 정책(수집 실패 큐 포함, #405) |
+| `Sqs` | deploy-central | `apply` / 실행 | 큐 8개(`alert-events`·`alarm-commands`와 각 DLQ, 규칙 DLQ 3개(수집·태그 이벤트·동기화 일정), 수집 실패 큐 #405)와 큐 정책 |
 | `EventsRulesOnCentralBus`, `EventsCentralBusRead` | deploy-central | `apply` / 실행 | 규칙 5개(중앙 버스 2, 기본 버스 `alarmops-sync-*` 3: 시간별·매일 동기화, 감시자 1분 `alarmops-sync-monitor-watcher`)와 대상·DLQ 설정 |
 | `LogGroups`, `LogsDescribe` | deploy-central | `apply` / 실행 | 로그 그룹 5개 |
 | `SecretsManagerSecretsNoValues` | deploy-central | `apply` / 실행 | 비밀 4개(DB 3개, Slack 봇 토큰 1개, 값 없이) |
