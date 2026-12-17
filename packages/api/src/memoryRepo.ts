@@ -2,7 +2,7 @@
  * In-memory ApiRepository on top of the tick store, so the API and the tick see one world.
  * Scope is applied inside every read, the same way the SQL adapter must do it. Tests and local runs only.
  */
-import { MemoryTickStore, handoverOf, incidentMute, OFFBOARD_DISABLE_OVERDUE_DAYS, type DigestData, type PurgeLogEntry, type RetentionStage, parseSnapshot, type AuditInput, type Contact, type IncidentRow, type PagingConfig, type Severity } from '@alarmops/core';
+import { MemoryTickStore, verifiedAt, handoverOf, incidentMute, OFFBOARD_DISABLE_OVERDUE_DAYS, type DigestData, type PurgeLogEntry, type RetentionStage, parseSnapshot, type AuditInput, type Contact, type IncidentRow, type PagingConfig, type Severity } from '@alarmops/core';
 import { inScope, nodeVisible, seesCustomer, type Role, type ScopeFilter } from './auth.js';
 import { emailDomain, normalizeEmail } from './usersApi.js';
 import { isFreeMail } from './onboardingApi.js';
@@ -928,6 +928,25 @@ export class MemoryApiStore extends MemoryTickStore implements ApiRepository {
     const emailVerified = !!u.googleSub && rec.status === 'ACTIVE';
     const id = this.makeStaffContact(u, rec.name, rec.email, slackUserId, emailVerified, now, audit, via);
     return { contactId: id, emailVerified };
+  }
+  async lastSlackLinkAttempt(contactId: string): Promise<Date | null> {
+    const ts = this.audits.filter((a) => a.customerId === null && a.targetType === 'Contact' && a.targetId === contactId && (a.action === 'contact.slack_linked' || a.action === 'contact.slack_link_failed')).map((a) => a.at.getTime());
+    return ts.length ? new Date(Math.max(...ts)) : null;
+  }
+  async slackUserIdInUse(slackUserId: string, exceptContactId: string): Promise<boolean> {
+    return [...this.contacts.values()].some((c) => c.id !== exceptContactId && c.slackUserId === slackUserId);
+  }
+  async linkContactSlack(contactId: string, expectEmail: string, slackUserId: string, at: Date, audit: AuditTemplate, failAudit: (reason: 'not_eligible' | 'already_linked') => AuditTemplate): Promise<'LINKED' | 'NOT_ELIGIBLE' | 'ALREADY_LINKED' | 'BUSY'> {
+    const fail = (reason: 'not_eligible' | 'already_linked') => { this.audits.push({ ...failAudit(reason), customerId: null, targetId: contactId }); return reason === 'not_eligible' ? 'NOT_ELIGIBLE' as const : 'ALREADY_LINKED' as const; };
+    const c = this.contacts.get(contactId);
+    if (!c || c.kind !== 'INTERNAL' || c.customerId !== null || !c.active || c.slackUserId || (c.email ?? '').toLowerCase() !== expectEmail || !verifiedAt(c.emailVerifiedAt, at)) return fail('not_eligible');
+    if (await this.slackUserIdInUse(slackUserId, contactId)) return fail('already_linked');
+    c.slackUserId = slackUserId; c.slackVerifiedAt = at; c.slackVerifiedVia = 'EMAIL_LOOKUP';
+    this.audits.push({ ...audit, customerId: null, targetId: contactId });
+    return 'LINKED';
+  }
+  async recordSlackLinkFailure(contactId: string, audit: AuditTemplate): Promise<void> {
+    this.audits.push({ ...audit, customerId: null, targetId: contactId });
   }
   async touchLastLogin(userId: string, at: Date): Promise<void> {
     const u = this.users.get(userId);

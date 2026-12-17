@@ -129,3 +129,120 @@ export function createSlackSender(cfg: SlackSenderConfig): NotificationSender {
     },
   };
 }
+
+// ───────────────────────────── staff directory (hkjs96/alarmops#332, D-66 12/17 supplement) ─────────────────────────────
+
+export const SLACK_LOOKUP_URL = 'https://slack.com/api/users.lookupByEmail';
+/** The one DM text of the link check. Fixed here (never built from user data) and still passed through escapeMrkdwn. */
+export const SLACK_LINK_DM_TEXT = 'AlarmOps 호출을 이 DM으로 받습니다.';
+
+export type SlackLookupReason = 'users_not_found' | 'missing_scope' | 'timeout' | 'rate_limited' | 'not_configured' | 'slack_error';
+export type SlackDmReason = 'dm_failed' | 'timeout' | 'rate_limited' | 'not_configured' | 'missing_scope';
+/** Only the id and the flags that decide eligibility. The profile (name, e-mail, phone ...) of the answer is dropped here. */
+export interface SlackDirectoryUser { id: string; deleted?: boolean; is_bot?: boolean; is_app_user?: boolean; is_restricted?: boolean; is_ultra_restricted?: boolean }
+export type SlackLookupResult = { ok: true; user: SlackDirectoryUser } | { ok: false; reason: SlackLookupReason };
+export type SlackDmResult = { ok: true } | { ok: false; reason: SlackDmReason };
+
+export interface SlackDirectory {
+  /** users.lookupByEmail. One call (plus one after a token refresh). Failures are codes only: no e-mail, token or provider text. */
+  lookupByEmail(email: string): Promise<SlackLookupResult>;
+  /** One fixed DM (chat.postMessage, channel = the user id). */
+  sendDm(slackUserId: string): Promise<SlackDmResult>;
+}
+
+export interface SlackDirectoryConfig {
+  tokens: TokenSource;
+  fetch: typeof fetch;
+  /** Default ADAPTER_TIMEOUT_MS. */
+  timeoutMs?: number;
+}
+
+type Raw = { kind: 'json'; json: Record<string, unknown> } | { kind: 'code'; code: string } | { kind: 'auth' } | { kind: 'timeout' } | { kind: 'rate' } | { kind: 'other' };
+
+export function createSlackDirectory(cfg: SlackDirectoryConfig): SlackDirectory {
+  const timeoutMs = cfg.timeoutMs ?? ADAPTER_TIMEOUT_MS;
+
+  async function call(token: string, url: string, contentType: string, body: string): Promise<Raw> {
+    let res: Awaited<ReturnType<typeof withTimeout<Response>>>;
+    try {
+      res = await withTimeout(timeoutMs, (signal) => cfg.fetch(url, { method: 'POST', headers: { 'Content-Type': contentType, ...authHeader(token) }, body, redirect: 'error', signal }));
+    } catch {
+      return { kind: 'other' };
+    }
+    if (res === 'timeout') return { kind: 'timeout' };
+    const r = res.value;
+    if (r.status === 429) return { kind: 'rate' };
+    if (r.status === 401 || r.status === 403) return { kind: 'auth' };
+    if (r.status >= 400) return { kind: 'other' };
+    let json: unknown;
+    try { json = await r.json(); } catch { return { kind: 'other' }; }
+    const j = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
+    if (j.ok === true) return { kind: 'json', json: j };
+    if (j.ok !== false || typeof j.error !== 'string') return { kind: 'other' };
+    const code = /^[a-z0-9_]{1,60}$/.test(j.error) ? j.error : 'unknown_error';
+    if (NOT_CONFIGURED_CODES.has(code)) return { kind: 'auth' };
+    return { kind: 'code', code };
+  }
+
+  /** Token read, the call, and the one forced re-read after an auth failure (API-CONTRACT token re-read rule). Never throws. */
+  async function run(url: string, contentType: string, body: string): Promise<Raw | 'not_configured'> {
+    try {
+      const tok = await cfg.tokens.get();
+      if (!tok.ok) return tok.reason === 'NOT_CONFIGURED' ? 'not_configured' : { kind: 'other' };
+      let r = await call(tok.token, url, contentType, body);
+      if (r.kind === 'auth') {
+        const fresh = await cfg.tokens.get({ forceRefresh: true });
+        if (fresh.ok && fresh.token !== tok.token) r = await call(fresh.token, url, contentType, body);
+        else if ((fresh.ok && fresh.throttled) || (!fresh.ok && fresh.reason === 'PROVIDER_ERROR')) return { kind: 'other' }; // transient: not a verdict on the token
+        if (r.kind === 'auth') return 'not_configured';
+      }
+      return r;
+    } catch {
+      return { kind: 'other' };
+    }
+  }
+
+  return {
+    async lookupByEmail(email) {
+      const r = await run(SLACK_LOOKUP_URL, 'application/x-www-form-urlencoded', new URLSearchParams({ email }).toString());
+      if (r === 'not_configured') return { ok: false, reason: 'not_configured' };
+      switch (r.kind) {
+        case 'timeout': return { ok: false, reason: 'timeout' };
+        case 'rate': return { ok: false, reason: 'rate_limited' };
+        case 'auth': return { ok: false, reason: 'not_configured' };
+        case 'other': return { ok: false, reason: 'slack_error' };
+        case 'code':
+          if (r.code === 'users_not_found') return { ok: false, reason: 'users_not_found' };
+          if (r.code === 'missing_scope') return { ok: false, reason: 'missing_scope' };
+          if (r.code === 'ratelimited' || r.code === 'rate_limited') return { ok: false, reason: 'rate_limited' };
+          if (ACCOUNT_CODES.has(r.code) && r.code !== 'missing_scope') return { ok: false, reason: 'not_configured' };
+          return { ok: false, reason: 'slack_error' };
+        case 'json': {
+          const u = r.json.user as Record<string, unknown> | undefined;
+          if (!u || typeof u.id !== 'string' || !u.id) return { ok: false, reason: 'slack_error' };
+          const flag = (k: string): boolean | undefined => (typeof u[k] === 'boolean' ? (u[k] as boolean) : undefined);
+          const user: SlackDirectoryUser = { id: u.id };
+          for (const k of ['deleted', 'is_bot', 'is_app_user', 'is_restricted', 'is_ultra_restricted'] as const) { const v = flag(k); if (v !== undefined) user[k] = v; }
+          return { ok: true, user };
+        }
+      }
+    },
+    async sendDm(slackUserId) {
+      const payload = { channel: slackUserId, text: escapeMrkdwn(SLACK_LINK_DM_TEXT), unfurl_links: false, unfurl_media: false };
+      const r = await run(SLACK_POST_URL, 'application/json; charset=utf-8', JSON.stringify(payload));
+      if (r === 'not_configured') return { ok: false, reason: 'not_configured' };
+      switch (r.kind) {
+        case 'timeout': return { ok: false, reason: 'timeout' };
+        case 'rate': return { ok: false, reason: 'rate_limited' };
+        case 'auth': return { ok: false, reason: 'not_configured' };
+        case 'json': return { ok: true };
+        case 'code':
+          if (r.code === 'missing_scope') return { ok: false, reason: 'missing_scope' };
+          if (r.code === 'ratelimited' || r.code === 'rate_limited') return { ok: false, reason: 'rate_limited' };
+          if (ACCOUNT_CODES.has(r.code)) return { ok: false, reason: 'not_configured' };
+          return { ok: false, reason: 'dm_failed' };
+        default: return { ok: false, reason: 'dm_failed' };
+      }
+    },
+  };
+}

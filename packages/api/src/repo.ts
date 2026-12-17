@@ -742,6 +742,19 @@ export interface ApiRepository {
    * a Google account and is ACTIVE), link it (Contact.userId) and write `audit` (the store fills before/after: contact id, emailVerified, emailVerifiedVia, slackProvided).
    */
   createStaffContact(userId: string, slackUserId: string | null, now: Date, audit: AuditTemplate, via?: 'manual' | 'add_user'): Promise<StaffContactOutcome>;
+  // ── Slack auto-link of a staff Contact (#332) ──
+  /** `at` of the newest `contact.slack_linked` / `contact.slack_link_failed` audit row of this Contact (the 60 s cooldown), or null. INTERNAL Contacts only (customerId NULL). */
+  lastSlackLinkAttempt(contactId: string): Promise<Date | null>;
+  /** True when a Contact other than `exceptContactId` already holds this Slack user id (the unique index decides in the end). */
+  slackUserIdInUse(slackUserId: string, exceptContactId: string): Promise<boolean>;
+  /**
+   * The write after a successful DM, ONE transaction: lock the Contact, re-check (INTERNAL, customerId NULL, active, slackUserId still null, e-mail still `expectEmail`
+   * (lower-case) and verified at `at`), then write slackUserId, slackVerifiedAt = `at`, slackVerifiedVia 'EMAIL_LOOKUP' and `audit`.
+   * 'NOT_ELIGIBLE' / 'ALREADY_LINKED' (also a 23505 on the Slack id index): the Contact is unchanged and ONE `failAudit(reason)` row is written. 'BUSY': nothing at all is written.
+   */
+  linkContactSlack(contactId: string, expectEmail: string, slackUserId: string, at: Date, audit: AuditTemplate, failAudit: (reason: 'not_eligible' | 'already_linked') => AuditTemplate): Promise<'LINKED' | 'NOT_ELIGIBLE' | 'ALREADY_LINKED' | 'BUSY'>;
+  /** One failure audit row (`contact.slack_link_failed`, targetType Contact, customerId null) for an attempt that wrote nothing else. */
+  recordSlackLinkFailure(contactId: string, audit: AuditTemplate): Promise<void>;
   /** Sets `lastLoginAt` (no audit row; the console calls it after a successful sign-in). No-op for an unknown id. */
   touchLastLogin(userId: string, at: Date): Promise<void>;
   /** Login-domain enrolment (D-55 b). See EnrolOutcome. Idempotent and safe under parallel calls: one row per e-mail. */

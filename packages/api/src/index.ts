@@ -13,6 +13,7 @@ export { InMemoryCommandPublisher, type AlarmCommand, type CommandPublisher } fr
 export { SqsCommandPublisher, CommandPublishError, commandPublisherFromEnv, parseQueueUrl, COMMANDS_REGION, type SqsSender } from './sqsCommandPublisher.js';
 export { partitionFromEnv, isPartition, PARTITIONS, DEFAULT_PARTITION, type Partition } from './partition.js';
 export { destinationHash, normalizeDestination, type VerificationSender, VERIFY_TTL_MS, VERIFY_COOLDOWN_SEC, VERIFY_CAP_PER_CUSTOMER_HOUR, VERIFY_CAP_PER_DESTINATION_HOUR, PORTAL_CONTACTS_PER_DAY, BULK_MAX as CONTACT_BULK_MAX, hashToken as hashVerifyToken, newVerifyToken } from './contactsApi.js';
+export { trySlackAutoLink, linkStaffSlack, SLACK_LINK_COOLDOWN_MS, type SlackLookupPort, type SlackLinkDeps } from './slackLink.js';
 export { normalizeEmail, emailDomain, userView } from './usersApi.js';
 export { isFreeMail } from './onboardingApi.js';
 export { slugFromName, freeSlug, roleArn, newExternalId } from './onboardingApi.js';
