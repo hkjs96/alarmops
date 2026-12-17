@@ -3,7 +3,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Card, ConfirmDialog, EmptyState } from "@alarmops/design-system";
 import type { ResponderTemplate, StaffSummary, TemplatePreview } from "@/lib/api/types";
-import { hasRole, roleReason, useShell } from "@/components/ShellContext";
+import { useShell } from "@/components/ShellContext";
+import { canManageMspWide, mspWideReason } from "@/lib/msp-wide";
 import { BlockedBox, EffectList } from "@/components/TemplateEffects";
 import { kstDateTime } from "@/lib/format";
 import { callAction } from "@/lib/session-ended";
@@ -53,8 +54,9 @@ function MembersField({ members, staff, names, editable, onChange, id, invalid }
 export function TemplatesScreen({ templates, staff, error }: TemplatesScreenProps) {
   const router = useRouter();
   const shell = useShell();
-  const admin = hasRole(shell.user, "ADMIN");
-  const roleWhy = roleReason(shell.user, "ADMIN", WHAT);
+  // editing a template changes every customer that uses it: MSP-wide, so ADMIN with an all-customers range (GET /me mspWide)
+  const admin = canManageMspWide(shell.user);
+  const roleWhy = mspWideReason(shell.user, WHAT) ?? "";
   const baseId = useId();
 
   const names: Record<string, string> = {};

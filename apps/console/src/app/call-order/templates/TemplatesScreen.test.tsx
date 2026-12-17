@@ -21,8 +21,8 @@ const preview = (blocking: TemplatePreview["blocking"] = []): TemplatePreview =>
     { id: "c2", name: "Ara Games", effects: [{ kind: "JOINS", contactId: "d", name: "Dohyun Kang" }] },
   ],
 });
-const mount = (role: Role = "ADMIN") => render(
-  <ShellContext.Provider value={{ user: { id: "u", name: "U", role }, toast: vi.fn(), clearToast: vi.fn() } as unknown as ShellApi}>
+const mount = (role: Role = "ADMIN", mspWide = true) => render(
+  <ShellContext.Provider value={{ user: { id: "u", name: "U", role, mspWide }, toast: vi.fn(), clearToast: vi.fn() } as unknown as ShellApi}>
     <TemplatesScreen templates={[T]} staff={STAFF} />
   </ShellContext.Provider>,
 );
@@ -38,6 +38,22 @@ async function edit() {
 beforeEach(() => { act_.preview.mockReset(); act_.save.mockReset(); Element.prototype.scrollIntoView = vi.fn(); });
 
 describe("Templates screen", () => {
+  it("an ADMIN whose range is narrowed (mspWide false) cannot edit or create, and is told why in words", () => {
+    mount("ADMIN", false);
+    fireEvent.click(screen.getByTestId("tpl-open"));
+    expect(screen.queryByTestId("tpl-edit")).toBeNull();
+    expect(screen.queryByTestId("tpl-new")).toBeNull();
+    expect(screen.getByTestId("tpl-why")).toHaveTextContent("Accounts limited to some customers cannot change MSP-wide settings");
+  });
+  it("an ADMIN from an older server (mspWide absent) is closed too", () => {
+    render(
+      <ShellContext.Provider value={{ user: { id: "u", name: "U", role: "ADMIN" }, toast: vi.fn(), clearToast: vi.fn() } as unknown as ShellApi}>
+        <TemplatesScreen templates={[T]} staff={STAFF} />
+      </ShellContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId("tpl-open"));
+    expect(screen.queryByTestId("tpl-edit")).toBeNull();
+  });
   it("lists the template with its customers count", () => {
     mount();
     expect(screen.getByTestId("tpl-count")).toHaveTextContent("2");
