@@ -83,7 +83,7 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 - 사본과 `.claude`의 비교 시험은 없다(예전 문구는 있다고 했으나 시험 파일에 없다). 사본을 먼저 병합하고 `apply.sh`로 옮기므로 병합 직후에는 둘이 달라야 정상이다. CI는 `.claude/`가 아니라 **이 폴더의 사본**을 시험한다. 그래서 적용 뒤 `apply.sh` 4/4 단계 출력과 `git diff --stat .claude`로 옮겨진 것을 사람이 확인한다(아래 확인 절차).
 - 새 guard 규칙은 `gh api`·`gh pr merge` 글자가 한 줄에 같이 있으면 커밋 메시지·PR 본문 글자도 막는다(fail-closed). 그런 본문은 파일 도구로 scratchpad에 쓰고 `-F`로 넘긴다(위 "알아 둘 것"과 같다).
 - `gate:ready`는 표시일 뿐이고, 병합을 실제로 강제하는 것은 sha 고정이다. 허브는 `gate:ready`를 붙일 때 그 시점의 head sha를 다시 확인하고, 병합 때 그 sha를 넘긴다.
-- 알려진 빈틈(적대적이 아닌 실수만 막는다): `curl`·`wget`으로 `api.github.com/.../pulls/<n>/merge`를 직접 PUT하는 호출은 이 규칙이 다루지 않는다. 같은 줄에 `gh api`·`gh pr merge` 글자가 없기 때문이다.
+- 알려진 빈틈(적대적이 아닌 실수만 막는다): `curl`·`wget`으로 `api.github.com/.../pulls/<n>/merge`를 직접 PUT하는 호출은 이 규칙이 다루지 않는다. 같은 줄에 `gh api`·`gh pr merge` 글자가 없기 때문이다. `$GH api ...`처럼 `gh`를 변수로 부르는 호출, 별칭(`gh alias`)·셸 함수·다른 이름의 실행 파일로 감싼 호출도 같은 이유로 다루지 않는다. GraphQL 병합 변이 탐지는 글자 그대로의 단어만 본다: 질의를 `@파일`·`--input`에서 읽는 호출은 막지만, 변수에 담은 질의나 쪼갠 문자열(`merge"Pull"Request`)로 만든 질의는 통과할 수 있다. 병합 PUT에 `--input`이 붙으면 `-f sha=`가 있어도 막는다(gh는 이때 필드를 쿼리 문자열로 보내고 본문은 hook이 볼 수 없다).
 - hub의 병합 습관: `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=squash -f sha=<검수한 head 40자>`. GitHub는 sha가 현재 head와 다르면 409로 거절하므로, 검수 뒤에 올라온 커밋은 병합되지 않는다.
 
 ### 적용 뒤 확인 (사람)

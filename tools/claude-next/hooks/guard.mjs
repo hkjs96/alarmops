@@ -133,6 +133,8 @@ function mergeWithoutSha(cmd) {
     const words = pushWords(cmd, m.index + m[0].length);
     // GraphQL 병합 변이는 sha 고정이 없으므로 막는다.
     if (words.some((w) => /^graphql$/.test(w)) && words.some((w) => /mergePullRequest|enablePullRequestAutoMerge/.test(w))) return "gh api graphql";
+    // 질의를 파일·표준입력에서 읽으면 글자를 볼 수 없으므로 graphql은 막는다.
+    if (words.includes("graphql") && words.some((w) => w === "--input" || w.startsWith("--input=") || /^(?:query=)?@/.test(w))) return "gh api graphql";
     // 경로가 변수·$(…)·백틱이면 병합 경로일 수 있다고 본다(fail-closed). 값을 받는 옵션(-f -F -H -q 등)의 값은 경로가 아니다.
     const VALUE_OPT = /^(?:-[fFHq]|--(?:field|raw-field|header|jq|input|template|hostname|cache|preview))$/;
     const dynPath = words.some((w, i) => !w.startsWith("-") && /[$`]/.test(w) && !VALUE_OPT.test(words[i - 1] ?? ""));
@@ -147,6 +149,8 @@ function mergeWithoutSha(cmd) {
     });
     const isPut = methods.some((v) => /^put$/i.test(v) || /[$`{(]/.test(v));
     if (!isPut) continue;
+    // --input 이 있으면 gh 는 -f 값을 쿼리 문자열로 보내고 본문은 보이지 않으므로 sha 고정이 성립하지 않는다.
+    if (words.some((w) => w === "--input" || w.startsWith("--input="))) return "gh api --input";
     const pinned = words.some((w, i) =>
       (/^(?:-[fF]|--(?:raw-)?field)$/.test(w) && /^sha=/.test(words[i + 1] ?? "") && SHA40.test(words[i + 1].slice(4))) ||
       (/^(?:-[fF]|--(?:raw-)?field=)sha=/.test(w) && SHA40.test(w.slice(w.indexOf("sha=") + 4))));
