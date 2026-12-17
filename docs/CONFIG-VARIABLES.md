@@ -102,7 +102,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 - `TRUSTED_PROXY`: `1`
 - `DATABASE_POOLER`: `transaction` 또는 `direct`
 - `GOOGLE_CLIENT_ID`: `12자리 숫자-영소문자숫자 32자.apps.googleusercontent.com`
-- `SSO_ALLOWED_DOMAINS`: 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
+- `SSO_ALLOWED_DOMAINS`: (파일에 넣지 않음, 환경 변수 전용. `values`에 넣으면 CI는 통과하지만 deploy-central plan이 `config-var-only-key`로 실패한다) 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
 - `SES_IDENTITY_ARN`: `arn:<파티션>:ses:<리전>:{CENTRAL_ACCOUNT_ID}:identity/<도메인>`. 도메인 identity만 받는다(이메일 identity 불가)
 - `SES_FROM_ADDRESS`: 역할 주소(`noreply`, `no-reply`, `alarmops`, `alerts`, `notifications`, `ops`)만. 도메인은 identity 도메인과 같거나 그 하위 도메인
 - `ALARM_TOPIC_ARN`: SNS 주제 ARN. `DLQ_OPS_ROLE_ARN`: IAM 역할 ARN
@@ -122,11 +122,11 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | 이유 코드 | 막는 것 |
 |---|---|
 | `aws-access-key`, `github-token`, `slack-token`, `google-secret`, `pem-block`, `jwt`, `url-credentials` | 비밀 모양 |
-| `high-entropy` | 영숫자·`+/=` 32자 이상 연속이면서 문자와 숫자가 섞인 것 |
+| `high-entropy` | 영숫자·`+/=` 32자 이상 연속이면서 문자와 숫자가 섞인 것, 또는 13자리 이상 연속한 숫자열(영숫자가 아닌 문자를 뺀 뒤 13자리 이상 숫자가 되는 것도 포함, `GOOGLE_CLIENT_ID`의 정확한 형식은 면제) |
 | `email` | `SES_FROM_ADDRESS`의 역할 주소 외 이메일 모양 |
 | `sso-address` | `awsapps.com`, `portal.sso.*`, `identitycenter` 주소 |
 | `externalid`, `uuid` | ExternalId(키·값에 `externalid`, `external_id`, `external-id`) 또는 UUID 모양 |
-| `account-id` | 다른 숫자에 붙지 않은 12자리 숫자 |
+| `account-id` | 다른 숫자에 붙지 않은 12자리 숫자, 또는 영숫자가 아닌 문자(`-` `_` `.` `,` `+` `=` 공백 등)로 나뉜 12자리 숫자(구분자를 빼면 12자리가 되는 것) |
 
 예외는 `GOOGLE_CLIENT_ID` 하나다. 값이 위 전용 형식에 **완전히** 맞을 때만 `account-id`와 `high-entropy`를 면제하고, 다른 규칙은 그대로 적용한다.
 

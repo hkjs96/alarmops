@@ -637,7 +637,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 ### 4-2. [사람] GitHub 환경과 변수 (스크립트 한 번, 10분)
 
-> 설정 파일(`config/`, D-69) 연결(#391) 전까지는 아래 변수 입력 절차를 그대로 따른다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
+> 설정 파일(`config/`, D-69): central은 연결됐다(#391, 4-5의 4번). 아래 표의 키 중 `config/dev.json`의 `pending`에 있는 것과 Vercel·부트스트랩 변수는 계속 이 절차로 넣는다. console 쪽은 #412 전까지 이 절차 그대로다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
 
 어디서: 본인 터미널(저장소 관리자 권한으로 `gh` 로그인, 본인이 연 SSO 세션). 환경은 CloudFormation으로 만들 수 없어서 스크립트로 한다.
 
@@ -679,7 +679,7 @@ http://localhost:3107/auth/dev-login?as=admin
    | `ALARM_TOPIC_ARN` | 선택(5단계부터 사실상 필수) | DLQ가 비어 있지 않을 때, 감시자 오류·DB 연결 실패 때 알릴 SNS 주제 ARN(`--var`) |
    | `CENTRAL_BUS_NAME` | 선택 | 기본 `alarmops-central`. 버스 이름을 바꾸지 않았으면 넣지 않는다 |
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
-   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). 스크립트로는 `--var central:SSO_ALLOWED_DOMAINS=<도메인,도메인>`으로 넣는다. 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 한 번 넣은 뒤 변수를 지워도 스택 값이 남을 수 있다(배포 도구가 넘기지 않은 파라미터에 이전 값을 쓸 수 있고, 이 환경에서는 확인하지 못했다). 끄려면 변수를 지우지 말고 어느 직원 주소와도 겹치지 않는 값(예: `none.invalid`)으로 바꾸고 `deploy-central`을 다시 실행한다. |
+   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). 스크립트로는 `--var central:SSO_ALLOWED_DOMAINS=<도메인,도메인>`으로 넣는다. 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 이 값은 설정 파일에 넣지 않고 이 환경 변수로만 넣는다(D-69 보충). 끄려면 변수를 지우고 `deploy-central`을 다시 실행한다. 빈 값이 명시돼 넘어가 스택 값도 비워진다(#391). |
 
 5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.
 
@@ -693,7 +693,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 - [ ] **실행**
 
-1. `main`에 병합하고 `ci`가 성공하면 `deploy-central`이 자동으로 시작한다(`infra/aws/`, `services/`, `packages/core/`, `packages/api/`, `packages/store-sql/`, `package*.json`, 워크플로 파일, `bundle_manifest.py`, `check_trust_principals.py`가 바뀐 커밋만). 직접 하려면 Actions → `deploy-central` 실행, 브랜치는 `main`을 고른다. 바뀐 것이 없으면 변경 세트가 비어 `apply` 없이 성공으로 끝난다.
+1. `main`에 병합하고 `ci`가 성공하면 `deploy-central`이 자동으로 시작한다(`infra/aws/`, `services/`, `packages/core/`, `packages/api/`, `packages/store-sql/`, `package*.json`, 워크플로 파일, `bundle_manifest.py`, `check_trust_principals.py`, `config/`, `.github/scripts/`의 `central-params.mjs`·`config-schema.mjs`·`check-config.mjs`가 바뀐 커밋만). 직접 하려면 Actions → `deploy-central` 실행, 브랜치는 `main`을 고른다. 바뀐 것이 없으면 변경 세트가 비어 `apply` 없이 성공으로 끝난다.
 2. `build`와 `checks`가 끝나면 `plan` 작업 승인을 누른다(`central` 환경의 필수 승인자를 제거했으면 승인 없이 진행한다).
 3. `plan`이 끝나면 요약의 **IAM 변경 표**를 읽는다.
    - 표 제목은 `IAM changes (read these first)`다.
@@ -756,10 +756,10 @@ http://localhost:3107/auth/dev-login?as=admin
    웹훅 주소는 출력 `WebhookUrl`이다.
 
 4. [중앙 설정 값, #391] `deploy-central`은 이제 중앙 스택의 선택 값 7개(`SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`, `ALARM_TOPIC_ARN`, `CENTRAL_BUS_NAME`, `DLQ_OPS_ROLE_ARN`, `REMEDIATION_EXECUTION`)를 `config/dev.json`에서 읽는다(`docs/CONFIG-VARIABLES.md`).
-   - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 다른 계정의 ARN(예: 다른 계정의 SNS 주제)이나 이메일 신원처럼 이 형식에 맞지 않는 값은 `pending`에 남기고 환경 변수로 넣는다. 병합하면 `deploy-central`이 반영한다. `REMEDIATION_EXECUTION`을 `true`로 바꾸는 PR은 security 검토가 필요하다.
+   - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 다른 계정의 ARN(예: 다른 계정의 SNS 주제)이나 이메일 신원처럼 이 형식에 맞지 않는 값은 `pending`에 남기고 환경 변수로 넣는다. 파일은 2칸 들여쓰기 JSON 뒤 줄바꿈 하나(canonical) 형식이어야 한다(아니면 `not-canonical`). PR 전에 저장소 루트에서 Git Bash로 `node .github/scripts/check-config.mjs`를 돌려 `config-check ok`를 확인한다. 병합하면 `deploy-central`이 반영한다. `REMEDIATION_EXECUTION`을 `true`로 켜는 것은 파일 PR이든 환경 변수든 security 검토가 필요하다.
    - `SSO_ALLOWED_DOMAINS`(회사 도메인)는 파일에 넣지 않는다. 4-2 표대로 GitHub `central` 환경 변수에 넣는다. `pending`으로 둔 키는 같은 이름의 환경 변수를 읽는다(기존 환경 변수가 그대로 동작한다). 바뀐 점: 이제 비어 있는 선택 키도 `""`(빈 값)로 명시해 넘기므로, 환경 변수를 지우면 스택 파라미터도 실제로 비워진다(예전에는 이전 값을 유지했다). 첫 실행의 변경 세트 요약에서 의도한 파라미터만 바뀌는지 확인한다. `ALARM_TOPIC_ARN`은 다른 계정 주제도 받으므로 알람이 그 계정으로 나간다. 이 변수 변경은 사람이 승인한다.
    - Vercel·부트스트랩 변수(`CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`, `SAM_ARTIFACT_BUCKET`)는 지금처럼 환경 변수다.
-   - 같은 키가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 로그에 `config-overrides-variable` 경고가 나온다. 환경 변수를 지운다.
+   - 같은 키가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 로그에 `config-overrides-variable` 경고가 나온다. 환경 변수를 지운다(GitHub 저장소 Settings → Environments → `central` → Variables).
 
 ### 4-6. [사람] 권한 실측 (반나절, #38)
 
