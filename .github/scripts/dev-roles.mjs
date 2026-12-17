@@ -64,7 +64,7 @@ export function buildChecks(expected = ROLES) {
     add(role, '(role)', 'LOGIN', expected.ROLE_ATTRS.canlogin);
     add(role, '(role)', 'CREATEDB', expected.ROLE_ATTRS.createdb);
     add(role, '(role)', 'CONNECTION LIMIT', true); // rolconnlimit = ROLE_ATTRS.connlimit, the number is in the check SQL
-    // No privilege of the role carries WITH GRANT OPTION (table, column, schema, database ACLs): the role could pass it on.
+    // No privilege of the role carries WITH GRANT OPTION (table, column, schema, database, function, type and default-privilege ACLs; not language, foreign data wrapper, foreign server or large object ACLs): the role could pass it on.
     add(role, '(any object)', 'WITH GRANT OPTION', false);
     for (const [priv, want] of Object.entries(expected.DATABASE_PRIVS)) add(role, 'database', priv, want);
     // The roles are NOINHERIT and roles.sql does not remove memberships, so a role granted to one of them would not show in
@@ -145,6 +145,9 @@ SELECT role || '|' || target || '|' || priv || '|' || CASE WHEN
         OR EXISTS (SELECT 1 FROM pg_attribute k, aclexplode(k.attacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
         OR EXISTS (SELECT 1 FROM pg_namespace k, aclexplode(k.nspacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
         OR EXISTS (SELECT 1 FROM pg_database k, aclexplode(k.datacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_proc k, aclexplode(k.proacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_type k, aclexplode(k.typacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_default_acl k, aclexplode(k.defaclacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
       WHEN 'M' THEN EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = c.role)
       WHEN 'S' THEN has_schema_privilege(role, 'public', priv)
       WHEN 'X' THEN EXISTS (SELECT 1 FROM pg_class k WHERE k.relnamespace = 'public'::regnamespace AND k.relkind IN ('r', 'p') AND k.relname <> ALL (cols)

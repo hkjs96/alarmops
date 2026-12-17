@@ -433,9 +433,12 @@ jobs:
           DIRECT_URL: postgresql://postgres:postgres@localhost:5432/alarmops?sslmode=disable
         run: |
           restore_roles() {
+            # A failed restore only warns (the job's own result is not changed here).
             set +e
-            docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE postgres FROM alarmops_monitor'
-            docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'GRANT SELECT ("steps") ON "CustomerOffboarding" TO alarmops_monitor'
+            docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE postgres FROM alarmops_monitor' || echo '::warning::restore: REVOKE postgres failed'
+            docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'GRANT SELECT ("steps") ON "CustomerOffboarding" TO alarmops_monitor' || echo '::warning::restore: GRANT SELECT steps failed'
+            docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE GRANT OPTION FOR CONNECT ON DATABASE alarmops FROM alarmops_monitor' || echo '::warning::restore: REVOKE GRANT OPTION FOR CONNECT failed'
+            docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE CONNECT ON DATABASE alarmops FROM alarmops_monitor' || echo '::warning::restore: REVOKE CONNECT failed'
           }
           trap restore_roles EXIT
           export GITHUB_STEP_SUMMARY="$RUNNER_TEMP/dev-roles-summary.md"
@@ -472,3 +475,19 @@ jobs:
           fi
           grep -qF 'check only: 1 of' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no 'check only: 1 of' for the membership"; exit 1; }
           grep -qF 'alarmops_monitor | (role) | MEMBER OF ANY ROLE | f | t' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no row for the membership"; exit 1; }
+          # A grant option on the database (an ACL kind of its own) must be caught as "(any object) WITH GRANT OPTION" f -> t.
+          node .github/scripts/dev-roles.mjs
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'GRANT CONNECT ON DATABASE alarmops TO alarmops_monitor WITH GRANT OPTION'
+          : > "$GITHUB_STEP_SUMMARY"
+          set +e
+          node .github/scripts/dev-roles.mjs --check-only
+          code=$?
+          set -e
+          cat "$GITHUB_STEP_SUMMARY"
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE GRANT OPTION FOR CONNECT ON DATABASE alarmops FROM alarmops_monitor'
+          if [ "$code" -ne 1 ]; then
+            echo "::error::dev-roles.mjs --check-only exited $code after GRANT CONNECT WITH GRANT OPTION, expected 1"
+            exit 1
+          fi
+          grep -qF 'check only: 1 of' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no 'check only: 1 of' for the grant option"; exit 1; }
+          grep -qF 'alarmops_monitor | (any object) | WITH GRANT OPTION | f | t' "$GITHUB_STEP_SUMMARY" || { echo "::error::summary has no row for the grant option"; exit 1; }

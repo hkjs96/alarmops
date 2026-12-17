@@ -542,6 +542,7 @@ test('#349 the check SQL asks every new row from the catalog', () => {
   const sql = checkSql();
   for (const needle of ['rolcreatedb', 'rolcanlogin', 'rolconnlimit', 'aclexplode', 'is_grantable', 'has_database_privilege', 'TRIGGER', 'REFERENCES']) assert.ok(sql.includes(needle), `${needle} is not in the check SQL`);
   assert.ok(/pg_database/.test(sql) && /nspacl/.test(sql) && /attacl/.test(sql) && /relacl/.test(sql), 'grant options are not read from table, column, schema and database ACLs');
+  assert.ok(/pg_proc/.test(sql) && /proacl/.test(sql) && /pg_type/.test(sql) && /typacl/.test(sql) && /pg_default_acl/.test(sql) && /defaclacl/.test(sql), '#370: grant options are not read from function, type and default-privilege ACLs');
 });
 
 test('#349 each new row that comes back as the opposite value is reported alone (exit 1, "1 of", the row in the summary)', () => {

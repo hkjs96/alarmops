@@ -236,8 +236,8 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 요약의 `All checked privileges`를 펼치면 행 종류가 이렇다. 표의 `target`·`privilege` 칸으로 무엇을 본 행인지 알 수 있다. 값은 모두 `db/scripts/roles-expected.mjs`에서 읽는다.
 - 테이블·열 행: `SELECT`·`INSERT`·`UPDATE`·`DELETE`·`TRUNCATE`·`REFERENCES`·`TRIGGER`. 허용된 테이블마다 한 줄이다
 - `(role)` 행: `LOGIN`·`CREATEDB`·`CONNECTION LIMIT`(20)·`BYPASSRLS`·`SUPERUSER`·`CREATEROLE`·`REPLICATION`·`INHERIT`·`MEMBER OF ANY ROLE`(다른 역할의 구성원이 아님)
-- `(any object)` `WITH GRANT OPTION`: 세 사용자 중 누구도 자기 권한을 남에게 넘길 수 없다(테이블·열·스키마·데이터베이스 모두)
-- `database` `CONNECT`·`TEMP`: 데이터베이스 접속과 임시 테이블 권한. 둘 다 `t`가 정상이다(`PUBLIC` 기본값. `roles.sql`은 건드리지 않는다)
+- `(any object)` `WITH GRANT OPTION`: 세 사용자 중 누구도 자기 권한을 남에게 넘길 수 없다(테이블·열·스키마·데이터베이스·함수·타입·기본 권한 ACL을 본다. 언어·FDW·외부 서버·large object ACL은 보지 않는다)
+- `database` `CONNECT`·`TEMP`: 데이터베이스 접속과 임시 테이블 권한. 둘 다 `t`가 정상이다(`PUBLIC` 기본값. `roles.sql`은 건드리지 않는다). `TEMP=t`는 역할이 임시 테이블(TEMP 테이블)을 만들 수 있다는 뜻이다
 - `schema public`·`(other tables)`: `public` 스키마 사용만 되고 만들 수는 없으며, 목록 밖 테이블에는 어떤 권한도 없다
 
 **빨간 X, roles 단계에서 `roles.sql was not applied`**
