@@ -48,7 +48,7 @@ function makeSandbox() {
     fake,
     `#!${process.execPath}
 const fs = require('node:fs');
-const names = ['PGUSER', 'PGPASSWORD', 'PGHOST', 'PGPORT', 'PGDATABASE', 'DIRECT_URL', 'DATABASE_URL', 'CONSOLE_ORIGIN'];
+const names = ['PGUSER', 'PGPASSWORD', 'PGHOST', 'PGPORT', 'PGDATABASE', 'DIRECT_URL', 'DATABASE_URL', 'CONSOLE_ORIGIN', 'ALARMOPS_TEST_PSQL'];
 const env = {};
 for (const n of names) if (n in process.env) env[n] = process.env[n];
 const calls = fs.existsSync(${JSON.stringify(record)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(record)}, 'utf8')) : [];

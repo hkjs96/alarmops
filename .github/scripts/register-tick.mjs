@@ -12,14 +12,14 @@
 //
 // Output: every ::add-mask:: line first (the whole URL, password and user encoded and decoded, DB host, console host),
 // then psql's own output (job log only, masked there). The summary holds fixed sentences and the psql exit code only.
-// psql is started without a shell (argument array), so no value is ever parsed as a command.
+// psql is started without a shell (argument array), so no value is ever parsed as a command, and by its fixed path (/usr/bin/psql,
+// pg-guard.mjs), not from PATH. sslmode disable/allow/prefer is refused unless the host is localhost (#349).
 import { spawnSync } from 'node:child_process';
-import { accessSync, appendFileSync, constants } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { psqlEnv, resolvePsql, sslVerdict } from './pg-guard.mjs';
 
 const SQL_FILE = fileURLToPath(new URL('../../db/sql/tick-cron.sql', import.meta.url));
-const SSL_MODES = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'];
 const HOST_RE = '[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+';
 const ORIGIN_RE = new RegExp(`^https://(${HOST_RE})$`);
 
@@ -97,7 +97,17 @@ if (!consoleHost) {
 
 // ---- DIRECT_URL ----
 const sslmode = db?.sslmode ?? 'require';
-if (!db || !SSL_MODES.includes(sslmode)) {
+const ssl = db ? sslVerdict(sslmode, db.host) : 'invalid';
+if (ssl === 'weak') {
+  console.log('::error::The sslmode of DIRECT_URL (secret DEV_DIRECT_URL) is below require and the host is not localhost. Nothing was registered.');
+  summary(
+    '### dev tick',
+    '',
+    'Tick not registered: the sslmode of secret DEV_DIRECT_URL is disable, allow or prefer, and the host is not localhost. Use sslmode=require or stronger (docs/SETUP-SUPABASE.md, step 4). The migrations are not affected.',
+  );
+  process.exit(1);
+}
+if (ssl !== 'ok') {
   console.log('::error::DIRECT_URL (secret DEV_DIRECT_URL) is missing or is not a valid connection string. Nothing was registered.');
   summary(
     '### dev tick',
@@ -108,23 +118,15 @@ if (!db || !SSL_MODES.includes(sslmode)) {
 }
 
 // ---- psql ----
-// Looked up on PATH without running it (a run of psql must be exactly the one below).
-const hasPsql = (process.env.PATH || '').split(delimiter).filter(Boolean).some((d) => {
-  try {
-    accessSync(join(d, 'psql'), constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-});
-if (!hasPsql) {
+// The psql of the runner image by its fixed path, never from PATH (pg-guard.mjs).
+const psql = resolvePsql();
+if (!psql) {
   console.log('::error::psql was not found on the runner. Nothing was registered.');
   summary('### dev tick', '', 'Tick not registered: psql was not found on the runner. The migrations are not affected. See docs/GO-LIVE.md 3-5.');
   process.exit(1);
 }
 
-const env = { ...process.env };
-for (const n of ['DIRECT_URL', 'DATABASE_URL', 'CONSOLE_ORIGIN']) delete env[n];
+const env = psqlEnv(process.env, ['DIRECT_URL', 'DATABASE_URL', 'CONSOLE_ORIGIN']);
 Object.assign(env, {
   PGHOST: db.host,
   PGPORT: db.port,
@@ -133,7 +135,7 @@ Object.assign(env, {
   PGDATABASE: db.name,
   PGSSLMODE: sslmode,
 });
-const r = spawnSync('psql', ['-X', '-v', 'ON_ERROR_STOP=1', '-v', `console_host=${consoleHost}`, '-f', SQL_FILE], { env, stdio: 'inherit' });
+const r = spawnSync(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-v', `console_host=${consoleHost}`, '-f', SQL_FILE], { env, stdio: 'inherit' });
 
 if (r.status === 0) {
   console.log('tick registered');

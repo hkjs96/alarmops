@@ -427,9 +427,17 @@ jobs:
       - name: dev-roles.mjs against the real database (apply, then a revoked column and a role membership must be caught)
         # Own DIRECT_URL for this step only (sslmode=disable, like the one dev-db.yml hands to psql). The summary goes to a
         # temporary file so the grep below reads exactly what this run wrote. Any result other than the two expected ones fails.
+        # This step must stay the last step of this job (#349): it revokes a column and grants a membership on purpose. The trap below
+        # puts both back on every exit, including a failed assertion or a failing command, so nothing after it sees a changed database.
         env:
           DIRECT_URL: postgresql://postgres:postgres@localhost:5432/alarmops?sslmode=disable
         run: |
+          restore_roles() {
+            set +e
+            docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'REVOKE postgres FROM alarmops_monitor'
+            docker exec "${{ job.services.postgres.id }}" psql -U postgres -d alarmops -v ON_ERROR_STOP=1 -c 'GRANT SELECT ("steps") ON "CustomerOffboarding" TO alarmops_monitor'
+          }
+          trap restore_roles EXIT
           export GITHUB_STEP_SUMMARY="$RUNNER_TEMP/dev-roles-summary.md"
           : > "$GITHUB_STEP_SUMMARY"
           node .github/scripts/dev-roles.mjs

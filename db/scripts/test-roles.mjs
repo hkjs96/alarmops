@@ -17,7 +17,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { after, before, test } from 'node:test';
 import pg from 'pg';
-import { ALL, BUS_COLUMNS, ENGINE, EXPECTED, INGEST, MONITOR, MONITOR_SPEC, MONITOR_TABLES, SPEC } from './roles-expected.mjs';
+import { ALL, BUS_COLUMNS, ENGINE, EXPECTED, INGEST, MONITOR, MONITOR_SPEC, MONITOR_TABLES, ROLE_ATTRS, SPEC } from './roles-expected.mjs';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is required');
@@ -110,8 +110,8 @@ test('roles exist with the intended attributes and no password in the file', asy
        FROM pg_roles WHERE rolname = ANY($1) ORDER BY rolname`, [[ENGINE, INGEST]]);
   assert.equal(rows.length, 2);
   for (const r of rows) {
-    assert.deepEqual([r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls, r.rolinherit], [true, false, false, false, false, true, false], r.rolname);
-    assert.equal(r.rolconnlimit, 20);
+    assert.deepEqual([r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls, r.rolinherit], [ROLE_ATTRS.canlogin, false, ROLE_ATTRS.createdb, false, false, true, false], r.rolname);
+    assert.equal(r.rolconnlimit, ROLE_ATTRS.connlimit);
   }
   // no membership in any other role (no pg_read_all_data, no owner role)
   const m = await owner.query(`SELECT count(*)::int AS n FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = ANY($1)`, [[ENGINE, INGEST]]);
@@ -417,8 +417,8 @@ test('monitor: role attributes (BYPASSRLS, no superuser, no membership)', async 
     `SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit, rolconnlimit FROM pg_roles WHERE rolname = $1`, [MONITOR]);
   assert.equal(rows.length, 1);
   const r = rows[0];
-  assert.deepEqual([r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls, r.rolinherit], [true, false, false, false, false, true, false]);
-  assert.equal(r.rolconnlimit, 20);
+  assert.deepEqual([r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls, r.rolinherit], [ROLE_ATTRS.canlogin, false, ROLE_ATTRS.createdb, false, false, true, false]);
+  assert.equal(r.rolconnlimit, ROLE_ATTRS.connlimit);
   const m = await owner.query(`SELECT count(*)::int AS n FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = $1`, [MONITOR]);
   assert.equal(m.rows[0].n, 0);
 });
