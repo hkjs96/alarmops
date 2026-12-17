@@ -31,6 +31,7 @@ const ORIGIN_RE = new RegExp(`^https://(${HOST_RE})$`);
 export function originReason(raw) {
   const m = ORIGIN_RE.exec(raw);
   if (m && m[1].length <= 253) return null;
+  if (m) return 'too_long';
   if (/[\s\u0000-\u001f\u007f]/.test(raw)) return 'whitespace';
   if (!raw.startsWith('https://')) return 'scheme';
   const rest = raw.slice('https://'.length);
@@ -52,6 +53,7 @@ const safeDecode = (s) => {
     return s;
   }
 };
+const STOP = "An earlier registration stays and keeps running. To stop it: select cron.unschedule('alarmops-tick').";
 const summary = (...lines) => {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
 };
@@ -100,22 +102,24 @@ export function main({ psql: testPsql } = {}) {
 
   // ---- CONSOLE_ORIGIN ----
   if (!rawOrigin) {
-    console.log('::warning::Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not set. See docs/GO-LIVE.md 3-5.');
+    console.log(`::warning::Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not set. See docs/GO-LIVE.md 3-5. ${STOP}`);
     summary(
       '### dev tick',
       '',
       'Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not set. The migrations are not affected.',
       'Set it as described in docs/GO-LIVE.md 3-5 (step 3), then run dev-db again.',
+      STOP,
     );
     process.exit(0);
   }
   if (!consoleHost) {
-    console.log(`::error::GitHub variable CONSOLE_ORIGIN (environment dev) is not https://<host> (reason=${originReasonCode}). Nothing was registered.`);
+    console.log(`::error::GitHub variable CONSOLE_ORIGIN (environment dev) is not https://<host> (reason=${originReasonCode}). Nothing was registered. ${STOP}`);
     summary(
       '### dev tick',
       '',
       `Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not https://<host>: reason=${originReasonCode} (lowercase host with a dot; no path, trailing "/", port, query, fragment, user info, IP address or whitespace).`,
       'Fix the variable as described in docs/GO-LIVE.md 3-5, then run dev-db again. The migrations are not affected.',
+      STOP,
     );
     process.exit(1);
   }
