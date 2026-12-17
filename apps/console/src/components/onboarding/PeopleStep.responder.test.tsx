@@ -74,4 +74,23 @@ describe("wizard People step puts the person into Responders with a role (#388)"
     await waitFor(() => expect(screen.getByTestId("ct-added").textContent).toContain("Joon Han"));
     expect((await api().getResponders(customerId)).people).toHaveLength(2);
   });
+
+  it("P1 sticky role: after a Pageable add, the role goes back to Notify only for the next person", async () => {
+    mount();
+    fill("Yuna Seo", "yuna.seo@oak.example");
+    fireEvent.click(screen.getByRole("radio", { name: /^Pageable/ }));
+    await save();
+    await waitFor(() => expect(screen.getByTestId("ct-name")).toHaveProperty("value", ""));
+    expect((screen.getByRole("radio", { name: /^Notify only/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: /^Pageable/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("P1 focus: after a successful add, focus returns to the Name field", async () => {
+    mount();
+    fill("Yuna Seo", "yuna.seo@oak.example");
+    screen.getByTestId("ct-save").focus();
+    await save();
+    await waitFor(() => expect(screen.getByTestId("ct-name")).toHaveProperty("value", ""));
+    expect(document.activeElement).toBe(screen.getByTestId("ct-name"));
+  });
 });
