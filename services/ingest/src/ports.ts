@@ -25,6 +25,9 @@ export interface IntegrationSourceRow {
   allowQueryToken: boolean;
 }
 
+/** #338: what ingest knows about a registered cloud account. */
+export interface AccountInfo { customerId: string; disabled: boolean; purged: boolean }
+
 export interface IngestRejectionInput {
   customerId?: string | null;
   sourceId?: string | null;
@@ -41,6 +44,11 @@ export interface SourceRepository {
   recordRejection(r: IngestRejectionInput): Promise<void>;
   /** CloudAccount.awsAccountId → customerId, null if unmapped. */
   customerForAccount(awsAccountId: string): Promise<string | null>;
+  /**
+   * #338: CloudAccount row state for the B1 ingest decision. null = no row (unmapped). `purged` = connectionPurgedAt is set.
+   * Reads only customerId, disabled, connectionPurgedAt (alarmops_ingest column grants; never externalId).
+   */
+  accountInfo(awsAccountId: string): Promise<AccountInfo | null>;
   severityTable(): Promise<Record<string, Severity>>;
   /**
    * D-43: Customer.status, read on every call (never cached: a termination must take effect at once). A customer

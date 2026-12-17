@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 
 const REGION = 'ap-northeast-2';
 const ALARM_NAME = 'alarmops-monitor-watcher-errors';
@@ -105,6 +105,6 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, res.summary);
   process.exitCode = res.exitCode;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   main().catch(() => { console.log('preflight-aws: unexpected error'); process.exit(1); });
 }

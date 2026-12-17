@@ -1,9 +1,8 @@
-// Shared by dev-roles.mjs and register-tick.mjs (#349): which psql is started and which sslmode is accepted. Pure helpers, no output.
+// Shared by dev-roles.mjs and register-tick.mjs (#349): which psql is started and which sslmode is accepted. Helpers only; the one output is the entry check's `::error::entry check failed` (entry-guard.mjs).
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { accessSync, constants, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 // The client of the runner image. Not looked up on PATH: an install script of `npm ci` can append to $GITHUB_PATH and put a fake
 // psql in front, which would receive PGPASSWORD.
@@ -65,12 +64,4 @@ export function runPsql(psql, args, options = {}) {
   }
 }
 
-/** True when the module at `metaUrl` is the script node was started with. Real paths are compared, so a symlink to the script works. */
-export function isEntry(metaUrl, argv1) {
-  if (!argv1) return false;
-  try {
-    return realpathSync(fileURLToPath(metaUrl)) === realpathSync(argv1);
-  } catch {
-    return false;
-  }
-}
+export { isEntryStrict } from './entry-guard.mjs';

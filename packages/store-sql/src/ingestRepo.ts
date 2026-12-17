@@ -8,7 +8,7 @@
  * - AlertGroup: one OPEN group per key (partial UQ); a losing create is 'EXISTS'.
  */
 import { DEFAULT_SEVERITY_TABLE, type CustomerStatus, type GroupRow, type MaintenanceWindow, type NormalizedEvent, type Severity, type SuppressionPolicy } from '@alarmops/core';
-import type { AlertRepository, AlertRow, IngestRejectionInput, IntegrationSourceRow, RawEventDecision, SourceRepository } from '@alarmops/ingest';
+import type { AccountInfo, AlertRepository, AlertRow, IngestRejectionInput, IntegrationSourceRow, RawEventDecision, SourceRepository } from '@alarmops/ingest';
 import { PG, pgCode, type SqlClient, type SqlRow } from './client.js';
 import { GROUP_COLS, d, dReq, iso, js, newId, num, toGroup } from './rows.js';
 import { SqlTickStore } from './tickRepo.js';
@@ -56,6 +56,11 @@ export class SqlIngestStore implements AlertRepository, SourceRepository {
   async customerForAccount(awsAccountId: string): Promise<string | null> {
     const [r] = await this.sql.query(`SELECT "customerId" FROM "CloudAccount" WHERE "awsAccountId" = $1 ORDER BY "id" LIMIT 1`, [awsAccountId]);
     return r ? (r.customerId as string) : null;
+  }
+  async accountInfo(awsAccountId: string): Promise<AccountInfo | null> {
+    // awsAccountId is UNIQUE (schema.prisma), so at most one row. Only these three columns are granted to alarmops_ingest.
+    const [r] = await this.sql.query(`SELECT "customerId", "disabled", "connectionPurgedAt" FROM "CloudAccount" WHERE "awsAccountId" = $1 ORDER BY "id" LIMIT 1`, [awsAccountId]);
+    return r ? { customerId: r.customerId as string, disabled: !!r.disabled, purged: r.connectionPurgedAt != null } : null;
   }
   async severityTable(): Promise<Record<string, Severity>> {
     const rows = await this.sql.query(`SELECT "matchValue", "severity" FROM "SeverityMapping"`);

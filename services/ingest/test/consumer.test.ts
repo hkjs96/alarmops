@@ -180,16 +180,16 @@ describe('EventBridge normalizer λ', () => {
   it('queues normalized CloudWatch events; ignores other detail types', async () => {
     const repo = store();
     const queue = new FakeQueue();
-    const h = makeEventBridgeHandler({ accounts: new AccountCustomerCache((a) => repo.customerForAccount(a)), queue, sources: repo });
+    const h = makeEventBridgeHandler({ accounts: new AccountCustomerCache((a) => repo.accountInfo(a)), queue, sources: repo });
     expect(await h(coreFixture('cloudwatch-managed.json'))).toEqual({ queued: 1 });
     expect(queue.sent[0]!.attributes).toEqual({ customerId: 'cus_1', source: 'CLOUDWATCH' });
     const other = { ...coreFixture('cloudwatch-managed.json'), 'detail-type': 'EC2 Instance State-change Notification' };
     expect(await h(other)).toEqual({ queued: 0 });
   });
-  it('D-43: a TERMINATED customer\'s account events are not queued, only counted as aws:{account}; SUSPENDED ones are queued; unmapped ones are untouched', async () => {
+  it('D-43: a TERMINATED customer\'s account events are not queued, only counted as aws:{account}; SUSPENDED ones are queued; unmapped ones are rejected (#338), not queued', async () => {
     const repo = store();
     const queue = new FakeQueue();
-    const h = makeEventBridgeHandler({ accounts: new AccountCustomerCache((a) => repo.customerForAccount(a)), queue, sources: repo, now: () => new Date('2026-11-09T03:06:00Z') });
+    const h = makeEventBridgeHandler({ accounts: new AccountCustomerCache((a) => repo.accountInfo(a)), queue, sources: repo, now: () => new Date('2026-11-09T03:06:00Z') });
     repo.statuses.set('cus_1', 'SUSPENDED');
     expect(await h(coreFixture('cloudwatch-managed.json'))).toEqual({ queued: 1 });
     queue.take();
@@ -199,7 +199,10 @@ describe('EventBridge normalizer λ', () => {
     expect([...repo.residuals.values()]).toEqual([expect.objectContaining({ customerId: 'cus_1', sourceKey: 'aws:123456789012', count: 1 })]);
     expect(repo.alerts.size + repo.rawEvents.size).toBe(0);
     const unmapped = { ...coreFixture('cloudwatch-managed.json'), account: '999999999999' };
-    expect(await h(unmapped)).toEqual({ queued: 1 });
+    queue.take();
+    // #338: an account without a CloudAccount row is rejected, not queued
+    expect(await h(unmapped)).toEqual({ queued: 0 });
+    expect(queue.sent).toEqual([]);
   });
   it('D-43: a failing status lookup does not lose the event (queued, warning logged); TERMINATED is cached briefly', async () => {
     const repo = store();
@@ -211,7 +214,7 @@ describe('EventBridge normalizer λ', () => {
       customerStatus: async (c: string) => { reads++; if (fail) throw new Error('db slow'); return repo.customerStatus(c); },
       recordResidual: (r: Parameters<typeof repo.recordResidual>[0]) => repo.recordResidual(r),
     };
-    const h = makeEventBridgeHandler({ accounts: new AccountCustomerCache((a) => repo.customerForAccount(a)), queue, sources, log: (_l, m) => logs.push(m) });
+    const h = makeEventBridgeHandler({ accounts: new AccountCustomerCache((a) => repo.accountInfo(a)), queue, sources, log: (_l, m) => logs.push(m) });
     expect(await h(coreFixture('cloudwatch-managed.json'))).toEqual({ queued: 1 });
     expect(logs).toEqual(['customer_status_lookup_failed']);
     fail = false;
@@ -221,20 +224,20 @@ describe('EventBridge normalizer λ', () => {
     expect(reads).toBe(2); // the second TERMINATED event came from the cache
     expect([...repo.residuals.values()][0]!.count).toBe(2);
   });
-  it('account cache: TTL refresh and keep previous mapping on lookup failure (known-bugs 1-8)', async () => {
+  it('account cache: TTL refresh and keep previous info (customerId, disabled, purged) on lookup failure (known-bugs 1-8)', async () => {
     let now = 0;
-    let mapping: string | null = 'cus_1';
+    let info: { customerId: string; disabled: boolean; purged: boolean } | null = { customerId: 'cus_1', disabled: false, purged: false };
     let fail = false;
-    const c = new AccountCustomerCache(async () => { if (fail) throw new Error('db down'); return mapping; }, 300_000, () => now);
-    expect(await c.get('1')).toBe('cus_1');
-    mapping = 'cus_9';
+    const c = new AccountCustomerCache(async () => { if (fail) throw new Error('db down'); return info; }, 300_000, () => now);
+    expect(await c.get('1')).toEqual({ customerId: 'cus_1', disabled: false, purged: false });
+    info = { customerId: 'cus_9', disabled: true, purged: false };
     now = 299_000;
-    expect(await c.get('1')).toBe('cus_1');
+    expect(await c.get('1')).toEqual({ customerId: 'cus_1', disabled: false, purged: false });
     now = 300_000;
-    expect(await c.get('1')).toBe('cus_9');
+    expect(await c.get('1')).toEqual({ customerId: 'cus_9', disabled: true, purged: false });
     fail = true;
     now = 700_000;
-    expect(await c.get('1')).toBe('cus_9');
+    expect(await c.get('1')).toEqual({ customerId: 'cus_9', disabled: true, purged: false });
     await expect(c.get('2')).rejects.toThrow('db down');
   });
 });

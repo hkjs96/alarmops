@@ -26,6 +26,8 @@ import CustomersPage from "./customers/page";
 import PeoplePage from "./people/page";
 import IntegrationsPage from "./settings/integrations/page";
 import UsersPage from "./settings/users/page";
+import { RotationsScreen } from "./call-order/rotations/RotationsScreen";
+import { addStaffErrorText } from "./people/add-staff-error";
 
 const render = async (sub: string, page: (p: { searchParams: Promise<Record<string, string>> }) => Promise<unknown>) => {
   state.sub = sub;
@@ -113,5 +115,50 @@ describe("Settings pages", () => {
   it("are available to the ADMIN of all customers", async () => {
     expect(await render("usr-haeun", IntegrationsPage)).not.toContain("Not available for your role");
     expect(await render("usr-haeun", UsersPage)).not.toContain("Not available for your role");
+  });
+});
+
+describe("People: Mark e-mail verified (staff contact writes are 404 for a narrowed ADMIN)", () => {
+  it("is offered to the ADMIN of all customers", async () => {
+    expect(await render("usr-haeun", PeoplePage)).toContain('data-testid="pp-verify-btn"');
+  });
+  it("is not offered to the narrowed ADMIN", async () => {
+    expect(await render("usr-narrow-admin", PeoplePage)).not.toContain('data-testid="pp-verify-btn"');
+  });
+});
+
+describe("People: Add staff member refused by the server", () => {
+  it("403 FORBIDDEN and the 404 a narrowed ADMIN gets say the MSP-wide sentence", () => {
+    for (const code of ["FORBIDDEN", "NOT_FOUND"]) expect(addStaffErrorText({ code, message: "x" })).toBe("Only an admin with access to all customers can do this. Nothing was changed.");
+  });
+  it("ROLE_REQUIRED keeps the role wording", () => {
+    expect(addStaffErrorText({ code: "ROLE_REQUIRED", message: "x", details: { role: "ADMIN" } })).toContain("needs the Admin role");
+  });
+});
+
+describe("Rotations: shared (MSP) rotation edit", () => {
+  const rot = { id: "rot_a", scope: "MSP", name: "Night", cadence: "DAILY", handover: { minute: 540 }, version: 1, members: [{ contactId: "ct_a", name: "A" }], onShift: null, customerId: null } as never;
+  const screen = (user: Record<string, unknown>) => {
+    const shell = { user: { id: "u", name: "U", ...user }, sel: {}, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi;
+    return renderToStaticMarkup(createElement(ShellContext.Provider, { value: shell }, createElement(RotationsScreen, { rotations: [rot], staff: [], serverNow: Date.parse("2026-11-10T00:00:00Z") })));
+  };
+  it("ADMIN of all customers: New and Edit are offered", () => {
+    const html = screen({ role: "ADMIN", mspWide: true });
+    expect(html).toContain("New shared rotation");
+    expect(html).toContain("Edit members");
+  });
+  it("narrowed ADMIN: not offered, the MSP-wide reason is shown", () => {
+    const html = screen({ role: "ADMIN", mspWide: false });
+    expect(html).not.toContain("New shared rotation");
+    expect(html).not.toContain("Edit members");
+    expect(html).toContain(NARROWED_TEXT);
+  });
+  it("an older server (mspWide absent) closes it like narrowed", () => {
+    expect(screen({ role: "ADMIN" })).not.toContain("Edit members");
+  });
+  it("OPERATOR keeps the role wording", () => {
+    const html = screen({ role: "OPERATOR", mspWide: false });
+    expect(html).toContain("Changing a rotation needs the Admin role. You are signed in as Operator.");
+    expect(html).not.toContain("limited to some customers");
   });
 });

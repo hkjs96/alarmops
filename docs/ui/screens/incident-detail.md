@@ -10,7 +10,7 @@
 ## 셸·범위 (D-33, `shell-scope.md`)
 | 항목 | 내용 |
 |---|---|
-| 패널 | 목록 행에서 옆 패널(휴대폰 전체 화면)로 열린다. 머리 띠: `Incident` + 전체 경로 + `Copy link`. 미매핑이면 "Unmapped account" |
+| 패널 | 목록 행에서 옆 패널(휴대폰 전체 화면)로 열린다. 머리 띠: `Incident` + 전체 경로 + `Copy link`. 미매핑이면 "Unmapped account" (#338 뒤 새 데이터 없음: 미매핑 계정 이벤트는 수집에서 거절된다. 과거 행용) |
 | 패널 내용(축약) | Sev·Status·나이, `Acknowledge`, Call order 문장(실명) + "Own steps of … / Inherited from …", Paged now, Maintenance touching it, `Open call order` · `Who is reached` |
 | 전체 상세 | 아래 레이아웃(왜 울렸나, 탭, RCA 자리, 자동 조치). 패널과 같은 범위 머리 띠를 쓴다 |
 | 편집 중에 열 때 | 저장 안 한 편집이 있으면 가드 창의 가운데 버튼이 `Keep draft and open incident` |

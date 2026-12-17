@@ -16,7 +16,8 @@
 // pg-guard.mjs), not from PATH. sslmode disable/allow/prefer is refused unless the host is localhost (#349).
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { isEntry, psqlEnv, resolvePsql, runPsql, sslVerdict } from './pg-guard.mjs';
+import { isEntryStrict } from './entry-guard.mjs';
+import { psqlEnv, resolvePsql, runPsql, sslVerdict } from './pg-guard.mjs';
 
 const SQL_FILE = fileURLToPath(new URL('../../db/sql/tick-cron.sql', import.meta.url));
 const HOST_RE = '[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+';
@@ -154,4 +155,4 @@ export function main({ psql: testPsql } = {}) {
   process.exit(1);
 }
 
-if (isEntry(import.meta.url, process.argv[1])) main();
+if (isEntryStrict(import.meta.url, process.argv[1])) main();

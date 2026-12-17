@@ -20,7 +20,8 @@ describe(`ingest store contract: sql (${process.env.TEST_DATABASE_URL ? 'postgre
         [s.id, s.customerId, s.kind, s.tokenHash, s.enabled, s.allowQueryToken]);
     }
     for (const [a, c] of seed.accounts) {
-      await q(`INSERT INTO "CloudAccount"("id", "customerId", "awsAccountId", "externalId", "readerRoleArn", "eventForwarderRoleArn", "updatedAt") VALUES ($1, $2, $3, $1, 'arn:r', 'arn:f', now())`, [`ca_${a}`, c, a]);
+      const st = seed.accountStates?.[a];
+      await q(`INSERT INTO "CloudAccount"("id", "customerId", "awsAccountId", "externalId", "readerRoleArn", "eventForwarderRoleArn", "updatedAt", "disabled", "connectionPurgedAt") VALUES ($1, $2, $3, $1, 'arn:r', 'arn:f', now(), $4, ${st?.purged ? 'now()' : 'NULL'})`, [`ca_${a}`, c, a, !!st?.disabled]);
     }
     for (const [m, s] of Object.entries(seed.severity)) await q(`INSERT INTO "SeverityMapping"("id", "matchValue", "severity", "updatedAt") VALUES ($1, $1, $2::"Severity", now())`, [m, s]);
     for (const w of seed.windows) {

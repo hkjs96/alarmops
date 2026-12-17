@@ -95,7 +95,7 @@ interface Mount { role?: Role; contactId?: string | null; rows?: Row[] }
 function mount(o: Mount = {}) {
   const contactId = o.contactId === undefined ? HAEUN : o.contactId;
   const node = (rows: Row[]) => (
-    <ShellContext.Provider value={{ user: { id: "u", name: "U", role: o.role ?? "OPERATOR", contactId }, sel: {}, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
+    <ShellContext.Provider value={{ user: { id: "u", name: "U", role: o.role ?? "OPERATOR", contactId, mspWide: true }, sel: {}, toast: vi.fn(), clearToast: vi.fn(), setLeaveGuard: vi.fn(), requestLeave: (p: () => void) => p() } as unknown as ShellApi}>
       <RotationsScreen rotations={[NIGHT]} staff={STAFF} usage={USAGE as never} shifts={shiftsOf(rows) as never} />
     </ShellContext.Provider>
   );
