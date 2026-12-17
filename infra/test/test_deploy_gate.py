@@ -182,7 +182,7 @@ class MainWithMockedApi(unittest.TestCase):
         run = {"id": 5, "conclusion": "success", "display_title": f"deploy-central {A}"}
         out = self.run_main(["deploy-central.yml", "apply", CENTRAL, "plan"], [run],
                             {5: [{"name": "apply", "conclusion": "success"}]})
-        self.assertEqual(out, "deploy=false\n")
+        self.assertEqual(out, f"deploy=false\nsha={B}\n")  # [기존 기대 변경 #391] sha line added
         q = self.calls[0]
         self.assertTrue(q.startswith("repos/o/r/actions/workflows/deploy-central.yml/runs?"), q)
         self.assertIn("branch=main", q)
@@ -193,21 +193,21 @@ class MainWithMockedApi(unittest.TestCase):
         run = {"id": 5, "conclusion": "success", "display_title": f"deploy-central {A}"}
         out = self.run_main(["deploy-central.yml", "apply", CENTRAL], [run],
                             {5: [{"name": "apply", "conclusion": "success"}]}, files=["services/a.ts"])
-        self.assertEqual(out, "deploy=true\n")
+        self.assertEqual(out, f"deploy=true\nsha={B}\n")  # [기존 기대 변경 #391]
 
     def test_no_base_deploys_and_empty_changeset_run_counts_as_base(self):
         run = {"id": 5, "conclusion": "success", "display_title": f"deploy-central {A}"}
         noop = {5: [{"name": "plan", "conclusion": "success"}, {"name": "apply", "conclusion": "skipped"}]}
-        self.assertEqual(self.run_main(["deploy-central.yml", "apply", CENTRAL], [run], noop), "deploy=true\n")
-        self.assertEqual(self.run_main(["deploy-central.yml", "apply", CENTRAL, "plan"], [run], noop), "deploy=false\n")
+        self.assertEqual(self.run_main(["deploy-central.yml", "apply", CENTRAL], [run], noop), f"deploy=true\nsha={B}\n")
+        self.assertEqual(self.run_main(["deploy-central.yml", "apply", CENTRAL, "plan"], [run], noop), f"deploy=false\nsha={B}\n")
 
     def test_own_run_is_excluded_and_base_not_ancestor_deploys(self):
         own = {"id": 99, "conclusion": "success", "display_title": f"deploy-central {A}"}
         jobs = {99: [{"name": "apply", "conclusion": "success"}]}
-        self.assertEqual(self.run_main(["deploy-central.yml", "apply", CENTRAL], [own], jobs), "deploy=true\n")
+        self.assertEqual(self.run_main(["deploy-central.yml", "apply", CENTRAL], [own], jobs), f"deploy=true\nsha={B}\n")
         run = dict(own, id=5)
         self.assertEqual(self.run_main(["deploy-central.yml", "apply", CENTRAL], [run], {5: jobs[99]}, ancestor=False),
-                         "deploy=true\n")
+                         f"deploy=true\nsha={B}\n")
 
 
 class Cli(unittest.TestCase):
@@ -219,17 +219,49 @@ class Cli(unittest.TestCase):
         return r, out.read_text() if out.exists() else ""
 
     def test_manual_run_deploys(self):
-        r, out = self.run_cli({"EVENT": "workflow_dispatch"})
-        self.assertEqual((r.returncode, out), (0, "deploy=true\n"))
+        r, out = self.run_cli({"EVENT": "workflow_dispatch", "GITHUB_SHA": A})
+        self.assertEqual((r.returncode, out), (0, f"deploy=true\nsha={A}\n"))  # [기존 기대 변경 #391] sha line, GITHUB_SHA needed
 
     def test_api_or_git_failure_deploys(self):
         r, out = self.run_cli({"EVENT": "workflow_run", "HEAD_SHA": A, "GITHUB_REPOSITORY": "o/r"})
-        self.assertEqual((r.returncode, out), (0, "deploy=true\n"))
+        self.assertEqual((r.returncode, out), (0, f"deploy=true\nsha={A}\n"))  # [기존 기대 변경 #391] sha line
         self.assertIn("fail-safe", r.stdout)
 
-    def test_bad_head_sha_deploys(self):
+    def test_bad_head_sha_fails(self):
+        # [기존 기대 변경 #391 필수 조건 1]: used to answer deploy=true; an empty sha now stops the run before any deploy job
         r, out = self.run_cli({"EVENT": "workflow_run", "HEAD_SHA": ""})
-        self.assertEqual(out, "deploy=true\n")
+        self.assertEqual((r.returncode, out), (1, ""))
+
+
+class ShaOutput(unittest.TestCase):
+    """#391 required condition 1: the gate outputs the commit to deploy; a deploy job checks out exactly that sha."""
+
+    def run_cli(self, env, argv=("deploy-central.yml", "apply", CENTRAL)):
+        out = Path(tempfile.mkdtemp()) / "out"
+        e = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out), **env}
+        r = subprocess.run(["python3", "-I", str(SCRIPT), *argv], capture_output=True, text=True, env=e, cwd=tempfile.mkdtemp())
+        return r, out.read_text() if out.exists() else ""
+
+    def test_workflow_run_sha_is_head_sha(self):
+        r, out = self.run_cli({"EVENT": "workflow_run", "HEAD_SHA": B, "GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": A})
+        self.assertIn(f"sha={B}\n", out)  # not GITHUB_SHA (the latest main commit), the commit ci succeeded for
+        self.assertNotIn(A, out)
+
+    def test_manual_run_sha_is_github_sha(self):
+        r, out = self.run_cli({"EVENT": "workflow_dispatch", "GITHUB_SHA": B})
+        self.assertEqual((r.returncode, out), (0, f"deploy=true\nsha={B}\n"))
+
+    def test_bad_or_missing_sha_fails_without_output(self):
+        for env in ({"EVENT": "workflow_run", "HEAD_SHA": ""}, {"EVENT": "workflow_run", "HEAD_SHA": "abc"},
+                    {"EVENT": "workflow_run", "HEAD_SHA": A.upper()}, {"EVENT": "workflow_run", "HEAD_SHA": A + "0"},
+                    {"EVENT": "workflow_dispatch"}, {"EVENT": "workflow_dispatch", "GITHUB_SHA": "zz"}):
+            r, out = self.run_cli({"GITHUB_REPOSITORY": "o/r", **env})
+            self.assertEqual((r.returncode, out), (1, ""), env)
+            self.assertIn("::error::", r.stdout)
+
+    def test_console_gate_has_the_same_rule(self):
+        r, out = self.run_cli({"EVENT": "workflow_run", "HEAD_SHA": ""}, argv=("deploy-console.yml", "deploy", "^apps/"))
+        self.assertEqual((r.returncode, out), (1, ""))
 
 
 if __name__ == "__main__":

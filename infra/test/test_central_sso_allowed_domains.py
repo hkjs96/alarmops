@@ -60,8 +60,12 @@ class Template(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_passed_like_the_other_optional_variables(self):
-        self.assertIn("SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}", WF)
-        self.assertIn('[ -n "$SSO_ALLOWED_DOMAINS" ] && params+=("SsoAllowedDomains=${SSO_ALLOWED_DOMAINS}")', WF)
+        # [기존 기대 변경 #391 필수 조건 4]: the old `[ -n ... ] && params+=(...)` line is gone. The variable is an env entry of the
+        # resolver step and the resolver maps it to SsoAllowedDomains (resolve-config.test.mjs "human-input keys come from the
+        # human variables only"; test_deploy_config_wiring.py ResolverTable). Where the value comes from is open (D5), not asserted.
+        self.assertRegex(WF, r"(?m)^\s+SSO_ALLOWED_DOMAINS: \$\{\{ (vars|secrets)\.SSO_ALLOWED_DOMAINS \}\}$")
+        self.assertNotIn('[ -n "$SSO_ALLOWED_DOMAINS" ] && params+=', WF)
+        self.assertIn("resolve-config.mjs central", WF)
 
 
 class Docs(unittest.TestCase):

@@ -709,12 +709,18 @@ def assert_auto_conditions(tc, cond):
         tc.assertIn(needle, cond)
 
 
-def assert_head_sha_checkouts(tc, wf):
+def assert_head_sha_checkouts(tc, wf, gate_sha_jobs=False):
+    """gate_sha_jobs (#391 PR-A, deploy-central): jobs after the gate check out needs.gate.outputs.sha (test_deploy_config_wiring.py
+    pins that); only the gate keeps the event expression. [기존 기대 변경 #391] deploy-console still uses the event expression."""
     n = 0
-    for name, st in all_steps(wf):
-        if str(st.get("uses", "")).startswith("actions/checkout"):
-            n += 1
-            tc.assertEqual(st["with"]["ref"], "${{ github.event.workflow_run.head_sha || github.sha }}", name)
+    for job_name, job in wf["jobs"].items():
+        for st in job["steps"]:
+            if str(st.get("uses", "")).startswith("actions/checkout"):
+                n += 1
+                want = "${{ github.event.workflow_run.head_sha || github.sha }}"
+                if gate_sha_jobs and job_name != "gate":
+                    want = "${{ needs.gate.outputs.sha }}"
+                tc.assertEqual(st["with"]["ref"], want, job_name)
     tc.assertGreater(n, 0)
 
 
@@ -767,7 +773,7 @@ class DeployWorkflow(unittest.TestCase):
             self.assertIn("needs.gate.outputs.deploy == 'true'", self.jobs[name]["if"], name)
 
     def test_gate_paths_and_head_sha_checkout(self):
-        assert_head_sha_checkouts(self, self.wf)
+        assert_head_sha_checkouts(self, self.wf, gate_sha_jobs=True)
         r = " ".join(st.get("run", "") for st in self.jobs["gate"]["steps"])
         for path in ("infra/aws/", "services/", "packages/(core|api|store-sql)/", "deploy-central", "bundle_manifest"):
             self.assertIn(path, r)
@@ -786,8 +792,9 @@ class DeployWorkflow(unittest.TestCase):
         for name in ("plan", "apply"):
             self.assertEqual(self.jobs[name]["permissions"], {"contents": "read", "id-token": "write"}, name)
             self.assertEqual(self.jobs[name]["environment"], "central", name)
-        self.assertEqual(sorted(self.jobs["plan"]["needs"]), ["build", "checks"])
-        self.assertEqual(sorted(self.jobs["apply"]["needs"]), ["build", "plan"])
+        # [기존 기대 변경 #391 필수 조건 1] plan and apply need the gate too (their checkout ref is the gate's sha output)
+        self.assertEqual(sorted(self.jobs["plan"]["needs"]), ["build", "checks", "gate"])
+        self.assertEqual(sorted(self.jobs["apply"]["needs"]), ["build", "gate", "plan"])
 
     def test_only_build_and_checks_run_package_managers(self):
         for name in ("plan", "apply"):
