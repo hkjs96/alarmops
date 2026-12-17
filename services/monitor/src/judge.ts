@@ -22,7 +22,7 @@ export function judgeHeartbeats(rows: readonly HeartbeatRow[]): Problem[] {
   for (const name of TICK_JOBS) {
     const r = rows.find((x) => x.name === name);
     const reasons: string[] = [];
-    if (name === 'notify' && r?.lastStatus === 'DEGRADED') reasons.push('DEGRADED: 만기가 된 SEV-1 호출이 시도되지 않았거나 문자·전화 업체에 부분 장애가 있습니다');
+    if (name === 'notify' && r?.lastStatus === 'DEGRADED') reasons.push('DEGRADED: 만기가 된 SEV-1 호출이 시도되지 않았거나 발송 채널에 부분 장애가 있습니다');
     if (r && r.lastStatus === 'ERROR' && r.consecutiveFailures >= CONSECUTIVE_ERRORS) reasons.push(`오류가 ${r.consecutiveFailures}회 연속으로 났습니다`);
     if ((EVERY_MINUTE as readonly string[]).includes(name) && (!r || r.finishedAgeMs === null || r.finishedAgeMs > STALE_MS)) {
       reasons.push(!r ? '하트비트 기록이 없습니다(틱이 한 번도 돌지 않았거나 행이 지워졌습니다)' : r.finishedAgeMs === null ? '끝난 기록이 없습니다' : `마지막 완료가 ${Math.floor(r.finishedAgeMs / 60_000)}분 전입니다(3분 넘게 멈춤)`);
