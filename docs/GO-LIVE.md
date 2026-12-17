@@ -583,6 +583,20 @@ http://localhost:3107/auth/dev-login?as=admin
    - 이미 손으로 만든 경계 정책·역할이 있으면 이름이 겹쳐 생성이 실패한다. 지우고 스택으로 만든다(`deploy-role-policy.md` 5-3). 공급자와 버킷은 지우지 않고 파라미터로 넘긴다.
    - 이 스택은 배포 역할이 고칠 수 없다(`deploy-role-policy.md` 5-5). 갱신은 사람이 한다. 버스 허용 목록 함수·전용 역할 `AlarmOpsBusAllowlist`도 이 스택에 있고 배포 역할이 못 바꾼다(`DenyBusAllowlistAnchor`, 같은 문서 3-3).
    - 버스 스택(1~2번)은 이 스택에 합치지 않는다. `AlarmOpsDeployBus`가 아직 그 스택의 `UpdateStack` 권한을 갖기 때문이다(후속 정리).
+
+   스택이 만드는 배포 역할의 요약:
+   - 배포 역할 `AlarmOpsDeployCentral`: 신뢰 `sub` = `repo:<GITHUB_REPO_SUBJECT>:environment:central`(와일드카드 금지. `<GITHUB_REPO_SUBJECT>`는 GitHub가 보내는 불변 ID 형식 `owner@ID/repo@ID`, 이 저장소는 `hkjs96@75015048/alarmops@1451138684`), 최대 세션 1시간. 권한은 `infra/aws/README.md`의 "실행과 사람이 하는 일" 범위다.
+     - CloudFormation: 스택 `alarmops-central`, 변환 `AWS::Serverless-2016-10-31`, `GetTemplate`
+     - SAM 아티팩트 버킷: 객체 쓰기와 `s3:GetObject`
+     - 이 스택이 만드는 리소스의 생성·변경: Lambda, SQS, Events, Logs, Secrets Manager(값 없이), CloudWatch 알람, API Gateway v2
+     - `AlarmOpsCentral-*`와 `alarmops-central-*` 역할의 생성·변경. 만들 때마다 경계 정책을 붙여야 한다(`iam:PermissionsBoundary` 조건)
+     - `iam:PassRole`: `AlarmOpsCentral-Engine`과 SAM 함수 역할에만, `iam:PassedToService=lambda.amazonaws.com` 조건으로
+     - 버스 스택은 `DescribeStacks`만
+   - **권한 경계 필수**: 경계 안에는 이 템플릿의 역할이 실제로 쓰는 서비스만 넣는다(sqs, secretsmanager 읽기, logs, `sts:AssumeRole`, `ses:SendEmail`). events는 뺐고 lambda는 버스 허용 목록 함수 호출 하나(`lambda:InvokeFunction`)만 넣었다(`deploy-role-policy.md` 2절). `AssumeRemediatorCaller`는 상한일 뿐이고 실제 허용은 `RemediationEnabled`일 때만 만든다.
+   - **신뢰 정책 변경의 우회 위험은 수용했다(D-57).** 보완책(CloudTrail 알림, plan 승인 전 본문 확인, `TrustChange` 정책 1시간 자동 만료)은 `deploy-role-policy.md` 3-2·4·4-1·4-2절에 있다. **CloudTrail 알림 규칙은 실고객 연결 전 필수다**(구현은 파일럿 전 이슈).
+   - 버스 허용 목록 역할 `AlarmOpsDeployBus`: 신뢰 `sub` = `repo:<GITHUB_REPO_SUBJECT>:environment:central-bus`. `bus-allowlist` 전용이다. 중앙 배포 역할에는 버스 스택 `DescribeStacks`만 둔다.
+   - 배포 권한은 인라인이 아니라 **고객 관리형 정책**이다(`AlarmOpsDeployCentral-Cfn`·`-Iam`·`-Services`, `AlarmOpsDeployBus`). ISMS-P 감사에서 버전 이력과 독립 검토를 위해서이고 정책 하나는 6,144자 한도라 3개로 나눴다. 기존 스택을 갱신하면 인라인 정책은 삭제되고 관리형 정책이 붙는다(`deploy-role-policy.md` 5절).
+   - 정책 JSON(신뢰, 권한, 경계)의 정본은 `deploy-role-policy.md`이고, 템플릿이 같은 내용을 만든다(`infra/test/test_central_bootstrap.py`가 비교한다).
    - **H0: `DenyTrustAnchorRoles`를 반영하는 부트스트랩 갱신(이미 올린 스택, 1회, #135 PR-2a 병합 뒤).** 사람이 실행한다. 배포 역할 정책(`-Iam`)에 중앙 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)를 거부하는 문장이 더해진다. 이 갱신 전에는 그 Deny가 계정에 없다.
      1. 어디서: **중앙 계정**, CloudFormation 콘솔, **서울**, SSO 로그인(별도 터미널·브라우저). 에이전트는 하지 않는다.
      2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 **전부 이전 값**으로 둔다(바꾸지 않는다).
@@ -602,20 +616,6 @@ http://localhost:3107/auth/dev-login?as=admin
           --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
         ```
      5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. PR-3(역할을 부트스트랩으로 옮김) 전에는 `central.yaml`에서 이 세 역할을 바꾸지 않는다.
-
-   스택이 만드는 배포 역할의 요약:
-   - 배포 역할 `AlarmOpsDeployCentral`: 신뢰 `sub` = `repo:<GITHUB_REPO_SUBJECT>:environment:central`(와일드카드 금지. `<GITHUB_REPO_SUBJECT>`는 GitHub가 보내는 불변 ID 형식 `owner@ID/repo@ID`, 이 저장소는 `hkjs96@75015048/alarmops@1451138684`), 최대 세션 1시간. 권한은 `infra/aws/README.md`의 "실행과 사람이 하는 일" 범위다.
-     - CloudFormation: 스택 `alarmops-central`, 변환 `AWS::Serverless-2016-10-31`, `GetTemplate`
-     - SAM 아티팩트 버킷: 객체 쓰기와 `s3:GetObject`
-     - 이 스택이 만드는 리소스의 생성·변경: Lambda, SQS, Events, Logs, Secrets Manager(값 없이), CloudWatch 알람, API Gateway v2
-     - `AlarmOpsCentral-*`와 `alarmops-central-*` 역할의 생성·변경. 만들 때마다 경계 정책을 붙여야 한다(`iam:PermissionsBoundary` 조건)
-     - `iam:PassRole`: `AlarmOpsCentral-Engine`과 SAM 함수 역할에만, `iam:PassedToService=lambda.amazonaws.com` 조건으로
-     - 버스 스택은 `DescribeStacks`만
-   - **권한 경계 필수**: 경계 안에는 이 템플릿의 역할이 실제로 쓰는 서비스만 넣는다(sqs, secretsmanager 읽기, logs, `sts:AssumeRole`, `ses:SendEmail`). events는 뺐고 lambda는 버스 허용 목록 함수 호출 하나(`lambda:InvokeFunction`)만 넣었다(`deploy-role-policy.md` 2절). `AssumeRemediatorCaller`는 상한일 뿐이고 실제 허용은 `RemediationEnabled`일 때만 만든다.
-   - **신뢰 정책 변경의 우회 위험은 수용했다(D-57).** 보완책(CloudTrail 알림, plan 승인 전 본문 확인, `TrustChange` 정책 1시간 자동 만료)은 `deploy-role-policy.md` 3-2·4·4-1·4-2절에 있다. **CloudTrail 알림 규칙은 실고객 연결 전 필수다**(구현은 파일럿 전 이슈).
-   - 버스 허용 목록 역할 `AlarmOpsDeployBus`: 신뢰 `sub` = `repo:<GITHUB_REPO_SUBJECT>:environment:central-bus`. `bus-allowlist` 전용이다. 중앙 배포 역할에는 버스 스택 `DescribeStacks`만 둔다.
-   - 배포 권한은 인라인이 아니라 **고객 관리형 정책**이다(`AlarmOpsDeployCentral-Cfn`·`-Iam`·`-Services`, `AlarmOpsDeployBus`). ISMS-P 감사에서 버전 이력과 독립 검토를 위해서이고 정책 하나는 6,144자 한도라 3개로 나눴다. 기존 스택을 갱신하면 인라인 정책은 삭제되고 관리형 정책이 붙는다(`deploy-role-policy.md` 5절).
-   - 정책 JSON(신뢰, 권한, 경계)의 정본은 `deploy-role-policy.md`이고, 템플릿이 같은 내용을 만든다(`infra/test/test_central_bootstrap.py`가 비교한다).
 
 - [ ] **Vercel 쪽 설정(D-49)**
 

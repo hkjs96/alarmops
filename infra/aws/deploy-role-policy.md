@@ -1433,12 +1433,17 @@ infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <�
   3. 변경 세트에 `AlarmOpsDeployCentral-Iam` 관리형 정책의 `Modify` 한 건만 있고 `Replacement`가 `False`인지 읽는다. 다른 줄이 있거나 `Replacement`가 `True`이면 실행하지 말고 변경 세트를 삭제한다.
   4. 실행 뒤 증거(조회만, 사람이 SSO 세션에서):
      ```bash
-     ROLE=arn:<PARTITION>:iam::<ACCOUNT_ID>:role/AlarmOpsDeployCentral
-     aws iam list-role-policies --role-name AlarmOpsDeployCentral            # PolicyNames가 빈 목록(임시 TrustChange 정책 없음)
-     aws iam list-attached-role-policies --role-name AlarmOpsDeployCentral    # 붙은 관리형 정책 확인(-Cfn, -Iam, -Services)
+     # <ACCOUNT_ID>는 중앙 계정 번호다.
+     ROLE=arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsDeployCentral
+     # (a) 임시 TrustChange 정책이 남아 있지 않다: PolicyNames가 빈 목록
+     aws iam list-role-policies --role-name AlarmOpsDeployCentral --profile <중앙 프로필>
+     # (b) 붙은 관리형 정책이 -Cfn·-Iam·-Services인지 본다
+     aws iam list-attached-role-policies --role-name AlarmOpsDeployCentral --profile <중앙 프로필>
+     # (c) 다섯 동작 모두 EvalDecision이 explicitDeny
      aws iam simulate-principal-policy --policy-source-arn "$ROLE" \
        --action-names iam:UpdateAssumeRolePolicy iam:PutRolePolicy iam:DeleteRole iam:UpdateRole iam:AttachRolePolicy \
-       --resource-arns <세 역할 ARN>                                          # 모두 explicitDeny
+       --resource-arns arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-Engine arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-RemediatorCaller arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-VercelConsole \
+       --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
      ```
   5. H0 뒤 PR-3(역할을 이 스택으로 옮김)·가져오기 전까지 deploy-central이 세 역할 중 하나라도 바꾸면 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다(예: `AlarmOpsCentral-VercelConsole` 인라인 정책 변경). 그 구간에는 `central.yaml`에서 세 역할을 바꾸지 않는다. 알아보는 법과 복구는 `docs/GO-LIVE.md` "막혔을 때" 표.
 
