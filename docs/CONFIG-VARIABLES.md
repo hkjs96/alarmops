@@ -66,7 +66,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `off` | 닫히는 기본값(`REMEDIATION_EXECUTION=false`, 나머지 `""`, `CENTRAL_BUS_NAME`은 템플릿 기본값). 환경 변수는 무시한다 |
 
 - **변수 전용 키:** `SSO_ALLOWED_DOMAINS`는 `values`에 있으면 `config-var-only-key`로 실패한다. 값은 언제나 환경 변수에서만 읽는다.
-- **환경 변수 값 검사:** 공통 거부 문자(공백, `"`, `'`, `\`, `=`, 제어문자)가 있으면 `unsafe-char`(다른 코드보다 먼저 검사). 그다음 중앙 계정 ID를 `{CENTRAL_ACCOUNT_ID}`로 바꿔 키별 형식(`bad-format`)을 검사한다. 이미 환경 변수에 들어 있는 실제 계정 ID의 ARN과 `VERCEL_OIDC_PROVIDER_ARN`이 막히지 않도록, 계정 ID·고엔트로피 금지 규칙은 환경 변수 값에 적용하지 않는다(그 규칙은 저장소 파일용이다). 파일 값은 `check-config`의 모든 규칙을 그대로 받는다.
+- **환경 변수 값 검사:** 공통 거부 문자(공백, `"`, `'`, `\`, `=`, 제어문자)가 있으면 `unsafe-char`(다른 코드보다 먼저 검사). 그다음 키별 형식(`bad-format`)을 검사하는데, 환경 변수 값은 파일용 형식이 아니라 `infra/aws/central.yaml`의 `AllowedPattern`(템플릿이 받는 값)으로 검사한다. 그래서 이메일 신원 ARN, 임의 From 주소, 다른 계정의 SNS 주제, 대문자 도메인처럼 템플릿이 허용하는 기존 값은 그대로 동작한다. `ALARM_TOPIC_ARN`은 템플릿에 패턴이 없어 SNS 주제 ARN 형식만 요구한다. 파일 값은 더 엄격한 파일용 형식(역할 주소·도메인 신원·`{CENTRAL_ACCOUNT_ID}`)이다. 이미 환경 변수에 들어 있는 실제 계정 ID의 ARN과 `VERCEL_OIDC_PROVIDER_ARN`이 막히지 않도록, 계정 ID·고엔트로피 금지 규칙은 환경 변수 값에 적용하지 않는다(그 규칙은 저장소 파일용이다). 파일 값은 `check-config`의 모든 규칙을 그대로 받는다.
 - **계정 ID:** `CENTRAL_DEPLOY_ROLE_ARN`에서 `^arn:aws[a-z-]*:iam::([0-9]{12}):role/`로 뽑는다. 자격 증명을 받은 뒤 `aws sts get-caller-identity` 계정과 같지 않으면 `account-mismatch`로 실패한다.
 - **실패하면** `::error::central-params <KEY> <이유 코드>`를 내고 종료 코드 1이며 출력 파일을 만들지 않는다. 변경 세트는 만들어지지 않고 스택은 바뀌지 않는다.
 
