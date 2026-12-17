@@ -211,4 +211,18 @@ describe('account cache max stale (#376)', () => {
     now = 300_000 + 60_000;
     await expect(c2.get('1')).rejects.toThrow('db down');
   });
+
+  it('clock moved backwards (age < 0): TTL and max stale are void; re-lookup, and on failure throw', async () => {
+    let now = 1_000_000;
+    let fail = false;
+    let calls = 0;
+    const c = new AccountCustomerCache(async () => { calls++; if (fail) throw new Error('db down'); return { customerId: 'cus_1', disabled: false, purged: false }; }, 300_000, () => now);
+    await c.get('1');
+    now = 500_000; // clock stepped back
+    await c.get('1');
+    expect(calls).toBe(2);
+    now = 100_000; // back again
+    fail = true;
+    await expect(c.get('1')).rejects.toThrow('db down');
+  });
 });

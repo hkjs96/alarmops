@@ -186,7 +186,7 @@ Grafana legacy, PagerDuty, generic은 PoC 범위 밖(fingerprint 제안 4).
 | 5 | 그 밖 | 큐에 넣음(SUSPENDED는 틱이 호출 없이 인시던트 생성) | 없음 |
 
 - 거절한 이벤트는 인시던트·Slack·RawEvent 원문을 남기지 않는다. 남는 것은 지표 `IngestAccountRejected`(차원 `source`, `reason`만, 계정 ID 없음), 경고 로그 `ingest.account_rejected`(계정 ID 포함), IngestRejection이다. IngestRejection은 함수 인스턴스(컨테이너)별로 같은 계정 1시간에 1건이다(인스턴스 메모리 창이라 동시 실행·콜드 스타트마다 1건씩 더 생길 수 있다). 지표와 로그는 이벤트마다 남는다. 기록 실패는 예외를 던지지 않고 `ingest.rejection_record_failed` 경고로 남긴다.
-- 계정 상태(고객 ID 포함)는 인스턴스별 5분 캐시라 비활성·재활성은 최대 5분 늦게 반영된다. "계정 없음"도 캐시하므로 콘솔에 새로 등록한 계정도 최대 5분은 `account_unmapped`로 거절될 수 있다. 조회가 실패하면 만료 후 30분까지는 이전 값을 쓰고(이 동안은 5분보다 늦을 수 있다), 30분을 넘었거나 값이 없으면 오류를 던져 재전송(Lambda 비동기 재시도·DLQ)에 맡긴다(#376). 거절 기록(IngestRejection) INSERT가 실패하면 같은 계정은 1분간 다시 시도하지 않는다. TERMINATED 고객 상태는 45초 캐시한다.
+- 계정 상태(고객 ID 포함)는 인스턴스별 5분 캐시라 비활성·재활성은 최대 5분 늦게 반영된다. "계정 없음"도 캐시하므로 콘솔에 새로 등록한 계정도 최대 5분은 `account_unmapped`로 거절될 수 있다. 조회가 실패하면 만료 후 30분까지는 이전 값을 쓰고(이 동안은 5분보다 늦을 수 있다), 30분을 넘었거나 값이 없으면 오류를 던져 재전송(EventBridge 규칙 재시도(최대 10회·1시간)·규칙 DLQ)에 맡긴다(#376). 거절 기록(IngestRejection) INSERT가 실패하면 같은 계정은 1분간 다시 시도하지 않는다. TERMINATED 고객 상태는 45초 캐시한다.
 - 고객 상태 조회가 실패하면: 계정이 비활성·삭제면 거절하고(닫는 쪽), 정상이면 큐에 넣고 `customer_status_lookup_failed`를 남긴다.
 - 거절한 원문은 저장하지 않아 되살릴 수 없다. 오판은 `IngestAccountRejected`의 reason별 급증과 IngestRejection으로 찾는다.
 
