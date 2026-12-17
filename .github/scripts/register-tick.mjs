@@ -20,8 +20,30 @@ import { isEntryStrict } from './entry-guard.mjs';
 import { psqlEnv, resolvePsql, runPsql, sslVerdict } from './pg-guard.mjs';
 
 const SQL_FILE = fileURLToPath(new URL('../../db/sql/tick-cron.sql', import.meta.url));
-const HOST_RE = '[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+';
+// #325: the tick secret goes to this host every minute, so the form is strict: https:// + a lowercase dotted DNS name, nothing else.
+// The last label must start with a letter (no IPv4 literal), there is no port, path (not even a trailing "/"), query, fragment,
+// user info, IPv6 literal, whitespace or control character, and no single-label host (localhost).
+const LABEL = '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?';
+const HOST_RE = `(${LABEL}\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?`;
 const ORIGIN_RE = new RegExp(`^https://(${HOST_RE})$`);
+
+/** Why a CONSOLE_ORIGIN value is refused. Returns a fixed reason code only, never a part of the value. */
+export function originReason(raw) {
+  const m = ORIGIN_RE.exec(raw);
+  if (m && m[1].length <= 253) return null;
+  if (/[\s\u0000-\u001f\u007f]/.test(raw)) return 'whitespace';
+  if (!raw.startsWith('https://')) return 'scheme';
+  const rest = raw.slice('https://'.length);
+  const auth = rest.split(/[/?#]/, 1)[0];
+  if (auth.includes('@')) return 'userinfo';
+  if (/^\[/.test(auth)) return 'ip';
+  if (rest.length > auth.length) return rest[auth.length] === '/' ? 'path' : rest[auth.length] === '?' ? 'query' : 'fragment';
+  if (/:\d*$/.test(auth)) return 'port';
+  if (/[A-Z]/.test(auth)) return 'uppercase';
+  if (/^\d+(\.\d+){3}$/.test(auth)) return 'ip';
+  if (!auth.includes('.')) return 'no_dot';
+  return 'format';
+}
 
 const safeDecode = (s) => {
   try {
@@ -37,7 +59,8 @@ const summary = (...lines) => {
 /** Runs the step. Exits the process. `testPsql` is for importing tests only; the entry point below passes nothing. */
 export function main({ psql: testPsql } = {}) {
   const rawUrl = process.env.DIRECT_URL || '';
-  const rawOrigin = (process.env.CONSOLE_ORIGIN || '').trim();
+  const rawOriginUntrimmed = process.env.CONSOLE_ORIGIN || '';
+  const rawOrigin = rawOriginUntrimmed.trim();
 
   // ---- parse (nothing is printed yet) ----
   let db = null;
@@ -60,8 +83,8 @@ export function main({ psql: testPsql } = {}) {
       db = null;
     }
   }
-  const originMatch = ORIGIN_RE.exec(rawOrigin);
-  const consoleHost = originMatch ? originMatch[1] : null;
+  const originReasonCode = rawOrigin ? originReason(rawOriginUntrimmed) : null;
+  const consoleHost = rawOrigin && !originReasonCode ? rawOriginUntrimmed.slice('https://'.length) : null;
 
   // ---- masks first: whatever follows in the log is already covered ----
   const mask = new Set();
@@ -87,11 +110,11 @@ export function main({ psql: testPsql } = {}) {
     process.exit(0);
   }
   if (!consoleHost) {
-    console.log('::error::GitHub variable CONSOLE_ORIGIN (environment dev) is not https://<host>. Nothing was registered.');
+    console.log(`::error::GitHub variable CONSOLE_ORIGIN (environment dev) is not https://<host> (reason=${originReasonCode}). Nothing was registered.`);
     summary(
       '### dev tick',
       '',
-      'Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not https://<host> (no path, port, query, user info or trailing "/").',
+      `Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not https://<host>: reason=${originReasonCode} (lowercase host with a dot; no path, trailing "/", port, query, fragment, user info, IP address or whitespace).`,
       'Fix the variable as described in docs/GO-LIVE.md 3-5, then run dev-db again. The migrations are not affected.',
     );
     process.exit(1);
