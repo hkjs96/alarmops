@@ -32,10 +32,10 @@ describe("ConnectionPanel code echo", () => {
 
 describe("ConnectionPanel disabled account (#359)", () => {
   const dis = { ...status("OTHER"), disabled: true } as AccountStatus;
-  it("says the last check was before disabling; the check action is left as it is", () => {
+  it("says the last check was before disabling; the check button is off (#367)", () => {
     const { getByTestId } = render(<ConnectionPanel customerName="Mirae Pay" account={{ ...account, disabled: true }} status={dis} central={MOCK_CENTRAL} canWrite onAccount={() => {}} onStatus={() => {}} />);
     expect(getByTestId("last-checked").textContent).toMatch(/^Last checked before disabling: /);
-    expect(getByTestId("check-btn").hasAttribute("disabled")).toBe(false);
+    expect(getByTestId("check-btn").hasAttribute("disabled")).toBe(true);
   });
   it("an account that is not disabled says Last checked", () => {
     const { getByTestId } = render(<ConnectionPanel customerName="Mirae Pay" account={account} status={status("OTHER")} central={MOCK_CENTRAL} canWrite onAccount={() => {}} onStatus={() => {}} />);
