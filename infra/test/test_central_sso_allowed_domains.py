@@ -58,10 +58,31 @@ class Template(unittest.TestCase):
             self.assertNotIn("SSO_ALLOWED_DOMAINS", variables, name)
 
 
+def _plan_step(contains: str) -> dict:
+    steps = yaml.safe_load(WF)["jobs"]["plan"]["steps"]
+    found = [s for s in steps if contains in s.get("run", "")]
+    assert len(found) == 1, (contains, len(found))
+    return found[0]
+
+
 class Workflow(unittest.TestCase):
-    def test_passed_like_the_other_optional_variables(self):
+    # 바뀜, 완화 아님 (#391): the variable no longer goes into a `[ -n ... ] && params+=` line of the change-set step. The resolver
+    # step (central-params.mjs) reads it as VAR_SSO_ALLOWED_DOMAINS, the key is variable-only (never taken from config/), and the
+    # change-set step has no SSO env at all (it reads the resolver's output file).
+    def test_passed_to_the_resolver_not_to_the_change_set_step(self):
         self.assertIn("SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}", WF)
-        self.assertIn('[ -n "$SSO_ALLOWED_DOMAINS" ] && params+=("SsoAllowedDomains=${SSO_ALLOWED_DOMAINS}")', WF)
+        resolve = _plan_step("central-params.mjs")
+        self.assertEqual(resolve["env"]["VAR_SSO_ALLOWED_DOMAINS"], "${{ vars.SSO_ALLOWED_DOMAINS }}")
+        create = _plan_step("--parameter-overrides")
+        self.assertNotIn("SSO_ALLOWED_DOMAINS", create.get("env", {}))
+        self.assertNotIn("SSO_ALLOWED_DOMAINS", create["run"])
+        self.assertNotIn('[ -n "$SSO_ALLOWED_DOMAINS" ]', WF)
+
+    def test_resolver_keeps_the_key_variable_only(self):
+        script = (ROOT / ".github" / "scripts" / "central-params.mjs").read_text(encoding="utf-8")
+        m = re.search(r"VAR_ONLY_KEYS[^\n]*=[^;]*;", script, re.S)
+        self.assertIsNotNone(m, "VAR_ONLY_KEYS missing")
+        self.assertIn("SSO_ALLOWED_DOMAINS", m.group(0))
 
 
 class Docs(unittest.TestCase):
