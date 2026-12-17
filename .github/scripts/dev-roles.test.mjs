@@ -15,7 +15,7 @@
 //   stdout      every ::add-mask:: line first, then nothing that holds the DB host, user, password or DIRECT_URL
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -73,7 +73,7 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, 'fake.json'))}, 'utf8'));
 const calls = fs.existsSync(${JSON.stringify(record)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(record)}, 'utf8')) : [];
-calls.push({ args, env: { ...process.env } });
+calls.push({ args, env: { ...process.env }, homeEntries: fs.readdirSync(process.env.HOME) });
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(calls));
 const apply = args.includes('-f');
 if (apply) {
@@ -430,16 +430,27 @@ test('#370 psql gets only the allow list: LD_*, PERL*, PGHOSTADDR, PGSSL* (not M
   assert.ok(r.calls.length > 0);
   for (const c of r.calls) {
     for (const n of Object.keys(c.env)) assert.ok(allowed.has(n) || n === 'FAKE_NONE', `${n} reached psql`);
-    assert.equal(c.env.HOME, '/home/fixture');
+    assert.notEqual(c.env.HOME, '/home/fixture');
+    assert.deepEqual(c.homeEntries, [], 'the HOME of psql was not empty');
+    assert.ok(!existsSync(c.env.HOME), 'the HOME of psql was not removed after the run');
     assert.equal(c.env.PGCONNECT_TIMEOUT, '7');
     assert.notEqual(c.env.PATH, process.env.PATH);
   }
 });
 
+test('#370 a symlink to dev-roles.mjs still runs main (the entry check compares real paths): no DIRECT_URL gives exit 1 and the error line', () => {
+  const sb = makeSandbox();
+  const link = join(sb.dir, 'link-dev-roles.mjs');
+  symlinkSync(script, link);
+  const r = spawnSync(process.execPath, [link], { cwd: root, encoding: 'utf8', env: { PATH: sb.bin } });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes('::error::DIRECT_URL'), r.stdout);
+});
+
 test('#370 psqlEnv (pg-guard.mjs): allow list only, fixed PATH', async () => {
   const { psqlEnv, PSQL_PATH_ENV } = await import(pathToFileURL(join(root, '.github/scripts/pg-guard.mjs')).href);
   const e = psqlEnv({ PATH: '/evil', LD_PRELOAD: 'x', PGHOSTADDR: '1', PGSSLCERT: 'x', PGSERVICE: 'x', PGOPTIONS: 'x', PGPASSFILE: 'x', PGSSLMODE: 'require', PGHOST: 'h', HOME: '/h' });
-  assert.deepEqual(e, { PATH: PSQL_PATH_ENV, PGSSLMODE: 'require', PGHOST: 'h', HOME: '/h' });
+  assert.deepEqual(e, { PATH: PSQL_PATH_ENV, PGSSLMODE: 'require', PGHOST: 'h' }); // HOME is set per run by runPsql (an empty temporary directory)
 });
 
 test('#349 static: neither script starts psql by the bare name, both use the shared pg-guard.mjs', () => {

@@ -17,11 +17,10 @@
 // Exit: 0 all equal; 1 differences, configuration error, psql failure or malformed check output; 2 bad argument.
 // psql is started without a shell (argument array), so no value is ever parsed as a command, and by its fixed path (/usr/bin/psql,
 // pg-guard.mjs), not from PATH. sslmode disable/allow/prefer is refused unless the host is localhost (#349).
-import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import * as ROLES from '../../db/scripts/roles-expected.mjs';
-import { psqlEnv, resolvePsql, sslVerdict } from './pg-guard.mjs';
+import { isEntry, psqlEnv, resolvePsql, runPsql, sslVerdict } from './pg-guard.mjs';
 
 const SQL_FILE = fileURLToPath(new URL('../../db/sql/roles.sql', import.meta.url));
 const PRIVS = ['SELECT', 'INSERT', 'UPDATE'];
@@ -266,7 +265,7 @@ export function main(argv = process.argv.slice(2), { psql: testPsql } = {}) {
 
   // ---- apply ----
   if (!checkOnly) {
-    const a = spawnSync(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-1', '-f', SQL_FILE], { env, stdio: 'inherit' });
+    const a = runPsql(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-1', '-f', SQL_FILE], { env, stdio: 'inherit' });
     if (a.status !== 0) {
       const code = a.status === null ? 'none' : String(a.status);
       console.log(`::error::roles.sql was not applied (psql exit code ${code}). The migrations were applied. See the log of this step.`);
@@ -283,7 +282,7 @@ export function main(argv = process.argv.slice(2), { psql: testPsql } = {}) {
   // ---- check ----
   const checks = buildChecks();
   const sql = buildCheckSql(checks);
-  const c = spawnSync(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-q', '-A', '-t', '-F', '|', '-c', sql], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const c = runPsql(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-q', '-A', '-t', '-F', '|', '-c', sql], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const lead = checkOnly ? 'check only' : 'roles.sql was applied';
   if (c.error || c.status !== 0) {
     // psql's stderr is not copied anywhere: it can name the host and the user.
@@ -315,7 +314,7 @@ export function main(argv = process.argv.slice(2), { psql: testPsql } = {}) {
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntry(import.meta.url, process.argv[1])) {
   let code = 1;
   try {
     code = main();

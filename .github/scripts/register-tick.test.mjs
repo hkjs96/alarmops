@@ -12,7 +12,7 @@
 //   summary                         -> never holds the console host, DB host, user, password (encoded or decoded) or DIRECT_URL
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, symlinkSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -52,7 +52,7 @@ const names = ['PGUSER', 'PGPASSWORD', 'PGHOST', 'PGPORT', 'PGDATABASE', 'DIRECT
 const env = {};
 for (const n of names) if (n in process.env) env[n] = process.env[n];
 const calls = fs.existsSync(${JSON.stringify(record)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(record)}, 'utf8')) : [];
-calls.push({ args: process.argv.slice(2), env, allEnvNames: Object.keys(process.env) });
+calls.push({ args: process.argv.slice(2), env, allEnvNames: Object.keys(process.env), home: process.env.HOME, homeEntries: fs.readdirSync(process.env.HOME) });
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(calls));
 // FAKE_PSQL_* are handed over in a file: the script under test gives psql an allow-listed environment only (#370).
 const cfg = fs.existsSync(${JSON.stringify(join(dir,'fake.json'))}) ? JSON.parse(fs.readFileSync(${JSON.stringify(join(dir,'fake.json'))}, 'utf8')) : {};
@@ -423,15 +423,27 @@ test('#370 an override that is relative: nothing is run, exit != 0, no fall back
   assert.ok(r.summary.includes('psql was not found on the runner'), r.summary);
 });
 
+test('#370 a symlink to register-tick.mjs still runs main (the entry check compares real paths): no DIRECT_URL gives exit 1', () => {
+  const sb = fresh();
+  const link = join(sb.dir, 'link-register-tick.mjs');
+  symlinkSync(script, link);
+  const r = spawnSync(process.execPath, [link], { cwd: root, encoding: 'utf8', env: { PATH: sb.bin, CONSOLE_ORIGIN: ORIGIN } });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes('::error::DIRECT_URL'), r.stdout);
+});
+
 test('#370 psql gets only the allow list: LD_*, PERL*, PGHOSTADDR, PGSSL* (not MODE), PGSERVICE*, PGOPTIONS, PGPASSFILE are dropped', () => {
   const sb = fresh();
-  const poison = { LD_PRELOAD: '/x/evil.so', PERL5OPT: '-Mevil', PGHOSTADDR: '203.0.113.9', PGSSLCERT: '/x', PGSERVICE: 's', PGOPTIONS: '-c x=y', PGPASSFILE: '/x', ALARMOPS_TEST_PSQL: '/x' };
+  const poison = { HOME: '/home/fixture', LD_PRELOAD: '/x/evil.so', PERL5OPT: '-Mevil', PGHOSTADDR: '203.0.113.9', PGSSLCERT: '/x', PGSERVICE: 's', PGOPTIONS: '-c x=y', PGPASSFILE: '/x', ALARMOPS_TEST_PSQL: '/x' };
   const r = run(sb, good(poison));
   assert.equal(r.status, 0, r.stderr + r.summary);
   assert.ok(r.calls.length > 0);
   for (const c of r.calls) {
     for (const n of Object.keys(poison)) assert.ok(!(n in c.env), `${n} reached psql`);
     assert.ok(!('DIRECT_URL' in c.env) && !('CONSOLE_ORIGIN' in c.env));
+    assert.notEqual(c.home, '/home/fixture');
+    assert.deepEqual(c.homeEntries, [], 'the HOME of psql was not empty');
+    assert.ok(!existsSync(c.home), 'the HOME of psql was not removed after the run');
     assert.ok(c.allEnvNames.every((n) => ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSSLMODE', 'PGCONNECT_TIMEOUT'].includes(n)), c.allEnvNames.join());
   }
 });

@@ -14,10 +14,9 @@
 // then psql's own output (job log only, masked there). The summary holds fixed sentences and the psql exit code only.
 // psql is started without a shell (argument array), so no value is ever parsed as a command, and by its fixed path (/usr/bin/psql,
 // pg-guard.mjs), not from PATH. sslmode disable/allow/prefer is refused unless the host is localhost (#349).
-import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { psqlEnv, resolvePsql, sslVerdict } from './pg-guard.mjs';
+import { fileURLToPath } from 'node:url';
+import { isEntry, psqlEnv, resolvePsql, runPsql, sslVerdict } from './pg-guard.mjs';
 
 const SQL_FILE = fileURLToPath(new URL('../../db/sql/tick-cron.sql', import.meta.url));
 const HOST_RE = '[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+';
@@ -137,7 +136,7 @@ export function main({ psql: testPsql } = {}) {
     PGDATABASE: db.name,
     PGSSLMODE: sslmode,
   });
-  const r = spawnSync(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-v', `console_host=${consoleHost}`, '-f', SQL_FILE], { env, stdio: 'inherit' });
+  const r = runPsql(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-v', `console_host=${consoleHost}`, '-f', SQL_FILE], { env, stdio: 'inherit' });
 
   if (r.status === 0) {
     console.log('tick registered');
@@ -155,4 +154,4 @@ export function main({ psql: testPsql } = {}) {
   process.exit(1);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (isEntry(import.meta.url, process.argv[1])) main();
