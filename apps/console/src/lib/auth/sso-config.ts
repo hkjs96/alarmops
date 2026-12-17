@@ -30,6 +30,16 @@ export function isValidAddress(a: string): boolean { return a.length <= 254 && E
 
 const split = (raw: string | undefined): string[] => (raw ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 
+/**
+ * The company e-mail domains the Slack lookup may use (#398, ApiDeps.staffEmailDomains): exactly the sign-in fence's `domains`
+ * (trim, lower-case, plain domains only, no duplicates), whether or not the Google client is configured. Narrows only.
+ */
+export function staffEmailDomains(env: Env): string[] {
+  const out: string[] = [];
+  for (const d of split(env.SSO_ALLOWED_DOMAINS)) if (isValidDomain(d) && !out.includes(d)) out.push(d);
+  return out;
+}
+
 /** Never put an entry's value in a warning: addresses live only in configuration. */
 export function parseSsoConfig(env: Env): SsoConfigResult {
   const warnings: string[] = [];

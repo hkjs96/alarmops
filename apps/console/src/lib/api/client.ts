@@ -202,6 +202,11 @@ export interface ConsoleApi {
   updateContact(contactId: string, body: StaffContactPatch): Promise<ContactRecord>;
   /** POST /contacts/{id}/verify. link: 202 LINK_SENT, 503 VERIFICATION_UNAVAILABLE / NOT_CONFIGURED when nothing can send; manual: 200 (ADMIN). */
   verifyContact(contactId: string, body: VerifyContactInput): Promise<VerifyContactResult>;
+  /**
+   * POST /staff/{id}/slack-lookup (#398, ADMIN with all customers): find the person in Slack by the verified company e-mail, send ONE DM, link on success.
+   * Never retried by the client: a 503 BUSY comes after the DM, so a retry would send it twice (API-CONTRACT 직원 Slack 자동 연결).
+   */
+  slackLookupStaff(contactId: string): Promise<{ result: "LINKED" | "NOT_LINKED"; reason: string | null }>;
   /** POST /contacts/verify-bulk with `{ contactIds }` */
   verifyBulk(contactIds: string[]): Promise<VerifyBulkResult>;
   /** Public, no session. GET /verify/{token}: no side effect. 404 = unknown, used, expired or malformed (all the same). */
@@ -343,6 +348,7 @@ export function createHttpApi(opts: { baseUrl: string; fetch?: typeof fetch; hea
     createContact: (body) => call("POST", "/contacts", "kind" in body ? body : { kind: "CUSTOMER", ...body }),
     updateContact: (id, body) => call("PATCH", `/contacts/${enc(id)}`, body),
     verifyContact: (id, body) => call("POST", `/contacts/${enc(id)}/verify`, body),
+    slackLookupStaff: (id) => call("POST", `/staff/${enc(id)}/slack-lookup`, {}), // not busy(): see the interface
     verifyBulk: (contactIds) => call("POST", "/contacts/verify-bulk", { contactIds }),
     peekVerify: (token) => call("GET", `/verify/${enc(token)}`),
     confirmVerify: (token) => call("POST", `/verify/${enc(token)}`, {}),

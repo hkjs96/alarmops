@@ -10,13 +10,15 @@ export interface PersonRow {
   channels: Partial<Record<ContactChannelKey, ChannelState>>;
   /** ADMIN only (GET /contacts) */
   customerCount?: number; emailMasked?: string | null; phoneMasked?: string | null;
+  /** how the Slack check was made (GET /contacts only; the /staff list has no `via`, so nothing is shown for it) */
+  slackVia?: string | null;
 }
 
 export const CHANNEL_LABEL: Record<ContactChannelKey, string> = { SLACK: "Slack", EMAIL: "E-mail", SMS: "SMS", VOICE: "Call" };
 const ORDER: ContactChannelKey[] = ["SLACK", "EMAIL", "SMS", "VOICE"];
 
 export const fromContact = (c: ContactRecord): PersonRow => ({
-  id: c.id, name: c.name, customerCount: c.customerCount ?? 0, emailMasked: c.emailMasked, phoneMasked: c.phoneMasked,
+  id: c.id, name: c.name, customerCount: c.customerCount ?? 0, emailMasked: c.emailMasked, phoneMasked: c.phoneMasked, slackVia: c.channels.SLACK?.via ?? null,
   channels: Object.fromEntries(ORDER.map((k) => [k, c.channels[k]?.status ?? "NOT_SET"])) as PersonRow["channels"],
 });
 export const fromStaff = (s: StaffSummary): PersonRow => ({ id: s.contactId, name: s.name, channels: { ...(s.channels ?? {}) } });
@@ -35,6 +37,17 @@ export function canVerifySlack(p: PersonRow, canManage: boolean): boolean {
   const s = p.channels.SLACK;
   return canManage && s !== undefined && s !== "VERIFIED" && s !== "NOT_SET";
 }
+
+/**
+ * The "Find in Slack…" button (#398): an ADMIN with access to all customers (`canManage`: mspWide and GET /users answering), a staff person with NO Slack id
+ * (NOT_SET) and a VERIFIED e-mail: the targets of the API's lookup. Anyone else gets a 403 or `not_eligible`, so the button is not offered.
+ */
+export function canFindInSlack(p: PersonRow, canManage: boolean): boolean {
+  return canManage && p.channels.SLACK === "NOT_SET" && p.channels.EMAIL === "VERIFIED";
+}
+
+/** The mark "Slack found by e-mail": a Slack that is VERIFIED through the e-mail lookup (not admin:*, not code, not unknown) */
+export const slackFoundByEmail = (p: PersonRow): boolean => p.channels.SLACK === "VERIFIED" && p.slackVia === "EMAIL_LOOKUP";
 
 /**
  * "No sign-in linked" (admin only): nobody signs in as this person, so no summary e-mail copy reaches them. `linkedIds` = the staff Contact ids that
