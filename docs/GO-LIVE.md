@@ -380,7 +380,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 <!-- include: docs/SETUP-GOOGLE-SSO.md 1 -->
 
-그다음 **설정 파일 PR**을 한다. 사람이 정하지만 비밀이 아닌 값(`SSO_ALLOWED_DOMAINS`, `CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `GOOGLE_CLIENT_ID`, `DATABASE_POOLER`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)은 Vercel이 아니라 저장소의 `config/production.json`에 두고, 배포가 콘솔에 넣는다. 값을 바꾸려면 config/production.json의 `<키>`를 고치는 PR을 낸다. 지금 파일에는 자리표시자 `CHANGE_ME`가 들어 있어서 CI가 일부러 실패한다. 아래 순서로 채운다(본인 PC, Git Bash).
+그다음 **설정 파일 PR**을 한다(아래 1~6번은 **처음 설치용**이다. 이미 개발 환경이 돌고 있으면 값 채우기는 PR #384에서 한다. 6번의 병합 뒤 순서만 따른다). 사람이 정하지만 비밀이 아닌 값(`SSO_ALLOWED_DOMAINS`, `CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `GOOGLE_CLIENT_ID`, `DATABASE_POOLER`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)은 Vercel이 아니라 저장소의 `config/production.json`에 두고, 배포가 콘솔에 넣는다. 값을 바꾸려면 config/production.json의 `<키>`를 고치는 PR을 낸다. 지금 파일에는 자리표시자 `CHANGE_ME`가 들어 있어서 CI가 일부러 실패한다. 아래 순서로 채운다(본인 PC, Git Bash).
 
 1. 최신 코드를 받고 브랜치를 만든다.
    ```bash
@@ -399,6 +399,8 @@ http://localhost:3107/auth/dev-login?as=admin
    | `console.BUS_ALLOWLIST_GUARD` | `true` 또는 `false`. 줄을 지우면 꺼짐. #327 H2(`infra/aws/MIGRATE-CENTRAL.md` 7절)가 끝나기 전에는 `false` | Vercel의 지금 `BUS_ALLOWLIST_GUARD` 값 |
    | `console.AWS_PARTITION` | `aws`·`aws-cn`·`aws-us-gov`. 상용이면 줄을 지운다 | Vercel의 지금 `AWS_PARTITION` 값 |
 
+   파일에 이미 `CHANGE_ME`가 아닌 값이 들어 있으면 다른 환경(개발)의 값이다. 본인 환경 값으로 바꾼다.
+
    `TRUSTED_PROXY`(`1`)와 `centralOutputs`(`skip`)는 이미 채워져 있다. 처음 설치는 `skip`으로 둔다(4단계가 끝나면 `required`로 바꾸는 PR을 낸다, 4-5). 줄을 지울 때는 앞 줄 끝의 쉼표도 맞춘다.
 3. 검사한다. 값은 출력되지 않는다.
    ```bash
@@ -412,7 +414,7 @@ http://localhost:3107/auth/dev-login?as=admin
    git push -u origin config/fill-production
    ```
 5. GitHub에서 PR을 연다(제목 예: `config: production 설정 값 채움`). CI의 `config` 작업이 초록이 될 때까지 기다린다. 요약에 "SSO_ALLOWED_DOMAINS에 도메인 N개가 늘었다" 경고가 나오는 것은 정상이다(처음이므로 전부 늘어난 것으로 센다).
-6. **승인 대기.** 이 파일은 코드 소유자(저장소 주인)가 승인해야 병합된다. 승인 전에는 병합 버튼이 막혀 있다. 승인하고 병합하면 `deploy-console`이 자동으로 시작된다(`production` 승인 대기가 뜬다. 3-4의 첫 배포와 같은 실행이다). 4단계 전이라 `central` 환경 변수가 없으면 `deploy-central`은 `Environment variable for … is not set`으로 멈춘다. 4단계가 끝나기 전에는 정상이다.
+6. **승인 대기.** 이 파일은 코드 소유자(저장소 주인)와 사용자의 승인 뒤에만 병합된다. PoC 동안 main 브랜치 보호는 보류 중이라(2-1) 병합 버튼이 막히지는 않는다. 관문은 사용자 승인이다. **Vercel 비밀 변수(8-3의 Secret 행)를 다 넣은 뒤에** 병합한다. 병합하면 `deploy-console`이 자동으로 시작되고 `production` 환경 승인 대기에 선다(Actions의 Review deployments → 승인. 3-4의 첫 배포와 같은 실행이다). 비밀 변수가 비었으면 승인하지 않는다. 4단계 전이라 `central` 환경 변수가 없으면 `deploy-central`은 `Environment variable for … is not set`으로 멈춘다. 4단계가 끝나기 전에는 정상이다.
 
 > **참고** 이미 Vercel에 위 변수를 넣어 둔 환경(개발 환경)이면 값을 Vercel에서 그대로 옮겨 PR을 낸다. 병합 뒤 첫 `deploy-console`은 **배포 전 검사에서 실패하는 것이 정상**이다(같은 이름이 Vercel에도 남아 있어서). 요약의 이름 목록을 Vercel → 프로젝트 → Settings → Environment Variables → Production에서 지우고, Actions → `deploy-console` → Run workflow를 누른다(Vercel의 Redeploy는 안 된다). 운영 중인 콘솔은 그대로다. 자세히는 `docs/SETUP-VERCEL.md` 막혔을 때 첫 행.
 
@@ -456,7 +458,7 @@ http://localhost:3107/auth/dev-login?as=admin
 2. Supabase Vault에 `tick_secret`을 저장한다. (Vercel이 아니라 **Supabase** 대시보드다. 왼쪽 **Integrations** → **Vault** → **Secrets** 탭 → **Add new secret**. 11/19 실제 화면 확인)
    - 이름: 정확히 `tick_secret`
    - 값: 3-3에서 만든 `TICK_SECRET`과 **같은 값**
-3. **dev**: 2번 뒤 GitHub **Settings > Environments > dev > Variables**에 `CONSOLE_ORIGIN`=`https://<프로젝트>.vercel.app`(`config/production.json`의 `CONSOLE_ORIGIN`과 같은 값. 끝에 `/`를 붙이지 않는다. 예: `https://alarmops.vercel.app`)을 넣고, `dev-db`를 Run workflow(`confirm`에 `migrate`)로 실행한다(`docs/SETUP-SUPABASE.md` 6단계, 승인 없음). 요약에 `tick registered`가 나온다. 이 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다(경고). PR 병합으로 `dev-db`가 먼저 돌았으면 변수를 넣은 뒤 Run workflow로 한 번 더 실행한다. **운영·수동**: 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 아래 명령을 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
+3. **dev**: 2번 뒤 GitHub **Settings > Environments > dev > Variables**에 `CONSOLE_ORIGIN`=`https://<프로젝트>.vercel.app`(3-3에서 설정 파일에 넣은 `config/production.json`의 `CONSOLE_ORIGIN`과 같은 값을 넣는다. 다르면 틱이 엉뚱한 주소로 간다. 끝에 `/`를 붙이지 않는다. 예: `https://alarmops.vercel.app`)을 넣고, `dev-db`를 Run workflow(`confirm`에 `migrate`)로 실행한다(`docs/SETUP-SUPABASE.md` 6단계, 승인 없음). 요약에 `tick registered`가 나온다. 이 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다(경고). PR 병합으로 `dev-db`가 먼저 돌았으면 변수를 넣은 뒤 Run workflow로 한 번 더 실행한다. **운영·수동**: 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 아래 명령을 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
    ```bash
    psql "<접속 주소>" -v console_host=<프로젝트>.vercel.app -f db/sql/tick-cron.sql
    ```
@@ -673,6 +675,14 @@ http://localhost:3107/auth/dev-login?as=admin
 > | `central-bus` | `bus-allowlist` | 고객 허용 목록 → AWS 버스 | 버스 전용 역할 ARN(변수) | 이 절 |
 >
 > 값을 넣을 환경을 헷갈리지 않는다. 예: `VERCEL_OIDC_PROVIDER_ARN`은 AWS 중앙 배포가 쓰므로 `production`이 아니라 `central`에 넣는다.
+>
+> `VERCEL_`로 시작하는 이름은 세 종류이고 서로 다른 곳에 있다.
+>
+> | 이름 | 어디에 | 무엇 |
+> |---|---|---|
+> | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | GitHub `production` 환경 **시크릿** | 콘솔 배포가 Vercel을 부를 때 쓴다(3-2) |
+> | `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`, `VERCEL_OIDC_PROVIDER_ARN` | GitHub `central` 환경 **변수** | AWS가 Vercel 콘솔 역할을 믿는 조건(4-2) |
+> | (없음) | Vercel 프로젝트 변수 | Vercel 프로젝트 변수에는 `VERCEL_`로 시작하는 이름을 넣지 않는다(Vercel이 예약한다) |
 
 - [ ] **스크립트 실행**
 
@@ -700,7 +710,7 @@ http://localhost:3107/auth/dev-login?as=admin
    | `SAM_ARTIFACT_BUCKET` | 필수 | 스택 출력 `SamArtifactBucketName`(스크립트가 넣음) |
    | `ALARM_TOPIC_ARN` | 선택(5단계부터 사실상 필수) | DLQ가 비어 있지 않을 때, 감시자 오류·DB 연결 실패 때 알릴 SNS 주제 ARN(`--var`) |
    | `CENTRAL_BUS_NAME` | 선택 | 기본 `alarmops-central`. 버스 이름을 바꾸지 않았으면 넣지 않는다 |
-   | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
+   | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다. **#333 PR B 전까지는 `central` 변수와 Vercel 변수 두 곳**에 같은 값을 넣는다(설정 파일에는 없다). 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
    | `SSO_ALLOWED_DOMAINS` | **이 변수는 없어졌다** | 요약 이메일 사본을 받을 수 있는 회사 도메인은 `config/production.json`의 `SSO_ALLOWED_DOMAINS`에서 온다(콘솔과 같은 값 한 곳, 템플릿 파라미터 `SsoAllowedDomains`). 값을 바꾸려면 config/production.json의 `SSO_ALLOWED_DOMAINS`(3-3의 설정 파일 PR 절차). 스크립트는 `--var central:SSO_ALLOWED_DOMAINS=…`를 거부한다. 예전에 넣은 `central` 변수가 남아 있으면 `deploy-central` 요약에 "이제 config/production.json의 SSO_ALLOWED_DOMAINS에서 바꾼다. 이 변수는 지워도 된다"는 경고만 나온다(값은 읽지 않는다). 한 번 넣은 도메인을 지워도 스택 값이 남을 수 있다(배포 도구가 넘기지 않은 파라미터에 이전 값을 쓸 수 있다). 끄려면 `none.invalid`처럼 어느 직원 주소와도 겹치지 않는 값으로 바꾸고 병합한다 |
 
 5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.

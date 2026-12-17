@@ -32,6 +32,7 @@ export function overlapMessage(names) {
     '이제 이 이름들의 값은 config/production.json의 값이 쓰인다(배포마다 넣는다). 같은 이름이 Vercel에도 있으면 어느 값이 쓰였는지 알 수 없어 일부러 멈춘다.',
     `1. 지우기: Vercel → 프로젝트 → Settings → Environment Variables → Production에서 위 이름(${names.join(', ')})을 지운다. Preview·Development는 그대로 둔다.`,
     '2. 다시 배포: GitHub → Actions → deploy-console → Run workflow. Vercel의 Redeploy 버튼은 쓸 수 없다(미리 빌드한 배포라 다시 배포가 되지 않는다).',
+    '한 변수를 여러 환경(Production·Preview·Development)에 체크해 만들었다면 삭제하지 말고 변수 오른쪽 Edit에서 Production 체크만 해제한다(다른 환경 값은 그대로 남는다).',
     '지우기 전에 값이 config/production.json과 같은지 본다(다르면 그 파일 값이 쓰인다). Sensitive 변수는 값을 볼 수 없으므로 이름만 지운다.',
   ].join('\n');
 }

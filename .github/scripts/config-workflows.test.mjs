@@ -99,7 +99,7 @@ test('ci: the config check is a job, with the summary warning against the base; 
   assert.match(ciWf, /config-check\.mjs summary/);
   const infraRun = ciWf.split('\n').find((l) => /node --test .*check-console-deploy-env\.test\.mjs/.test(l) && /warn-test-edits/.test(l));
   assert.ok(infraRun, 'infra job node --test line');
-  for (const t of ['config-check', 'console-config', 'smoke-config', 'config-workflows']) assert.ok(infraRun.includes(`${t}.test.mjs`), t);
+  for (const t of ['config-check', 'console-config', 'smoke-config', 'config-workflows', 'config-hardening']) assert.ok(infraRun.includes(`${t}.test.mjs`), t);
 });
 
 test('CODEOWNERS lists config/, the schema and the checkers', () => {

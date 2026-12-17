@@ -39,11 +39,13 @@ jobs:
       - name: Check the central variables
         id: check
         env:
-          SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
           SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
           SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
           ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
-        run: node .github/scripts/preflight-vars.mjs
+        run: |
+          # SSO_ALLOWED_DOMAINS comes from config/production.json (D-69); an invalid or placeholder file leaves it empty and the check reports it.
+          if v=$(node .github/scripts/config-check.mjs get SSO_ALLOWED_DOMAINS config/production.json 2>/dev/null); then export SSO_ALLOWED_DOMAINS="$v"; fi
+          node .github/scripts/preflight-vars.mjs
 
   db:
     if: github.ref == 'refs/heads/main'

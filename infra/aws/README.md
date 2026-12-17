@@ -90,6 +90,8 @@ OIDC 신뢰 정책(AWS 쪽 역할): `token.actions.githubusercontent.com:aud = s
 콘솔 배포는 `.github/workflows/deploy-console.yml`(D-53, #46)이 한다: `main` 병합 후 `ci`가 성공하면 자동 실행(`workflow_run`, 콘솔 경로가 바뀐 커밋만, 그 `head_sha`를 checkout), 수동 실행(`workflow_dispatch`)도 가능, `main`에서만, 환경 `production`(필수 승인자 제거는 사람이 GitHub 설정에서), `contents: read`만. `vercel pull`로 받은 `.vercel/.env.production.local`을 아래 검사 스크립트로 검사한 뒤에만 `vercel build --prod` → `vercel deploy --prebuilt --prod` → `smoke-console.mjs`. 받은 파일은 `always()` 단계에서 지운다. 사람 절차는 `docs/GO-LIVE.md` 3단계. 아래는 검사 단계의 원형이다.
 
 ```yaml
+      # Generic example for any other deployment platform. THIS repository's deploy-console takes CONSOLE_ORIGIN and TRUSTED_PROXY
+      # from config/production.json (D-69, docs/GO-LIVE.md 3-3), not from vars.*.
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 20 }

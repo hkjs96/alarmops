@@ -20,8 +20,8 @@ export function checkVars(env) {
   const add = (id, okFlag, detail) => items.push({ id, ok: okFlag, detail });
 
   const sso = env.SSO_ALLOWED_DOMAINS;
-  if (blank(sso)) add('SSO_ALLOWED_DOMAINS', false, '비어 있음 → GO-LIVE 4-2');
-  else if (!DOMAINS_RE.test(sso.trim())) add('SSO_ALLOWED_DOMAINS', false, '형식 오류(쉼표로 구분한 도메인) → GO-LIVE 4-2');
+  if (blank(sso)) add('SSO_ALLOWED_DOMAINS', false, '비어 있음 → config/production.json의 SSO_ALLOWED_DOMAINS(GO-LIVE 3-3)');
+  else if (!DOMAINS_RE.test(sso.trim())) add('SSO_ALLOWED_DOMAINS', false, '형식 오류(쉼표로 구분한 도메인) → config/production.json의 SSO_ALLOWED_DOMAINS(GO-LIVE 3-3)');
   else add('SSO_ALLOWED_DOMAINS', true, '설정됨');
 
   const arn = env.SES_IDENTITY_ARN;

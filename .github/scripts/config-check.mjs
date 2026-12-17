@@ -188,10 +188,13 @@ function getAt(obj, key) {
   return n;
 }
 
+/** Keys come from the file: control and non-ASCII characters (a newline would start a second workflow command) are replaced before printing. */
+export const printable = (s) => String(s ?? '').replace(/[^\x20-\x7e]/g, '?').replace(/::/g, ':_');
+
 /** One annotation line per problem. The file path, the key, the reason, the expected form and an example; never a value. */
 export function formatProblem(file, p) {
   const tail = [p.expected ? `기대 형식: ${p.expected}` : null, p.example ? `예: ${p.example}` : null].filter(Boolean).join(' / ');
-  return `::error file=${file}::${p.key || '(루트)'}: ${p.reason}${tail ? ` (${tail})` : ''}`;
+  return `::error file=${printable(file)}::${printable(p.key) || '(루트)'}: ${p.reason}${tail ? ` (${tail})` : ''}`;
 }
 
 /** Environment the console gets: SSO_ALLOWED_DOMAINS plus the console keys that are present. centralOutputs is not a console variable. */
@@ -232,8 +235,8 @@ export function loadChecked(file, schemaFile) {
   try {
     config = JSON.parse(readFileSync(file, 'utf8'));
   } catch (e) {
-    const why = e?.code === 'ENOENT' ? '파일이 없다' : 'JSON으로 읽을 수 없다(값은 출력하지 않는다)';
-    return { config: null, lines: [`::error file=${file}::${why}`] };
+    const why = e?.code === 'ENOENT' ? '파일이 없다' : 'JSON으로 읽을 수 없다. 쉼표(마지막 항목 뒤 쉼표 금지)·따옴표·중괄호·BOM(파일 맨 앞의 보이지 않는 문자)을 확인한다. 로컬에서 `node .github/scripts/config-check.mjs check config/production.json`으로 다시 본다(값은 출력하지 않는다)';
+    return { config: null, lines: [`::error file=${printable(file)}::${why}`] };
   }
   try {
     for (const p of checkConfig(config, schema)) lines.push(formatProblem(file, p));

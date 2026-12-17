@@ -6,8 +6,8 @@
 //   CONSOLE_ORIGIN  set, and an https origin only (no path, query, credentials)
 //   TRUSTED_PROXY   exactly "1" (the deployment sits behind a load balancer that overwrites X-Forwarded-Host)
 //   MOCK_API, E2E_ALLOW_MOCK   must not exist at all (an empty value counts as present)
-//   GOOGLE_CLIENT_ID   set (Plain: it is public in the sign-in URL)
-//   SSO_ALLOWED_DOMAINS   set, at least one valid plain domain, no wildcard/space/"@" entry (D-55; Plain: domains are not secret)
+//   GOOGLE_CLIENT_ID   set (it is public in the sign-in URL). Since D-69 the values of CONSOLE_ORIGIN, TRUSTED_PROXY, GOOGLE_CLIENT_ID and SSO_ALLOWED_DOMAINS come from config/production.json: console-config.mjs final-check runs this check on the pulled file + the config values.
+//   SSO_ALLOWED_DOMAINS   set, at least one valid plain domain, no wildcard/space/"@" entry (D-55; domains are not secret; from config/production.json)
 //   SSO_ALLOWED_EMAILS   optional; when set (Plain), every entry must be an exact address. Keep it Sensitive/Secret instead and it is not checked here:
 //     Vercel CLI (env pull, which `vercel pull` uses): 값은 안 돌아오고 이름은 [SENSITIVE]로 남는다(코드 기준, 첫 배포에서 확인).
 //     The placeholder "[SENSITIVE]" and an empty value are skipped here.
@@ -73,7 +73,7 @@ export function checkConsoleDeployEnv(env) {
   const list = (k) => (has(k) ? env[k] : '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
   if (!(has('GOOGLE_CLIENT_ID') && env.GOOGLE_CLIENT_ID.trim())) problems.push('GOOGLE_CLIENT_ID is not set (Google sign-in would be unavailable)');
   const domains = has('SSO_ALLOWED_DOMAINS') && isPlaceholder(env.SSO_ALLOWED_DOMAINS) ? [] : list('SSO_ALLOWED_DOMAINS');
-  if (domains.length === 0) problems.push('SSO_ALLOWED_DOMAINS is not set or empty (no one could sign in); set it as a Plain variable');
+  if (domains.length === 0) problems.push('SSO_ALLOWED_DOMAINS is not set or empty (no one could sign in); fill it in config/production.json (docs/GO-LIVE.md 3-3)');
   domains.forEach((d, i) => {
     if (d.length > 253 || !domainRe.test(d)) problems.push(`SSO_ALLOWED_DOMAINS entry #${i + 1} is not a plain domain (no wildcard, space or "@")`);
   });

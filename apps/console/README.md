@@ -53,8 +53,8 @@ Routes: `/auth/google/start` (public) → Google → `/auth/google/callback` (pu
 
 | Variable | Meaning |
 |---|---|
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | the OAuth client (Web application). The secret is Sensitive and never reaches the build (`strip-deploy-env.mjs` is an allowlist). |
-| `SSO_ALLOWED_DOMAINS` | comma-separated domains whose addresses MSP staff may sign in with (initial: `mz.co.kr`, `megazone.com`). Plain Vercel variable (the deploy check reads it). |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | the OAuth client (Web application). The ID is set in `config/production.json` (값을 바꾸려면 config/production.json의 `GOOGLE_CLIENT_ID`). The secret is Sensitive and never reaches the build (`strip-deploy-env.mjs` is an allowlist). |
+| `SSO_ALLOWED_DOMAINS` | comma-separated domains whose addresses MSP staff may sign in with (initial: `mz.co.kr`, `megazone.com`). Not a Vercel variable: 값을 바꾸려면 config/production.json의 `SSO_ALLOWED_DOMAINS` (GO-LIVE 3-3). |
 | `SSO_ALLOWED_EMAILS` | optional, comma-separated exact addresses outside those domains. Values only in configuration, never in the repo. |
 
 - **Fail closed** (`lib/auth/sso-config.ts`): missing client id/secret/`SESSION_SECRET`, or no valid list entry → `/login?sso=unavailable`, never "allow all". Entries are trimmed and lowercased; wildcards, spaces, `@`, non-ASCII, single labels are dropped with one warning (no values in it).
@@ -70,12 +70,12 @@ Routes: `/auth/google/start` (public) → Google → `/auth/google/callback` (pu
 
 ## Deploy environment, retention, commands (D-45, D-46, D-49)
 
-Production deploys only through `.github/workflows/deploy-console.yml` (D-53; setup in `docs/GO-LIVE.md` step 3). It checks the pulled Vercel production environment with `.github/scripts/check-console-deploy-env.mjs` (`CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `GOOGLE_CLIENT_ID` and `SSO_ALLOWED_DOMAINS` must be Plain, not Sensitive, Vercel variables or the pull omits them), then smoke-checks `/login`, the nonce CSP and the unauthenticated tick (`.github/scripts/smoke-console.mjs`).
+Production deploys only through `.github/workflows/deploy-console.yml` (D-53; setup in `docs/GO-LIVE.md` step 3). It checks the pulled Vercel production environment with `.github/scripts/check-console-deploy-env.mjs` (on the pulled variables plus the values of `config/production.json`: 값을 바꾸려면 config/production.json의 `CONSOLE_ORIGIN`·`TRUSTED_PROXY`·`GOOGLE_CLIENT_ID`·`SSO_ALLOWED_DOMAINS`, GO-LIVE 3-3; those names must not also exist in the Vercel project), then smoke-checks `/login`, the nonce CSP and the unauthenticated tick (`.github/scripts/smoke-console.mjs`).
 
 | Variable | Meaning |
 |---|---|
 | `ALARM_COMMANDS_QUEUE_URL` | `https://sqs.<region>.amazonaws.com[.cn]/<12-digit account>/<queue>` (`.cn` host only with a `cn-*` region). The SQS client uses the region of this URL (D-58). Unset: no publisher, terminating a customer answers 503 `COMMANDS_UNAVAILABLE` (nothing changes). Malformed: the API refuses to start. |
-| `AWS_PARTITION` | **Config, optional**, default `aws` (leave it unset for the commercial partition). One of `aws`, `aws-cn`, `aws-us-gov`; used for the customer role ARNs the API builds (`createApi({ partition })`). When the queue URL is set and its partition differs, the console refuses to start. Unset: the partition of the queue URL, else `aws`. Any other value refuses to start. |
+| `AWS_PARTITION` | **Optional, set in `config/production.json`** (값을 바꾸려면 config/production.json의 `AWS_PARTITION`; not a Vercel variable), default `aws` (leave it unset for the commercial partition). One of `aws`, `aws-cn`, `aws-us-gov`; used for the customer role ARNs the API builds (`createApi({ partition })`). When the queue URL is set and its partition differs, the console refuses to start. Unset: the partition of the queue URL, else `aws`. Any other value refuses to start. |
 | `ALARM_COMMANDS_EXPECTED_ACCOUNT` | 12-digit account that must own the queue; required when the URL is set. |
 | `AWS_ROLE_ARN` | **Deployed Vercel runtime only: never set it in local dev, CI or an agent session** (the OIDC helper may fall back to the Vercel CLI / a developer login). IAM role the console assumes with Vercel OIDC (`awsCredentialsProvider` from `@vercel/oidc-aws-credentials-provider`, no access keys, D-49; the same session serves the SQS publisher and the Slack and SES senders). Permission: `sqs:SendMessage` on that queue, optional `ses:SendEmail` through one verified identity (D-52), and `secretsmanager:GetSecretValue` on the Slack bot token secret only (D-66 addendum). Nothing else (D-49). Queue URL set without it: the publisher stays off (fail closed, a warning is logged). The AWS SDK is imported on the first send only. |
 | `SLACK_BOT_TOKEN_SECRET_ARN` | **Config, optional.** ARN of the Slack bot token secret (stack output `SlackBotTokenSecretArn`; the value is the ARN, never the token). The tick reads the token from Secrets Manager with the `AWS_ROLE_ARN` session, caches it about 5 minutes and posts with `chat.postMessage` (`@alarmops/core/senders`, D-66). Unset, not an ARN, or no `AWS_ROLE_ARN`: Slack stays `NOT_CONFIGURED` (fail closed). |
