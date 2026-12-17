@@ -10,6 +10,8 @@ describe('ingest store contract: memory', () => {
     for (const [a, c] of seed.accounts) s.accounts.set(a, c);
     s.table = { ...seed.severity };
     for (const [c, st] of Object.entries(seed.statuses ?? {})) s.statuses.set(c, st);
+    // #338: the memory store keeps per-account flags in `accountStates` (awsAccountId -> { disabled, purged })
+    for (const [a, st] of Object.entries(seed.accountStates ?? {})) (s as any).accountStates.set(a, { disabled: !!st.disabled, purged: !!st.purged });
     s.windows = structuredClone(seed.windows);
     return {
       repo: s,
