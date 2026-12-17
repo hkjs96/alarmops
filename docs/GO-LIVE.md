@@ -755,6 +755,12 @@ http://localhost:3107/auth/dev-login?as=admin
 
    웹훅 주소는 출력 `WebhookUrl`이다.
 
+4. [중앙 설정 값, #391] `deploy-central`은 이제 중앙 스택의 선택 값 7개(`SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`, `ALARM_TOPIC_ARN`, `CENTRAL_BUS_NAME`, `DLQ_OPS_ROLE_ARN`, `REMEDIATION_EXECUTION`)를 `config/dev.json`에서 읽는다(`docs/CONFIG-VARIABLES.md`).
+   - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 병합하면 `deploy-central`이 반영한다. `REMEDIATION_EXECUTION`을 `true`로 바꾸는 PR은 security 검토가 필요하다.
+   - `SSO_ALLOWED_DOMAINS`(회사 도메인)는 파일에 넣지 않는다. 4-2 표대로 GitHub `central` 환경 변수에 넣는다. `pending`으로 둔 키는 같은 이름의 환경 변수를 읽는다(기존 환경 변수가 그대로 동작한다).
+   - Vercel·부트스트랩 변수(`CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`, `SAM_ARTIFACT_BUCKET`)는 지금처럼 환경 변수다.
+   - 같은 키가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 로그에 `config-overrides-variable` 경고가 나온다. 환경 변수를 지운다.
+
 ### 4-6. [사람] 권한 실측 (반나절, #38)
 
 어디서: 시험용 AWS 계정(고객 역할을 하는 계정)과 중앙 계정
@@ -897,6 +903,12 @@ http://localhost:3107/auth/dev-login?as=admin
 | `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
 | `plan`: AWS 자격 증명 단계에서 실패 | 배포 역할의 신뢰 조건이 다르다. `sub`가 정확히 `repo:<GITHUB_REPO_SUBJECT>:environment:central`(불변 ID 형식)인지, 공급자의 대상이 `sts.amazonaws.com`인지 본다 |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | CloudTrail의 `AssumeRoleWithWebIdentity` 이벤트에서 `userIdentity.userName`의 실제 sub를 확인하고, 스택 `alarmops-central-bootstrap`의 파라미터 `GitHubRepo`를 그 값(`owner@ID/repo@ID`)으로 업데이트한다 |
+| `plan`: `::error::central-params <키> unsafe-char` | 그 값(설정 파일 또는 같은 이름의 환경 변수)에 공백·따옴표·역슬래시·`=`·줄바꿈이 있다. 값을 고친다. 값은 로그에 나오지 않는다 |
+| `plan`: `central-params <키> bad-format` | 그 키의 형식이 다르다(`docs/CONFIG-VARIABLES.md` 키별 형식). 환경 변수의 ARN은 중앙 계정의 것이어야 한다 |
+| `plan`: `central-params SSO_ALLOWED_DOMAINS config-var-only-key` | `config/dev.json`의 `values`에 회사 도메인을 넣었다. `pending`으로 되돌리고 GitHub 환경 변수로 넣는다 |
+| `plan`: `central-params CENTRAL_DEPLOY_ROLE_ARN deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 `arn:aws:iam::<계정 12자리>:role/<이름>` 모양이 아니다 |
+| `plan`: `central-params … config-unreadable` 또는 `schema-invalid` | 설정 파일이 깨졌다. 로컬에서 `node .github/scripts/check-config.mjs`로 위치를 본다 |
+| `plan`: `account-mismatch` | 자격 증명의 계정이 `CENTRAL_DEPLOY_ROLE_ARN`의 계정과 다르다. 변수 값을 확인한다. 변경 세트는 만들어지지 않았다 |
 | `plan`: `Check the central bus stack exists`에서 실패 | 버스 스택이 없거나 이름이 `alarmops-central-bus`가 아니다. 4-1의 1~2번 |
 | `plan`: 파라미터 `VercelOidcProviderArn` 형식 오류 | ARN이 `…:oidc-provider/oidc.vercel.com` 또는 `…:oidc-provider/oidc.vercel.com/<팀 슬러그>`로 끝나야 한다. 4-1의 4번 |
 | `plan`: `the Team provider path in VERCEL_OIDC_PROVIDER_ARN does not equal VERCEL_TEAM_SLUG` | Team 모드 공급자 ARN 끝의 슬러그와 `VERCEL_TEAM_SLUG`가 다르다. 둘 중 틀린 쪽을 고친다(4-1의 3번). 신뢰 정책은 바뀌지 않았다 |
