@@ -114,3 +114,5 @@ node .github/scripts/check-config.mjs [--dir <config 디렉터리>]
 ```
 
 CI `infra` 잡이 저장소의 `config/`를 검사한다. 출력은 `config-check ok <파일> values=N pending=N off=N` 또는 `::error::config-check <위치> <이유 코드>`이고, 마지막 줄은 `config-check ok files=N` 또는 `config-check FAIL problems=N`이다. 종료 코드는 성공 0, 실패 1, 사용법 오류 2. 값은 출력하지 않는다. 깨진 JSON은 `invalid-json line=L col=C`만 낸다.
+
+자동 검사는 모든 비밀·공개 곤란 값을 막지 못한다. 리뷰어가 config 변경 값을 직접 본다.
