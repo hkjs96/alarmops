@@ -756,8 +756,8 @@ http://localhost:3107/auth/dev-login?as=admin
    웹훅 주소는 출력 `WebhookUrl`이다.
 
 4. [중앙 설정 값, #391] `deploy-central`은 이제 중앙 스택의 선택 값 7개(`SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`, `ALARM_TOPIC_ARN`, `CENTRAL_BUS_NAME`, `DLQ_OPS_ROLE_ARN`, `REMEDIATION_EXECUTION`)를 `config/dev.json`에서 읽는다(`docs/CONFIG-VARIABLES.md`).
-   - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 병합하면 `deploy-central`이 반영한다. `REMEDIATION_EXECUTION`을 `true`로 바꾸는 PR은 security 검토가 필요하다.
-   - `SSO_ALLOWED_DOMAINS`(회사 도메인)는 파일에 넣지 않는다. 4-2 표대로 GitHub `central` 환경 변수에 넣는다. `pending`으로 둔 키는 같은 이름의 환경 변수를 읽는다(기존 환경 변수가 그대로 동작한다).
+   - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 다른 계정의 ARN(예: 다른 계정의 SNS 주제)이나 이메일 신원처럼 이 형식에 맞지 않는 값은 `pending`에 남기고 환경 변수로 넣는다. 병합하면 `deploy-central`이 반영한다. `REMEDIATION_EXECUTION`을 `true`로 바꾸는 PR은 security 검토가 필요하다.
+   - `SSO_ALLOWED_DOMAINS`(회사 도메인)는 파일에 넣지 않는다. 4-2 표대로 GitHub `central` 환경 변수에 넣는다. `pending`으로 둔 키는 같은 이름의 환경 변수를 읽는다(기존 환경 변수가 그대로 동작한다). 바뀐 점: 이제 비어 있는 선택 키도 `""`(빈 값)로 명시해 넘기므로, 환경 변수를 지우면 스택 파라미터도 실제로 비워진다(예전에는 이전 값을 유지했다). 첫 실행의 변경 세트 요약에서 의도한 파라미터만 바뀌는지 확인한다. `ALARM_TOPIC_ARN`은 다른 계정 주제도 받으므로 알람이 그 계정으로 나간다. 이 변수 변경은 사람이 승인한다.
    - Vercel·부트스트랩 변수(`CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`, `SAM_ARTIFACT_BUCKET`)는 지금처럼 환경 변수다.
    - 같은 키가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 로그에 `config-overrides-variable` 경고가 나온다. 환경 변수를 지운다.
 
@@ -904,7 +904,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | `plan`: AWS 자격 증명 단계에서 실패 | 배포 역할의 신뢰 조건이 다르다. `sub`가 정확히 `repo:<GITHUB_REPO_SUBJECT>:environment:central`(불변 ID 형식)인지, 공급자의 대상이 `sts.amazonaws.com`인지 본다 |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | CloudTrail의 `AssumeRoleWithWebIdentity` 이벤트에서 `userIdentity.userName`의 실제 sub를 확인하고, 스택 `alarmops-central-bootstrap`의 파라미터 `GitHubRepo`를 그 값(`owner@ID/repo@ID`)으로 업데이트한다 |
 | `plan`: `::error::central-params <키> unsafe-char` | 그 값(설정 파일 또는 같은 이름의 환경 변수)에 공백·따옴표·역슬래시·`=`·줄바꿈이 있다. 값을 고친다. 값은 로그에 나오지 않는다 |
-| `plan`: `central-params <키> bad-format` | 그 키의 형식이 다르다(`docs/CONFIG-VARIABLES.md` 키별 형식). 환경 변수의 ARN은 중앙 계정의 것이어야 한다 |
+| `plan`: `central-params <키> bad-format` | 그 키의 형식이 다르다(`docs/CONFIG-VARIABLES.md` 키별 형식). 설정 파일 값은 그 표의 엄격한 형식(ARN 계정 자리는 `{CENTRAL_ACCOUNT_ID}`), 환경 변수 값은 `infra/aws/central.yaml`의 AllowedPattern에 맞아야 한다 |
 | `plan`: `central-params SSO_ALLOWED_DOMAINS config-var-only-key` | `config/dev.json`의 `values`에 회사 도메인을 넣었다. `pending`으로 되돌리고 GitHub 환경 변수로 넣는다 |
 | `plan`: `central-params CENTRAL_DEPLOY_ROLE_ARN deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 `arn:aws:iam::<계정 12자리>:role/<이름>` 모양이 아니다 |
 | `plan`: `central-params … config-unreadable` 또는 `schema-invalid` | 설정 파일이 깨졌다. 로컬에서 `node .github/scripts/check-config.mjs`로 위치를 본다 |

@@ -137,6 +137,30 @@ class PlanJob(unittest.TestCase):
         self.assertTrue(between, "no sts account comparison between the credentials and the change set")
         self.assertIn("exit 1", run_of(between[0]))
 
+    def test_account_check_runs_and_fails_on_a_different_account(self):
+        # Run the step's own script with a stand-in `aws` that prints a fixed account (#391 mutation M4 survived the static check).
+        cred = cred_index("plan")
+        create = step_index(self.steps, lambda s: "--parameter-overrides" in run_of(s), "change set")
+        step = [s for s in self.steps[cred + 1:create] if "sts get-caller-identity" in run_of(s)][0]
+        self.assertEqual(step["env"]["EXPECTED_ACCOUNT"], "${{ steps.params.outputs.account }}")
+        mine, other = "1234567896" + "01", "1234567896" + "02"
+
+        def run(expected, actual):
+            with tempfile.TemporaryDirectory() as d:
+                fake = Path(d) / "aws"
+                fake.write_text("#!/usr/bin/env bash\necho " + actual + "\n", encoding="utf-8")
+                fake.chmod(0o755)
+                env = {**os.environ, "PATH": d + os.pathsep + os.environ["PATH"], "EXPECTED_ACCOUNT": expected}
+                return subprocess.run(["bash", "-c", run_of(step)], env=env, capture_output=True, text=True)
+
+        self.assertEqual(run(mine, mine).returncode, 0)
+        bad = run(mine, other)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("account-mismatch", bad.stdout)
+        self.assertNotIn(other, bad.stdout + bad.stderr)
+        self.assertNotEqual(run("", mine).returncode, 0)
+        self.assertNotEqual(run("12345", "12345").returncode, 0)
+
     def test_resolver_step_gets_the_ten_variables_and_the_deploy_role(self):
         res = next(s for s in self.steps if "central-params.mjs" in run_of(s))
         env = res["env"]
