@@ -47,6 +47,8 @@ DOCS_HUMAN = [
     "docs/GO-LIVE.md",
     "docs/SETUP-PROD-DB.md",
     "docs/SETUP-SUPABASE.md",
+    "docs/SETUP-VERCEL.md",
+    "docs/CONFIG-VARIABLES.md",
     "docs/API-CONTRACT.md",
     "docs/DATA-MODEL.md",
     "docs/PERSONAS.md",

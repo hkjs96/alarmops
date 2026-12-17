@@ -99,6 +99,9 @@ while IFS= read -r -d '' f; do
     packages/api/test/fixtures/offboard-account.command.json) set_flags test e2e e2e_live engine ;;   # alarm-engine test_command_contract.py
     services/alarm-engine/tests/fixtures/offboard-account.command.json) set_flags test engine infra ;; # packages/api sqs-command-publisher test
     tools/vercel-cli/*) set_flags infra ;;                                # infra/test/test_templates.py
+    docs/SETUP-VERCEL.md) set_flags infra ;;                              # check-config.test.mjs (name table)
+    docs/CONFIG-VARIABLES.md) set_flags infra ;;                          # check-config.test.mjs (name table)
+    config/*) set_flags infra ;;                                          # check-config.mjs (D-69 config files)
     # Docs folder and root-level markdown/dotfiles: no job checks them. (*.md inside an area follows the area rule.)
     docs/*|.claude/worktrees/*|.env.example) ;;
     apps/*) set_flags test e2e e2e_live ;;

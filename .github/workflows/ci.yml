@@ -15,10 +15,12 @@ name: ci
 #   infra/aws/**, infra/customer-stack/**         engine, infra (engine tests read central*.yaml and the customer template)
 #   infra/** (rest)                                infra
 #   .github/scripts/**                             infra, db (both run the script tests)
+#   config/**                                      infra (check-config.mjs)
 #   docs/**, root *.md, .env.example,              nothing (docs_only). Exceptions that tests read:
 #     .claude/worktrees/**                         docs/specs/alarm-rules.md -> engine, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra + test,
 #                                                  docs/SETUP-SUPABASE.md -> test, docs/decisions/DECISIONS.md -> infra, docs/API-CONTRACT.md -> engine, test, db,
 #                                                  CLAUDE.md -> infra, .gitignore -> infra,
+#                                                  docs/SETUP-VERCEL.md, docs/CONFIG-VARIABLES.md -> infra,
 #                                                  tools/vercel-cli/** -> infra, the offboard-account.command.json
 #                                                  fixtures (packages/api, alarm-engine) -> test + engine.
 #   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> engine, infra)
@@ -247,7 +249,9 @@ jobs:
       - name: Template structure tests (roles, trust, Deny rules)
         run: python -m unittest discover -s infra/test -v
       - name: Workflow script tests (console deploy environment check, bus allow list)
-        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/preflight-*.test.mjs
+        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/check-config.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/preflight-*.test.mjs
+      - name: Config files (schema, forbidden content)
+        run: node .github/scripts/check-config.mjs
 
   e2e:
     needs: changes
