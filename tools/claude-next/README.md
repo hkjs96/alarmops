@@ -71,6 +71,30 @@ security 검토 결과로 범위를 줄였다. **`readonly-bash.mjs`는 바꾸�
 - `: guard-whoami` 진단은 **남긴다**(12/9 사용자 결정). 세션·Claude Code 버전이 바뀐 뒤 `agent_type`이 계속 오는지 한 줄로 다시 확인할 수 있고, 항상 막기만 해서 위험이 없다.
 - 시험: `hooks.test.mjs`의 강제 푸시 시험 2개(통과 15개, 차단 34개), 푸시 단어 시험 1개(차단 11개, 통과 2개), 따옴표 안 글자 시험 1개(통과 5개, 차단 14개), main 푸시 대소문자 시험 1개.
 
+## 4단계 (#394, 12/17): 병합 대상 커밋 고정, gate:ready 자동 해제, 하네스 시험 CI 편입
+`gate:ready` 뒤에 새 커밋이 올라와도 라벨이 남은 일(#365, #372), 병합 명령에 대상 커밋 고정이 없는 점, 이 폴더의 hook 시험을 CI가 돌리지 않는 점을 고친다.
+
+| 파일 | 바뀌는 것 | 누가 옮기나 |
+|---|---|---|
+| `hooks/guard.mjs` | 병합 호출에 `sha`가 없으면 차단. `gh api`의 `pulls/<n>/merge`와 `pulls/<n>/(ccr/)auto_merge`에 PUT(`-X PUT`, `-XPUT`, `--method PUT`, `--method=PUT`, 대소문자 무시)이면 `-f`·`-F`·`--field`·`--raw-field`의 `sha=<40자 16진>`이 같은 `gh api` 호출 안에 있어야 한다. `gh pr merge`는 `--match-head-commit <40자>`. 메서드가 변수·`$(…)`라 안 보이거나 `--input` 본문으로 넘기면 PUT으로 보고 막는다. 메서드 없음·GET(병합 여부 조회)·DELETE(자동 병합 해제)·병합이 아닌 `pulls/<n>` 호출은 통과. 줄 잇기(`\` + 줄바꿈)는 이어 붙여 본다. 같은 줄 다른 명령(`; \| &&` 뒤)의 `sha=`는 인정하지 않는다 | 사람(`apply.sh`) |
+| `.github/workflows/gate-ready-reset.yml` | 새 워크플로. `pull_request: synchronize`에서 `gate:ready`가 있으면 `gate:needs-ci`를 먼저 붙이고 `gate:ready`를 떼고 새 head SHA를 담은 댓글 1개를 남긴다. 체크아웃·다른 액션 없음(runner의 `gh`만), 권한 `pull-requests: write`·`issues: write`, `pull_request_target` 안 씀. 포크 PR은 알림만 남기고 건너뛰고, 쓰기가 403이면 경고로 끝난다(그 밖의 실패는 job 실패) | 일반 PR(`.github/`) |
+| `.github/workflows/ci.yml`, `.github/scripts/ci-changes.sh` | infra job에 `node --test tools/claude-next/test/*.test.mjs` 단계. 경로 필터에서 `tools/claude-next/*`는 infra만 켠다. `.claude/hooks/*`·`.claude/tools/*`는 지도에 없는 경로라 모든 job이 돌고 infra도 포함된다(그래서 따로 매핑하지 않았다) | 일반 PR |
+
+- 사본과 `.claude`의 비교 시험은 없다(예전 문구는 있다고 했으나 시험 파일에 없다). 사본을 먼저 병합하고 `apply.sh`로 옮기므로 병합 직후에는 둘이 달라야 정상이다. CI는 `.claude/`가 아니라 **이 폴더의 사본**을 시험한다. 그래서 적용 뒤 `apply.sh` 4/4 단계 출력과 `git diff --stat .claude`로 옮겨진 것을 사람이 확인한다(아래 확인 절차).
+- 새 guard 규칙은 `gh api`·`gh pr merge` 글자가 한 줄에 같이 있으면 커밋 메시지·PR 본문 글자도 막는다(fail-closed). 그런 본문은 파일 도구로 scratchpad에 쓰고 `-F`로 넘긴다(위 "알아 둘 것"과 같다).
+- hub의 병합 습관: `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=squash -f sha=<검수한 head 40자>`. GitHub는 sha가 현재 head와 다르면 409로 거절하므로, 검수 뒤에 올라온 커밋은 병합되지 않는다.
+
+### 적용 뒤 확인 (사람)
+1. PR 병합 뒤 `git switch main && git pull`, 새 브랜치 `chore/apply-claude-next-394`에서 `bash tools/claude-next/apply.sh`. 4/4 단계에 `.claude/hooks/guard.mjs`만 바뀐 파일로 나와야 한다.
+2. `git diff --stat .claude`: `hooks/guard.mjs` 하나만 바뀌어야 한다.
+3. 차단 확인(실제 병합은 일어나지 않는다. 입력을 hook에만 넣는다). 종료 코드 `2`가 나와야 한다.
+   `echo '{"tool_name":"Bash","tool_input":{"command":"gh api -X PUT repos/none/none/pulls/1/merge"}}' | node .claude/hooks/guard.mjs; echo "exit=$?"`
+4. 통과 확인: 종료 코드 `0`.
+   `echo '{"tool_name":"Bash","tool_input":{"command":"gh api -X PUT repos/none/none/pulls/1/merge -f sha=0123456789012345678901234567890123456789"}}' | node .claude/hooks/guard.mjs; echo "exit=$?"`
+5. 허브는 새 세션에서 `gh api repos/hkjs96/alarmops/pulls/<n>/merge`(GET, 병합 여부 조회)가 막히지 않는지 본다.
+6. 되돌리기: 위 "막혔을 때·되돌리기"와 같다(적용 전 커밋의 `.claude/hooks/guard.mjs`로 되돌린다).
+7. `gate-ready-reset` 워크플로는 `apply.sh`와 무관하다. 병합 뒤 `gate:ready`가 붙은 PR에 새 커밋을 올려 라벨이 `gate:needs-ci`로 바뀌고 댓글이 달리는지 한 번 본다.
+
 ## 실행 순서 (사람)
 1. `git switch main` 다음 `git pull`
 2. 새 브랜치: `git switch -c chore/apply-claude-next`

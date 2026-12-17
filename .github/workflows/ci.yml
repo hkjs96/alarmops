@@ -22,7 +22,7 @@ name: ci
 #                                                  tools/vercel-cli/** -> infra, the offboard-account.command.json
 #                                                  fixtures (packages/api, alarm-engine) -> test + engine.
 #   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> engine, infra)
-#   .claude/** (not worktrees)                     everything (unmapped)
+#   .claude/** (not worktrees)                     everything (unmapped; includes infra, which runs the tools/claude-next hook tests)
 #
 # Push to main uses the same table on the range since the last SUCCESSFUL ci run on main (ci_base.py), so a cancelled run's changes are
 # judged again by the next one; no successful run found -> everything.
@@ -247,7 +247,10 @@ jobs:
       - name: Template structure tests (roles, trust, Deny rules)
         run: python -m unittest discover -s infra/test -v
       - name: Workflow script tests (console deploy environment check, bus allow list)
-        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/preflight-*.test.mjs
+        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/gate-ready-reset.test.mjs .github/scripts/harness-ci.test.mjs .github/scripts/preflight-*.test.mjs
+      # Harness hooks (guard, readonly-bash, mutate) kept in tools/claude-next until a person copies them to .claude/ with apply.sh (#394).
+      - name: Harness hook tests (tools/claude-next)
+        run: node --test tools/claude-next/test/*.test.mjs
 
   e2e:
     needs: changes
