@@ -177,6 +177,7 @@ test('docs/ paths read by tests turn on the right job', () => {
     ['services/ingest/test', 'test'],
     ['packages', 'test'],
     ['apps/console/src', 'test'],
+    ['.github/scripts', 'infra'], // the script tests (check-config.test.mjs reads docs/SETUP-VERCEL.md and docs/CONFIG-VARIABLES.md)
     ['db/scripts', 'test'], // db/package.json `test` (demo-data tests) runs in the npm test job
   ];
   const walk = (d) => readdirSync(d).flatMap((n) => {

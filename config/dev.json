@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "env": "dev",
+  "values": {
+    "TRUSTED_PROXY": "1",
+    "DATABASE_POOLER": "transaction"
+  },
+  "pending": [
+    "CONSOLE_ORIGIN",
+    "GOOGLE_CLIENT_ID",
+    "SSO_ALLOWED_DOMAINS",
+    "BUS_ALLOWLIST_GUARD",
+    "AWS_PARTITION",
+    "SES_IDENTITY_ARN",
+    "SES_FROM_ADDRESS",
+    "ALARM_TOPIC_ARN",
+    "CENTRAL_BUS_NAME",
+    "DLQ_OPS_ROLE_ARN",
+    "REMEDIATION_EXECUTION"
+  ],
+  "off": []
+}

@@ -6,3 +6,6 @@
 /.github/CODEOWNERS  @hkjs96
 /.claude/            @hkjs96
 /docs/decisions/     @hkjs96
+/config/              @hkjs96
+/docs/CONFIG-VARIABLES.md  @hkjs96
+/docs/SETUP-VERCEL.md  @hkjs96

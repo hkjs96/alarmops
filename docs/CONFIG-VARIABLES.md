@@ -1,0 +1,118 @@
+# 설정 변수 분류표와 설정 파일 형식 (D-69, #333)
+
+D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/<환경>.json`)에 두고 PR로 바꾸게 한다. 이 문서는 어떤 변수가 그 파일에 들어가고 어떤 변수는 들어가지 않는지, 파일 형식, 파일에 절대 넣지 않는 것을 정한다.
+
+> **지금 상태 (1부, #333):** 설정 파일과 검사기(`.github/scripts/check-config.mjs`)만 있다. **2부(#391) 전까지 이 파일은 배포에 쓰이지 않는다.** 배포는 지금처럼 GitHub `central` 환경 변수와 Vercel 변수를 읽는다. 변수를 넣는 사람 절차(GO-LIVE 4-2·4-5·5-2, SETUP-VERCEL 8-3)는 그대로다.
+
+## 분류
+
+| 분류 | 뜻 | 설정 파일에 |
+|---|---|---|
+| a | 비밀 | 넣지 않는다 (사람이 Secrets Manager·Vercel Secret에 넣는다) |
+| b | 인프라 출력 (중앙 스택 출력에서 나온다) | 넣지 않는다 (2부에서 배포가 출력에서 받는다) |
+| c | 업무·환경 설정 | **넣는다** (`values`, 값을 아직 모르면 `pending`, 일부러 끄면 `off`) |
+| d | 부트스트랩·신뢰 정책 입력 | 넣지 않는다 (배포 전에 있어야 하거나, 바꾸면 신뢰 정책이 바뀐다) |
+
+## 변수표 (이름 31개)
+
+출처의 "GitHub"는 `central` 환경 변수(`deploy-central.yml`이 읽는 `vars.*` 12개), "Vercel"은 SETUP-VERCEL 8-3 표(22개)다. 세 이름은 양쪽에 있다.
+
+| 이름 | 출처 | 분류 | 필수·선택 | 근거 |
+|---|---|---|---|---|
+| `CENTRAL_DEPLOY_ROLE_ARN` | GitHub | d | 필수 | central-bootstrap이 만든다. 배포가 돌기 전에 있어야 하고 계정 ID가 들어 있다 |
+| `VERCEL_OIDC_PROVIDER_ARN` | GitHub | d | 필수 | 같음 |
+| `SAM_ARTIFACT_BUCKET` | GitHub | d | 필수 | 같음 |
+| `VERCEL_TEAM_SLUG` | GitHub | d | 필수 | `central.yaml`의 Vercel OIDC 신뢰 정책 조건(aud/sub)에 들어간다. PR 병합으로 자동 반영하면 신뢰 정책 변경에 사람 단계(`gate:needs-human-step`)를 두는 관문을 우회한다 |
+| `VERCEL_PROJECT_NAME` | GitHub | d | 필수 | 같음 |
+| `DATABASE_URL` | Vercel | a | 필수 | 비밀 |
+| `SESSION_SECRET` | Vercel | a | 필수 | 비밀 |
+| `TICK_SECRET` | Vercel | a | 필수 | 비밀 |
+| `VERIFY_HASH_SECRET` | Vercel | a | 필수 | 비밀 |
+| `GOOGLE_CLIENT_SECRET` | Vercel | a | 필수 | 비밀 |
+| `SSO_ALLOWED_EMAILS` | Vercel | a | 선택 | 개인 주소 목록이라 저장소에 둘 수 없다 |
+| `ALARM_COMMANDS_QUEUE_URL` | Vercel | b | 필수 | 중앙 출력 `AlarmCommandsQueueUrl` |
+| `ALARM_COMMANDS_EXPECTED_ACCOUNT` | Vercel | b | 필수 | 중앙 출력 `CentralAccountId` |
+| `AWS_ROLE_ARN` | Vercel | b | 필수 | 중앙 출력 `VercelConsoleRoleArn` |
+| `SLACK_BOT_TOKEN_SECRET_ARN` | Vercel | b | 선택 | 중앙 출력 `SlackBotTokenSecretArn` |
+| `CENTRAL_ROLE_ARN` | Vercel | b | 필수 | 중앙 출력 `CentralRoleArn` |
+| `CENTRAL_EVENT_BUS_ARN` | Vercel | b | 필수 | 중앙 출력 `CentralBusArn` |
+| `REMEDIATOR_CALLER_ROLE_ARN` | Vercel | b | 선택 | 중앙 출력 `RemediatorCallerRoleArn` |
+| `CONSOLE_ORIGIN` | Vercel | c | 필수 | 콘솔 주소 |
+| `TRUSTED_PROXY` | Vercel | c | 필수 | 항상 `1` |
+| `DATABASE_POOLER` | Vercel | c | 선택 | `transaction` 또는 `direct` |
+| `GOOGLE_CLIENT_ID` | Vercel | c | 필수 | 공개값이다(로그인 주소에 보인다, `SETUP-GOOGLE-SSO.md`) |
+| `SSO_ALLOWED_DOMAINS` | GitHub, Vercel | c | 필수 | 두 곳에 같은 값을 넣던 이중 입력 |
+| `SES_IDENTITY_ARN` | GitHub, Vercel | c | 선택 | 같음. 둘 다 있어야 이메일이 켜진다 |
+| `SES_FROM_ADDRESS` | GitHub, Vercel | c | 선택 | 같음 |
+| `ALARM_TOPIC_ARN` | GitHub | c | 선택 | 중앙 스택 파라미터 |
+| `CENTRAL_BUS_NAME` | GitHub | c | 선택 | 중앙 스택 파라미터 |
+| `DLQ_OPS_ROLE_ARN` | GitHub | c | 선택 | 중앙 스택 파라미터 |
+| `REMEDIATION_EXECUTION` | GitHub | c | 선택 | 중앙 스택 파라미터 |
+| `BUS_ALLOWLIST_GUARD` | Vercel | c | 선택 | `true`일 때만 켜짐(D-68) |
+| `AWS_PARTITION` | Vercel | c | 선택 | `aws`·`aws-cn`·`aws-us-gov` |
+
+개수: GitHub 12 = c 7 · d 5, Vercel 22 = a 6 · b 7 · c 9. 겹치는 3개를 빼면 이름은 31개이고 c는 13개다.
+
+설정 파일에 나오면 실패하는 **금지 키**는 `MOCK_API`, `E2E_ALLOW_MOCK` 두 개다(SETUP-VERCEL 8-3 마지막 행).
+
+## 파일 형식
+
+```json
+{ "version": 1, "env": "dev", "values": { "KEY": "값" }, "pending": ["KEY"], "off": ["KEY"] }
+```
+
+- 파일은 `config/dev.json`, `config/prod.json`만 둔다. 최상위 키는 위 다섯 개뿐이고 `version`은 `1`, `env`는 파일 이름과 같아야 한다.
+- 파일 텍스트는 `JSON.stringify(내용, null, 2)` 뒤에 줄바꿈 하나를 붙인 것과 한 글자도 다르지 않아야 한다(`not-canonical`). 중복 키, 주석, 숨은 공백을 막는다.
+- c 키 13개는 `values`, `pending`, `off` 가운데 **정확히 한 곳**에 있다. 빠진 키를 "기본값"으로 읽지 않는다.
+  - `values`: 문자열 값. 빈 값, 공백만 있는 값, 앞뒤 공백, 제어문자, 512자 초과는 안 된다.
+  - `pending`: 사람이 값을 정해 PR로 `values`에 옮길 키.
+  - `off`: 선택 키만 가능하다. 일부러 끈다는 뜻이다(필수 키는 끌 수 없다). 2부에서는 템플릿 기본값을 명시해서 넘긴다.
+- a·b·d 키는 어디에도 나오면 안 된다(`not-config-key`). 금지 키는 `forbidden-key`, 모르는 이름은 `unknown-key`.
+
+### 키별 형식
+
+- `CONSOLE_ORIGIN`: `https://호스트`만
+- `TRUSTED_PROXY`: `1`
+- `DATABASE_POOLER`: `transaction` 또는 `direct`
+- `GOOGLE_CLIENT_ID`: `12자리 숫자-영소문자숫자 32자.apps.googleusercontent.com`
+- `SSO_ALLOWED_DOMAINS`: 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
+- `SES_IDENTITY_ARN`: `arn:<파티션>:ses:<리전>:{CENTRAL_ACCOUNT_ID}:identity/<도메인>`. 도메인 identity만 받는다(이메일 identity 불가)
+- `SES_FROM_ADDRESS`: 역할 주소(`noreply`, `no-reply`, `alarmops`, `alerts`, `notifications`, `ops`)만. 도메인은 identity 도메인과 같거나 그 하위 도메인
+- `ALARM_TOPIC_ARN`: SNS 주제 ARN. `DLQ_OPS_ROLE_ARN`: IAM 역할 ARN
+- `CENTRAL_BUS_NAME`: `[A-Za-z0-9._-]` 1~64자
+- `REMEDIATION_EXECUTION`: `true` 또는 `false`
+- `BUS_ALLOWLIST_GUARD`: `true`만(끄려면 `off`)
+- `AWS_PARTITION`: `aws`, `aws-cn`, `aws-us-gov`
+
+키 사이의 규칙: `SES_IDENTITY_ARN`과 `SES_FROM_ADDRESS`는 둘 다 `values`에 있거나 둘 다 없어야 한다(SETUP-VERCEL 8-3). `AWS_PARTITION` 값이 있으면 모든 ARN의 파티션이 같아야 한다.
+
+> **dev 이메일:** 지금 dev 환경은 개인 주소의 이메일 identity를 쓴다(GO-LIVE 5-2). 설정 파일은 도메인 identity와 역할 주소만 받으므로, 도메인 identity를 인증하기 전까지 SES 두 키는 `pending`이고 GitHub·Vercel 변수로 계속 넣는다.
+
+## 파일에 넣지 않는 것
+
+값, 키 이름, `pending`·`off` 항목 모두에 같은 검사를 한다.
+
+| 이유 코드 | 막는 것 |
+|---|---|
+| `aws-access-key`, `github-token`, `slack-token`, `google-secret`, `pem-block`, `jwt`, `url-credentials` | 비밀 모양 |
+| `high-entropy` | 영숫자·`+/=` 32자 이상 연속이면서 문자와 숫자가 섞인 것 |
+| `email` | `SES_FROM_ADDRESS`의 역할 주소 외 이메일 모양 |
+| `sso-address` | `awsapps.com`, `portal.sso.*`, `identitycenter` 주소 |
+| `externalid`, `uuid` | ExternalId(키·값에 `externalid`, `external_id`, `external-id`) 또는 UUID 모양 |
+| `account-id` | 다른 숫자에 붙지 않은 12자리 숫자 |
+
+예외는 `GOOGLE_CLIENT_ID` 하나다. 값이 위 전용 형식에 **완전히** 맞을 때만 `account-id`와 `high-entropy`를 면제하고, 다른 규칙은 그대로 적용한다.
+
+### 계정 ID 자리표시자
+
+실제 계정 ID는 파일에 넣지 않는다. ARN 값의 계정 자리에는 `{CENTRAL_ACCOUNT_ID}`를 쓴다. 2부가 이미 있는 값(중앙 스택 출력 `CentralAccountId` 또는 `CENTRAL_DEPLOY_ROLE_ARN`)으로 바꿔 넣는다. 계정 ID는 비밀이 아니지만 노출되면 계정 열거·피싱·혼동된 대리인 시도의 표적 정보가 되고, 배포 때 이미 있는 값에서 얻을 수 있어 저장소에 둘 이유가 없다. 자리표시자는 ARN 키 세 개(`SES_IDENTITY_ARN`, `ALARM_TOPIC_ARN`, `DLQ_OPS_ROLE_ARN`)의 계정 자리에서만 허용한다.
+
+## 검사
+
+```
+node .github/scripts/check-config.mjs [--dir <config 디렉터리>]
+```
+
+CI `infra` 잡이 저장소의 `config/`를 검사한다. 출력은 `config-check ok <파일> values=N pending=N off=N` 또는 `::error::config-check <위치> <이유 코드>`이고, 마지막 줄은 `config-check ok files=N` 또는 `config-check FAIL problems=N`이다. 종료 코드는 성공 0, 실패 1, 사용법 오류 2. 값은 출력하지 않는다. 깨진 JSON은 `invalid-json line=L col=C`만 낸다.
+
+자동 검사는 모든 비밀·공개 곤란 값을 막지 못한다. 리뷰어가 config 변경 값을 직접 본다.
