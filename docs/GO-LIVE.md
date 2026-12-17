@@ -616,6 +616,26 @@ http://localhost:3107/auth/dev-login?as=admin
           --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
         ```
      5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. PR-3(역할을 부트스트랩으로 옮김) 전에는 `central.yaml`에서 이 세 역할을 바꾸지 않는다.
+   - **H1(#405): 수집 함수 실패 목적지를 위한 부트스트랩 갱신(이미 올린 스택, 1회, #405를 병합하기 전에).** 사람이 실행한다. (이 H1은 `infra/aws/MIGRATE-CENTRAL.md` 7절의 H1~H5와 다른 작업이다.) 배포 역할 정책(`-Services`)에 `ingest-eventbridge` 함수 하나의 `lambda:Put·Get·Update·DeleteFunctionEventInvokeConfig` 문장이 더해진다. 이 갱신 전에 병합하면 deploy-central이 `IngestEventInvokeConfig` 생성에서 `AccessDenied`로 롤백된다.
+     1. 어디서: **중앙 계정**, SSO 로그인(별도 터미널·브라우저). 에이전트는 하지 않는다. PR 브랜치의 파일을 받는다(병합 전이라 `main`에는 아직 없다).
+        ```bash
+        git fetch origin
+        git show <PR head>:infra/aws/central-bootstrap.yaml > bootstrap-405.yaml
+        ```
+     2. CloudFormation 콘솔, **서울**, 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → 위 `bootstrap-405.yaml`. 파라미터는 **전부 이전 값**, 기능 확인란 `CAPABILITY_NAMED_IAM`을 체크한다.
+     3. 변경 세트를 읽는다. **`AlarmOpsDeployCentral-Services` 관리형 정책 한 건의 `Modify`만** 있고 `Replacement`가 `False`여야 한다. 그 밖의 줄이 있으면 실행하지 말고 변경 세트를 삭제하고 알린다.
+     4. 실행 뒤 `UPDATE_COMPLETE`를 확인하고 조회만 한다.
+        ```bash
+        # 사람이 SSO 세션에서만. <ACCOUNT_ID>는 중앙 계정 번호다.
+        ROLE=arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsDeployCentral
+        # 이 함수는 allowed, 다른 함수는 implicitDeny여야 한다
+        aws iam simulate-principal-policy --policy-source-arn "$ROLE" \
+          --action-names lambda:PutFunctionEventInvokeConfig \
+          --resource-arns arn:aws:lambda:ap-northeast-2:<ACCOUNT_ID>:function:alarmops-ingest-eventbridge arn:aws:lambda:ap-northeast-2:<ACCOUNT_ID>:function:alarmops-alert-consumer \
+          --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
+        ```
+     5. **H1을 마친 뒤에만 PR을 병합한다.** 병합하면 곧바로 deploy-central이 배포되므로 병합 전에 이 순서를 지킨다. 병합 승인 전에 증거(UPDATE_COMPLETE, simulate 표)를 PR에 붙인다.
+     6. H1 뒤에 PR의 `infra/aws/central-bootstrap.yaml`이 바뀌면 H1 재실행(1번부터 다시, 새 PR head로)한다.
 
 - [ ] **Vercel 쪽 설정(D-49)**
 
@@ -886,6 +906,19 @@ http://localhost:3107/auth/dev-login?as=admin
   2. 그 역할로 재처리한다.
   3. 끝나면 변수를 지우고 다시 반영한다.
 
+- [ ] **수집 실패 큐 확인·재전송(#405)**
+
+  > **참고** 중앙 버스 이벤트를 받는 `alarmops-ingest-eventbridge` 함수가 오류로 끝나면 Lambda가 2회 다시 시도하고, 그래도 실패하면 이벤트 원문이 실패 큐 `alarmops-ingest-eventbridge-failures`(14일 보관)로 간다. 읽기는 중앙 역할과 break-glass 운영 역할만 된다. 기록에는 고객 계정 ID와 알람 원문이 있으므로 밖으로 옮기지 않는다.
+
+  알람 `alarmops-ingest-eventbridge-failures-not-empty`가 오면:
+  1. 먼저 원인(DB 연결, 계정 캐시, 수집 DB 비밀)을 고친다. 고치기 전에 다시 보내면 같은 실패가 반복된다.
+  2. 운영 역할 ARN을 환경 변수 `DLQ_OPS_ROLE_ARN`에 넣고 `deploy-central`로 반영한다(위 DLQ 재처리 1번과 같은 곳, 승인 두 번). 이 역할에는 큐 receive/delete와 함수 `lambda:InvokeFunction` 권한이 필요하다.
+  3. 그 역할로 `aws sqs receive-message`로 기록을 받고, `requestPayload`만 파일로 꺼낸다. errorMessage·stackTrace를 복사·공유하지 않는다(채팅·이슈·PR에 붙이지 않는다. 오류 trace는 정제돼 있어도 원문과 같이 두지 않는다).
+  4. 함수로 다시 보낸다: `aws lambda invoke --invocation-type Event --function-name alarmops-ingest-eventbridge --payload fileb://<꺼낸 파일> out.json`. 재전송으로 같은 이벤트가 두 번 처리돼도 consumer의 dedupKey(`ON CONFLICT`)가 흡수한다.
+  5. 성공(함수 `Errors` 지표 없음, 같은 이벤트가 큐로 돌아오지 않음)을 확인하면 `aws sqs delete-message`로 그 기록을 지운다.
+  6. 끝나면 변수를 지우고 다시 반영한다. 14일이 지나면 메시지가 사라진다.
+  7. 이 PR을 되돌릴 때의 순서: (1) 실패 큐가 비었는지 확인한다(알람 OK, `ApproximateNumberOfMessagesVisible` 0, 아니면 먼저 재전송한다. 스택이 큐를 지우면 메시지도 사라진다). (2) `central.yaml` 되돌림을 deploy-central로 배포한다(`EventInvokeConfig` 삭제에 부트스트랩 권한이 아직 필요하다). (3) 그 뒤에 부트스트랩에서 문장을 빼는 갱신을 한다. 순서가 바뀌면 삭제가 `AccessDenied`로 `UPDATE_ROLLBACK_FAILED`가 된다.
+
 - [ ] (선택, D-52) SES를 쓰면 `ses:Recipients` 조건을 추가해 수신자 범위를 좁히는 것을 검토한다. 지금은 From 주소와 신원만 고정한다.
 
 ### 막혔을 때 (4단계)
@@ -895,6 +928,8 @@ http://localhost:3107/auth/dev-login?as=admin
 | (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
 | `deploy-central` 작업이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 |
 | `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
+| deploy-central `apply`가 `IngestEventInvokeConfig`에서 `AccessDenied`(`FunctionEventInvokeConfig`) | 4-1의 H1(#405)을 하지 않았거나 다른 파일로 했다. H1을 다시 한 뒤 재배포한다. 스택이 `UPDATE_ROLLBACK_FAILED`이면 아래 `UPDATE_ROLLBACK_FAILED` 행으로 간다 |
+| 알람 `alarmops-ingest-eventbridge-failures-not-empty` | 수집 함수 실패 큐 `alarmops-ingest-eventbridge-failures`에 이벤트가 있다. "참고: 필요할 때만 하는 것"의 수집 실패 큐 확인·재전송 절 |
 | `plan`: AWS 자격 증명 단계에서 실패 | 배포 역할의 신뢰 조건이 다르다. `sub`가 정확히 `repo:<GITHUB_REPO_SUBJECT>:environment:central`(불변 ID 형식)인지, 공급자의 대상이 `sts.amazonaws.com`인지 본다 |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | CloudTrail의 `AssumeRoleWithWebIdentity` 이벤트에서 `userIdentity.userName`의 실제 sub를 확인하고, 스택 `alarmops-central-bootstrap`의 파라미터 `GitHubRepo`를 그 값(`owner@ID/repo@ID`)으로 업데이트한다 |
 | `plan`: `Check the central bus stack exists`에서 실패 | 버스 스택이 없거나 이름이 `alarmops-central-bus`가 아니다. 4-1의 1~2번 |
