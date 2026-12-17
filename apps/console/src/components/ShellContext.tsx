@@ -8,7 +8,9 @@ export interface ToastAction { label: string; href?: string; onAction?: () => vo
 export type LocalMark = "RESOLVED" | "REOPENED";
 export interface ShellUser { id: string; name: string; role: Role; /** CUSTOMER = portal user: the console is read-only for them (GET /me `kind`) */ kind?: "INTERNAL" | "CUSTOMER";
   /** the person this login is linked to (GET /me `contactId`); null = none, so the user holds no shifts */
-  contactId?: string | null }
+  contactId?: string | null;
+  /** GET /me `mspWide`: the range is all customers. MSP-wide changes need it AND ADMIN (lib/msp-wide.ts); absent = closed */
+  mspWide?: boolean }
 /** A portal (customer) user sees everything read-only: no edit, add, remove, status, escalate or acknowledge control anywhere. */
 export const isPortal = (user: Pick<ShellUser, "kind">): boolean => user.kind === "CUSTOMER";
 /** What the console offers follows GET /me; what is allowed is decided by the API (a 403 is worded by lib/errors.ts). */
