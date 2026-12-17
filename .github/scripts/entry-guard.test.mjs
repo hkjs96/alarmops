@@ -10,7 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = fileURLToPath(new URL('./', import.meta.url));
 const guard = pathToFileURL(join(here, 'entry-guard.mjs')).href;
-const SCRIPTS = ['dev-roles.mjs', 'register-tick.mjs', 'check-migration-drift.mjs', 'preflight-aws.mjs', 'preflight-db.mjs', 'preflight-vars.mjs'];
+const SCRIPTS = ['dev-roles.mjs', 'register-tick.mjs', 'check-migration-drift.mjs', 'preflight-aws.mjs', 'preflight-db.mjs', 'preflight-vars.mjs',
+  'bus-allowlist.mjs', 'bus-policy.mjs', 'check-console-deploy-env.mjs', 'rollback-console.mjs', 'smoke-console.mjs', 'strip-deploy-env.mjs'];
 
 const probe = (metaFile, argv1) =>
   spawnSync(process.execPath, ['--input-type=module', '-e',
@@ -80,3 +81,27 @@ test('#380 each script, started as `node script` from a symlink, still runs (not
     assert.equal(r.status, 1);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
+
+// #383: the deploy-console.yml and bus-allowlist.yml scripts. Started through a symlink with an empty environment, each one
+// really runs and prints its fixed message / exit code. A silent exit 0 with no output (the old string comparison) fails all of them.
+const DEPLOY = [
+  ['bus-allowlist.mjs', 1, /ACTION must be add or remove/],
+  ['bus-policy.mjs', 1, /POLICY_FILE is not set/],
+  ['check-console-deploy-env.mjs', 1, /console deploy environment: CONSOLE_ORIGIN is not set/],
+  ['rollback-console.mjs', 2, /usage: rollback-console\.mjs/],
+  ['smoke-console.mjs', 2, /smoke: need an https origin/],
+  ['strip-deploy-env.mjs', 2, /usage: strip-deploy-env\.mjs/],
+];
+for (const [name, code, msg] of DEPLOY) {
+  test(`#383 ${name}, started from a symlink with an empty environment, runs (not a silent exit 0)`, () => {
+    const d = mkdtempSync(join(tmpdir(), 'entry-'));
+    try {
+      const link = join(d, name);
+      symlinkSync(join(here, name), link);
+      const r = spawnSync(process.execPath, [link], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+      assert.doesNotMatch(r.stdout + r.stderr, /entry check failed/);
+      assert.match(r.stdout + r.stderr, msg);
+      assert.equal(r.status, code);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+}
