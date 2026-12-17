@@ -278,7 +278,7 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
       throw new ApiError(404, "NOT_FOUND", "Not found.", `req_mock_${++reqSeq}`);
     },
     async createContact(b) { return "kind" in b ? peopleApi.createStaffContact(b) : onboardingApi.createContact(b); },
-    async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}), contactId: ME.kind === "CUSTOMER" ? null : ME.contactId || null }; },
+    async me() { return { id: ME.id, name: ME.name, email: ME.email, role: ME.role, ...(ME.kind ? { kind: ME.kind } : {}), contactId: ME.kind === "CUSTOMER" ? null : ME.contactId || null, mspWide: ME.kind !== "CUSTOMER" && !ME.scoped }; },
     async listIncidents(q = {}) {
       const scope = scopeOf(q);
       const base = store.incidents.filter((i) => scope.inView(i) && matchesBaseFilters(i, q, ME.contactId));

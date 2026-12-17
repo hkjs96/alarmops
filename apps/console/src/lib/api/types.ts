@@ -351,6 +351,8 @@ export interface Me {
   kind?: "INTERNAL" | "CUSTOMER";
   /** the person (Contact) this login is linked to; null = not linked, so the user holds no shifts. Absent = an older server. */
   contactId?: string | null;
+  /** can make MSP-wide changes (templates, create customer, MSP channels, users) = not a narrowed staff member; portal = false (GET /me, API-CONTRACT). Absent = an older server. */
+  mspWide?: boolean;
 }
 
 /**
