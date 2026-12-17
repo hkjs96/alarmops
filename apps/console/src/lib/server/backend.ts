@@ -132,7 +132,7 @@ export async function autoLinkStaffSlackAfterBind(userId: string): Promise<void>
     const p = await b.repo.sessionPrincipal(userId);
     if (!p || p.customerId || !p.contactId) return;
     await trySlackAutoLink(
-      { repo: b.repo, now: () => new Date(), slackLookup: b.slackLink.slackLookup, staffEmailDomains: b.slackLink.staffEmailDomains, log: (level, msg) => console[level === "error" ? "error" : "warn"](`[api] ${msg}`) },
+      { repo: b.repo, now: () => new Date(), slackLookup: b.slackLink.slackLookup, staffEmailDomains: b.slackLink.staffEmailDomains, log: (level, msg, data) => console[level === "error" ? "error" : "warn"](`[api] ${msg}`, data ?? {}) },
       p.contactId, "sso_verify",
     );
   } catch {

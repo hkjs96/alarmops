@@ -128,4 +128,15 @@ describe("autoLinkStaffSlackAfterBind(userId)", () => {
     expect(printed).not.toMatch(/ops@example|postgres:|db down/);
     warn.mockRestore(); error.mockRestore();
   });
+  it("the logger given to trySlackAutoLink prints the reason code of contact.slack_autolink_failed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    m.principal.mockResolvedValue(staff);
+    await autoLinkStaffSlackAfterBind("usr_staff");
+    const [deps] = m.trySlackAutoLink.mock.calls[0]!;
+    (deps as { log: (l: string, m: string, d?: unknown) => void }).log("warn", "contact.slack_autolink_failed", { reason: "users_not_found" });
+    const printed = warn.mock.calls.flat().map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ");
+    expect(printed).toContain("contact.slack_autolink_failed");
+    expect(printed).toContain("users_not_found");
+    warn.mockRestore();
+  });
 });
