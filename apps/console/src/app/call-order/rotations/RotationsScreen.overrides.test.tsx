@@ -641,16 +641,31 @@ describe("the preview of an edit points to the right places", () => {
 describe("an ADMIN whose range is narrowed (GET /me mspWide=false) on an MSP rotation (#393: the server answers 403 FORBIDDEN to a request; to Accept/Decline unless asked)", () => {
   const NARROWED_WHY = /Accounts limited to some customers cannot change MSP-wide settings/;
 
-  it("Cover or swap and Swap with me are off on every row, with the narrowed reason in the row, and pressing opens no form", async () => {
+  /** the one visible sentence above the list (and the banners) that every off button points to */
+  const whyEl = () => {
+    const all = screen.getAllByTestId("rot-narrowed-why");
+    expect(all).toHaveLength(1);
+    expect(all[0]!.textContent).toMatch(NARROWED_WHY);
+    return all[0]!;
+  };
+
+  it("the reason is on the screen once in the list area: no row and no banner repeats it", () => {
+    mount({ role: "ADMIN", contactId: HAEUN, mspWide: false, rows: baseRows({ 2: [P1, P2] }) });
+    whyEl();
+    expect(screen.queryAllByTestId("rot-row-why")).toHaveLength(0);
+    const inList = [...screen.getByTestId("rot-shifts").querySelectorAll("*"), ...banners()].filter((e) => e.children.length === 0 && NARROWED_WHY.test(e.textContent ?? ""));
+    expect(inList).toHaveLength(0);
+    expect(screen.getAllByText(NARROWED_WHY).length).toBeLessThanOrEqual(2); // this one, and the tab line of the screen
+  });
+
+  it("Cover or swap and Swap with me are off on every row, each pointing (aria-describedby) to the one narrowed reason of the list, and pressing opens no form", async () => {
     mount({ role: "ADMIN", mspWide: false });
     const bs = screen.getAllByRole("button", { name: /^(Cover or swap|Swap with me)$/ });
     expect(bs.length).toBeGreaterThan(0);
     for (const b of bs) {
       expect(off(b)).toBe(true);
       expect(b).not.toHaveAttribute("disabled");
-      const why = document.getElementById(b.getAttribute("aria-describedby")!)!;
-      expect(b.closest('[data-testid="rot-shift-row"]')!.contains(why)).toBe(true);
-      expect(why.textContent).toMatch(NARROWED_WHY);
+      expect(b.getAttribute("aria-describedby")).toBe(whyEl().id);
       await press(b);
     }
     expect(screen.queryByTestId("rot-req-form")).toBeNull();
@@ -662,7 +677,7 @@ describe("an ADMIN whose range is narrowed (GET /me mspWide=false) on an MSP rot
     for (const name of ["Accept", "Decline"]) {
       const other = within(bannerOf("ov_p1")).getByRole("button", { name });
       expect(off(other), `${name} of ov_p1 (asked of jiwoo)`).toBe(true);
-      expect(bannerOf("ov_p1").textContent).toMatch(NARROWED_WHY);
+      expect(other.getAttribute("aria-describedby")).toBe(whyEl().id);
       expect(on(within(bannerOf("ov_p2")).getByRole("button", { name })), `${name} of ov_p2 (asked of me)`).toBe(true);
     }
     A.accept.mockResolvedValue({ ok: true, data: { id: "ov_p2", status: "ACCEPTED" } });
