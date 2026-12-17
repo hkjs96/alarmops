@@ -1349,8 +1349,8 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 고객 스택 생성 실패: `CentralEventBusArn` | 버스 ARN 형식이 아니다(`arn:<파티션>:events:<리전>:<12자리 계정>:event-bus/<이름>`, 파티션은 `aws`·`aws-cn`·`aws-us-gov`). 출력 `CentralBusArn`을 그대로 넣는다 |
 | 연결 확인에서 `Trust policy rejects our role — check ExternalId` | 고객이 넣은 `ExternalId`나 `CentralRoleArn`이 다르다. 고객이 스택 파라미터를 고친다 |
 | 연결 확인에서 EventForwarder가 계속 `WAITING FOR THE FIRST EVENT` | ① 아직 전달 대상 이벤트가 없었다: 7-4의 5번(`Monitoring=off` 태그). `Team=…` 같은 다른 키는 고객 쪽 규칙이 거른다. ② 그래도 안 되면 계정이 버스 허용 목록에 있는지, 스택의 `CentralEventBusArn`이 맞는지 본다 |
-| 알람은 울렸는데 인시던트가 안 열림 | ① 허용 목록에 들어가기 전의 이벤트다(설치~연결 확인 성공 사이): 허용 전 이벤트는 버려진다. 7-4의 5번으로 `acct-<12자리>`를 확인하고 알람 상태를 한 번 더 바꾼다. ② 틱이 멈췄다: 3-5의 4번으로 확인한다 |
-| 인시던트가 고객 이름 없이(미매핑) 열림 | 콘솔에 그 AWS 계정이 등록되지 않았다. 7-1 |
+| 알람은 울렸는데 인시던트가 안 열림 | ① 허용 목록에 들어가기 전의 이벤트다(설치~연결 확인 성공 사이): 허용 전 이벤트는 버려진다. 7-4의 5번으로 `acct-<12자리>`를 확인하고 알람 상태를 한 번 더 바꾼다. ② 틱이 멈췄다: 3-5의 4번으로 확인한다. ③ 수집이 거절했다(#338): 콘솔에 계정이 없거나(등록 직후 5분 안 포함) 비활성·연결 삭제 상태다. CloudWatch 지표 `AlarmOps/Ingest` `IngestAccountRejected`(reason별)와 수집 λ 로그 `ingest.account_rejected`를 본다. 7-1로 등록을 확인하고 5분 뒤 알람 상태를 한 번 더 바꾼다 |
+| 인시던트가 고객 이름 없이(미매핑) 열림 | #338 이전에 들어온 과거 행이다. 지금은 미등록 계정 이벤트가 인시던트를 열지 않는다(위 ③). 계정은 7-1로 등록한다 |
 | 인시던트는 열렸는데 호출이 안 옴 | 5단계가 안 끝났거나, 그 고객의 호출 순서에 사람이 없다. 7-5 |
 | 태그를 붙였는데 알람이 안 생김 | 고객 스택의 `EnableAlarmWriter`가 `false`다. 고객이 `true`로 스택을 갱신한다. 그래도 안 되면 4-6 결과를 허브와 본다 |
 

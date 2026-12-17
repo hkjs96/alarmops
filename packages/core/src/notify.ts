@@ -5,6 +5,7 @@
  * provider kind (Slack, SMS, voice, email). Providers are adapters behind this port; core has no SDK imports.
  */
 import type { NotificationIntent, NotifyChannel, NotifyPurpose } from './escalation.js';
+import { offHoursHold } from './businessHours.js';
 import { allowOnlyIfTrue, protectUnlessFalse } from './config.js';
 import { MAINTENANCE_RECHECK_SEC, NON_SEV1_RESERVE_PCT, PROVIDER_ERROR_MAX_CHARS, PROVIDER_EXCERPT_MAX_CHARS, SEND_TIMEOUT_MS, SMS_VOICE_REQUIRE_VERIFIED } from './limits.js';
 import type { Contact } from './paging.js';
@@ -290,6 +291,8 @@ export type DeliveryOutcome =
   | { status: 'SKIPPED'; reason: string }
   /** Held by a maintenance window (N-13): goes back to the outbox, due at `until`, no attempt counted. */
   | { status: 'DEFERRED'; reason: 'deferred_by_maintenance'; until: Date }
+  /** D-72: SEV-4/5 outside business hours; `until` is the next 09:00 KST of a business day. The tick re-checks sooner (the store caps a hold). */
+  | { status: 'DEFERRED'; reason: 'deferred_off_hours'; until: Date }
   /** Another run holds the job now (claim token moved on): nothing was sent and nothing may be written. */
   | { status: 'LOST' };
 
@@ -312,6 +315,13 @@ export interface DispatchContext {
    * The page is not sent and not dropped: it waits and is decided again when the window is over.
    */
   mutedUntil?: Date | null;
+  /**
+   * The incident's severity NOW (D-72). The off-hours hold judges by this, not by `job.payload.severity` (the
+   * severity when the job was written). Without it the payload's is used.
+   */
+  currentSeverity?: Severity;
+  /** D-72: called when the holiday list does not cover `now` (weekdays only is used). */
+  onHolidayListExpired?: (message: string) => void;
   /** Default: SMS_VOICE_REQUIRE_VERIFIED. */
   requireVerifiedPhone?: boolean;
   /** Default: SEND_TIMEOUT_MS. */
@@ -343,6 +353,8 @@ function sendWithTimeout(sender: NotificationSender, msg: OutboundMessage, ms: n
  *   back to the outbox due at the window's end (looked at again every MAINTENANCE_RECHECK_SEC in case the window
  *   is revoked), without using an attempt. When the window is over it is sent if the incident is still
  *   unacknowledged, and skipped (`acknowledged` / `incident_closed`) otherwise.
+ * - D-72: a SEV-4/5 page outside business hours is HELD the same way (reason `deferred_off_hours`, until the next 09:00 KST),
+ *   by the incident's severity now; a manual escalation (`payload.manual`) is sent.
  * - The recipient is checked again: tenant (R-9), active, address, verified phone for SMS/voice (Q-DM-16).
  * - No sender configured for the channel → give up at once, never retried (R1-2).
  * - Several Slack destinations: sent in parallel under one timeout (N-11); failed only when all fail (R4-3).
@@ -373,6 +385,11 @@ export async function dispatchJob(job: NotificationJob, ctx: DispatchContext): P
   if (ctx.mutedUntil && job.payload.severity !== 'SEV_1') {
     const recheck = ctx.now.getTime() + MAINTENANCE_RECHECK_SEC * 1000;
     return { status: 'DEFERRED', reason: 'deferred_by_maintenance', until: new Date(Math.max(ctx.now.getTime() + 1000, Math.min(ctx.mutedUntil.getTime(), recheck))) };
+  }
+  // D-72: SEV-4/5 are paged in business hours only (D-46). Judged by the severity at send time; a manual "Escalate now" is never held.
+  if (!job.payload.manual) {
+    const until = offHoursHold(ctx.currentSeverity ?? job.payload.severity, ctx.now, ctx.onHolidayListExpired ? { onWarn: ctx.onHolidayListExpired } : {});
+    if (until) return { status: 'DEFERRED', reason: 'deferred_off_hours', until };
   }
 
   const dest = resolveDestination(job, ctx.contact, ctx.slackChannels, { requireVerifiedPhone: ctx.requireVerifiedPhone, now: ctx.now });
