@@ -43,6 +43,9 @@ run-name: deploy-central ${{ github.event.workflow_run.head_sha || github.sha }}
 # Variables are `central` ENVIRONMENT variables (Settings -> Environments -> central -> Variables), not repository
 # variables: only jobs that passed the environment's rules can read them. None of them is a secret. The DB connection
 # strings are never passed here; a person puts them into the Secrets Manager secrets this stack creates.
+# Settings as code (D-69, issue #333): the stack parameter SsoAllowedDomains comes from config/production.json (the checked-out commit),
+# checked by config-check.mjs before AWS credentials exist. The other variables (trust, permission and resource names, the SES
+# values) stay `central` variables on purpose: a PR must not be able to change what the stack trusts.
 # Actions are pinned to full commit SHAs (tag in the comment). Dependabot (.github/dependabot.yml) proposes updates.
 
 on:
@@ -91,7 +94,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/scripts/deploy_gate.py deploy-central.yml apply '^(infra/aws/|services/|packages/(core|api|store-sql)/|package[^/]*\.json$|\.github/workflows/deploy-central\.yml$|\.github/scripts/(bundle_manifest|check_trust_principals)\.py$)' plan
+        run: python3 -I .github/scripts/deploy_gate.py deploy-central.yml apply '^(infra/aws/|services/|packages/(core|api|store-sql)/|config/|package[^/]*\.json$|\.github/workflows/deploy-central\.yml$|\.github/scripts/(bundle_manifest|check_trust_principals)\.py$|\.github/scripts/config-check\.mjs$)' plan
 
   build:
     needs: gate
@@ -243,6 +246,17 @@ jobs:
           fi
           # Team issuer: the provider path must equal the team slug (CloudFormation Rules cannot split strings).
           python3 -I .github/scripts/check_vercel_oidc_params.py "$PROVIDER" "$TEAM" "$PROJECT"
+          # SSO_ALLOWED_DOMAINS: from config/production.json at this commit, schema and secret scan first. The value passed the schema pattern
+          # (no newline, quote, space, $), so it is safe in GITHUB_ENV. The next steps read it as the environment variable.
+          node .github/scripts/config-check.mjs check config/production.json
+          sso=$(node .github/scripts/config-check.mjs get SSO_ALLOWED_DOMAINS config/production.json)
+          echo "SSO_ALLOWED_DOMAINS=$sso" >> "$GITHUB_ENV"
+      - name: Warn about the old SSO_ALLOWED_DOMAINS variable
+        # Only whether the old variable is still set (never its value); the warning text is a constant.
+        if: ${{ vars.SSO_ALLOWED_DOMAINS != '' }}
+        run: |
+          echo "::warning::GitHub central 환경 변수 SSO_ALLOWED_DOMAINS가 남아 있다. 이 값은 더 이상 읽지 않는다."
+          echo "- 경고: 이제 config/production.json의 SSO_ALLOWED_DOMAINS에서 바꾼다. 이 변수는 지워도 된다 (GitHub → Settings → Environments → central → Variables)." >> "$GITHUB_STEP_SUMMARY"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
@@ -265,7 +279,6 @@ jobs:
           VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
           SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
           SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
-          SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
           ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
           CENTRAL_BUS_NAME: ${{ vars.CENTRAL_BUS_NAME }}
           DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}

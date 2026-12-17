@@ -113,6 +113,7 @@ while IFS= read -r -d '' f; do
     # Engine tests read these templates (test_periodic_sync_repo_checks.py, test_alarm_writer_policy.py), so engine runs too.
     infra/aws/*|infra/customer-stack/*) set_flags engine infra ;;
     infra/*) set_flags infra ;;
+    config/*) set_flags infra ;;                                          # config/production.json + schema (D-69): config-check.mjs tests run in the infra job; the `config` job always runs
     .github/scripts/*) set_flags infra db ;;
     */*) fail_safe "unmapped path: $f" ;;
     *.md) ;;  # root-level markdown (README.md, CLAUDE.md)

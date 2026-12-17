@@ -1,0 +1,12 @@
+{
+  "SSO_ALLOWED_DOMAINS": "CHANGE_ME",
+  "console": {
+    "CONSOLE_ORIGIN": "CHANGE_ME",
+    "TRUSTED_PROXY": "1",
+    "GOOGLE_CLIENT_ID": "CHANGE_ME",
+    "DATABASE_POOLER": "CHANGE_ME",
+    "BUS_ALLOWLIST_GUARD": "CHANGE_ME",
+    "AWS_PARTITION": "CHANGE_ME",
+    "centralOutputs": "skip"
+  }
+}

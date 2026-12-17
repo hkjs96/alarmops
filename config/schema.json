@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AlarmOps production settings (D-69, issue #333)",
+  "description": "Settings that are neither secrets nor infrastructure outputs nor trust/permission values. Checked in CI and again right before every deploy (.github/scripts/config-check.mjs). Names and reasons are printed on failure, never values. Applies to the Production target only; the Vercel Preview and Development targets are not touched by this file. A change to config/production.json is merged by a person (CODEOWNERS) and deployed by deploy-central / deploy-console after the merge. Rolling back a console deployment also restores the values it was deployed with, so do not mix a settings-only PR with a code PR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["SSO_ALLOWED_DOMAINS", "console"],
+  "properties": {
+    "SSO_ALLOWED_DOMAINS": {
+      "type": "string",
+      "description": "Company e-mail domains whose people may sign in to the console and that may receive the e-mail copy of the digest. One value for both: it is the central stack parameter SsoAllowedDomains and the console variable SSO_ALLOWED_DOMAINS. 1 to 10 plain domains, lower case, separated by a comma only (no space, wildcard or @). Adding a domain widens who can sign in: the CI summary warns and the PR needs the owner's approval. Personal mail domains (gmail.com and the like) are refused.",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?:,[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+){0,9}$",
+      "maxLength": 1500,
+      "examples": ["example.com,example.co.kr"]
+    },
+    "console": {
+      "type": "object",
+      "description": "Console-only settings. Each key becomes a Vercel runtime variable of the same name on every console deployment (vercel deploy --prebuilt --env NAME). The variable must NOT also exist in the Vercel project for the Production target: deploy-console stops with a message when it does. centralOutputs is read by deploy-console only and is not a console variable.",
+      "additionalProperties": false,
+      "required": ["CONSOLE_ORIGIN", "TRUSTED_PROXY", "GOOGLE_CLIENT_ID", "centralOutputs"],
+      "properties": {
+        "CONSOLE_ORIGIN": {
+          "type": "string",
+          "description": "The production address of the console: https://host[:port] only, lower case, no path, no query, no credentials, no trailing slash. It is the address the Google sign-in comes back to and the address the smoke check calls. Change it when the console moves to its own domain (GO-LIVE 1-4); the Google OAuth client redirect must be changed with it.",
+          "pattern": "^https://[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?$",
+          "maxLength": 270,
+          "examples": ["https://console.example.com"]
+        },
+        "TRUSTED_PROXY": {
+          "type": "string",
+          "description": "Exactly 1: the deployment sits behind a load balancer that overwrites X-Forwarded-Host (Vercel does). No other value is accepted.",
+          "enum": ["1"],
+          "examples": ["1"]
+        },
+        "GOOGLE_CLIENT_ID": {
+          "type": "string",
+          "description": "The Google OAuth client ID of the console sign-in (Google Cloud console, APIs and services, Credentials). It appears in the public sign-in URL, so it is not a secret. The client SECRET is a Vercel Sensitive variable and never goes here. Form: <digits>-<letters and digits>.apps.googleusercontent.com.",
+          "pattern": "^[0-9]{6,}-[a-z0-9_-]{5,64}\\.apps\\.googleusercontent\\.com$",
+          "maxLength": 120,
+          "examples": ["1234567890-abcdefghijklmnop.apps.googleusercontent.com"]
+        },
+        "DATABASE_POOLER": {
+          "type": "string",
+          "description": "transaction when DATABASE_URL points at a transaction-mode pooler (port 6543, Supavisor/PgBouncer); direct for a direct connection. Optional: leave the key out and the console uses direct.",
+          "enum": ["transaction", "direct"],
+          "examples": ["transaction"]
+        },
+        "BUS_ALLOWLIST_GUARD": {
+          "type": "string",
+          "description": "true makes account deletion wait until the central event bus allow list entry was removed (D-68). Turn it on only after the central stack has the allow list function and its human step (infra/aws/MIGRATE-CENTRAL.md, 7); turned on earlier, deleting an account is blocked for good. Any other value, or leaving the key out, means off.",
+          "enum": ["true", "false"],
+          "examples": ["false"]
+        },
+        "AWS_PARTITION": {
+          "type": "string",
+          "description": "aws, aws-cn or aws-us-gov. Optional: leave the key out for the commercial partition (aws) or let the queue URL decide. A value that differs from the partition of the queue URL stops the console from starting (D-58).",
+          "enum": ["aws", "aws-cn", "aws-us-gov"],
+          "examples": ["aws"]
+        },
+        "centralOutputs": {
+          "type": "string",
+          "description": "skip: deploy-console does not read the central stack outputs (first installation, before the central stack exists). required: deploy-console must read them and fails when the read role, the stack or a name is missing (closed side). Only skip is implemented in this version; required is accepted by the schema and refused by the deploy until the output reading exists. Changing this value is flagged in the CI summary.",
+          "enum": ["skip", "required"],
+          "examples": ["skip"]
+        }
+      }
+    }
+  }
+}

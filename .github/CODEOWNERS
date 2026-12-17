@@ -4,5 +4,10 @@
 /.github/workflows/  @hkjs96
 /.github/scripts/    @hkjs96
 /.github/CODEOWNERS  @hkjs96
+# 설정 파일과 그 검사기 (D-69): SSO 도메인·콘솔 주소는 PR 한 줄로 바뀌므로 소유자 승인이 필요하다. 스크립트는 위 /.github/scripts/ 규칙에도 걸리지만 이름을 적어 둔다.
+/config/  @hkjs96
+/config/schema.json  @hkjs96
+/.github/scripts/config-check.mjs  @hkjs96
+/.github/scripts/console-config.mjs  @hkjs96
 /.claude/            @hkjs96
 /docs/decisions/     @hkjs96

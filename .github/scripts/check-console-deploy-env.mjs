@@ -9,7 +9,8 @@
 //   GOOGLE_CLIENT_ID   set (Plain: it is public in the sign-in URL)
 //   SSO_ALLOWED_DOMAINS   set, at least one valid plain domain, no wildcard/space/"@" entry (D-55; Plain: domains are not secret)
 //   SSO_ALLOWED_EMAILS   optional; when set (Plain), every entry must be an exact address. Keep it Sensitive/Secret instead and it is not checked here:
-//     Vercel CLI (env pull, which `vercel pull` uses) writes the placeholder "[SENSITIVE]" for a value it cannot return; that and an empty value are skipped.
+//     Vercel CLI (env pull, which `vercel pull` uses): 값은 안 돌아오고 이름은 [SENSITIVE]로 남는다(코드 기준, 첫 배포에서 확인).
+//     The placeholder "[SENSITIVE]" and an empty value are skipped here.
 //   GOOGLE_CLIENT_SECRET, SESSION_SECRET, DATABASE_URL: Sensitive in Vercel, so `vercel pull` does not return them and this check cannot
 //     see them. The console fails closed at run time without them (sign-in unavailable). Not checked here.
 //

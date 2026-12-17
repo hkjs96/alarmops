@@ -2,6 +2,9 @@
 //
 //   node .github/scripts/smoke-console.mjs <https-origin>
 //   node .github/scripts/smoke-console.mjs --env-file <KEY=VALUE file>   # origin = CONSOLE_ORIGIN from that file
+//   add --expect-config: also fail when the login page says Google sign-in is not set up (deploy-console passes this, D-69: the
+//   settings of config/production.json must have reached the deployed console; a missing sign-in setting turns the run red and the
+//   automatic rollback runs)
 //
 // Checks (any failure exits 1, the deploy job turns red):
 //   GET  /login                  200, no mock markers in the page
@@ -51,6 +54,16 @@ export function checkTick(status, body) {
   return [];
 }
 
+/** What apps/console/src/app/login/page.tsx renders when ssoConfig() is not ok (SSO_ALLOWED_DOMAINS, GOOGLE_CLIENT_ID or the secret missing). smoke-config.test.mjs checks the page still has it. */
+export const SSO_NOT_SET_MARKER = 'Google sign-in is not set up in this environment';
+
+/** @param {string} body @returns {string[]} */
+export function checkSsoReady(body) {
+  return body.includes(SSO_NOT_SET_MARKER)
+    ? ['GET /login says Google sign-in is not set up: SSO_ALLOWED_DOMAINS or GOOGLE_CLIENT_ID (config/production.json) or GOOGLE_CLIENT_SECRET did not reach the deployed console']
+    : [];
+}
+
 /** Same nonce twice would mean a cached page (CDN must not cache HTML, infra/aws/README.md). */
 export function nonceOf(csp) {
   return /'nonce-([^']+)'/.exec(csp ?? '')?.[1] ?? null;
@@ -70,11 +83,12 @@ async function get(url, init, tries = 5) {
   throw new Error(`request failed after ${tries} tries: ${last?.cause?.code ?? last?.name ?? 'error'}`);
 }
 
-export async function smoke(origin) {
+export async function smoke(origin, { expectConfig = false } = {}) {
   const base = origin.replace(/\/+$/, '');
   const problems = [];
   const login = await get(`${base}/login`, { method: 'GET' });
   problems.push(...checkLogin(login.status, login.body));
+  if (expectConfig) problems.push(...checkSsoReady(login.body));
   const csp = login.headers.get('content-security-policy');
   problems.push(...checkCsp(csp));
   const again = await get(`${base}/login`, { method: 'GET' });
@@ -87,6 +101,8 @@ export async function smoke(origin) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
+  const expectConfig = args.includes('--expect-config');
+  if (expectConfig) args.splice(args.indexOf('--expect-config'), 1);
   let origin = args[0];
   if (args[0] === '--env-file') origin = parseEnvFile(readFileSync(args[1], 'utf8')).CONSOLE_ORIGIN;
   if (!origin || !/^https:\/\/[^/\s?#]+$/.test(origin)) {
@@ -97,7 +113,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`smoke check of https://${host}`);
   let problems;
   try {
-    problems = await smoke(origin);
+    problems = await smoke(origin, { expectConfig });
   } catch (e) {
     problems = [String(e.message)];
   }

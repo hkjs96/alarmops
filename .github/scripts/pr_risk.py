@@ -37,6 +37,7 @@ ALWAYS_HUMAN = [
     ("infra/customer-stack/**", "customer-facing IAM stack change"),
     ("infra/scripts/rehearsal/**", "rehearsal scripts run against a real account"),
     ("db/**", "database change"),
+    ("config/**", "production settings file and its schema (D-69: SSO domains, console address; the owner approves)"),
 ]
 # Documents that are not low: DECISIONS (decisions are for a person); documents that tests or scripts read (alarm-rules golden
 # test, GO-LIVE / SETUP-PROD-DB checks in infra/test, API-CONTRACT in the engine tests, SETUP-SUPABASE in mask-db-urls);

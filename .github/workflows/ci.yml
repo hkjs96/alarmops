@@ -14,6 +14,7 @@ name: ci
 #   db/sql/**                                      the line above + infra (infra tests read roles.sql)
 #   infra/aws/**, infra/customer-stack/**         engine, infra (engine tests read central*.yaml and the customer template)
 #   infra/** (rest)                                infra
+#   config/**                                      infra (the `config` job checks the file itself on every run)
 #   .github/scripts/**                             infra, db (both run the script tests)
 #   docs/**, root *.md, .env.example,              nothing (docs_only). Exceptions that tests read:
 #     .claude/worktrees/**                         docs/specs/alarm-rules.md -> engine, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra + test,
@@ -136,6 +137,36 @@ jobs:
           python3 -I "$RUNNER_TEMP/pr_risk.py" --head "$HEAD_SHA" --raw "$RUNNER_TEMP/raw.txt" < "$RUNNER_TEMP/name-status.txt" || fail
           exit 0
 
+  # config/production.json against config/schema.json and the secret scan (D-69, issue #333). Runs on every pull request and push to main,
+  # not behind `changes`: a skipped check must never let a bad settings file through. Fails while a CHANGE_ME placeholder is left (a person fills
+  # the values in the PR). No secrets, no AWS, standard-library Node only. The summary warns about SSO domains added compared with main and about a
+  # changed console.centralOutputs; names and domains only, never other values.
+  config:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Schema and secret check of config/production.json
+        run: node .github/scripts/config-check.mjs check config/production.json
+      - name: Warnings against the file on main (job summary)
+        if: ${{ always() }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=-
+          if [ "$EVENT_NAME" = pull_request ] && git show "$BASE_SHA:config/production.json" > "$RUNNER_TEMP/base-production.json" 2>/dev/null; then base="$RUNNER_TEMP/base-production.json"; fi
+          warnings=$(node .github/scripts/config-check.mjs summary "$base" config/production.json || true)
+          if [ -n "$warnings" ]; then
+            { echo "### config/production.json: 확인할 변경"; echo; echo "$warnings"; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::config/production.json에 확인할 변경이 있다(요약 참고)"
+          fi
+
   # Information only (D-60): a commit after the first test-only commit that edits or deletes a test file (one on the base
   # branch, or one added by the test-step commits) is listed as a warning and in the job summary. Adding a new test file is
   # not flagged. Never fails (no label gate). Pull requests only.
@@ -247,7 +278,7 @@ jobs:
       - name: Template structure tests (roles, trust, Deny rules)
         run: python -m unittest discover -s infra/test -v
       - name: Workflow script tests (console deploy environment check, bus allow list)
-        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/preflight-*.test.mjs
+        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/config-check.test.mjs .github/scripts/console-config.test.mjs .github/scripts/smoke-config.test.mjs .github/scripts/config-workflows.test.mjs .github/scripts/preflight-*.test.mjs
 
   e2e:
     needs: changes

@@ -12,7 +12,8 @@ run-name: deploy-console ${{ github.event.workflow_run.head_sha || github.sha }}
 # Gates, in order: trigger (workflow_dispatch, or ci success + push + main + same repository) -> main only -> for
 # workflow_run, the merged commit changed a console path (job `gate`) -> `production` environment (branch main only; the
 # required reviewer is removed by a person in Settings -> Environments -> production, not by this file) -> the pulled
-# production environment passes check-console-deploy-env.mjs -> deploy -> smoke check.
+# production environment passes the overlap check (no variable owned by config/production.json is left in the Vercel project) and
+# check-console-deploy-env.mjs on pull + config values -> deploy -> smoke check.
 # The OIDC/environment name `production` must not change. A workflow_run deploys exactly ci's head_sha (checkout is pinned
 # to it), never a later main. workflow_run runs queue in the `deploy-console` concurrency group.
 #
@@ -24,6 +25,15 @@ run-name: deploy-console ${{ github.event.workflow_run.head_sha || github.sha }}
 # right after the env check, strip-deploy-env.mjs cuts the pulled file down to CONSOLE_ORIGIN, TRUSTED_PROXY and
 # NEXT_PUBLIC_* (the console builds without the rest: CI runs `next build` with none of them). The runtime gets its real
 # variables from the Vercel project. The file is deleted at the end of the job even on failure. Values are never printed.
+#
+# Settings as code (D-69, issue #333): config/production.json (schema: config/schema.json) holds SSO_ALLOWED_DOMAINS, CONSOLE_ORIGIN,
+# TRUSTED_PROXY, GOOGLE_CLIENT_ID, DATABASE_POOLER, BUS_ALLOWLIST_GUARD and AWS_PARTITION. They reach the console as runtime variables
+# of every deployment: `vercel deploy --prebuilt --prod --env NAME`, run by console-config.mjs with Node execFile (no shell); the
+# values are in the child's environment only, never on a command line, never in a log or summary (names only). No `${{ }}` carries
+# a config value into a script. The same names must NOT exist in the Vercel project (Production target; Preview and Development are not
+# touched): the overlap check right after `vercel pull` fails the run before any deploy step. The first run after PR A is expected to
+# fail there once, until a person deletes those variables in Vercel. A rollback (promote of the previous deployment) also restores
+# the settings that deployment was deployed with, so do not mix a settings-only PR with a code PR.
 #
 # Vercel CLI: tools/vercel-cli/package.json (exact version) + package-lock.json (integrity hashes), installed with
 # `npm ci --ignore-scripts` and run from tools/vercel-cli/node_modules/.bin. Not an app dependency.
@@ -78,7 +88,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/scripts/deploy_gate.py deploy-console.yml deploy '^(apps/|packages/|tools/vercel-cli/|package[^/]*\.json$|\.github/workflows/deploy-console\.yml$|\.github/scripts/(check-console-deploy-env|strip-deploy-env|smoke-console|rollback-console)\.mjs$)'
+        run: python3 -I .github/scripts/deploy_gate.py deploy-console.yml deploy '^(apps/|packages/|tools/vercel-cli/|package[^/]*\.json$|\.github/workflows/deploy-console\.yml$|config/|\.github/scripts/(check-console-deploy-env|strip-deploy-env|smoke-console|rollback-console|config-check|console-config)\.mjs$)'
 
   deploy:
     runs-on: ubuntu-24.04
@@ -118,12 +128,19 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: $VERCEL_BIN pull --yes --environment=production
-      # The file Vercel gives the build is the one checked (checked values = deployed values). Names and reasons only.
-      - name: Check the console deploy environment
-        run: node .github/scripts/check-console-deploy-env.mjs .vercel/.env.production.local
+      # Overlap check: right after the pull and before every step that builds, deploys or promotes. A variable that config/production.json
+      # owns must not also exist in the Vercel project (the name decides, [SENSITIVE] included). Names only. See console-config.mjs.
+      - name: Check no config-owned variable is left in Vercel (fails before any deploy step)
+        run: node .github/scripts/console-config.mjs overlap .vercel/.env.production.local
+      # Checked values = pulled values + config values (what the deployed console will really get). Names and reasons only.
+      - name: Check the console deploy environment (pull + config/production.json)
+        run: node .github/scripts/console-config.mjs final-check .vercel/.env.production.local config/production.json
       # Only repository scripts run between pull and here. Now remove every secret before the build runs repo code.
       - name: Strip secrets from the pulled environment
         run: node .github/scripts/strip-deploy-env.mjs .vercel/.env.production.local
+      # The strip left nothing of the two values the build, the smoke check and the rollback read (CONSOLE_ORIGIN, TRUSTED_PROXY): write them from the config. Fails when missing.
+      - name: Write CONSOLE_ORIGIN and TRUSTED_PROXY from the config for the build, smoke check and rollback
+        run: node .github/scripts/console-config.mjs write-env .vercel/.env.production.local config/production.json
       - name: Build (prebuilt output, production), without the token
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
@@ -152,8 +169,11 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
-          # stdout of `vercel deploy` is the deployment URL (not a secret); progress goes to stderr.
-          url=$($VERCEL_BIN deploy --prebuilt --prod)
+          # Schema + secret scan once more right before the deploy (the file is what the checkout at head_sha holds).
+          node .github/scripts/config-check.mjs check config/production.json
+          # console-config.mjs runs `vercel deploy --prebuilt --prod --env NAME ...` with execFile; the values are in the child's
+          # environment only. stdout is the deployment URL (not a secret); progress goes to stderr. No shell tracing, no echo of values.
+          url=$(node .github/scripts/console-config.mjs deploy config/production.json)
           if ! [[ "$url" =~ ^https://[A-Za-z0-9.-]+\.vercel\.app$ ]]; then
             echo "::error::unexpected output from vercel deploy (not a *.vercel.app deployment URL)"
             echo "Deploy output could not be read: the new deployment may already be live. The next steps put the previous one back when one was recorded; otherwise Person: Vercel dashboard -> Deployments -> last good production deployment -> Promote (docs/GO-LIVE.md, 3-6)." >> "$GITHUB_STEP_SUMMARY"
@@ -167,7 +187,7 @@ jobs:
       # still ends RED: a person must know, even when the rollback worked.
       - name: Smoke check
         id: smoke
-        run: node .github/scripts/smoke-console.mjs --env-file .vercel/.env.production.local
+        run: node .github/scripts/smoke-console.mjs --env-file .vercel/.env.production.local --expect-config
       # Part 2. `vercel promote` of the previous production deployment, not `vercel rollback`: rollback turns off
       # auto-assignment of production domains, so the NEXT deploy would not go live and its smoke check would pass against
       # the old one. Promote keeps auto-assignment. Hobby can promote; rollback there only reaches the previous production
@@ -220,6 +240,7 @@ jobs:
           fi
           echo "how=$how" >> "$GITHUB_OUTPUT"
           echo "Production was put back to $PREV_URL with vercel $how. Checking it with the same smoke check next." >> "$GITHUB_STEP_SUMMARY"
+          echo "설정 값도 이전 배포 기준으로 돌아감(config/production.json): 되돌린 배포는 그 배포 때 넣은 설정 값을 그대로 쓴다. 이번 PR의 설정 변경은 적용되지 않은 상태다." >> "$GITHUB_STEP_SUMMARY"
           if [ "$how" = rollback ]; then echo "After a rollback Vercel stops auto-assigning new deployments: Promote a deployment in the dashboard before the next deploy (docs/GO-LIVE.md, 3-6)." >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Smoke check again on the restored deployment
         id: smoke-after
