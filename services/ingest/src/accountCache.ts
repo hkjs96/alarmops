@@ -5,7 +5,8 @@ import type { AccountInfo } from './ports.js';
  * but only for MAX_STALE_MS past expiry (#376). Why: a disabled/purged account is now rejected here (#338), so an unbounded stale
  * "enabled" value would let it through for as long as the DB is down. Past the limit get() throws the lookup error; the caller
  * (EventBridge entry) fails. EventBridge invokes this Lambda asynchronously, so a function error gets only Lambda's async retries
- * (default up to 2) and is then dropped; the rule's retry policy and DLQ cover delivery failures only (#405). 30 min = long enough
+ * (2) and then lands in the failure queue alarmops-ingest-eventbridge-failures with the original event (#405); the rule's retry
+ * policy and DLQ cover delivery failures only. 30 min = long enough
  * to ride out a short DB blip without dropping to retries, short enough to bound the leak.
  * #338: the account state lives in the same entry, so disabling or re-enabling an account takes effect up to one TTL late.
  * Clock is injected for tests.
