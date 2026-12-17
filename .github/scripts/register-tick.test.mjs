@@ -246,6 +246,32 @@ test('CONSOLE_ORIGIN rejected forms (#325): exit != 0, psql not run, reason code
   }
 });
 
+test('CONSOLE_ORIGIN host longer than 253 characters: reason=too_long (#325)', () => {
+  const label = 'a'.repeat(63);
+  const value = `https://${label}.${label}.${label}.${label}.com`;
+  assert.ok(value.length - 'https://'.length > 253);
+  const r = run(fresh(), good({ CONSOLE_ORIGIN: value }));
+  assert.notEqual(r.status, 0);
+  assert.equal(r.calls.length, 0);
+  assert.ok(r.summary.includes('reason=too_long'), r.summary);
+  assert.ok(r.rest.some((l) => l.includes('reason=too_long')));
+  assert.ok(!r.summary.includes(label) && !r.stdout.includes(label), 'value in output');
+});
+
+test('CONSOLE_ORIGIN unset, blank or rejected: summary and log say the earlier registration stays and how to stop it (#325)', () => {
+  const stop = "select cron.unschedule('alarmops-tick')";
+  for (const value of [undefined, '', '   ', 'https://Bad.example.com', 'http://x.example.com', 'https://127.0.0.1']) {
+    const env = { DIRECT_URL: URL_WITH_PORT };
+    if (value !== undefined) env.CONSOLE_ORIGIN = value;
+    const r = run(fresh(), env);
+    const label = JSON.stringify(value);
+    assert.equal(r.calls.length, 0, label);
+    assert.ok(r.summary.includes(stop), `${label}: summary: ${r.summary}`);
+    assert.ok(r.summary.includes('earlier registration'), `${label}: summary: ${r.summary}`);
+    assert.ok(r.rest.some((l) => l.includes('earlier registration')), `${label}: log`);
+  }
+});
+
 test('psql exits 3 and prints the DB host and user on stderr: exit != 0, summary says migrations were applied and the tick was not registered, no psql sentence', () => {
   const sb = fresh();
   const r = run(sb, good({ FAKE_PSQL_EXIT: '3', FAKE_PSQL_STDERR: PSQL_STDERR }));
