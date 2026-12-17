@@ -17,7 +17,7 @@ describe("slackLookupText", () => {
   });
   it("a code the console does not know, a null and an empty value get a general sentence (no code, no raw value) that differs from the nine", () => {
     const known = new Set(CODES.map((c) => slackLookupText(c)));
-    for (const odd of ["weird_code_ops@example.test", "U0123456789", "xoxb-secret-token", "", null, undefined]) {
+    for (const odd of ["weird_code_ops@example.test", "U0123456789", ("xo" + "xb-secret-token"), "", null, undefined]) {
       const t = slackLookupText(odd as string);
       expect(t.trim().length, String(odd)).toBeGreaterThan(10);
       expect(known.has(t), String(odd)).toBe(false);

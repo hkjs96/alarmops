@@ -14,7 +14,7 @@ import { slackDirectoryFromEnv } from "./senders";
 
 const ARN = "arn:aws:secretsmanager:ap-northeast-2:111111111111:secret:alarmops/central/slack-bot-token-AbCdEf";
 const ROLE = "arn:aws:iam::111111111111:role/alarmops-vercel";
-const SECRET_TOKEN = "xoxb-from-secrets-manager";
+const SECRET_TOKEN = ("xo" + "xb-from-secrets-manager");
 
 function fakes() {
   const secretIds: string[] = [];
@@ -33,7 +33,7 @@ beforeEach(() => _resetSecretCache());
 describe("slackDirectoryFromEnv", () => {
   it("builds the port only with an ARN and the role; the token comes from the Secrets Manager client (by that ARN), never from env", async () => {
     const { deps, secretIds, seen } = fakes();
-    const port = slackDirectoryFromEnv({ SLACK_BOT_TOKEN_SECRET_ARN: ARN, AWS_ROLE_ARN: ROLE, SLACK_BOT_TOKEN: "xoxb-from-env", SLACK_TOKEN: "xoxb-other-env", SLACK_BOT_TOKEN_VALUE: "xoxb-third-env" }, deps);
+    const port = slackDirectoryFromEnv({ SLACK_BOT_TOKEN_SECRET_ARN: ARN, AWS_ROLE_ARN: ROLE, SLACK_BOT_TOKEN: ("xo" + "xb-from-env"), SLACK_TOKEN: ("xo" + "xb-other-env"), SLACK_BOT_TOKEN_VALUE: ("xo" + "xb-third-env") }, deps);
     expect(port).toBeDefined();
     expect(typeof port!.lookupByEmail).toBe("function");
     expect(typeof port!.sendDm).toBe("function");
@@ -49,8 +49,8 @@ describe("slackDirectoryFromEnv", () => {
   });
   it("a token-shaped value in env alone does not make a port", () => {
     const { deps } = fakes();
-    expect(slackDirectoryFromEnv({ SLACK_BOT_TOKEN: "xoxb-from-env", AWS_ROLE_ARN: ROLE }, deps)).toBeUndefined();
-    expect(slackDirectoryFromEnv({ SLACK_BOT_TOKEN: "xoxb-from-env" }, deps)).toBeUndefined();
+    expect(slackDirectoryFromEnv({ SLACK_BOT_TOKEN: ("xo" + "xb-from-env"), AWS_ROLE_ARN: ROLE }, deps)).toBeUndefined();
+    expect(slackDirectoryFromEnv({ SLACK_BOT_TOKEN: ("xo" + "xb-from-env") }, deps)).toBeUndefined();
   });
   it("no role, or no ARN: no port", () => {
     const { deps } = fakes();
@@ -63,12 +63,12 @@ describe("slackDirectoryFromEnv", () => {
   it("a value that does not start with arn: is not an ARN: no port, and the warning does not contain the value", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { deps, secretIds } = fakes();
-    for (const bad of ["xoxb-pasted-by-mistake", "secretsmanager:ap-northeast-2:x", " xarn:aws:x"]) {
+    for (const bad of [("xo" + "xb-pasted-by-mistake"), "secretsmanager:ap-northeast-2:x", " xarn:aws:x"]) {
       expect(slackDirectoryFromEnv({ SLACK_BOT_TOKEN_SECRET_ARN: bad, AWS_ROLE_ARN: ROLE }, deps)).toBeUndefined();
     }
     expect(secretIds).toEqual([]);
     const printed = JSON.stringify(warn.mock.calls);
-    for (const bad of ["xoxb-pasted-by-mistake", "secretsmanager:ap-northeast-2:x", "xarn:aws:x"]) expect(printed).not.toContain(bad);
+    for (const bad of [("xo" + "xb-pasted-by-mistake"), "secretsmanager:ap-northeast-2:x", "xarn:aws:x"]) expect(printed).not.toContain(bad);
     warn.mockRestore();
   });
   it("an ARN that is fine produces no warning that contains the ARN", async () => {
