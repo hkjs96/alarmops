@@ -141,6 +141,10 @@ export function narrowedMspContract(make: MakeApiFixture): void {
       const list: AuthContext = { ...root, userId: 'usr_list', customerIds: ['cus_mirae', 'cus_hanbit'] };
       expect((await me(list)).mspWide).toBe(false);
     });
+    it('whole range but not ADMIN (VIEWER, OPERATOR): true, the role is a separate check', async () => {
+      w = await open();
+      for (const role of ['VIEWER', 'OPERATOR'] as const) expect([role, (await me({ ...root, userId: `usr_${role}`, role })).mspWide]).toEqual([role, true]);
+    });
     it('a portal user: false', async () => {
       w = await open();
       expect((await me(USERS.yuna)).mspWide).toBe(false);
