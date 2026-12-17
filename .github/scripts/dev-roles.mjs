@@ -15,15 +15,14 @@
 // output of the apply call (job log only, masked there). The summary holds fixed sentences and the table of checks; the
 // role names alarmops_* are not secret. The check output is parsed here and never copied to the log.
 // Exit: 0 all equal; 1 differences, configuration error, psql failure or malformed check output; 2 bad argument.
-// psql is started without a shell (argument array), so no value is ever parsed as a command.
-import { spawnSync } from 'node:child_process';
-import { accessSync, appendFileSync, constants } from 'node:fs';
-import { delimiter, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+// psql is started without a shell (argument array), so no value is ever parsed as a command, and by its fixed path (/usr/bin/psql,
+// pg-guard.mjs), not from PATH. sslmode disable/allow/prefer is refused unless the host is localhost (#349).
+import { appendFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import * as ROLES from '../../db/scripts/roles-expected.mjs';
+import { isEntry, psqlEnv, resolvePsql, runPsql, sslVerdict } from './pg-guard.mjs';
 
 const SQL_FILE = fileURLToPath(new URL('../../db/sql/roles.sql', import.meta.url));
-const SSL_MODES = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']; // same list as register-tick.mjs
 const PRIVS = ['SELECT', 'INSERT', 'UPDATE'];
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -55,9 +54,18 @@ export function buildChecks(expected = ROLES) {
       }
       add(role, table, 'DELETE', (DELETE_TABLES?.[role] ?? []).includes(table));
       add(role, table, 'TRUNCATE', false);
+      add(role, table, 'REFERENCES', false);
+      add(role, table, 'TRIGGER', false);
     }
     add(role, '(role)', 'BYPASSRLS', true);
     add(role, '(role)', 'SUPERUSER', false);
+    // Role attributes of db/sql/roles.sql; the values are the ones test-roles.mjs asserts (roles-expected.mjs, ROLE_ATTRS).
+    add(role, '(role)', 'LOGIN', expected.ROLE_ATTRS.canlogin);
+    add(role, '(role)', 'CREATEDB', expected.ROLE_ATTRS.createdb);
+    add(role, '(role)', 'CONNECTION LIMIT', true); // rolconnlimit = ROLE_ATTRS.connlimit, the number is in the check SQL
+    // No privilege of the role carries WITH GRANT OPTION (table, column, schema, database, function, type and default-privilege ACLs; not language, foreign data wrapper, foreign server or large object ACLs): the role could pass it on.
+    add(role, '(any object)', 'WITH GRANT OPTION', false);
+    for (const [priv, want] of Object.entries(expected.DATABASE_PRIVS)) add(role, 'database', priv, want);
     // The roles are NOINHERIT and roles.sql does not remove memberships, so a role granted to one of them would not show in
     // has_table_privilege but SET ROLE would still reach it. These rows are what test-roles.mjs asks too.
     add(role, '(role)', 'CREATEROLE', false);
@@ -93,6 +101,11 @@ export function buildCheckSql(checks, expected = ROLES) {
     const role = c.role;
     const t = c.target;
     if (t === '(role)' && c.privilege === 'MEMBER OF ANY ROLE') push('M', role, '', [], c.privilege, t);
+    else if (t === '(role)' && c.privilege === 'CONNECTION LIMIT') {
+      if (!Number.isInteger(expected.ROLE_ATTRS.connlimit)) throw new Error('unexpected connection limit in the expected values');
+      push('L', role, String(expected.ROLE_ATTRS.connlimit), [], c.privilege, t);
+    } else if (t === '(any object)') push('G', role, '', [], c.privilege, t);
+    else if (t === 'database') push('B', role, '', [], c.privilege, t);
     else if (t === '(role)') push('R', role, '', [], c.privilege, t);
     else if (t === 'schema public') push('S', role, '', [], c.privilege, t);
     else if (t === '(other tables)') push('X', role, '', allowedTables[role], c.privilege, t);
@@ -102,7 +115,7 @@ export function buildCheckSql(checks, expected = ROLES) {
       const table = ident(m[1]);
       const tbl = `public."${table}"`;
       const spec = specs[role]?.[table];
-      if (c.privilege === 'DELETE' || c.privilege === 'TRUNCATE') push('D', role, tbl, [], c.privilege, t);
+      if (['DELETE', 'TRUNCATE', 'TRIGGER'].includes(c.privilege)) push('D', role, tbl, [], c.privilege, t);
       else if (m[2] === '(other columns)') push('O', role, tbl, spec[c.privilege.toLowerCase()], c.privilege, t);
       else if (m[2] !== undefined) push('C', role, tbl, [m[2]], c.privilege, t);
       else if (c.expected) push('A', role, tbl, [], c.privilege, t);
@@ -122,8 +135,18 @@ SELECT role || '|' || target || '|' || priv || '|' || CASE WHEN
       WHEN 'N' THEN has_any_column_privilege(role, tbl::regclass, priv)
       WHEN 'D' THEN has_table_privilege(role, tbl::regclass, priv)
       WHEN 'R' THEN COALESCE((SELECT CASE priv WHEN 'BYPASSRLS' THEN r.rolbypassrls WHEN 'SUPERUSER' THEN r.rolsuper
-        WHEN 'CREATEROLE' THEN r.rolcreaterole WHEN 'REPLICATION' THEN r.rolreplication WHEN 'INHERIT' THEN r.rolinherit END
+        WHEN 'CREATEROLE' THEN r.rolcreaterole WHEN 'REPLICATION' THEN r.rolreplication WHEN 'INHERIT' THEN r.rolinherit
+        WHEN 'LOGIN' THEN r.rolcanlogin WHEN 'CREATEDB' THEN r.rolcreatedb END
         FROM pg_roles r WHERE r.rolname = c.role), false)
+      WHEN 'L' THEN COALESCE((SELECT r.rolconnlimit = tbl::int FROM pg_roles r WHERE r.rolname = c.role), false)
+      WHEN 'B' THEN has_database_privilege(role, current_database(), priv)
+      WHEN 'G' THEN EXISTS (SELECT 1 FROM pg_class k, aclexplode(k.relacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_attribute k, aclexplode(k.attacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_namespace k, aclexplode(k.nspacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_database k, aclexplode(k.datacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_proc k, aclexplode(k.proacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_type k, aclexplode(k.typacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
+        OR EXISTS (SELECT 1 FROM pg_default_acl k, aclexplode(k.defaclacl) a WHERE a.is_grantable AND a.grantee = (SELECT r.oid FROM pg_roles r WHERE r.rolname = c.role))
       WHEN 'M' THEN EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = c.role)
       WHEN 'S' THEN has_schema_privilege(role, 'public', priv)
       WHEN 'X' THEN EXISTS (SELECT 1 FROM pg_class k WHERE k.relnamespace = 'public'::regnamespace AND k.relkind IN ('r', 'p') AND k.relname <> ALL (cols)
@@ -176,7 +199,7 @@ const summary = (...lines) => {
 const HEADER = ['| role | target | privilege | expected | actual |', '| --- | --- | --- | --- | --- |'];
 const tableRows = (rows) => rows.map((r) => `| ${r.role} | ${r.target} | ${r.privilege} | ${r.expected} | ${r.actual} |`);
 
-export function main(argv = process.argv.slice(2)) {
+export function main(argv = process.argv.slice(2), { psql: testPsql } = {}) {
   if (argv.length > 1 || (argv.length === 1 && argv[0] !== '--check-only')) {
     console.log('::error::Unknown argument. Usage: dev-roles.mjs [--check-only]');
     return 2;
@@ -219,32 +242,30 @@ export function main(argv = process.argv.slice(2)) {
 
   // ---- configuration ----
   const sslmode = db?.sslmode ?? 'require';
-  if (!db || !SSL_MODES.includes(sslmode)) {
+  const ssl = db ? sslVerdict(sslmode, db.host) : 'invalid';
+  if (ssl === 'weak') {
+    console.log('::error::The sslmode of DIRECT_URL (secret DEV_DIRECT_URL) is below require and the host is not localhost. Nothing was run.');
+    summary('### dev roles', '', 'roles.sql was not run and the privileges were not checked: the sslmode of secret DEV_DIRECT_URL is disable, allow or prefer, and the host is not localhost. Use sslmode=require or stronger (docs/SETUP-SUPABASE.md, step 4). The migrations are not affected.');
+    return 1;
+  }
+  if (ssl !== 'ok') {
     console.log('::error::DIRECT_URL (secret DEV_DIRECT_URL) is missing or is not a valid connection string. Nothing was run.');
     summary('### dev roles', '', 'roles.sql was not run and the privileges were not checked: secret DEV_DIRECT_URL is missing or is not a valid connection string (docs/SETUP-SUPABASE.md, step 4). The migrations are not affected.');
     return 1;
   }
-  // Looked up on PATH without running it (a run of psql must be exactly the ones below).
-  const hasPsql = (process.env.PATH || '').split(delimiter).filter(Boolean).some((d) => {
-    try {
-      accessSync(join(d, 'psql'), constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-  if (!hasPsql) {
+  // The psql of the runner image by its fixed path, never from PATH (pg-guard.mjs).
+  const psql = resolvePsql(testPsql);
+  if (!psql) {
     console.log('::error::psql was not found on the runner. Nothing was run.');
     summary('### dev roles', '', 'roles.sql was not run and the privileges were not checked: psql was not found on the runner. The migrations are not affected.');
     return 1;
   }
-  const env = { ...process.env };
-  for (const n of ['DIRECT_URL', 'DATABASE_URL']) delete env[n];
+  const env = psqlEnv(process.env);
   Object.assign(env, { PGHOST: db.host, PGPORT: db.port, PGUSER: db.user, PGPASSWORD: db.password, PGDATABASE: db.name, PGSSLMODE: sslmode });
 
   // ---- apply ----
   if (!checkOnly) {
-    const a = spawnSync('psql', ['-X', '-v', 'ON_ERROR_STOP=1', '-1', '-f', SQL_FILE], { env, stdio: 'inherit' });
+    const a = runPsql(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-1', '-f', SQL_FILE], { env, stdio: 'inherit' });
     if (a.status !== 0) {
       const code = a.status === null ? 'none' : String(a.status);
       console.log(`::error::roles.sql was not applied (psql exit code ${code}). The migrations were applied. See the log of this step.`);
@@ -261,7 +282,7 @@ export function main(argv = process.argv.slice(2)) {
   // ---- check ----
   const checks = buildChecks();
   const sql = buildCheckSql(checks);
-  const c = spawnSync('psql', ['-X', '-v', 'ON_ERROR_STOP=1', '-q', '-A', '-t', '-F', '|', '-c', sql], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const c = runPsql(psql, ['-X', '-v', 'ON_ERROR_STOP=1', '-q', '-A', '-t', '-F', '|', '-c', sql], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const lead = checkOnly ? 'check only' : 'roles.sql was applied';
   if (c.error || c.status !== 0) {
     // psql's stderr is not copied anywhere: it can name the host and the user.
@@ -293,7 +314,7 @@ export function main(argv = process.argv.slice(2)) {
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntry(import.meta.url, process.argv[1])) {
   let code = 1;
   try {
     code = main();

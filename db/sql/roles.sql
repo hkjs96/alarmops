@@ -100,6 +100,8 @@ GRANT UPDATE ("steps", "completedAt") ON "CustomerOffboarding" TO alarmops_engin
 -- Customer and CloudAccount: only the columns the lookups read (no externalId, no role ARNs).
 GRANT SELECT ("id", "status") ON "Customer" TO alarmops_ingest;
 GRANT SELECT ("id", "customerId", "awsAccountId") ON "CloudAccount" TO alarmops_ingest;
+-- #338: the EventBridge normalizer rejects disabled / purged accounts, so it reads those two flags (no externalId, no writes).
+GRANT SELECT ("disabled", "connectionPurgedAt") ON "CloudAccount" TO alarmops_ingest;
 -- CloudAccount event times (#154): insertRawEvent stamps firstEventAt/lastEventAt (reads them in SET/WHERE, so SELECT too).
 GRANT SELECT ("firstEventAt", "lastEventAt"), UPDATE ("firstEventAt", "lastEventAt") ON "CloudAccount" TO alarmops_ingest;
 GRANT SELECT ON "IntegrationSource", "SeverityMapping", "SuppressionPolicy", "MaintenanceWindow" TO alarmops_ingest;

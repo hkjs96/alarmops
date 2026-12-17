@@ -47,7 +47,7 @@ concurrency:
 # makes later runs skip the step; the job already registered stays. To stop the tick: select cron.unschedule('alarmops-tick');
 #
 # The connection strings are given only to the steps that need them (the check, the Prisma commands, the roles step and the
-# tick step), not to the whole job: `npm ci` runs the install scripts of every dependency and has no use for them.
+# tick step), not to the whole job: `npm ci --ignore-scripts` (below) runs no install script: prisma migrate needs none (checked on a clean install).
 # The `dev` environment must allow the `main` branch only (docs/SETUP-SUPABASE.md, step 4): workflow_dispatch runs the
 # workflow file of whatever branch it is started from. It has no required reviewer (D-59 amendment of 12/15, dev only).
 jobs:
@@ -76,7 +76,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
           DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
         run: node .github/scripts/mask-db-urls.mjs
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Status before
         working-directory: db
         env:

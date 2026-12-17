@@ -34,7 +34,7 @@ export const SPEC = {
     AuditLog: { insert: AUDIT_INSERT_COLUMNS },
   },
   [INGEST]: {
-    Customer: { select: ['id', 'status'] }, CloudAccount: { select: ['id', 'customerId', 'awsAccountId', 'firstEventAt', 'lastEventAt'], update: ['firstEventAt', 'lastEventAt'] },
+    Customer: { select: ['id', 'status'] }, CloudAccount: { select: ['id', 'customerId', 'awsAccountId', 'disabled', 'connectionPurgedAt', 'firstEventAt', 'lastEventAt'], update: ['firstEventAt', 'lastEventAt'] },
     IntegrationSource: { select: ALL, update: ['lastReceivedAt'] }, SeverityMapping: { select: ALL }, SuppressionPolicy: { select: ALL }, MaintenanceWindow: { select: ALL },
     IngestRejection: { insert: ALL }, OffboardResidual: { select: ALL, insert: ALL, update: ['firstAt', 'lastAt', 'count'] },
     RawEvent: { select: ALL, insert: ALL, update: ['decision', 'decisionReason', 'groupId'] },
@@ -65,3 +65,11 @@ export const MONITOR_SPEC = {
   MonitorAlertState: { select: ALL, insert: ALL, update: ['state', 'openedAt', 'lastSentAt'] },
   DigestDelivery: { select: ALL, insert: ALL, update: ['status', 'slackTs', 'providerMessageId', 'sentAt'] },
 };
+
+// Role attributes the three login roles have after db/sql/roles.sql (ALTER ROLE ... LOGIN NOCREATEDB ... CONNECTION LIMIT 20).
+// Read by test-roles.mjs and by .github/scripts/dev-roles.mjs (#349). Keep in step with db/sql/roles.sql.
+export const ROLE_ATTRS = { canlogin: true, createdb: false, connlimit: 20 };
+
+// Database privileges of the three roles. CONNECT and TEMP come from PUBLIC (roles.sql neither grants nor revokes them); CREATE is
+// not here: test-roles.mjs pins it to false.
+export const DATABASE_PRIVS = { CONNECT: true, TEMP: true };

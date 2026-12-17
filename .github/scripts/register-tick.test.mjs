@@ -12,11 +12,11 @@
 //   summary                         -> never holds the console host, DB host, user, password (encoded or decoded) or DIRECT_URL
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, symlinkSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const script = join(root, '.github/scripts/register-tick.mjs');
@@ -52,22 +52,37 @@ const names = ['PGUSER', 'PGPASSWORD', 'PGHOST', 'PGPORT', 'PGDATABASE', 'DIRECT
 const env = {};
 for (const n of names) if (n in process.env) env[n] = process.env[n];
 const calls = fs.existsSync(${JSON.stringify(record)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(record)}, 'utf8')) : [];
-calls.push({ args: process.argv.slice(2), env });
+calls.push({ args: process.argv.slice(2), env, allEnvNames: Object.keys(process.env), home: process.env.HOME, homeEntries: fs.readdirSync(process.env.HOME) });
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(calls));
-if (process.env.FAKE_PSQL_STDERR) process.stderr.write(process.env.FAKE_PSQL_STDERR + '\\n');
-process.exit(Number(process.env.FAKE_PSQL_EXIT || 0));
+// FAKE_PSQL_* are handed over in a file: the script under test gives psql an allow-listed environment only (#370).
+const cfg = fs.existsSync(${JSON.stringify(join(dir,'fake.json'))}) ? JSON.parse(fs.readFileSync(${JSON.stringify(join(dir,'fake.json'))}, 'utf8')) : {};
+if (cfg.FAKE_PSQL_STDERR) process.stderr.write(cfg.FAKE_PSQL_STDERR + '\\n');
+process.exit(Number(cfg.FAKE_PSQL_EXIT || 0));
 `,
   );
   chmodSync(fake, 0o755);
   return { dir, bin, emptyBin, record, summary: join(dir, 'summary.md') };
 }
 
-function run(sb, env, { withPsql = true } = {}) {
+// The fake psql is handed over as an argument of main() by a wrapper module: no environment variable can change the psql path of the
+// entry point (#370). With inject: false the real entry point runs, as in the workflow. PATH holds the fake too.
+function run(sb, envIn, { withPsql = true, inject = true, psqlPath } = {}) {
   writeFileSync(sb.summary, '');
-  const r = spawnSync(process.execPath, [script], {
+  const env = {};
+  const cfg = {};
+  for (const [k, v] of Object.entries(envIn)) (k.startsWith('FAKE_PSQL_') ? cfg : env)[k] = v;
+  writeFileSync(join(sb.dir, 'fake.json'), JSON.stringify(cfg));
+  let args = [script];
+  if (inject) {
+    const w = join(sb.dir, 'wrapper.mjs');
+    const p = psqlPath ?? join(withPsql ? sb.bin : sb.emptyBin, 'psql');
+    writeFileSync(w, `import { main } from ${JSON.stringify(pathToFileURL(script).href)};\nmain({ psql: ${JSON.stringify(p)} });\n`);
+    args = [w];
+  }
+  const r = spawnSync(process.execPath, args, {
     cwd: root,
     encoding: 'utf8',
-    env: { PATH: withPsql ? sb.bin : sb.emptyBin, GITHUB_STEP_SUMMARY: sb.summary, ...env },
+    env: { PATH: sb.bin, GITHUB_STEP_SUMMARY: sb.summary, ...env },
   });
   const calls = existsSync(sb.record) ? JSON.parse(readFileSync(sb.record, 'utf8')) : [];
   const lines = r.stdout.split('\n').filter(Boolean);
@@ -379,4 +394,95 @@ test('ci-changes.sh: docs/API-CONTRACT.md runs engine, test and db', () => {
   const o = Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split('=')));
   const on = Object.keys(o).filter((k) => o[k] === 'true' && k !== 'all' && k !== 'docs_only').sort();
   for (const j of ['engine', 'test', 'db']) assert.ok(on.includes(j), `${j} is off: ${on}`);
+});
+
+// ---- #349: psql path fixed, sslmode floor ----
+const urlFor = (host, q = '') => `postgresql://${USER_ENC}:${PASS_ENC}@${host}:5432/postgres${q}`;
+
+test('#349 psql is not looked up on PATH: a fake psql on PATH without the test injection is never run', () => {
+  const r = run(fresh(), good(), { inject: false });
+  assert.equal(r.calls.length, 0, 'the psql found on PATH was run');
+  assert.notEqual(r.status, 0);
+  assertNoLeakInSummary(r, 'PATH psql');
+});
+
+test('#370 the production entry point runs /usr/bin/psql only: ALARMOPS_TEST_PSQL with GITHUB_ACTIONS unset, empty or false runs no other psql', () => {
+  for (const ga of [undefined, '', 'false', 'true']) {
+    const sb = fresh();
+    const extra = { ALARMOPS_TEST_PSQL: join(sb.bin, 'psql'), ...(ga === undefined ? {} : { GITHUB_ACTIONS: ga }) };
+    const r = run(sb, good(extra), { inject: false });
+    assert.equal(r.calls.length, 0, `the fake psql named by ALARMOPS_TEST_PSQL was run (GITHUB_ACTIONS=${JSON.stringify(ga)})`);
+    assertNoLeakInSummary(r, 'injection variable');
+  }
+});
+
+test('#370 an override that is relative: nothing is run, exit != 0, no fall back to /usr/bin/psql', () => {
+  const r = run(fresh(), good(), { psqlPath: 'psql' });
+  assert.equal(r.calls.length, 0);
+  assert.notEqual(r.status, 0);
+  assert.ok(r.summary.includes('psql was not found on the runner'), r.summary);
+});
+
+test('#370 a symlink to register-tick.mjs still runs main (the entry check compares real paths): no DIRECT_URL gives exit 1', () => {
+  const sb = fresh();
+  const link = join(sb.dir, 'link-register-tick.mjs');
+  symlinkSync(script, link);
+  const r = spawnSync(process.execPath, [link], { cwd: root, encoding: 'utf8', env: { PATH: sb.bin, CONSOLE_ORIGIN: ORIGIN } });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes('::error::DIRECT_URL'), r.stdout);
+});
+
+test('#370 psql gets only the allow list: LD_*, PERL*, PGHOSTADDR, PGSSL* (not MODE), PGSERVICE*, PGOPTIONS, PGPASSFILE are dropped', () => {
+  const sb = fresh();
+  const poison = { HOME: '/home/fixture', LD_PRELOAD: '/x/evil.so', PERL5OPT: '-Mevil', PGHOSTADDR: '203.0.113.9', PGSSLCERT: '/x', PGSERVICE: 's', PGOPTIONS: '-c x=y', PGPASSFILE: '/x', ALARMOPS_TEST_PSQL: '/x' };
+  const r = run(sb, good(poison));
+  assert.equal(r.status, 0, r.stderr + r.summary);
+  assert.ok(r.calls.length > 0);
+  for (const c of r.calls) {
+    for (const n of Object.keys(poison)) assert.ok(!(n in c.env), `${n} reached psql`);
+    assert.ok(!('DIRECT_URL' in c.env) && !('CONSOLE_ORIGIN' in c.env));
+    assert.notEqual(c.home, '/home/fixture');
+    assert.deepEqual(c.homeEntries, [], 'the HOME of psql was not empty');
+    assert.ok(!existsSync(c.home), 'the HOME of psql was not removed after the run');
+    assert.ok(c.allEnvNames.every((n) => ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSSLMODE', 'PGCONNECT_TIMEOUT'].includes(n)), c.allEnvNames.join());
+  }
+});
+
+test('#349 static: register-tick.mjs starts psql through pg-guard.mjs, not by the bare name and not from PATH', () => {
+  const t = read('.github/scripts/register-tick.mjs');
+  assert.ok(!/spawnSync\(\s*['"]psql['"]/.test(t));
+  assert.ok(!/delimiter/.test(t));
+  assert.match(t, /pg-guard\.mjs/);
+});
+
+test('#349 a host that is not localhost with sslmode disable / allow / prefer: exit != 0, psql not run, summary names sslmode and require', () => {
+  for (const mode of ['disable', 'allow', 'prefer']) {
+    const r = run(fresh(), good({ DIRECT_URL: urlFor(DB_HOST, `?sslmode=${mode}`) }));
+    assert.notEqual(r.status, 0, mode);
+    assert.equal(r.calls.length, 0, `psql ran with sslmode=${mode}`);
+    assert.ok(r.summary.includes('sslmode') && r.summary.includes('require'), `${mode}: ${r.summary}`);
+    assertNoLeakInSummary(r, mode);
+  }
+});
+
+test('#349 require / verify-ca / verify-full / no sslmode on a remote host: psql runs (PGSSLMODE as given, require when none)', () => {
+  for (const [q, want] of [['?sslmode=require', 'require'], ['?sslmode=verify-ca', 'verify-ca'], ['?sslmode=verify-full', 'verify-full'], ['', 'require']]) {
+    const sb = fresh();
+    const r = run(sb, good({ DIRECT_URL: urlFor(DB_HOST, q) }));
+    assert.equal(r.status, 0, `${q}: ${r.stderr}${r.summary}`);
+    assert.equal(r.calls.length, 1);
+  }
+});
+
+test('#349 localhost, 127.0.0.1 and [::1] keep sslmode=disable (the CI service container)', () => {
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    const r = run(fresh(), good({ DIRECT_URL: urlFor(host, '?sslmode=disable') }));
+    assert.equal(r.status, 0, `${host}: ${r.stderr}${r.summary}`);
+  }
+});
+
+test('#349 localhost.evil.invalid is not local', () => {
+  const r = run(fresh(), good({ DIRECT_URL: urlFor('localhost.evil.invalid', '?sslmode=disable') }));
+  assert.notEqual(r.status, 0);
+  assert.equal(r.calls.length, 0);
 });

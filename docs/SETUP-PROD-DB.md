@@ -57,7 +57,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 테이블 | 권한 | 이유 |
 |---|---|---|
 | `Customer` | `id`, `status` 열만 읽기 | 정지·해지 고객인지 본다 |
-| `CloudAccount` | `id`, `customerId`, `awsAccountId` 열만 읽기 | 계정 번호로 고객을 찾는다. `externalId`·역할 ARN은 읽지 못한다 |
+| `CloudAccount` | `id`, `customerId`, `awsAccountId`, `disabled`, `connectionPurgedAt` 열만 읽기, `firstEventAt`·`lastEventAt` 읽기·수정 | 계정 번호로 고객을 찾고, 비활성·연결 정리된 계정의 이벤트를 거절한다(#338). 첫·마지막 이벤트 시각을 적는다. `externalId`·역할 ARN은 읽지 못한다 |
 | `IntegrationSource` | 읽기, `lastReceivedAt`만 수정 | 토큰 해시로 출처를 찾고 마지막 수신 시각을 적는다 |
 | `SeverityMapping`, `SuppressionPolicy`, `MaintenanceWindow` | 읽기 | 심각도 표, 억제 정책, 점검 창 |
 | `IngestRejection` | 추가 | 거부한 요청을 기록한다 |
@@ -236,6 +236,12 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
    **확인:** 새 테이블은 이 세 사용자에게 **자동으로 권한이 없다**(기본 권한을 주지 않았다). 반영하지 않으면 해당 Lambda가 `permission denied`로 실패한다.
    **순서:** 마이그레이션과 `roles.sql`이 함께 바뀐 PR(예: 0012, #328)은 **마이그레이션이 먼저**다. `prod-db`(5단계)가 성공해 새 열이 생긴 뒤에 2번을 다시 한다. 순서가 반대면 2번이 `column "busAllowedAt" of relation "CloudAccount" does not exist`처럼 실패한다(DB는 그대로다. 마이그레이션 뒤 다시 실행하면 된다). 개발 DB는 `dev-db`가 이 순서로 자동 실행한다.
    **#328 2부:** 마이그레이션 없음. 병합 뒤 2번을 다시 실행하고 5번으로 확인한다(감시자에 `CustomerOffboarding` 4열 읽기가 더해진다). 다시 실행하기 전에는 요약의 지연 목록만 비고(`digest.overdue_failed`) 기존 요약은 그대로 나간다.
+   **#338 1부:** 마이그레이션 없음. `roles.sql`에 수집의 `CloudAccount.disabled`·`connectionPurgedAt` 읽기가 더해진다. 1부 병합 뒤 main의 `roles.sql`로 2번을 다시 하고(위 1번 그대로) 아래 질의가 둘 다 `t`인지 확인한다. **2부(수집 코드) PR을 병합하기 전에** 결과를 허브에 알린다. 반영 전에 2부가 배포되면 모든 CloudWatch 이벤트 수집이 멈춘다.
+   ```sql
+   select has_column_privilege('alarmops_ingest', 'public."CloudAccount"', 'disabled', 'SELECT') as disabled_select,
+          has_column_privilege('alarmops_ingest', 'public."CloudAccount"', 'connectionPurgedAt', 'SELECT') as purged_select;
+   ```
+   하나라도 `f`이거나 질의가 오류를 내면 2번을 다시 하고 이 질의를 다시 돌린다. 그래도 같으면 2부를 병합하지 않고 허브에 알린다.
    **0012 뒤 확인:** 열 단위 권한은 5번 질의에 안 잡히므로 따로 본다.
    ```sql
    select has_column_privilege('alarmops_engine', 'public."CloudAccount"', 'busAllowedAt', 'UPDATE') as bus_update,
@@ -335,6 +341,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 6단계 2번에서 `relation "…" does not exist` | 5단계가 끝나지 않았다 | 5단계 결과 확인 |
 | 6단계 2번에서 `column "…" of relation "…" does not exist` | 새 열을 더하는 마이그레이션(예: 0012)이 아직 적용되지 않았다. DB는 바뀌지 않았다 | `prod-db`를 먼저 끝내고 2번을 다시 한다(6단계 6번 순서). 개발 DB는 `dev-db`를 Run workflow로 다시 실행한다 |
 | 감시자 로그 `digest.overdue_failed`와 `permission denied`(42501) | #328 2부 뒤 `roles.sql`을 다시 실행하지 않았다. 요약의 ④ 지연 목록만 빈다 | 6단계 2번을 다시 하고 6번의 감시자 확인 질의로 본다. 개발 DB는 `dev-db` 다시 실행 |
+| 수집 eventbridge 로그에 `eventbridge_failed`와 `permission denied`(42501), `CloudAccount` | #338 1부 뒤 `roles.sql`을 다시 실행하지 않았다. 영향: 모든 CloudWatch 이벤트 수집 중단 | 6단계 2번을 다시 하고 6번의 #338 1부 확인 질의로 본다. 개발 DB는 `dev-db` 다시 실행 |
 | 엔진 로그에 `bus.record_failed`와 `permission denied`(42501) | 0012 뒤 `roles.sql`을 다시 실행하지 않았다. 버스 허용 목록 상태 기록만 실패하고 연결 확인 결과·동기화는 그대로다 | 6단계 2번을 다시 하고 6번의 0012 뒤 확인 질의로 본다. 개발 DB는 `dev-db` 다시 실행 |
 | 엔진 로그의 `permission denied for table "AuditLog"`이고 `roles.sql`은 최신 | 엔진 코드가 `AuditLog` INSERT에 `RETURNING`을 썼다(엔진에는 읽기 권한이 없다) | 허브에 알린다(코드 결함). `GRANT SELECT`로 고치지 않는다 |
 | Lambda 로그의 `permission denied for table …`(42501) | 그 사용자의 권한 목록에 없는 테이블·열을 코드가 쓴다 | 허브에 알린다(`roles.sql`·`test-roles.mjs`와 코드를 함께 고친다). 임의로 `GRANT`하지 않는다 |

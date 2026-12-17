@@ -160,6 +160,30 @@ class CiLists(unittest.TestCase):
             self.assertEqual(len(runs), 1, job)
             self.assertIn(".github/scripts/dev-roles.test.mjs", runs[0].split(), job)
 
+    def _realdb_step(self):
+        steps = self.ci["jobs"]["db"]["steps"]
+        found = [(i, s) for i, s in enumerate(steps) if "dev-roles.mjs against the real database" in str(s.get("name", ""))]
+        self.assertEqual(len(found), 1)
+        return steps, found[0][0], str(found[0][1]["run"])
+
+    def test_realdb_step_restores_the_database_on_every_exit(self):
+        """#349: the step revokes a column and grants a membership. A failure in between must not leave them behind."""
+        steps, i, run = self._realdb_step()
+        m = re.search(r"trap\s+(\S+)\s+EXIT", run)
+        self.assertIsNotNone(m, "no `trap <function> EXIT` in the step")
+        fn = m.group(1)
+        body = re.search(re.escape(fn) + r"\(\)\s*\{(.*?)\n\s*\}", run, re.S)
+        self.assertIsNotNone(body, f"function {fn} is not defined")
+        self.assertIn("REVOKE postgres FROM alarmops_monitor", body.group(1))
+        self.assertIn('GRANT SELECT ("steps") ON "CustomerOffboarding" TO alarmops_monitor', body.group(1))
+        first_change = min(run.index(x) for x in ('REVOKE SELECT ("steps")', "GRANT postgres TO alarmops_monitor"))
+        self.assertLess(m.start(), first_change, "the trap is set after the first change to the database")
+
+    def test_realdb_step_is_the_last_step_of_the_db_job(self):
+        steps, i, _ = self._realdb_step()
+        self.assertEqual(i, len(steps) - 1, "a step after the one that revokes grants would run on a changed database if the trap fails")
+        self.assertIn("must stay the last step of this job", CI.read_text(encoding="utf-8"))
+
     def test_infra_job_runs_unittest_discover_over_infra_test(self):
         runs = [str(s.get("run", "")) for s in self.ci["jobs"]["infra"]["steps"]]
         discover = [r for r in runs if "unittest discover" in r]
