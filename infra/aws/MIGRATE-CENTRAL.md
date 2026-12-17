@@ -61,6 +61,7 @@
   - 어디서: 새 계정 AWS 콘솔(서울) → CloudFormation, 스택 `alarmops-central-bootstrap`(SSO, `CAPABILITY_NAMED_IAM`)
   - 누를 것: `infra/aws/central-bootstrap.yaml`로 올린다. 역할 `AlarmOpsBusAllowlist`, 함수 `<ResourcePrefix>-bus-allowlist`가 이 스택에 들어 있다. 배포 역할 정책과 권한 경계도 같은 스택이다(`deploy-role-policy.md` 5절).
   - 확인: 출력에 `BusAllowlistFunctionName`, `BusAllowlistRoleArn`이 있다.
+  - 주의(#135 PR-2b 이후): 템플릿에 신뢰 앵커 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)가 import용으로 들어 있다. `alarmops-central`(PR-3 전 버전)이 같은 이름 역할을 이미 만들므로, **PR-3 병합 전에는 새 계정에서도 이 템플릿을 올리지 않는다**(`central.yaml` 배포가 `AlreadyExists`로 실패한다). 이미 운영 중인 계정은 일반 업데이트가 아니라 GO-LIVE 4-1 H2의 IMPORT 변경 세트만 쓴다. 새 파라미터 `VercelProjectName`은 기본값이 없어 직접 넣는다.
   - 순서: **고객의 `CentralRoleArn` 갱신(2-3)보다 먼저** 한다. 고객 Reader 신뢰가 이 역할 ARN을 이름으로 가리키므로 역할이 없으면 IAM이 고객 스택 갱신을 거부한다(`Invalid principal`).
 - [ ] **GitHub 환경 변수**
   - 어디서: GitHub → Settings → Environments. 환경 `central`, `central-bus`는 이미 있다. 새로 만들지 않는다.

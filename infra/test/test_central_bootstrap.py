@@ -95,7 +95,9 @@ class Renderer:
     def __init__(self, params: dict[str, str]):
         self.p = dict(params)
         self.pseudo = {"AWS::Partition": PARTITION, "AWS::AccountId": ACCOUNT, "AWS::Region": REGION}
-        self.cond = {name: self.expr(c) for name, c in T["Conditions"].items()}
+        self.cond = {}  # filled in order: a condition may use `!Condition <earlier one>`
+        for name, c in T["Conditions"].items():
+            self.cond[name] = self.expr(c)
 
     def bucket_name(self) -> str:
         return f"{self.p['ResourcePrefix']}-central-artifacts-{ACCOUNT}"
@@ -120,6 +122,21 @@ class Renderer:
                 return self.expr(v[0]) == self.expr(v[1])
             if k == "Fn::If":
                 return self.expr(v[1] if self.cond[v[0]] else v[2])
+            # [기존 기대 변경 아님: 렌더러 확장] #135 PR-2b: the trust-anchor roles bring conditions that use these intrinsics.
+            if k == "Fn::Or":
+                return any(self.expr(i) for i in v)
+            if k == "Fn::And":
+                return all(self.expr(i) for i in v)
+            if k == "Fn::Not":
+                return not self.expr(v[0])
+            if k == "Fn::Condition":
+                return self.cond[v]
+            if k == "Fn::Select":
+                return self.expr(v[1])[int(self.expr(v[0]))]
+            if k == "Fn::Split":
+                return self.expr(v[1]).split(v[0])
+            if k == "Fn::Join":
+                return v[0].join(self.expr(v[1]))
             if k == "Fn::Sub":
                 tmpl, local = (v, {}) if isinstance(v, str) else (v[0], {a: self.expr(b) for a, b in v[1].items()})
                 return re.sub(r"\$\{([^}]+)\}", lambda m: local[m.group(1)] if m.group(1) in local else self.ref(m.group(1)), tmpl)
@@ -328,13 +345,18 @@ class CreateOrReuse(unittest.TestCase):
 
     def test_default_creates_everything(self):
         r = Renderer(defaults())
-        self.assertTrue(all(r.cond.values()), r.cond)
+        # [기존 기대 변경] #135 PR-2b: only the Create* conditions are meant (new conditions HasSes/RemediationEnabled/
+        # VercelProviderInThisAccount are not create-or-reuse switches).
+        create = {k: v for k, v in r.cond.items() if k.startswith("Create")}
+        self.assertEqual(set(create), {"CreateGitHubOidcProvider", "CreateVercelOidcProvider", "CreateSamArtifactBucket"})
+        self.assertTrue(all(create.values()), create)
 
     def test_passing_an_existing_value_creates_nothing(self):
         p = defaults()
         p.update({"GitHubOidcProviderArn": OIDC_ARN, "SamArtifactBucketName": "b",
                   "VercelOidcProviderArn": f"arn:{PARTITION}:iam::{ACCOUNT}:oidc-provider/oidc.vercel.com"})
-        self.assertFalse(any(Renderer(p).cond.values()))
+        # [기존 기대 변경] #135 PR-2b: Create* conditions only (see test_default_creates_everything).
+        self.assertFalse(any(v for k, v in Renderer(p).cond.items() if k.startswith("Create")))
 
     def test_bucket_is_private_versioned_encrypted(self):
         p = RES["SamArtifactBucket"]["Properties"]

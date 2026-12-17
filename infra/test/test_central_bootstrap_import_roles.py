@@ -81,6 +81,7 @@ class Ev:
             return [x for x in (self.e(i) for i in n) if x is not NOVALUE]
         return n
 
+    def f_Condition(self, v): return self.cond[v]
     def f_Equals(self, v): return self.e(v[0]) == self.e(v[1])
     def f_Not(self, v): return not self.e(v[0])
     def f_And(self, v): return all(self.e(i) for i in v)
@@ -231,9 +232,29 @@ class RolesAreEquivalent(unittest.TestCase):
         self.assertIn("secret:alarmops/central/slack-bot-token-??????", yaml.dump(BOOT["Resources"]["VercelConsoleRole"]))
 
     def test_no_reference_to_central_resources(self):
+        def refs(n):
+            if isinstance(n, dict):
+                for k, v in n.items():
+                    if k == "Ref":
+                        yield v
+                    elif k in ("Fn::GetAtt", "Fn::ImportValue"):
+                        yield str(v)
+                    else:
+                        yield from refs(v)
+            elif isinstance(n, list):
+                for v in n:
+                    yield from refs(v)
+        allowed = set(BOOT["Parameters"]) | set(BOOT["Resources"]) | {"AWS::Partition", "AWS::Region", "AWS::AccountId", "AWS::NoValue"}
+        central_only = set(CENTRAL["Resources"]) - set(BOOT["Resources"])
+        for r in ROLES:
+            used = set(refs(BOOT["Resources"][r]))
+            with self.subTest(role=r):
+                self.assertEqual(used - allowed, set())
+                self.assertEqual(used & central_only, set())
+        # also Sub variables: ${Name.Attr} or a central logical id inside strings
         text = yaml.dump({r: BOOT["Resources"][r] for r in ROLES})
-        for n in ("CommandsQueue", "EngineDbSecret", "SlackBotTokenSecret", "EngineLogGroup", "ImportValue"):
-            self.assertNotIn(n, text.replace("EngineDbSecretName", ""))
+        for n in ("CommandsQueue.", "EngineDbSecret}", "SlackBotTokenSecret}", "EngineLogGroup", "ImportValue"):
+            self.assertNotIn(n, text)
 
 
 class SharedParametersMatchCentral(unittest.TestCase):

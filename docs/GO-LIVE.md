@@ -616,6 +616,7 @@ http://localhost:3107/auth/dev-login?as=admin
           --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
         ```
      5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. PR-3(역할을 부트스트랩으로 옮김) 전에는 `central.yaml`에서 이 세 역할을 바꾸지 않는다.
+     6. **#135 PR-2b 병합 뒤 경고: 부트스트랩을 "일반 업데이트"하지 않는다.** 이 PR이 `central-bootstrap.yaml`에 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)를 import용으로 더했다. 이 역할은 지금 `alarmops-central` 스택이 갖고 있으므로, 이 템플릿으로 일반 업데이트를 하면 같은 이름 역할을 새로 만들려다 `AlreadyExists`로 실패하고 변경 세트가 롤백된다. 병합 뒤 부트스트랩의 **다음 적용은 H2(IMPORT 변경 세트, #135 PR-3 병합·배포 뒤)뿐**이다. H0(위 절차)을 PR-2b 병합 **전에** 끝낸다. 새 파라미터 `VercelProjectName`은 기본값이 없어 H2에서 명시로 넣는다(`alarmops-central`의 값과 같게). `EngineDbSecretName`·`RemediationExecution`·`SesIdentityArn`·`SesFromAddress`·`VercelTeamSlug`·`VercelOidcProviderArn`도 `alarmops-central`의 현재 값과 같아야 한다(다르면 import한 역할이 라이브와 달라진다).
 
 - [ ] **Vercel 쪽 설정(D-49)**
 
