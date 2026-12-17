@@ -99,6 +99,7 @@ while IFS= read -r -d '' f; do
     packages/api/test/fixtures/offboard-account.command.json) set_flags test e2e e2e_live engine ;;   # alarm-engine test_command_contract.py
     services/alarm-engine/tests/fixtures/offboard-account.command.json) set_flags test engine infra ;; # packages/api sqs-command-publisher test
     tools/vercel-cli/*) set_flags infra ;;                                # infra/test/test_templates.py
+    tools/claude-next/*) set_flags infra ;;                               # the infra job runs tools/claude-next/test/*.test.mjs (#394)
     # Docs folder and root-level markdown/dotfiles: no job checks them. (*.md inside an area follows the area rule.)
     docs/*|.claude/worktrees/*|.env.example) ;;
     apps/*) set_flags test e2e e2e_live ;;

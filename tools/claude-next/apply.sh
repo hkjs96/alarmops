@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 사람이 실행한다(에이전트는 .claude/ 에 쓸 수 없다). #289, #293(1단계), #294(2단계)
+# 사람이 실행한다(에이전트는 .claude/ 에 쓸 수 없다). #289, #293(1단계), #294(2단계), #394(병합 sha 고정)
 # 저장소 루트에서: bash tools/claude-next/apply.sh
 # Windows Git Bash 호환: GNU 전용 옵션 없음, cp -f 만 사용. .claude/settings*.json 은 건드리지 않는다.
 set -euo pipefail
@@ -55,4 +55,5 @@ else
 fi
 echo
 echo "git diff .claude 로 확인하고 커밋하라."
+echo "병합 sha 고정 규칙(#394) 확인: tools/claude-next/README.md 의 '적용 뒤 확인 (사람)' 3·4번."
 echo "(.claude/settings*.json 은 바꾸지 않았다.)"
