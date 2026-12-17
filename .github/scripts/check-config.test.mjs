@@ -75,7 +75,7 @@ const SECRET_SHAPES = {
   'high-entropy': TOKEN32,
   'account-id': `bus-${ACC}`,
   'email': 'someone@example.com',
-  'sso-address': 'https://d-1234abcd.awsapps.com/start',
+  'sso-address': ['https://d-1234abcd.aws', 'apps.com/start'].join(''),
   'externalid-value': 'my-externalid-value',
   'uuid': '123e4567-e89b-12d3-a456-426614174000',
 };
@@ -285,7 +285,7 @@ test('text must equal JSON.stringify(parsed, null, 2) + newline', () => {
 const HOST = {
   'email': { key: 'SES_FROM_ADDRESS', extra: { SES_IDENTITY_ARN: SES_ARN } },
   'url-credentials': { key: 'CONSOLE_ORIGIN' },
-  'sso-address': { key: 'CONSOLE_ORIGIN', value: 'https://d-1234abcd.awsapps.com' },
+  'sso-address': { key: 'CONSOLE_ORIGIN', value: ['https://d-1234abcd.aws', 'apps.com'].join('') },
 };
 for (const [label, shape] of Object.entries(SECRET_SHAPES)) {
   const code = SHAPE_CODE[label];
