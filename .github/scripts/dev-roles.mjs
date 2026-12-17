@@ -197,7 +197,7 @@ const summary = (...lines) => {
 const HEADER = ['| role | target | privilege | expected | actual |', '| --- | --- | --- | --- | --- |'];
 const tableRows = (rows) => rows.map((r) => `| ${r.role} | ${r.target} | ${r.privilege} | ${r.expected} | ${r.actual} |`);
 
-export function main(argv = process.argv.slice(2)) {
+export function main(argv = process.argv.slice(2), { psql: testPsql } = {}) {
   if (argv.length > 1 || (argv.length === 1 && argv[0] !== '--check-only')) {
     console.log('::error::Unknown argument. Usage: dev-roles.mjs [--check-only]');
     return 2;
@@ -252,13 +252,13 @@ export function main(argv = process.argv.slice(2)) {
     return 1;
   }
   // The psql of the runner image by its fixed path, never from PATH (pg-guard.mjs).
-  const psql = resolvePsql();
+  const psql = resolvePsql(testPsql);
   if (!psql) {
     console.log('::error::psql was not found on the runner. Nothing was run.');
     summary('### dev roles', '', 'roles.sql was not run and the privileges were not checked: psql was not found on the runner. The migrations are not affected.');
     return 1;
   }
-  const env = psqlEnv(process.env, ['DIRECT_URL', 'DATABASE_URL']);
+  const env = psqlEnv(process.env);
   Object.assign(env, { PGHOST: db.host, PGPORT: db.port, PGUSER: db.user, PGPASSWORD: db.password, PGDATABASE: db.name, PGSSLMODE: sslmode });
 
   // ---- apply ----

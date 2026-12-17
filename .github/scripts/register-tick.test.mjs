@@ -16,7 +16,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const script = join(root, '.github/scripts/register-tick.mjs');
@@ -48,28 +48,41 @@ function makeSandbox() {
     fake,
     `#!${process.execPath}
 const fs = require('node:fs');
-const names = ['PGUSER', 'PGPASSWORD', 'PGHOST', 'PGPORT', 'PGDATABASE', 'DIRECT_URL', 'DATABASE_URL', 'CONSOLE_ORIGIN', 'ALARMOPS_TEST_PSQL'];
+const names = ['PGUSER', 'PGPASSWORD', 'PGHOST', 'PGPORT', 'PGDATABASE', 'DIRECT_URL', 'DATABASE_URL', 'CONSOLE_ORIGIN'];
 const env = {};
 for (const n of names) if (n in process.env) env[n] = process.env[n];
 const calls = fs.existsSync(${JSON.stringify(record)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(record)}, 'utf8')) : [];
-calls.push({ args: process.argv.slice(2), env });
+calls.push({ args: process.argv.slice(2), env, allEnvNames: Object.keys(process.env) });
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(calls));
-if (process.env.FAKE_PSQL_STDERR) process.stderr.write(process.env.FAKE_PSQL_STDERR + '\\n');
-process.exit(Number(process.env.FAKE_PSQL_EXIT || 0));
+// FAKE_PSQL_* are handed over in a file: the script under test gives psql an allow-listed environment only (#370).
+const cfg = fs.existsSync(${JSON.stringify(join(dir,'fake.json'))}) ? JSON.parse(fs.readFileSync(${JSON.stringify(join(dir,'fake.json'))}, 'utf8')) : {};
+if (cfg.FAKE_PSQL_STDERR) process.stderr.write(cfg.FAKE_PSQL_STDERR + '\\n');
+process.exit(Number(cfg.FAKE_PSQL_EXIT || 0));
 `,
   );
   chmodSync(fake, 0o755);
   return { dir, bin, emptyBin, record, summary: join(dir, 'summary.md') };
 }
 
-// The fake psql is handed over with ALARMOPS_TEST_PSQL (explicit, test-only injection, #349); PATH holds the fake too, but psql is
-// no longer looked up there.
-function run(sb, env, { withPsql = true, inject = true } = {}) {
+// The fake psql is handed over as an argument of main() by a wrapper module: no environment variable can change the psql path of the
+// entry point (#370). With inject: false the real entry point runs, as in the workflow. PATH holds the fake too.
+function run(sb, envIn, { withPsql = true, inject = true, psqlPath } = {}) {
   writeFileSync(sb.summary, '');
-  const r = spawnSync(process.execPath, [script], {
+  const env = {};
+  const cfg = {};
+  for (const [k, v] of Object.entries(envIn)) (k.startsWith('FAKE_PSQL_') ? cfg : env)[k] = v;
+  writeFileSync(join(sb.dir, 'fake.json'), JSON.stringify(cfg));
+  let args = [script];
+  if (inject) {
+    const w = join(sb.dir, 'wrapper.mjs');
+    const p = psqlPath ?? join(withPsql ? sb.bin : sb.emptyBin, 'psql');
+    writeFileSync(w, `import { main } from ${JSON.stringify(pathToFileURL(script).href)};\nmain({ psql: ${JSON.stringify(p)} });\n`);
+    args = [w];
+  }
+  const r = spawnSync(process.execPath, args, {
     cwd: root,
     encoding: 'utf8',
-    env: { PATH: sb.bin, ...(inject ? { ALARMOPS_TEST_PSQL: join(withPsql ? sb.bin : sb.emptyBin, 'psql') } : {}), GITHUB_STEP_SUMMARY: sb.summary, ...env },
+    env: { PATH: sb.bin, GITHUB_STEP_SUMMARY: sb.summary, ...env },
   });
   const calls = existsSync(sb.record) ? JSON.parse(readFileSync(sb.record, 'utf8')) : [];
   const lines = r.stdout.split('\n').filter(Boolean);
@@ -393,26 +406,34 @@ test('#349 psql is not looked up on PATH: a fake psql on PATH without the test i
   assertNoLeakInSummary(r, 'PATH psql');
 });
 
-test('#349 the injection ALARMOPS_TEST_PSQL is ignored on a GitHub runner (GITHUB_ACTIONS=true)', () => {
-  const r = run(fresh(), good({ GITHUB_ACTIONS: 'true' }));
-  assert.equal(r.calls.length, 0, 'the injected psql was run on a runner');
-  assert.notEqual(r.status, 0);
+test('#370 the production entry point runs /usr/bin/psql only: ALARMOPS_TEST_PSQL with GITHUB_ACTIONS unset, empty or false runs no other psql', () => {
+  for (const ga of [undefined, '', 'false', 'true']) {
+    const sb = fresh();
+    const extra = { ALARMOPS_TEST_PSQL: join(sb.bin, 'psql'), ...(ga === undefined ? {} : { GITHUB_ACTIONS: ga }) };
+    const r = run(sb, good(extra), { inject: false });
+    assert.equal(r.calls.length, 0, `the fake psql named by ALARMOPS_TEST_PSQL was run (GITHUB_ACTIONS=${JSON.stringify(ga)})`);
+    assertNoLeakInSummary(r, 'injection variable');
+  }
 });
 
-test('#349 an injected path that is relative: nothing is run, exit != 0', () => {
-  const r = run(fresh(), good({ ALARMOPS_TEST_PSQL: 'psql' }));
+test('#370 an override that is relative: nothing is run, exit != 0, no fall back to /usr/bin/psql', () => {
+  const r = run(fresh(), good(), { psqlPath: 'psql' });
   assert.equal(r.calls.length, 0);
   assert.notEqual(r.status, 0);
+  assert.ok(r.summary.includes('psql was not found on the runner'), r.summary);
 });
 
-test('#349 psql does not receive the injection variable', () => {
+test('#370 psql gets only the allow list: LD_*, PERL*, PGHOSTADDR, PGSSL* (not MODE), PGSERVICE*, PGOPTIONS, PGPASSFILE are dropped', () => {
   const sb = fresh();
-  writeFileSync(join(sb.dir, 'x'), '');
-  const r = run(sb, good());
+  const poison = { LD_PRELOAD: '/x/evil.so', PERL5OPT: '-Mevil', PGHOSTADDR: '203.0.113.9', PGSSLCERT: '/x', PGSERVICE: 's', PGOPTIONS: '-c x=y', PGPASSFILE: '/x', ALARMOPS_TEST_PSQL: '/x' };
+  const r = run(sb, good(poison));
   assert.equal(r.status, 0, r.stderr + r.summary);
-  assert.ok(!r.calls.some((c) => 'ALARMOPS_TEST_PSQL' in c.env));
-  // the fake records only the names it was asked for: check the source of the script as well
-  assert.ok(/ALARMOPS_TEST_PSQL/.test(read('.github/scripts/pg-guard.mjs')));
+  assert.ok(r.calls.length > 0);
+  for (const c of r.calls) {
+    for (const n of Object.keys(poison)) assert.ok(!(n in c.env), `${n} reached psql`);
+    assert.ok(!('DIRECT_URL' in c.env) && !('CONSOLE_ORIGIN' in c.env));
+    assert.ok(c.allEnvNames.every((n) => ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSSLMODE', 'PGCONNECT_TIMEOUT'].includes(n)), c.allEnvNames.join());
+  }
 });
 
 test('#349 static: register-tick.mjs starts psql through pg-guard.mjs, not by the bare name and not from PATH', () => {

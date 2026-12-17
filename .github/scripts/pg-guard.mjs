@@ -19,12 +19,12 @@ const executable = (p) => {
 };
 
 /**
- * The psql to start, or null when there is none. Test-only injection: ALARMOPS_TEST_PSQL (an absolute path) is honoured only when
- * GITHUB_ACTIONS is not "true", so on a runner it is never used, whatever an earlier step wrote into the environment.
+ * The psql to start, or null when there is none. No environment variable changes it. `override` is an argument for code that
+ * imports the entry scripts (the tests pass a fake psql); the entry points called by the workflows never pass one, so they
+ * always run /usr/bin/psql. An override that is not an absolute executable path gives null (no fall back).
  */
-export function resolvePsql(env = process.env) {
-  const injected = env.ALARMOPS_TEST_PSQL;
-  if (injected && env.GITHUB_ACTIONS !== 'true') return isAbsolute(injected) && executable(injected) ? injected : null;
+export function resolvePsql(override) {
+  if (override !== undefined) return typeof override === 'string' && isAbsolute(override) && executable(override) ? override : null;
   return executable(PSQL_PATH) ? PSQL_PATH : null;
 }
 
@@ -37,9 +37,14 @@ export function sslVerdict(sslmode, host) {
   return 'ok';
 }
 
-/** The environment psql is started with: the caller's, without the injection variable. */
-export function psqlEnv(base, drop = []) {
-  const env = { ...base };
-  for (const n of ['ALARMOPS_TEST_PSQL', ...drop]) delete env[n];
+// What psql may inherit. Everything else is dropped: LD_*, PERL*, PGHOSTADDR, PGSSLCERT/PGSSLKEY/PGSSLROOTCERT..., PGSERVICE*,
+// PGOPTIONS, PGPASSFILE and the like can redirect or alter the connection or load code. PATH is fixed, not inherited.
+export const PSQL_ENV_ALLOW = ['HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSSLMODE', 'PGCONNECT_TIMEOUT'];
+export const PSQL_PATH_ENV = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+
+/** The environment psql is started with: the allow list above taken from `base`, and a fixed PATH. */
+export function psqlEnv(base) {
+  const env = { PATH: PSQL_PATH_ENV };
+  for (const n of PSQL_ENV_ALLOW) if (typeof base[n] === 'string') env[n] = base[n];
   return env;
 }

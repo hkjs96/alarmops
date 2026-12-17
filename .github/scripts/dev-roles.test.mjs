@@ -89,10 +89,16 @@ process.exit(Number(cfg.CHECK_EXIT || 0));
   return { dir, bin, emptyBin, record, summary: join(dir, 'summary.md') };
 }
 
-// The fake psql is handed over with ALARMOPS_TEST_PSQL (the explicit, test-only injection of #349). PATH is NOT used to find psql
-// any more: it holds the fake too, so a script that still looks on PATH is caught by the tests of "PATH is ignored".
-function run(envIn, { args = [], withPsql = true, inject = true } = {}) {
-  const sb = makeSandbox();
+// The fake psql is handed over as an argument of main() by a wrapper module (no environment variable can change the psql path of the
+// entry point, #370). With inject: false the real entry point runs, as in the workflow. PATH holds the fake too, so a script that
+// looks on PATH is caught by the tests of "PATH is ignored".
+const wrapperFor = (sb, psqlPath, args) => {
+  const w = join(sb.dir, 'wrapper.mjs');
+  writeFileSync(w, `import { main } from ${JSON.stringify(pathToFileURL(script).href)};\nprocess.exit(main(${JSON.stringify(args)}, { psql: ${JSON.stringify(psqlPath)} }));\n`);
+  return w;
+};
+function run(envIn, { args = [], withPsql = true, inject = true, psqlPath, sb: sbIn } = {}) {
+  const sb = sbIn ?? makeSandbox();
   writeFileSync(sb.summary, '');
   const env = {};
   const cfg = {};
@@ -101,10 +107,11 @@ function run(envIn, { args = [], withPsql = true, inject = true } = {}) {
     else env[k] = v;
   }
   writeFileSync(join(sb.dir, 'fake.json'), JSON.stringify(cfg));
-  const r = spawnSync(process.execPath, [script, ...args], {
+  const entry = inject ? wrapperFor(sb, psqlPath ?? join(withPsql ? sb.bin : sb.emptyBin, 'psql'), args) : script;
+  const r = spawnSync(process.execPath, inject ? [entry] : [entry, ...args], {
     cwd: root,
     encoding: 'utf8',
-    env: { PATH: sb.bin, ...(inject ? { ALARMOPS_TEST_PSQL: join(withPsql ? sb.bin : sb.emptyBin, 'psql') } : {}), GITHUB_STEP_SUMMARY: sb.summary, ...env },
+    env: { PATH: sb.bin, GITHUB_STEP_SUMMARY: sb.summary, ...env },
   });
   const calls = existsSync(sb.record) ? JSON.parse(readFileSync(sb.record, 'utf8')) : [];
   const lines = r.stdout.split('\n').filter(Boolean);
@@ -391,26 +398,48 @@ test('#349 psql is not looked up on PATH: a fake psql on PATH without the test i
   noLeak(r.summary, 'PATH psql');
 });
 
-test('#349 the injection ALARMOPS_TEST_PSQL is ignored on a GitHub runner (GITHUB_ACTIONS=true): the fake is not run', () => {
-  const r = run(good({ GITHUB_ACTIONS: 'true' }));
-  assert.equal(r.calls.length, 0, 'the injected psql was run on a runner');
-  assert.equal(r.status, 1);
-  noLeak(r.summary, 'injection on a runner');
+test('#370 the production entry point runs /usr/bin/psql only: ALARMOPS_TEST_PSQL with GITHUB_ACTIONS unset, empty or false runs no other psql', () => {
+  for (const ga of [undefined, '', 'false', 'true']) {
+    const sb = makeSandbox();
+    const extra = { ALARMOPS_TEST_PSQL: join(sb.bin, 'psql'), ...(ga === undefined ? {} : { GITHUB_ACTIONS: ga }) };
+    const r = run(good(extra), { inject: false, sb });
+    assert.equal(r.calls.length, 0, `the fake psql named by ALARMOPS_TEST_PSQL was run (GITHUB_ACTIONS=${JSON.stringify(ga)})`);
+    noLeak(r.summary, 'injection variable');
+  }
 });
 
-test('#349 an injected path that does not exist or is not absolute: exit 1, "psql was not found on the runner", nothing run', () => {
+test('#370 an override that does not exist or is not absolute is "psql was not found", nothing run, no fall back to /usr/bin/psql', () => {
   const r = run(good(), { withPsql: false });
   assert.equal(r.status, 1);
   assert.ok(r.summary.includes('psql was not found on the runner'), r.summary);
-  const rel = run(good({ ALARMOPS_TEST_PSQL: 'psql' }));
+  const rel = run(good(), { psqlPath: 'psql' });
   assert.equal(rel.status, 1);
   assert.equal(rel.calls.length, 0);
+  assert.ok(rel.summary.includes('psql was not found on the runner'), rel.summary);
 });
 
-test('#349 psql does not receive the injection variable', () => {
-  const r = run(good());
+test('#370 psql gets only the allow list: LD_*, PERL*, PGHOSTADDR, PGSSL* (not MODE), PGSERVICE*, PGOPTIONS, PGPASSFILE and the URLs are dropped', () => {
+  const poison = {
+    LD_PRELOAD: '/x/evil.so', LD_LIBRARY_PATH: '/x', PERL5OPT: '-Mevil', PERL5LIB: '/x', PGHOSTADDR: '203.0.113.9', PGSSLCERT: '/x', PGSSLKEY: '/x',
+    PGSSLROOTCERT: '/x', PGSERVICE: 's', PGSERVICEFILE: '/x', PGOPTIONS: '-c x=y', PGPASSFILE: '/x', DATABASE_URL: URL_FULL, ALARMOPS_TEST_PSQL: '/x',
+    HOME: '/home/fixture', LANG: 'C', LC_ALL: 'C', TMPDIR: '/tmp', PGCONNECT_TIMEOUT: '7',
+  };
+  const r = run(good(poison));
   assert.equal(r.status, 0, r.stderr + r.summary);
-  for (const c of r.calls) assert.ok(!('ALARMOPS_TEST_PSQL' in c.env), 'ALARMOPS_TEST_PSQL reached psql');
+  const allowed = new Set(['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSSLMODE', 'PGCONNECT_TIMEOUT']);
+  assert.ok(r.calls.length > 0);
+  for (const c of r.calls) {
+    for (const n of Object.keys(c.env)) assert.ok(allowed.has(n) || n === 'FAKE_NONE', `${n} reached psql`);
+    assert.equal(c.env.HOME, '/home/fixture');
+    assert.equal(c.env.PGCONNECT_TIMEOUT, '7');
+    assert.notEqual(c.env.PATH, process.env.PATH);
+  }
+});
+
+test('#370 psqlEnv (pg-guard.mjs): allow list only, fixed PATH', async () => {
+  const { psqlEnv, PSQL_PATH_ENV } = await import(pathToFileURL(join(root, '.github/scripts/pg-guard.mjs')).href);
+  const e = psqlEnv({ PATH: '/evil', LD_PRELOAD: 'x', PGHOSTADDR: '1', PGSSLCERT: 'x', PGSERVICE: 'x', PGOPTIONS: 'x', PGPASSFILE: 'x', PGSSLMODE: 'require', PGHOST: 'h', HOME: '/h' });
+  assert.deepEqual(e, { PATH: PSQL_PATH_ENV, PGSSLMODE: 'require', PGHOST: 'h', HOME: '/h' });
 });
 
 test('#349 static: neither script starts psql by the bare name, both use the shared pg-guard.mjs', () => {
