@@ -349,3 +349,150 @@ test('apply.sh copies the read-only hook and the mutate tool', () => {
   }
 });
 
+
+// ---------------- #394: PR 병합은 대상 커밋(sha)을 고정해야 한다 ----------------
+const SHA = 'a'.repeat(40);
+const MERGE = 'repos/hkjs96/alarmops/pulls/392/merge';
+
+test('guard: PR merge API without a pinned sha is blocked (#394)', () => {
+  for (const c of [
+    `gh api -X PUT ${MERGE}`,
+    `gh api --method PUT ${MERGE}`,
+    `gh api --method=PUT ${MERGE}`,
+    `gh api -XPUT ${MERGE}`,
+    `gh api -X put ${MERGE}`,
+    `gh api -X PUT /${MERGE}`,
+    `gh api -X PUT "${MERGE}"`,
+    `gh api ${MERGE} -X PUT`,
+    `gh api -X PUT ${MERGE} -f merge_method=squash`,
+    `gh api -X PUT ${MERGE} -f sha=${SHA.slice(0, 7)}`,
+    `gh api -X PUT ${MERGE} -f sha=`,
+    `gh api -X PUT ${MERGE} -f sha=$HEAD_SHA`,
+    `gh api -X PUT ${MERGE} -f sha=$(git rev-parse HEAD)`,
+    `gh api -X PUT ${MERGE} -f commit_title=sha=${SHA}`,
+    `gh api -X PUT ${MERGE} --input body.json`,
+    `gh api -X "$METHOD" ${MERGE}`,
+    `gh api -X PUT repos/o/r/pulls/$N/merge`,
+    `gh api -X PUT repos/o/r/pulls/392/ccr/auto_merge`,
+    `gh api -X PUT repos/o/r/pulls/392/ccr/auto_merge -f merge_method=squash`,
+    `gh api -X PUT repos/o/r/pulls/392/auto_merge`,
+    `gh api \\\n  -X PUT \\\n  ${MERGE}`,
+    `gh api -X PUT \\\n  ${MERGE} \\\n  -f merge_method=squash`,
+    `gh api --method \\\n  PUT ${MERGE}`,
+    `gh api -X PUT ${MERGE} && echo -f sha=${SHA}`,
+    `echo ok; gh api -X PUT ${MERGE}`,
+    `gh pr merge 392`,
+    `gh pr merge 392 --squash`,
+    `gh pr merge 392 --squash --match-head-commit ${SHA.slice(0, 7)}`,
+  ]) denied(guardBash(c), c);
+});
+
+test('guard: PR merge API with a pinned 40-char sha passes (#394)', () => {
+  for (const c of [
+    `gh api -X PUT ${MERGE} -f sha=${SHA}`,
+    `gh api -X PUT ${MERGE} -F sha=${SHA}`,
+    `gh api -X PUT ${MERGE} -f merge_method=squash -f sha=${SHA}`,
+    `gh api -X PUT ${MERGE} -f sha=${SHA} -f merge_method=squash`,
+    `gh api --method PUT ${MERGE} --field sha=${SHA}`,
+    `gh api --method PUT ${MERGE} --raw-field sha=${SHA}`,
+    `gh api -XPUT ${MERGE} -f sha=${SHA}`,
+    `gh api -X PUT ${MERGE} -f "sha=${SHA}"`,
+    `gh api -X PUT ${MERGE} -f 'sha=${SHA}'`,
+    `gh api -X PUT ${MERGE} -f sha=${SHA.toUpperCase()}`,
+    `gh api \\\n  -X PUT \\\n  ${MERGE} \\\n  -f merge_method=squash \\\n  -f sha=${SHA}`,
+    `gh api -X PUT repos/o/r/pulls/392/ccr/auto_merge -f merge_method=squash -f sha=${SHA}`,
+    `gh pr merge 392 --squash --match-head-commit ${SHA}`,
+    `gh pr merge 392 --squash --match-head-commit=${SHA}`,
+  ]) ok(guardBash(c), c);
+});
+
+test('guard: reads and non-merge calls on pulls are not blocked (#394)', () => {
+  for (const c of [
+    'gh api repos/hkjs96/alarmops/pulls/392',
+    'gh api repos/hkjs96/alarmops/pulls/392 --jq .head.sha',
+    `gh api ${MERGE}`,
+    `gh api ${MERGE} -i`,
+    `gh api -X GET ${MERGE}`,
+    `gh api --method GET ${MERGE}`,
+    `gh api ${MERGE} --jq .merged`,
+    'gh api repos/hkjs96/alarmops/pulls/392/files --paginate',
+    'gh api repos/hkjs96/alarmops/pulls -f title=t -f head=agent/x -f base=main -f body=b',
+    'gh api -X PATCH repos/hkjs96/alarmops/pulls/392 -f title=t',
+    'gh api -X DELETE repos/hkjs96/alarmops/pulls/392/ccr/auto_merge',
+    'gh api -X PUT repos/hkjs96/alarmops/issues/392/labels -f labels[]=gate:ready',
+    'gh pr view 392',
+    'gh pr checks 392',
+    'gh pr list --state merged',
+    'git log --merges origin/main',
+    'git merge --no-ff origin/main',
+  ]) ok(guardBash(c), c);
+});
+
+test('guard: sha rule does not let a separate command supply the sha (#394)', () => {
+  denied(guardBash(`gh api -X PUT ${MERGE}; echo sha=${SHA}`));
+  denied(guardBash(`gh api -X PUT ${MERGE} | cat -f sha=${SHA}`));
+  ok(guardBash(`gh api -X PUT ${MERGE} -f sha=${SHA} && gh api repos/o/r/pulls/392`));
+  ok(guardBash(`gh api repos/o/r/pulls/392 && gh api -X PUT ${MERGE} -f sha=${SHA}`));
+});
+
+// ---------------- #394 review fixes (security [차단] 1, 2 and [권고]) ----------------
+test('guard: -X=PUT and --method=PUT are read as PUT (#394)', () => {
+  for (const c of [`gh api -X=PUT ${MERGE}`, `gh api -X=put ${MERGE}`, `gh api --method=PUT ${MERGE}`, `gh api ${MERGE} -X=PUT -f merge_method=squash`]) denied(guardBash(c), c);
+  ok(guardBash(`gh api -X=PUT ${MERGE} -f sha=${SHA}`));
+  ok(guardBash(`gh api --method=PUT ${MERGE} -f sha=${SHA}`));
+  ok(guardBash(`gh api -X=GET ${MERGE}`));
+});
+
+test('guard: variable or command-substitution path with a possible PUT is blocked unless a literal sha is present (#394)', () => {
+  for (const c of [
+    'P=repos/o/r/pulls/1/merge; gh api -X PUT "$P"',
+    'gh api -X PUT "$P"',
+    'gh api -X PUT $(echo repos/o/r/pulls/1/merge)',
+    'gh api -X PUT `echo repos/o/r/pulls/1/merge`',
+    'gh api -X PUT "repos/o/r/pulls/${N}/merge"',
+    'gh api --method PUT repos/o/r/pulls/$N/merge',
+    'gh api -XPUT "$P" -f merge_method=squash',
+    'gh api -X "$M" "$P"',
+  ]) denied(guardBash(c), c);
+  // decided behaviour: a literal 40-hex sha in the same call lets a variable path through (the pin still holds)
+  ok(guardBash(`gh api -X PUT "$P" -f sha=${SHA}`));
+  ok(guardBash(`P=repos/o/r/pulls/1/merge; gh api -X PUT "$P" -f sha=${SHA}`));
+  // a variable sha does not count
+  denied(guardBash('gh api -X PUT "$P" -f sha=$S'));
+  // no PUT possible: GET or no method with a variable path, or a variable only in a field value or header
+  ok(guardBash('gh api "$P"'));
+  ok(guardBash('gh api -X GET "$P"'));
+  ok(guardBash('gh api -X PUT repos/o/r/issues/1/labels -f "name=$X"'));
+  ok(guardBash('gh api -X POST repos/o/r/issues/1/comments -F body=@"$F"'));
+});
+
+test('guard: GraphQL merge mutations are blocked (#394)', () => {
+  for (const c of [
+    `gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:"X"}) { clientMutationId } }'`,
+    `gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:"X"}) { clientMutationId } }'`,
+    `gh api graphql -F query=@q.graphql -f x=mergePullRequest`,
+  ]) denied(guardBash(c), c);
+  ok(guardBash(`gh api graphql -f query='query { viewer { login } }'`));
+});
+
+// ---------------- #394 review round 2 ----------------
+test('guard: --input on a merge-capable PUT is blocked even with a literal sha (#394)', () => {
+  for (const c of [
+    `gh api -X PUT ${MERGE} --input body.json -f sha=${SHA}`,
+    `gh api --input - -X PUT ${MERGE} -f sha=${SHA}`,
+    `gh api -X PUT "$P" --input=body.json -f sha=${SHA}`,
+    `gh api --method PUT ${MERGE} --input body.json -f sha=${SHA}`,
+  ]) denied(guardBash(c), c);
+  ok(guardBash(`gh api -X PUT ${MERGE} -f sha=${SHA}`));
+  ok(guardBash(`gh api ${MERGE} --input body.json`)); // no PUT: GET with --input is not a merge
+});
+
+test('guard: gh api graphql with a query from @file or --input is blocked (#394)', () => {
+  for (const c of [
+    'gh api graphql -F query=@q.graphql',
+    'gh api graphql -f query=@q.graphql',
+    'gh api graphql --input q.json',
+    'gh api graphql --input -',
+  ]) denied(guardBash(c), c);
+  ok(guardBash(`gh api graphql -f query='query { viewer { login } }'`));
+});

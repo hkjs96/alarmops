@@ -296,3 +296,17 @@ test('every packages/ path read by a .github/scripts/*.test.mjs turns on infra',
   assert.ok(found.some(([, p]) => p === 'packages/core/src/dbTls.ts'), 'preflight-db.test.mjs reads dbTls.ts');
   for (const [n, p] of found) assert.ok(on(run([p])).includes('infra'), `${p} (read by ${n}) must turn on infra`);
 });
+
+// #394: the harness hook tests (tools/claude-next/test) run in the infra job, so a harness change must turn it on.
+test('tools/claude-next turns on infra only (the infra job runs the hook tests)', () => {
+  assert.deepEqual(on(run(['tools/claude-next/hooks/guard.mjs'])), ['infra']);
+  assert.deepEqual(on(run(['tools/claude-next/test/hooks.test.mjs'])), ['infra']);
+  assert.deepEqual(on(run(['tools/claude-next/README.md'])), ['infra']);
+  assert.deepEqual(on(run(['tools/claude-next/apply.sh'])), ['infra']);
+});
+
+test('.claude/hooks and .claude/tools changes include infra (they run everything: unmapped)', () => {
+  for (const f of ['.claude/hooks/guard.mjs', '.claude/hooks/readonly-bash.mjs', '.claude/tools/mutate.mjs']) {
+    assert.ok(on(run([f])).includes('infra'), f);
+  }
+});

@@ -119,6 +119,51 @@ function pushVerdict(cmd) {
   return null;
 }
 
+// PR 병합은 대상 커밋을 고정해야 한다 (#394, D-60): 검수한 커밋과 병합되는 커밋이 다르면 안 된다.
+// `gh api` 호출 하나(따옴표 안 구분자·; | & 줄바꿈 전까지, 줄 잇기는 이어 붙임)의 단어만 본다. 다른 명령이 sha를 대신 채워 주지 못한다.
+// - 병합 경로 pulls/<n>/merge 에 PUT, 또는 pulls/<n>/auto_merge(ccr/ 포함)에 PUT 이면 `-f|-F|--field|--raw-field sha=<40자 16진>`이 있어야 한다.
+//   메서드가 PUT인지 안 보이면($ 등) PUT으로 본다. 경로가 변수·$(…)·백틱이면 병합 경로일 수 있다고 보고, 40자 sha 글자가 같이 없으면 막는다(fail-closed). `gh api graphql`의 mergePullRequest·enablePullRequestAutoMerge도 막는다. 메서드 없음·GET·DELETE(자동 병합 해제)는 통과한다. --input 본문은 안 보이므로 PUT이면 막는다.
+// - `gh pr merge`는 `--match-head-commit <40자>`가 있어야 한다.
+const MERGE_PATH = /(?:^|\/)pulls\/[^\/\s]+\/(?:ccr\/)?(?:merge|auto_merge)(?:[?#]|$)/;
+const SHA40 = /^[0-9a-f]{40}$/i;
+const GH_API = /\bgh(?:\.exe)?\s+api\b/gi;
+const GH_PR_MERGE = /\bgh(?:\.exe)?\s+pr\s+merge\b/gi;
+function mergeWithoutSha(cmd) {
+  for (const m of cmd.matchAll(GH_API)) {
+    const words = pushWords(cmd, m.index + m[0].length);
+    // GraphQL 병합 변이는 sha 고정이 없으므로 막는다.
+    if (words.some((w) => /^graphql$/.test(w)) && words.some((w) => /mergePullRequest|enablePullRequestAutoMerge/.test(w))) return "gh api graphql";
+    // 질의를 파일·표준입력에서 읽으면 글자를 볼 수 없으므로 graphql은 막는다.
+    if (words.includes("graphql") && words.some((w) => w === "--input" || w.startsWith("--input=") || /^(?:query=)?@/.test(w))) return "gh api graphql";
+    // 경로가 변수·$(…)·백틱이면 병합 경로일 수 있다고 본다(fail-closed). 값을 받는 옵션(-f -F -H -q 등)의 값은 경로가 아니다.
+    const VALUE_OPT = /^(?:-[fFHq]|--(?:field|raw-field|header|jq|input|template|hostname|cache|preview))$/;
+    const dynPath = words.some((w, i) => !w.startsWith("-") && /[$`]/.test(w) && !VALUE_OPT.test(words[i - 1] ?? ""));
+    if (!words.some((w) => MERGE_PATH.test(w)) && !dynPath) continue;
+    const methods = [];
+    words.forEach((w, i) => {
+      let v = null;
+      if (w === "-X" || w === "--method") v = words[i + 1] ?? "$";
+      else if (/^-X./.test(w)) v = w.slice(2).replace(/^=/, "");
+      else if (w.startsWith("--method=")) v = w.slice(9);
+      if (v !== null) methods.push(v);
+    });
+    const isPut = methods.some((v) => /^put$/i.test(v) || /[$`{(]/.test(v));
+    if (!isPut) continue;
+    // --input 이 있으면 gh 는 -f 값을 쿼리 문자열로 보내고 본문은 보이지 않으므로 sha 고정이 성립하지 않는다.
+    if (words.some((w) => w === "--input" || w.startsWith("--input="))) return "gh api --input";
+    const pinned = words.some((w, i) =>
+      (/^(?:-[fF]|--(?:raw-)?field)$/.test(w) && /^sha=/.test(words[i + 1] ?? "") && SHA40.test(words[i + 1].slice(4))) ||
+      (/^(?:-[fF]|--(?:raw-)?field=)sha=/.test(w) && SHA40.test(w.slice(w.indexOf("sha=") + 4))));
+    if (!pinned) return "gh api";
+  }
+  for (const m of cmd.matchAll(GH_PR_MERGE)) {
+    const words = pushWords(cmd, m.index + m[0].length);
+    const pinned = words.some((w, i) => (w === "--match-head-commit" && SHA40.test(words[i + 1] ?? "")) || (w.startsWith("--match-head-commit=") && SHA40.test(w.slice(20))));
+    if (!pinned) return "gh pr merge";
+  }
+  return null;
+}
+
 function block(msg) {
   process.stderr.write(`[guard] 차단: ${msg}\n`);
   process.exit(2);
@@ -159,6 +204,8 @@ process.stdin.on("end", () => {
     if (verdict === "main") block("main/master 직접 푸시 금지. agent/ 브랜치에 푸시하고 PR을 만드세요.");
     if (verdict === "force") block("강제 푸시 금지.");
     if (verdict === "opaque") block("푸시 인자에 $·백틱·{·( 가 있어 대상이 안 보입니다. 브랜치 이름을 글자로 쓰세요.");
+    const unpinned = mergeWithoutSha(cmd);
+    if (unpinned) block(`PR 병합은 대상 커밋을 고정해야 합니다(${unpinned}). 검수한 head 커밋을 \`-f sha=<40자>\`(gh pr merge는 \`--match-head-commit <40자>\`)로 주세요. 변수·$(…)는 안 됩니다. 40자 값을 글자로 쓰세요.`);
     for (const [re, msg] of rules) if (re.test(cmd)) block(msg);
     // 접두어가 붙은 이름(project:security 등)도 마지막 조각으로 맞춘다(#301 security 권고).
     const agentName = typeof data.agent_type === "string" ? data.agent_type.split(":").pop() : "";

@@ -26,7 +26,9 @@ export interface StoreFixture<R extends TickRepository = TickRepository> {
 
   // ── seeding after `make` ──
   addContact(c: Contact): Promise<void>;
-  patchContact(id: string, patch: Partial<Pick<Contact, 'active' | 'phoneVerifiedAt' | 'customerId' | 'kind'>>): Promise<void>;
+  patchContact(id: string, patch: Partial<Pick<Contact, 'active' | 'phoneVerifiedAt' | 'customerId' | 'kind' | 'email' | 'slackUserId' | 'emailVerifiedAt'>>): Promise<void>;
+  /** (MemoryApiStore / SqlApiStore only) One Contact row as stored, read back without the API (Dates as ISO strings, absent = null); null when there is none. */
+  contactRow?(id: string): Promise<Record<string, unknown> | null>;
   /** A group as ingest leaves it, with its member alerts (episode state = `member.episodeOpen`). */
   addGroup(g: GroupRow, members: GroupMember[]): Promise<void>;
   setEpisode(alertId: string, open: boolean): Promise<void>;
@@ -96,6 +98,12 @@ export function memoryFixture<S extends MemoryTickStore>(store: S): StoreFixture
     busy: () => false,
     async addContact(c) { store.contacts.set(c.id, { ...c }); },
     async patchContact(id, patch) { Object.assign(store.contacts.get(id)!, patch); },
+    async contactRow(id) {
+      const c = store.contacts.get(id) as unknown as Record<string, unknown> | undefined;
+      if (!c) return null;
+      const cols = ['id', 'kind', 'customerId', 'name', 'email', 'phone', 'slackUserId', 'active', 'emailVerifiedAt', 'phoneVerifiedAt', 'slackVerifiedAt', 'emailVerifiedVia', 'phoneVerifiedVia', 'slackVerifiedVia'];
+      return Object.fromEntries(cols.map((k) => [k, c[k] instanceof Date ? (Number.isNaN((c[k] as Date).getTime()) ? 'Invalid Date' : (c[k] as Date).toISOString()) : (c[k] ?? null)]));
+    },
     async addGroup(g, members) {
       store.groups.set(g.id, structuredClone(g));
       store.members.set(g.id, structuredClone(members));

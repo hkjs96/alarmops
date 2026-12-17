@@ -14,9 +14,10 @@ import { ApiError, decodeCursor, encodeCursor, invalid, isCleanId, isIsoInstant,
 import { SLACK_ID_RE } from './contactsApi.js';
 import { maskEmail } from './peopleApi.js';
 import { busy } from './templatesApi.js';
+import { trySlackAutoLink, type SlackLinkDeps } from './slackLink.js';
 import type { ApiRepository, UserContactLinkFilter, UserFilter, UserPatch, UserRecord, UserStatusValue } from './repo.js';
 
-interface Deps { repo: ApiRepository; now: () => Date }
+interface Deps extends SlackLinkDeps { repo: ApiRepository; now: () => Date }
 
 const ROLES: readonly Role[] = ['VIEWER', 'OPERATOR', 'ADMIN'];
 const STATUSES: readonly UserStatusValue[] = ['PENDING', 'ACTIVE', 'DISABLED'];
@@ -218,6 +219,8 @@ export async function createStaffContact(req: ApiRequest, deps: Deps, id: string
   if (r === 'EMAIL_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', STAFF_EMAIL_TAKEN);
   if (r === 'SLACK_EXISTS') throw new ApiError(409, 'ALREADY_EXISTS', SLACK_TAKEN, { field: 'slackUserId' });
   if (r === 'BUSY') throw busy();
+  // #332: the request is committed. The Slack attempt cannot change the answer (it never throws and has its own time limit).
+  if (r.emailVerified) await trySlackAutoLink(deps, r.contactId, 'staff_add');
   return ok({ contactId: r.contactId, emailVerified: r.emailVerified }, {}, 201);
 }
 

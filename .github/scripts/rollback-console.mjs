@@ -9,7 +9,7 @@
 // is not clearly a Vercel deployment URL (*.vercel.app) is treated as "no previous deployment" (fail closed: the workflow
 // then refuses to guess and tells a person what to do). A previous deployment equal to the new one is also dropped.
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 import { parseEnvFile } from './check-console-deploy-env.mjs';
 
 const ID_RE = /^dpl_[A-Za-z0-9]{8,64}$/;
@@ -40,7 +40,7 @@ export function originFrom(envFileText) {
   return v && /^https:\/\/[^/\s?#]+$/.test(v) ? v : null;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   const [cmd, file, extra] = process.argv.slice(2);
   if (cmd === 'origin') {
     const o = originFrom(readFileSync(file, 'utf8'));

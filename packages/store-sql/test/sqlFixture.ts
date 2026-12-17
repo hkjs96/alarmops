@@ -221,6 +221,10 @@ export async function sqlFixture(db: TestDb, seed: MemoryTickStore, opts: { mspR
     async patchContact(id, patch) {
       for (const [k, v] of Object.entries(patch)) await q(`UPDATE "Contact" SET "${k}" = ${k.endsWith('At') ? '$2::timestamptz' : k === 'kind' ? '$2::"ContactKind"' : '$2'} WHERE "id" = $1`, [id, v instanceof Date ? v.toISOString() : v]);
     },
+    async contactRow(id) {
+      const r = (await q(`SELECT "id", "kind"::text AS "kind", "customerId", "name", "email", "phone", "slackUserId", "active", "emailVerifiedAt", "phoneVerifiedAt", "slackVerifiedAt", "emailVerifiedVia", "phoneVerifiedVia", "slackVerifiedVia" FROM "Contact" WHERE "id" = $1`, [id]))[0];
+      return r ? Object.fromEntries(Object.entries(r).map(([k, v]) => [k, (k.endsWith('At') && v !== null && v !== undefined) ? new Date(v as string | Date).toISOString() : (v ?? null)])) : null;
+    },
     async setEpisode(alertId, open) { await q(`UPDATE "Alert" SET "episodeOpen" = $2, "status" = CASE WHEN $2 THEN 'FIRING'::"AlertStatus" ELSE 'RESOLVED'::"AlertStatus" END WHERE "id" = $1`, [alertId, open]); },
     async revokeWindow(id, at) { await q(`UPDATE "MaintenanceWindow" SET "revokedAt" = $2::timestamptz, "revokedBy" = 'seed' WHERE "id" = $1`, [id, iso(at)]); },
     async patchJob(key, patch) {

@@ -102,6 +102,7 @@ while IFS= read -r -d '' f; do
     docs/SETUP-VERCEL.md) set_flags infra ;;                              # check-config.test.mjs (name table)
     docs/CONFIG-VARIABLES.md) set_flags infra ;;                          # check-config.test.mjs (name table)
     config/*) set_flags infra ;;                                          # check-config.mjs (D-69 config files)
+    tools/claude-next/*) set_flags infra ;;                               # the infra job runs tools/claude-next/test/*.test.mjs (#394)
     # Docs folder and root-level markdown/dotfiles: no job checks them. (*.md inside an area follows the area rule.)
     docs/*|.claude/worktrees/*|.env.example) ;;
     apps/*) set_flags test e2e e2e_live ;;

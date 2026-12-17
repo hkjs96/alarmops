@@ -11,7 +11,7 @@
 //                                body is not the console (e.g. Vercel deployment protection answering): fail.
 // Nothing secret is sent or printed: no credentials are used, and only status codes and rule names are logged.
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 import { parseEnvFile } from './check-console-deploy-env.mjs';
 
 // What a production page must never contain: the mock-mode banner/link, the mock flags, the dev sign-in route.
@@ -85,7 +85,7 @@ export async function smoke(origin) {
   return problems;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   const args = process.argv.slice(2);
   let origin = args[0];
   if (args[0] === '--env-file') origin = parseEnvFile(readFileSync(args[1], 'utf8')).CONSOLE_ORIGIN;

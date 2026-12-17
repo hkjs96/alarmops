@@ -7,7 +7,7 @@
 // needs); the runtime gets its real variables from the Vercel project, not from this file. The console builds without any
 // of the dropped variables (the CI job `test` runs `next build` with none of them). Only names are printed, never values.
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 
 export const KEEP = ['CONSOLE_ORIGIN', 'TRUSTED_PROXY'];
 export const KEEP_PREFIXES = ['NEXT_PUBLIC_']; // public by definition: inlined into the browser bundle
@@ -30,7 +30,7 @@ export function stripEnv(text) {
   return { text: out.length ? out.join('\n') + '\n' : '', kept, dropped };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   const file = process.argv[2];
   if (!file) {
     console.error('usage: strip-deploy-env.mjs <env-file>');
