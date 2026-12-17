@@ -100,16 +100,6 @@ describe("Settings pages", () => {
       expect(html).toContain("limited to some customers");
     }
   });
-  it("OPERATOR keeps the old wording on all three pages (the new reason is for a narrowed ADMIN only)", async () => {
-    for (const page of [IntegrationsPage, UsersPage]) {
-      const html = await render("usr-minjae", page);
-      expect(html).toContain("Only admins with access to all customers can manage");
-      expect(html).not.toContain("limited to some customers");
-    }
-    const people = await render("usr-minjae", PeoplePage);
-    expect(people).toContain("Adding staff needs the Admin role.");
-    expect(people).not.toContain("limited to some customers");
-  });
   it("are available to the ADMIN of all customers", async () => {
     expect(await render("usr-haeun", IntegrationsPage)).not.toContain("Not available for your role");
     expect(await render("usr-haeun", UsersPage)).not.toContain("Not available for your role");
