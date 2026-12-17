@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Card, ConfirmDialog } from "@alarmops/design-system";
-import type { ContactRecord, VerifyChannel } from "@/lib/api/types";
+import type { ContactRecord, CustomerPersonRole, VerifyChannel } from "@/lib/api/types";
 import { callAction } from "@/lib/session-ended";
 import { createContactAction, listContactsAction, verifyBulkAction, verifyContactAction } from "@/app/customers/onboarding-actions";
 import { CHANNEL_NAME, CHANNEL_STATE, onboardingError } from "@/lib/onboarding";
@@ -9,6 +9,11 @@ import { kstDateTime } from "@/lib/format";
 import { ErrorLine, Field, StateChip } from "./ui";
 
 const VERIFIABLE: VerifyChannel[] = ["EMAIL", "SMS"];
+const ROLE_CHOICES: { role: CustomerPersonRole; name: string; about: string }[] = [
+  { role: "PAGEABLE", name: "Pageable (calls, SMS)", about: "Can be called and sent SMS. Can be named in a Call order step." },
+  { role: "NOTIFY_ONLY", name: "Notify only", about: "Gets status e-mail for incidents in their scope. Never called." },
+];
+const ROLE_LABEL: Record<CustomerPersonRole, string> = { PAGEABLE: "Pageable", NOTIFY_ONLY: "Notify only" };
 const hasValue = (c: ContactRecord, ch: VerifyChannel) => c.channels[ch].status !== "NOT_SET";
 
 /**
@@ -22,6 +27,10 @@ export function PeopleStep({ customerId, customerName, contacts, onContacts, can
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  // the API default for a customer person is Notify only: nobody is called by accident
+  const [role, setRole] = useState<CustomerPersonRole>("NOTIFY_ONLY");
+  const [roles, setRoles] = useState<Record<string, CustomerPersonRole>>({});
+  const nameRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
@@ -39,12 +48,15 @@ export function PeopleStep({ customerId, customerName, contacts, onContacts, can
     if (!name.trim()) { setErr("Give the person a name."); return; }
     if (!email.trim() && !phone.trim()) { setErr("Give an e-mail address or a phone number, so there is something to verify."); return; }
     setBusy(true);
-    const r = await callAction(() => createContactAction(customerId, { name: name.trim(), email: email.trim(), phone: phone.trim() }));
+    const r = await callAction(() => createContactAction(customerId, { name: name.trim(), email: email.trim(), phone: phone.trim(), role }));
     setBusy(false);
     if (!r.ok) { setErr(onboardingError(r, "contact")); return; }
     onContacts([...contacts, r.data]);
-    setAdded(`${r.data.name} added to ${customerName}. Their e-mail and number are stored and shown masked.`);
+    setRoles((m) => ({ ...m, [r.data.id]: role }));
+    setAdded(`${r.data.name} added to ${customerName} as ${ROLE_LABEL[role]}, and listed in Call order${role === "PAGEABLE" ? "; paged once a channel is verified" : ""}. Their e-mail and number are stored and shown masked.`);
     setName(""); setEmail(""); setPhone("");
+    setRole("NOTIFY_ONLY"); // not sticky: the next person starts from the safe default
+    nameRef.current?.focus();
   }
 
   async function bulk() {
@@ -60,12 +72,21 @@ export function PeopleStep({ customerId, customerName, contacts, onContacts, can
   return (
     <div className="stack">
       <Card title={`${customerName} · People`}>
-        <p className="sm" style={{ marginTop: 0 }}>The customer’s own people, for notifications and portal sign-in. Verify a channel before anyone is paged on it. Who is paged first is set later in Call order.</p>
+        <p className="sm" style={{ marginTop: 0 }}>The customer’s own people, for notifications and portal sign-in. Verify a channel before anyone is paged on it. The role decides whether the person can be called; who is paged first is set later in Call order.</p>
         <form className="ob-form" onSubmit={(e) => { void add(e); }} noValidate data-testid="contact-form" autoComplete="off">
-          <Field id="ct-name" label="Name"><input id="ct-name" className="inp" data-testid="ct-name" value={name} maxLength={80} autoComplete="off" disabled={!canWrite} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field id="ct-name" label="Name"><input id="ct-name" ref={nameRef} className="inp" data-testid="ct-name" value={name} maxLength={80} autoComplete="off" disabled={!canWrite} onChange={(e) => setName(e.target.value)} /></Field>
           <div className="ob-grid2">
             <Field id="ct-email" label="E-mail"><input id="ct-email" className="inp" data-testid="ct-email" type="email" value={email} autoComplete="off" disabled={!canWrite} onChange={(e) => setEmail(e.target.value)} /></Field>
             <Field id="ct-phone" label="Phone" hint="For example 010-1234-5678."><input id="ct-phone" className="inp" data-testid="ct-phone" type="tel" value={phone} autoComplete="off" disabled={!canWrite} onChange={(e) => setPhone(e.target.value)} /></Field>
+          </div>
+          <div role="radiogroup" aria-labelledby="ct-role-l" className="ob-roles" style={{ display: "grid", gap: 8 }}>
+            <div className="lab" id="ct-role-l" style={{ marginBottom: 0 }}>Role in Call order</div>
+            {ROLE_CHOICES.map((c) => (
+              <label key={c.role} className="ob-cap" data-testid={`ct-role-${c.role}`}>
+                <input type="radio" name="ct-role" value={c.role} checked={role === c.role} disabled={!canWrite} onChange={() => setRole(c.role)} />
+                <span className="t"><b>{c.name}</b><small>{c.about}</small></span>
+              </label>
+            ))}
           </div>
           <div role="status" data-testid="ct-added">{added ? <div className="ob-info">{added}</div> : null}</div>
           {err ? <ErrorLine testid="ct-error">{err}</ErrorLine> : null}
@@ -82,7 +103,7 @@ export function PeopleStep({ customerId, customerName, contacts, onContacts, can
         <div role="status" data-testid="bulk-result">{bulkMsg ? <div className={bulkMsg.tone === "ok" ? "ob-info" : "ob-note"} style={{ marginBottom: 12 }}>{bulkMsg.text}</div> : null}</div>
         {contacts.length ? (
           <ul className="ob-list" data-testid="contact-list">
-            {contacts.map((c) => <ContactItem key={c.id} c={c} canWrite={canWrite} onChanged={reload} />)}
+            {contacts.map((c) => <ContactItem key={c.id} c={c} role={roles[c.id]} canWrite={canWrite} onChanged={reload} />)}
           </ul>
         ) : <p className="sm mut" data-testid="contact-empty">No people yet. You can also do this later from People.</p>}
       </Card>
@@ -101,7 +122,7 @@ export function PeopleStep({ customerId, customerName, contacts, onContacts, can
   );
 }
 
-function ContactItem({ c, canWrite, onChanged }: { c: ContactRecord; canWrite: boolean; onChanged: () => Promise<void> }) {
+function ContactItem({ c, role, canWrite, onChanged }: { c: ContactRecord; role?: CustomerPersonRole; canWrite: boolean; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ tone: "ok" | "err" | "warn"; text: string; ch?: VerifyChannel } | null>(null);
   const [manual, setManual] = useState<VerifyChannel | null>(null);
@@ -132,7 +153,7 @@ function ContactItem({ c, canWrite, onChanged }: { c: ContactRecord; canWrite: b
 
   return (
     <li className="ob-item" data-testid="contact-item" data-name={c.name}>
-      <div className="row"><b>{c.name}</b>
+      <div className="row"><b>{c.name}</b>{role ? <span className="pill" data-testid="contact-role">{ROLE_LABEL[role]}</span> : null}
         <span className="mono sm" data-testid="contact-email">{c.emailMasked ?? ""}</span><span className="mono sm" data-testid="contact-phone">{c.phoneMasked ?? ""}</span></div>
       {VERIFIABLE.filter((ch) => hasValue(c, ch)).map((ch) => {
         const s = c.channels[ch];

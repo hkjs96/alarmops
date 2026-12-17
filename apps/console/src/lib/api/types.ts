@@ -146,7 +146,7 @@ export interface IncidentCounts {
    * the menu badge, the tree, the tiles, the "Outside this view" line. API-CONTRACT §8.0: counts.open + outside.open = the badge.
    */
   open: number;
-  /** Tile sub-lines (§8.1 `counts.meta`): optional, the API does not send them yet — the tiles show "—" / 0 */
+  /** Tile sub-lines (§8.1 `counts.meta`): optional, the API does not send them yet — a tile line without its value shows "—", never 0 */
   meta?: {
     triggeredSev1: number;
     oldestTriggeredAt: string | null;

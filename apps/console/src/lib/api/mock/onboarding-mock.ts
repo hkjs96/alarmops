@@ -138,6 +138,8 @@ type OnboardingApi = Pick<ConsoleApi, "createCustomer" | "getCustomer" | "listPr
   /** a customer's people; the MSP staff (kind INTERNAL) are answered by people-mock.ts */
   listContacts(q: { customerId: string; needsAction?: boolean }): ReturnType<ConsoleApi["listContacts"]>;
   createContact(b: NewContactInput): ReturnType<ConsoleApi["createContact"]>;
+  /** a customer person that POST /customers/{id}/responders made (paging-mock): the same Contact, so the wizard can send its links. Values stay here, masked on the way out. */
+  adoptContact(c: { id: string; customerId: string; name: string; email?: string; phone?: string }): void;
 };
 
 const maskEmail = (e: string) => { const [l, d] = e.split("@"); return `${l![0]}•••@${d}`; };
@@ -379,6 +381,15 @@ export function createOnboardingApi(x: Ctx): OnboardingApi {
       };
       s.contacts.push(c);
       return contactView(c);
+    },
+    adoptContact({ id, customerId, name, email, phone }) {
+      if (s.contacts.some((k) => k.id === id)) return;
+      const set = (v: boolean): ContactChannelInfo => (v ? { status: "UNVERIFIED" as ChannelState, via: null, at: null, expiresAt: null } : none());
+      s.contacts.push({
+        id, kind: "CUSTOMER", name, active: true, emailMasked: email ? maskEmail(email) : null, phoneMasked: phone ? maskPhone(phone) : null, hasSlack: false,
+        channels: { EMAIL: set(Boolean(email)), SMS: set(Boolean(phone)), VOICE: set(Boolean(phone)), SLACK: none() }, needsAction: true, canReveal: false, revealRequiresReason: true,
+        customerId, email, phone, meta: {},
+      });
     },
     async verifyContact(id, b) {
       x.need("ADMIN");
