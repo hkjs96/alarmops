@@ -121,7 +121,8 @@ fallback text는 "{이모지} {제목} — {상태} · 리소스 · 체인 · �
 
 ## 9. 채널 확인 상태
 
-**R9-1. Contact는 채널(slack/email/phone)마다 `*VerifiedAt`과 `*VerifiedVia`를 가진다.** Via 값은 code, link, sso, slack-lookup, `admin:<이름>` 중 하나다. 주소가 바뀌면 확인 상태를 초기화한다.
+**R9-1. Contact는 채널(slack/email/phone)마다 `*VerifiedAt`과 `*VerifiedVia`를 가진다.** Via 값은 code, link, sso, slack-lookup, EMAIL_LOOKUP, `admin:<이름>` 중 하나다. 주소가 바뀌면 확인 상태를 초기화한다.
+새 구현에서 바꿀 점: D-66 12/17 보충: 봇이 `users.lookupByEmail`로 찾고 DM 1통이 성공했을 때만 `slackVerifiedVia=EMAIL_LOOKUP`. 레거시 `slack-lookup` 값은 새 구현에서 쓰지 않는다.
 근거: `AH prisma/schema.prisma:380-392`.
 
 **R9-2. 관리자가 대신 확인하는 방법은 두 가지다.**

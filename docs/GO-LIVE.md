@@ -93,7 +93,7 @@
    - 누가 답하나: 그 워크스페이스에 앱을 설치할 수 있는 관리자.
 2. MSP 공용 채널 이름을 정한다. 매일 10:00 요약이 이 채널로 간다(D-46).
    - 채널이 없으면 Slack에서 만든다.
-3. Slack 앱을 누가 만들지 정한다. 봇 토큰 스코프는 `chat:write` 하나다(D-66). 설치와 토큰 넣기는 5-2에서 한다.
+3. Slack 앱을 누가 만들지 정한다. 봇 토큰 스코프는 `chat:write`, `users:read`, `users:read.email`이다(D-66, 12/17 보충). 설치와 토큰 넣기는 5-2에서 한다.
 4. 허브에 말할 것: 워크스페이스 이름, 채널 이름, 앱을 만들 사람.
    - 말하지 않을 것: 봇 토큰. 5단계에서 직접 넣는다. 서명 비밀(Signing Secret)은 이번에는 넣지 않는다(버튼·상호작용 B6은 후속). 채널 멤버는 전 고객 범위 ADMIN·OPERATOR만 둔다(5-2의 5번).
 
@@ -1033,15 +1033,18 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
         scopes:
           bot:
             - chat:write
+            - users:read
+            - users:read.email
       settings:
         org_deploy_enabled: false
         socket_mode_enabled: false
         token_rotation_enabled: false
       ```
       - `token_rotation_enabled: false`는 바꾸지 않는다. 켜면 토큰이 12시간마다 만료되는데 콘솔·감시자는 갱신하지 않아 알림이 멈춘다.
-   3. "Review your app"에서 **What it can do in Slack (1)**이 `chat:write`(Post messages) 하나이고 **What it can respond to (0)**인지 보고 **Create and Install** → 설치 창에서 워크스페이스 확인 → **허용**(Allow). 워크스페이스가 관리자 승인을 요구하면 승인 요청이 나간다. 승인된 뒤 앱 설정의 **Install App**에서 다시 설치한다.
+   3. "Review your app"에서 **What it can do in Slack (3)**이 `chat:write`(Post messages)·`users:read`·`users:read.email`이고 **What it can respond to (0)**인지 보고 **Create and Install** → 설치 창에서 워크스페이스 확인 → **허용**(Allow). 워크스페이스가 관리자 승인을 요구하면 승인 요청이 나간다. 승인된 뒤 앱 설정의 **Install App**에서 다시 설치한다.
    - 확인: 앱 설정 → **OAuth & Permissions** → **OAuth Tokens**에 Bot User OAuth Token(`xoxb-`로 시작)이 보인다. **Copy**로 복사해 3번에서만 쓴다(채팅·파일에 붙이지 않는다).
    - 스코프를 나중에 바꾸면 다시 설치해야 하고 토큰이 바뀔 수 있다. 바뀌면 3번을 다시 한다.
+   - **이미 설치한 앱(#332, 직원 Slack 자동 연결)**: 앱 설정 → **OAuth & Permissions** → Bot Token Scopes에 `users:read`, `users:read.email`을 더한다 → 위쪽 안내 배너의 **Reinstall to Workspace**를 누르고 허용한다 → 토큰이 바뀌었으면 3번을 다시 한다. 이 작업 전에는 "Find in Slack"이 `missing_scope`로 실패한다(아래 표).
 3. **봇 토큰 넣기.** Secrets Manager(서울) → 비밀 `alarmops/central/slack-bot-token` → **비밀 값 검색**(또는 **비밀 값 설정**) → **편집** → **일반 텍스트**에 토큰만 붙이고 저장한다(4-4와 같은 화면). 터미널을 쓰면 토큰이 명령 기록에 남지 않게 한다.
    ```bash
    aws sso login --profile dev
@@ -1149,8 +1152,9 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 경보 `alarmops-monitor-watcher-errors`가 ALARM인데 메일이 안 옴 | `AlarmTopicArn`이 비었거나 구독 미확인이다. 5-2의 1번. 주제는 Slack·SES가 아닌 이메일 구독이어야 한다 |
 | 5-2를 다 했는데도 경보가 5분 넘게 ALARM | 위 `monitor.` 로그 중 하나를 찾아 해당 행을 따른다. 로그 그룹에 아무것도 없으면 `deploy-central`이 성공했는지(4-3), 함수 `alarmops-monitor-watcher`가 있는지 본다 |
 | 시험 버튼을 누르자 "Slack is not set up on the server yet (no bot token), so nothing was sent. …" | 콘솔에 Slack 발송기가 없다. Vercel의 `SLACK_BOT_TOKEN_SECRET_ARN`(ARN 모양)·`AWS_ROLE_ARN`을 넣고 콘솔을 다시 배포했는지 본다(5-2의 9번, 4-5) |
-| 시험 결과가 "The test message was not sent: Slack is not set up on the server yet (no bot token)." | 콘솔에 발송기는 있지만 토큰을 쓰지 못했다. 봇 토큰 비밀 값이 비었거나(5-2의 3번), Slack이 토큰을 거부했다(무효·폐기·`chat:write` 없음: 5-2의 2번에서 다시 설치하고 새 토큰을 3번으로 넣는다) |
+| 시험 결과가 "The test message was not sent: Slack is not set up on the server yet (no bot token)." | 콘솔에 발송기는 있지만 토큰을 쓰지 못했다. 봇 토큰 비밀 값이 비었거나(5-2의 3번), Slack이 토큰을 거부했다(무효·폐기·필요한 스코프 없음: 5-2의 2번에서 다시 설치하고 새 토큰을 3번으로 넣는다) |
 | 시험 결과가 "…the channel ID is not valid…" | 채널 ID가 틀렸거나 **봇이 그 채널에 초대되지 않았다**(Slack이 같은 오류로 답한다). 5-2의 4번 `/invite` 뒤 1분 기다려 다시 시험한다 |
+| People의 "Find in Slack" 결과·감사 `contact.slack_link_failed`의 reason이 `missing_scope` | 봇 토큰에 `users:read.email` 등이 없다(범위를 더하기 전에 설치한 토큰). 5-2에서 범위를 더하고 재설치한 뒤 토큰이 바뀌었으면 3번을 다시 한다 |
 | 시험 결과가 "…Slack refused it…" | 그 밖의 거부. 채널 ID와 봇 초대(5-2의 4번)를 확인하고, 계속되면 허브에 시각을 알린다 |
 
 ## 6단계 — 알람 자동 생성 [에이전트]

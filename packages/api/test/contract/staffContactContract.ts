@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Contact } from '@alarmops/core';
-import type { MemoryApiStore, AuthContext } from '../../src/index.js';
+import type { ApiDeps, MemoryApiStore, AuthContext } from '../../src/index.js';
 import { USERS, body } from '../helpers.js';
 import { cworld, type CWorld, type MakeApiFixture } from './apiContract.js';
 
@@ -33,7 +33,7 @@ export const HOLDER_SLACK = 'U0HOLDER1';
 
 const icontact = (id: string, name: string, extra: Partial<Contact> = {}): Contact => ({ id, name, kind: 'INTERNAL', customerId: null, active: true, email: `${id}@elsewhere.example`, phone: null, slackUserId: null, ...extra });
 
-export async function sworld(make: MakeApiFixture): Promise<CWorld> {
+export async function sworld(make: MakeApiFixture, deps: Partial<ApiDeps> = {}): Promise<CWorld> {
   return cworld(make, (s: MemoryApiStore) => {
     const user = (id: string, name: string, email: string, role: 'ADMIN' | 'OPERATOR' | 'VIEWER', extra: { status?: 'ACTIVE' | 'PENDING' | 'DISABLED'; googleSub?: string | null; contactId?: string | null; customerId?: string | null } = {}) =>
       s.users.set(id, { id, name, email, role, contactId: extra.contactId ?? null, customerId: extra.customerId ?? null, status: extra.status ?? 'ACTIVE', googleSub: extra.googleSub ?? null });
@@ -59,7 +59,7 @@ export async function sworld(make: MakeApiFixture): Promise<CWorld> {
     s.contacts.set('ct_cust2', { id: 'ct_cust2', kind: 'CUSTOMER', customerId: 'cus_mirae', name: 'New Cust', active: true, email: 'newcust@msp.example', phone: null, slackUserId: null });
     s.contacts.set('ct_stray', icontact('ct_stray', 'Stella Stray', { email: 'Stray@MSP.example' }));
     s.contacts.set('ct_holder', icontact('ct_holder', 'Hugo Holder', { slackUserId: HOLDER_SLACK }));
-  });
+  }, deps);
 }
 
 const staffContact = (w: CWorld, who: AuthContext | null, userId: string, b?: unknown, headers?: Record<string, string>) =>
