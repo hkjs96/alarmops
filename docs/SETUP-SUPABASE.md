@@ -78,7 +78,7 @@
    ?pgbouncer=true&connection_limit=1
    ```
    - 주소에 이미 `?`가 있으면 `?` 대신 `&`로 이어 붙인다.
-4. `DIRECT_URL`(포트 5432)에는 아무것도 붙이지 않는다.
+4. `DIRECT_URL`(포트 5432)에는 아무것도 붙이지 않는다(`sslmode`가 없으면 `require`로 본다). `sslmode`를 직접 넣었다면 `require` 이상이어야 한다. `disable`·`allow`·`prefer`면 `dev-db`가 거부한다.
 5. 완성한 두 주소를 비밀번호 관리자에 같이 저장한다.
 
 > **참고** "Direct connection"이라고 적힌 주소(`db.<프로젝트ID>.supabase.co`)도 포트가 5432다. 하지만 IPv6 전용이라 GitHub Actions에서는 접속이 안 된다. `DIRECT_URL`에는 Session 방식 주소를 쓴다.
@@ -92,7 +92,7 @@
    - 어디서: `dev` 환경 화면의 **Environment secrets** → **Add environment secret**
    - 값: 이름은 글자 그대로여야 한다.
      - `DEV_DATABASE_URL` : 3단계의 `DATABASE_URL` (포트 6543, 끝에 `?pgbouncer=true&connection_limit=1`)
-     - `DEV_DIRECT_URL` : 3단계의 `DIRECT_URL` (포트 5432)
+     - `DEV_DIRECT_URL` : 3단계의 `DIRECT_URL` (포트 5432). `sslmode`를 넣었다면 `require` 이상
 3. 필수 승인자는 **두지 않는다**(D-59 개정 12/15, 개발 DB 한정).
    - 어디서: 같은 화면의 **Required reviewers**(필수 승인자). 켜져 있으면 체크를 끄고 저장한다.
    - 효과: `db/prisma/`나 `db/sql/roles.sql`·`db/sql/tick-cron.sql` 변경이 main에 병합되면 `dev-db`가 승인 없이 바로 개발 DB에 적용된다.
