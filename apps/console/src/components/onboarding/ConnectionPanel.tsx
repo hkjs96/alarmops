@@ -79,7 +79,7 @@ export function ConnectionPanel({ customerName, account, status, central, canWri
       {disabled ? (
         <Card title="Disabled account: no connection work">
           <p className="sm" style={{ margin: 0 }} data-testid="disabled-note">
-            Disabled account: no connection work. {customerName}’s AWS account <b className="mono">{account.awsAccountId}</b> is disabled (its customer was terminated), so there is no kit to send, no stack to create and no check to run.
+            Disabled account: no connection work. {customerName}’s AWS account <b className="mono">{account.awsAccountId}</b> is disabled, so there is no kit to send, no stack to create and no check to run.
           </p>
         </Card>
       ) : null}
