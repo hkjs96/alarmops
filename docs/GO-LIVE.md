@@ -380,7 +380,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 <!-- include: docs/SETUP-GOOGLE-SSO.md 1 -->
 
-그다음 **설정 파일 PR**을 한다(아래 1~6번은 **처음 설치용**이다. 이미 개발 환경이 돌고 있으면 값 채우기는 PR #384에서 한다. 6번의 병합 뒤 순서만 따른다). 사람이 정하지만 비밀이 아닌 값(`SSO_ALLOWED_DOMAINS`, `CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `GOOGLE_CLIENT_ID`, `DATABASE_POOLER`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)은 Vercel이 아니라 저장소의 `config/production.json`에 두고, 배포가 콘솔에 넣는다. 값을 바꾸려면 config/production.json의 `<키>`를 고치는 PR을 낸다. 지금 파일에는 자리표시자 `CHANGE_ME`가 들어 있어서 CI가 일부러 실패한다. 아래 순서로 채운다(본인 PC, Git Bash).
+그다음 **설정 파일 PR**을 한다(아래 1~6번은 **처음 설치용**이다. 이미 개발 환경이 돌고 있으면 설정 파일 값은 #333 PR A에서 이미 채웠다. 병합 뒤 순서는 6번과 바로 아래 첫 번째 참고 상자를 따른다). 사람이 정하지만 비밀이 아닌 값(`SSO_ALLOWED_DOMAINS`, `CONSOLE_ORIGIN`, `TRUSTED_PROXY`, `GOOGLE_CLIENT_ID`, `DATABASE_POOLER`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)은 Vercel이 아니라 저장소의 `config/production.json`에 두고, 배포가 콘솔에 넣는다. 값을 바꾸려면 config/production.json의 `<키>`를 고치는 PR을 낸다. 지금 파일에는 자리표시자 `CHANGE_ME`가 들어 있어서 CI가 일부러 실패한다. 아래 순서로 채운다(본인 PC, Git Bash).
 
 1. 최신 코드를 받고 브랜치를 만든다.
    ```bash
@@ -420,7 +420,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 > **참고** 설정 파일 값은 Production 배포에만 적용된다. Vercel의 Preview·Development 환경은 이 파일과 무관하다. 설정만 바꾸는 PR과 코드 PR은 섞지 않는다(되돌리면 설정 값도 그 배포 때 값으로 돌아간다).
 
-그다음 Vercel에 나머지 변수를 넣는다(비밀과 중앙 출력 값). 넣을 변수 표는 아래 8-3 하나다. 설정 파일 값은 표에서 "설정 파일" 행이므로 넣지 않는다.
+Vercel의 나머지 변수(비밀과 중앙 출력 값)는 **6번의 병합보다 먼저** 넣는다. 순서는 1~5번(설정 파일 PR 열기) → 아래 8-3 Secret 행 넣기 → 6번 병합이다. 넣을 변수 표는 아래 8-3 하나다. 설정 파일 값은 표에서 "설정 파일" 행이므로 넣지 않는다.
 
 > **참고** 화면별 클릭 순서는 `docs/SETUP-VERCEL.md` 8단계
 
