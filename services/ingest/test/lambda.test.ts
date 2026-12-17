@@ -77,7 +77,7 @@ describe('runtime loader', () => {
 });
 
 const runtimeOf = (s = memStore(), q = new FakeQueue()): IngestRuntime =>
-  ({ store: s as unknown as SqlIngestStore, queue: q, accounts: new AccountCustomerCache((id) => s.customerForAccount(id)) });
+  ({ store: s as unknown as SqlIngestStore, queue: q, accounts: new AccountCustomerCache((id) => s.accountInfo(id)) });
 const silent = () => undefined;
 
 describe('webhook entry (HTTP API v2)', () => {

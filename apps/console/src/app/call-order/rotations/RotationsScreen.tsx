@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { Card, clearSpot, ConfirmDialog, EmptyState } from "@alarmops/design-system";
 import type { RotationCadence, RotationPreview, RotationShifts, RotationSummary, RotationUsage, RotationUsageStep, StaffSummary } from "@/lib/api/types";
-import { hasRole, roleReason, useShell } from "@/components/ShellContext";
+import { useShell } from "@/components/ShellContext";
+import { canManageMspWide, mspWideReason } from "@/lib/msp-wide";
 import { callAction } from "@/lib/session-ended";
 import {
   DAY_NAMES, NAME_MAX, VERSION_CONFLICT_TEXT, WHAT, buildChange, customersText, draftKey, draftProblems, handoverText, hhmm, kstShort, parseHhmm, peopleText,
@@ -53,8 +54,9 @@ function AddStaff({ staff, taken, onAdd, selectId, testIds }: { staff: StaffSumm
 export function RotationsScreen({ rotations, staff, usage, shifts, customers = [], serverNow }: RotationsScreenProps) {
   const router = useRouter();
   const shell = useShell();
-  const admin = hasRole(shell.user, "ADMIN");
-  const roleWhy = roleReason(shell.user, "ADMIN", WHAT);
+  // a shared rotation reaches every customer: ADMIN with an all-customers range (GET /me mspWide), the server answers 403 FORBIDDEN otherwise
+  const admin = canManageMspWide(shell.user);
+  const roleWhy = mspWideReason(shell.user, WHAT) ?? "";
   const msp = rotations.filter((r) => r.scope === "MSP");
   const selected = msp.find((r) => r.id === usage?.rotationId) ?? msp.find((r) => r.id === shifts?.rotationId) ?? msp[0] ?? null;
   const [creating, setCreating] = useState(false);

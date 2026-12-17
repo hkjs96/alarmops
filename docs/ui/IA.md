@@ -100,7 +100,7 @@ SHOWING:  Mirae Pay × › Core × › All services                 Outside this
 - **생성**
   - 형식: `/c/<customer>[/…]/maintenance/new`, `/c/<customer>[/…]/people/new`
   - 범위를 고르기 전: `/maintenance/new`
-- **미매핑 인시던트**
+- **미매핑 인시던트** (#338 뒤 새 데이터 없음: 미매핑 계정 이벤트는 수집에서 거절된다. 과거 행용)
   - 형식: `/c/-/incident/<id>`
   - 고객이 없으므로 고객 자리에 `-`(예약 slug)
 - **관리 화면**

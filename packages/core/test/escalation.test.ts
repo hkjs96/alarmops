@@ -307,6 +307,15 @@ describe('planEscalation is idempotent and words its events with the base time (
     expect(planEscalation({ ...inc, escalationStep: 4, escalationRepeat: 1, escalationDoneAt: at(29) }, { now: at(40), ...POLICY, force: { by: 'x' } })).toMatchObject({ kind: 'NONE', reason: 'DONE' });
   });
 
+  it('D-72: a manual escalation marks its notifications (payload.manual) so the off-hours hold can let them through; scheduled ones are not marked', () => {
+    const manual = planEscalation({ ...inc, escalationStep: 1, escalationBaseAt: T0 }, { now: at(0, 30), ...POLICY, force: { by: 'Haeun Kim' } });
+    const auto = planEscalation({ ...inc, escalationStep: 1, escalationBaseAt: T0 }, { now: at(3), ...POLICY });
+    if (manual.kind !== 'STEP' || auto.kind !== 'STEP') throw new Error();
+    expect(manual.intents.length).toBeGreaterThan(0);
+    for (const i of manual.intents) expect(i.payload.manual).toBe(true);
+    for (const i of auto.intents) expect(i.payload.manual).toBeUndefined();
+  });
+
   it('advanceOnAllFail: when every notification of the step failed the next step goes out early', () => {
     const cfg = config('cus_mirae', [step(0, 0, 'PERSON', 'ct_haeun', ['SMS'], { advanceOnAllFail: true }), step(1, 10, 'PERSON', 'ct_junho', ['VOICE'])]);
     const sn = buildSnapshot([cfg], { customerId: 'cus_mirae' }, s.worldOf('cus_mirae'), T0)!;

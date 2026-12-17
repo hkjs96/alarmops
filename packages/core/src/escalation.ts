@@ -494,7 +494,9 @@ export interface NotificationIntent {
   contactName: string | null;
   stepIndex: number;
   repeat: number;
-  payload: { title: string; severity: Severity; text: string; stepLabel: string };
+  payload: { title: string; severity: Severity; text: string; stepLabel: string;
+    /** D-72: set on the notifications of a manual "Escalate now" (a person chose it): the off-hours hold lets them through. Never set by the schedule. */
+    manual?: true };
 }
 
 export const notificationKey = (incidentId: string, purpose: NotifyPurpose, step: number, repeat: number, channel: NotifyChannel, targetRef: string): string =>
@@ -503,7 +505,7 @@ export const notificationKey = (incidentId: string, purpose: NotifyPurpose, step
 export const SCOPE_CHANNEL_TARGET = 'scope';
 export const MSP_DEFAULT_TARGET = 'msp-default';
 
-function intentsFor(inc: EscalationState, step: SnapshotStep, purpose: NotifyPurpose, repeat: number, text: string, stepLabel: string): NotificationIntent[] {
+function intentsFor(inc: EscalationState, step: SnapshotStep, purpose: NotifyPurpose, repeat: number, text: string, stepLabel: string, manual = false): NotificationIntent[] {
   const out = new Map<string, NotificationIntent>();
   const add = (channel: NotifyChannel, targetRef: string, c: ResolvedTarget | null) => {
     const idempotencyKey = notificationKey(inc.id, purpose, step.index, repeat, channel, targetRef);
@@ -511,7 +513,7 @@ function intentsFor(inc: EscalationState, step: SnapshotStep, purpose: NotifyPur
       out.set(idempotencyKey, {
         idempotencyKey, incidentId: inc.id, customerId: inc.customerId, purpose, channel, targetRef,
         contactId: c?.contactId ?? null, contactName: c?.name ?? null, stepIndex: step.index, repeat,
-        payload: { title: inc.title, severity: inc.severity, text, stepLabel },
+        payload: { title: inc.title, severity: inc.severity, text, stepLabel, ...(manual ? { manual: true as const } : {}) },
       });
     }
   };
@@ -634,7 +636,7 @@ export function planEscalation(inc: EscalationState, ctx: PlanContext): Escalati
       escalationStep: firedAfter, escalationRepeat: next.repeat, escalationBaseAt: newBase, escalationDoneAt: done ? now : null,
       nextEscalationAt: scheduleNext(after, ctx),
     },
-    intents: intentsFor(inc, step, purpose, next.repeat, message, `Step ${next.index + 1}/${n}`),
+    intents: intentsFor(inc, step, purpose, next.repeat, message, `Step ${next.index + 1}/${n}`, !!ctx.force),
     event: {
       kind: purpose === 'INITIAL' ? 'NOTIFIED' : 'ESCALATED', message,
       data: { stepIndex: next.index, repeat: next.repeat, baseAt: next.baseAt.toISOString(), dueAt: next.dueAt.toISOString(), waitMin: next.waitMin,

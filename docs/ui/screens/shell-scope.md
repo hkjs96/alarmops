@@ -122,7 +122,7 @@
 | 목록 | `/<screen>` + `?customer=<slug>[&project=<slug>[&service=<slug>]]` 또는 `?mine=1` | screen = `incidents` `monitoring` `call-order` `people` `maintenance`. `project`는 `customer`가, `service`는 `project`가 있어야 한다. `customer`와 `mine`이 같이 오면 `customer`가 이긴다. 화면 안 칩은 `&show=` |
 | 패널 | `/c/<customer>[/<project>[/<service>]]/<screen>[/<id>]` + 목록 필터 쿼리 | 경로 = 패널의 범위, 쿼리(`customer` · `project` · `service` · `mine`) = 목록 필터(새로 고쳐도 둘 다 유지) (E5, T13). 패널 screen = `incident`(단수) `call-order` `thresholds` `alarms` `people` `maintenance` `resources` |
 | 예 | `/c/mirae/call-order?customer=mirae&project=core` · `/c/hanbit/fulfilment/orders-api/call-order` · `/c/mirae/thresholds` · `/c/mirae/core/payments-api/alarms/<resource>` · `/c/mirae/core/payments-api/incident/<id>` · `/c/mirae/people/<slug>` · `/c/mirae/core/maintenance/new` | 인시던트 패널은 단수 `incident`(목록은 `/incidents`). 서비스가 없는 인시던트는 있는 단계까지(`/c/mirae/incident/<id>`) |
-| 미매핑 계정 인시던트 | `/c/-/incident/<id>` | 고객이 없으므로 고객 자리에 `-`. `-`는 예약 slug라 고객 이름과 겹치지 않는다. INTERNAL 사용자만 |
+| 미매핑 계정 인시던트 | `/c/-/incident/<id>` | 고객이 없으므로 고객 자리에 `-`. `-`는 예약 slug라 고객 이름과 겹치지 않는다. INTERNAL 사용자만 (#338 뒤 새 데이터 없음: 미매핑 계정 이벤트는 수집에서 거절된다. 과거 행용) |
 | `Copy link` | 목록 필터 쿼리(`customer` · `project` · `service` · `mine`)를 뺀다 | 받는 사람은 자기 필터를 유지한다 |
 | 편집 상태 | 주소에 없다 | 링크는 항상 읽기 화면으로 열린다 |
 | 없는 것 | "Not found" 하나 | 없는 ID와 볼 수 없는 ID가 같은 화면. 주소는 친 그대로 둔다 |

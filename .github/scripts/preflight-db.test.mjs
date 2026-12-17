@@ -91,7 +91,7 @@ test('preflight-*.mjs: no static import of pg or @alarmops/core; pg only by dyna
 
 test('the preflight modules load in a folder with no node_modules anywhere above it', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pf-nm-'));
-  for (const f of sources) copyFileSync(join(here, f), join(dir, f));
+  for (const f of [...sources, 'entry-guard.mjs']) copyFileSync(join(here, f), join(dir, f)); // entry-guard.mjs: relative sibling, no node_modules
   for (const f of sources) {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify('file://' + join(dir, f))})`], { cwd: dir, encoding: 'utf8' });
     assert.equal(r.status, 0, `${f}: ${r.stderr}`);

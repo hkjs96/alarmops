@@ -19,7 +19,7 @@
 // Tests: node --test .github/scripts/check-migration-drift.test.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 
 const DOLLAR_TAG = /^\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/;
 const WORD = /[A-Za-z0-9_$\u0080-￿]/;
@@ -136,4 +136,4 @@ function main() {
   console.log('Migrations match schema.prisma.');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (isEntryStrict(import.meta.url, process.argv[1])) main();

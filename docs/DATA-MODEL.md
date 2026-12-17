@@ -12,7 +12,7 @@
 | 원칙 | 내용 | 근거 |
 |---|---|---|
 | 테넌트 컬럼 | 고객사 데이터 테이블은 모두 `customerId`를 직접 가진다(트리를 거슬러 구하지 않고 비정규화). 조회 범위는 앱 계층의 `scope()`가 구한 customerId 집합을 모든 질의에 `WHERE customerId IN (...)`로 붙인다. 범위 조회 실패 시 빈 집합(닫는 쪽) | org-tenant R3-1, R3-3, 새 구현 2; D-09 원칙 1 |
-| 테넌트 예외 | MSP 전역 설정 테이블(`SeverityMapping`, `SuppressionPolicy`, `ThresholdDefault`의 MSP 행, `TickHeartbeat`, `MspOrg`, `MonitorAlertState`, `DigestDelivery`)은 customerId가 없거나 null. 미매핑 계정 알림(`RawEvent`, `Alert`, `AlertGroup`, `Incident`)은 `customerId = null` 허용, 전체 범위 사용자만 조회 | org-tenant R2-1, R2-2 |
+| 테넌트 예외 | MSP 전역 설정 테이블(`SeverityMapping`, `SuppressionPolicy`, `ThresholdDefault`의 MSP 행, `TickHeartbeat`, `MspOrg`, `MonitorAlertState`, `DigestDelivery`)은 customerId가 없거나 null. 미매핑 계정 알림(`RawEvent`, `Alert`, `AlertGroup`, `Incident`)은 `customerId = null` 허용(#338 이전 과거 행만. #338부터 새 미매핑 이벤트는 수집에서 거절한다), 전체 범위 사용자만 조회 | org-tenant R2-1, R2-2 |
 | 시간 | 모두 `timestamptz`, UTC 저장, 화면 표시는 KST | 기존 DATA-MODEL 원칙 |
 | ID | `cuid` 문자열. 결정적이어야 하는 키(그룹 ID, 인시던트 ID 등)는 명세 공식 그대로 | grouping G-4, I-2 |
 | 동시성 | 경합하는 상태 행(`Alert`, `AlertGroup`, `Incident`, `ManagedAlarm`)은 `version int`를 두고 `UPDATE ... WHERE id=? AND version=?`로 쓴다. 충돌 시 재읽기 최대 3회 | grouping I-7, fingerprint F-4, known-bugs 3-2 |
@@ -236,7 +236,7 @@ AH의 `awsExternalId`, `ingestToken`은 각각 `CloudAccount.externalId`, `Integ
 | id, receivedAt | | |
 | customerId | text? | |
 | sourceId | text? | |
-| kind, reason | text | 예: `account_mismatch`, `bad_token`, `too_large` |
+| kind, reason | text | 예: `account_mismatch`, `bad_token`, `too_large`, `account_unmapped`, `account_disabled`, `account_purged`(#338, 계정 이벤트 거절) |
 | awsAccountId, topicArn, title | text? | org-tenant R5-3 |
 
 ### RawEvent (원본 이벤트, 추가만)
@@ -920,7 +920,7 @@ CHECK: `startAt < endAt`(`Override_range_chk`), `pairId` ≠ 자기 id(`Override
 
 ### 보관·파기 (D-45, 0005_retention)
 - **Customer**: `legalHold`(bool), `legalHoldAt`, `legalHoldByUserId`, `legalHoldReason`. 켜져 있으면(CHECK: 사유·시각·작성자 필수) 보관 작업이 그 고객을 건드리지 않는다.
-- **CloudAccount**: `disabled`, `connectionPurgedAt`. 오프보딩 완료 시 `externalId`는 `purged-<id>`, 역할 ARN은 비움, 선택 기능 꺼짐. **행은 지우지 않는다**(잔여 이벤트가 미매핑으로 보여 MSP를 호출하는 것을 막는다, d43 보안 검토).
+- **CloudAccount**: `disabled`, `connectionPurgedAt`. 오프보딩 완료 시 `externalId`는 `purged-<id>`, 역할 ARN은 비움, 선택 기능 꺼짐. **행은 지우지 않는다**(TERMINATED 고객의 잔여 이벤트를 D-43 잔여로 세기 위해서다, d43 보안 검토). #338부터 ACTIVE·SUSPENDED 고객의 비활성·삭제된 계정 이벤트는 수집에서 거절하고(IngestRejection `account_disabled`·`account_purged`), TERMINATED 고객의 것은 `OffboardResidual`로 센다.
 - **Incident**: `purgedAt`, `pagingOutcome`(DELIVERED/FAILED/NOT_PAGED; CHECK: 둘은 함께 null 또는 함께 값). 30일 뒤 제목은 `[purged]`, `axis`는 `purged:<id>`(병합 대상 아님), `accountIds`·`resourceTypes`·`assignmentSnapshot` 비움, `acknowledgedBy`·`resolvedBy`는 "Responder N"(첫 등장 순서). 발생·확인·해결 시각, 심각도, mtta/mttr, 호출 결과는 5년 유지.
 - **RetentionPurgeLog**(고객 FK, 고객 행이 남는 한 유지): `customerId, stage(CONNECTIONS|RETURN_PERIOD|AUDIT_EXPIRY|SLA_EXPIRY|LEGAL_HOLD_SET|LEGAL_HOLD_RELEASED), counts(json 건수만), actor('system' 또는 user id), at`. 삭제·가림이 있었던 단계만 1행(건수 0인 재실행은 쓰지 않음).
 - **RetentionClaim**(`day` 'YYYY-MM-DD' KST PK, `finishedAt`): 하루 한 번 실행 선점. 중간에 멈추면(`partial`) 행을 지워 다음 틱이 이어서 하고, 끝나면 `finishedAt`을 쓴다. `finishedAt`이 없고 30분 넘은 선점은 다시 잡을 수 있다(실행이 죽은 경우). 대상 고객 목록은 SLA_EXPIRY가 기록된 고객을 뺀다(SLA_EXPIRY는 지울 게 없어도 처음 한 번 기록해 "끝남" 표시).

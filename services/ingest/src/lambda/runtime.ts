@@ -53,6 +53,6 @@ export function createRuntimeLoader(env: Record<string, string | undefined> = pr
     const url = await readDatabaseUrl(parts?.secrets ?? new SecretsManagerClient({ region }), env);
     const store = makeStore(url, dbConnOptions(url, env)); // refuses a non-TLS URL in Lambda before any connection
     const queue = new SqsQueueSender(parts?.sqs ?? new SQSClient({ region }), queueUrl);
-    return { store, queue, accounts: new AccountCustomerCache((id) => store.customerForAccount(id)) };
+    return { store, queue, accounts: new AccountCustomerCache((id) => store.accountInfo(id)) };
   });
 }
