@@ -20,7 +20,8 @@
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as ROLES from '../../db/scripts/roles-expected.mjs';
-import { isEntry, psqlEnv, resolvePsql, runPsql, sslVerdict } from './pg-guard.mjs';
+import { isEntryStrict } from './entry-guard.mjs';
+import { psqlEnv, resolvePsql, runPsql, sslVerdict } from './pg-guard.mjs';
 
 const SQL_FILE = fileURLToPath(new URL('../../db/sql/roles.sql', import.meta.url));
 const PRIVS = ['SELECT', 'INSERT', 'UPDATE'];
@@ -314,7 +315,7 @@ export function main(argv = process.argv.slice(2), { psql: testPsql } = {}) {
   return 1;
 }
 
-if (isEntry(import.meta.url, process.argv[1])) {
+if (isEntryStrict(import.meta.url, process.argv[1])) {
   let code = 1;
   try {
     code = main();

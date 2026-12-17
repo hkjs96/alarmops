@@ -3,7 +3,7 @@
 // Tests: node --test .github/scripts/preflight-vars.test.mjs
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { isEntryStrict } from './entry-guard.mjs';
 
 const REGION = 'ap-northeast-2';
 // central.yaml SesIdentityArn pattern (any region), then the region is checked separately against GO-LIVE (Seoul).
@@ -64,4 +64,4 @@ function main() {
   }
   process.exitCode = r.exitCode;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (isEntryStrict(import.meta.url, process.argv[1])) main();
