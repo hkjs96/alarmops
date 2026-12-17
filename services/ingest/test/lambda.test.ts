@@ -137,7 +137,7 @@ describe('eventbridge entry', () => {
     expect((m as any).rejections).toHaveLength(1);
     expect((m as any).rejections[0]).toMatchObject({ reason: 'account_unmapped', awsAccountId: '999999999999' });
   });
-  it('ignores other event types and rethrows init failures (async retry + rule DLQ)', async () => {
+  it('ignores other event types and rethrows init failures (Lambda async retry)', async () => {
     const h = makeEventBridgeEntry(async () => runtimeOf(), silent, silent);
     expect(await h({ ...(cwEvent('1') as object), source: 'aws.ec2' } as never)).toEqual({ queued: 0 });
     const bad = makeEventBridgeEntry(async () => { throw new Error('db down'); }, silent, silent);

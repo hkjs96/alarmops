@@ -34,7 +34,7 @@ shipped). `dist/` is git-ignored. `test/artifacts.test.ts` runs the build and im
 - Webhook: unset config -> 503 `NOT_CONFIGURED`; any other failure -> 500 `INTERNAL` without detail (the provider retries).
   Customer comes only from the token (`IntegrationSource`); the body is not trusted. The per-source rate limit is per
   container (best effort); the HTTP API throttle in the template is the hard limit.
-- EventBridge: errors propagate (Lambda async retry, then the rule's DLQ).
+- EventBridge: errors propagate. EventBridge invokes the function asynchronously, so a function error gets Lambda's async retries (default up to 2) and is then dropped; the rule's retry policy and DLQ cover delivery failures only (#405).
 - Consumer: one bad record does not fail the batch; if the runtime cannot start, every record is reported failed (nothing lost).
 - Metrics are CloudWatch EMF lines (`AlarmOps/Ingest`).
 
