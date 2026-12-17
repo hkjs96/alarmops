@@ -13,7 +13,7 @@ import { SLACK_ID_RE } from './contactsApi.js';
 import { busy } from './templatesApi.js';
 import type { ApiRepository, AuditTemplate } from './repo.js';
 
-export type SlackLookupOutcome = { ok: true; user: { id: string; deleted?: boolean; is_bot?: boolean; is_app_user?: boolean; is_restricted?: boolean; is_ultra_restricted?: boolean } } | { ok: false; reason: string };
+export type SlackLookupOutcome = { ok: true; user: { id: string; deleted?: boolean; is_bot?: boolean; is_app_user?: boolean; is_restricted?: boolean; is_ultra_restricted?: boolean; is_stranger?: boolean } } | { ok: false; reason: string };
 /** The port behind ApiDeps.slackLookup. Core's `createSlackDirectory` implements it. */
 export interface SlackLookupPort {
   lookupByEmail(email: string): Promise<SlackLookupOutcome>;
@@ -25,13 +25,17 @@ export interface SlackLinkDeps {
   slackLookup?: SlackLookupPort;
   /** Company e-mail domains that may be looked up (lower-case). Empty or absent: `not_configured` (fail-closed). */
   staffEmailDomains?: readonly string[];
-  /** The Slack calls of an automatic attempt (lookup and DM together) end within this, each Slack call of a manual one too. Default 8000. */
+  /** The Slack calls of an automatic attempt (lookup and DM together) end within this (at most AUTO_LINK_SLACK_MS), each Slack call of a manual one within this alone. Default 8000. */
   slackLinkTimeoutMs?: number;
   log?: (level: 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void;
 }
 export type SlackLinkTrigger = 'manual' | 'staff_add' | 'sso_verify';
 export const SLACK_LINK_COOLDOWN_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 8_000;
+/** The automatic attempt runs on the request path (POST /users/{id}/staff-contact waits for it): its Slack legs end within this, whatever the injected limit. */
+export const AUTO_LINK_SLACK_MS = 2_500;
+/** The outer safety net of the automatic attempt (a hanging store): the caller is back within this. At most 3 seconds. */
+export const AUTO_LINK_REQUEST_MS = 3_000;
 
 type Stage = 'eligibility' | 'lookup' | 'dm' | 'write';
 export type SlackLinkResult =
@@ -41,7 +45,10 @@ export type SlackLinkResult =
 
 const LOOKUP_REASONS = ['users_not_found', 'missing_scope', 'timeout', 'rate_limited', 'not_configured', 'slack_error'];
 const DM_REASONS = ['dm_failed', 'timeout', 'rate_limited', 'not_configured', 'missing_scope'];
-const BAD_FLAGS = ['deleted', 'is_bot', 'is_app_user', 'is_restricted', 'is_ultra_restricted'] as const;
+const BAD_FLAGS = ['deleted', 'is_bot', 'is_app_user', 'is_restricted', 'is_ultra_restricted', 'is_stranger'] as const;
+/** One @, an ASCII host (checked on the trimmed original, BEFORE lower-casing, so a Kelvin sign or other look-alike never folds into an ASCII letter). */
+const EMAIL_RE = /^[^@\s]+@[A-Za-z0-9.-]+$/;
+const normDomain = (d: unknown): string => (typeof d === 'string' ? d.trim().toLowerCase().replace(/^@/, '') : '');
 
 const timeoutOf = (deps: SlackLinkDeps): number => (typeof deps.slackLinkTimeoutMs === 'number' && deps.slackLinkTimeoutMs > 0 ? deps.slackLinkTimeoutMs : DEFAULT_TIMEOUT_MS);
 
@@ -73,9 +80,10 @@ export async function linkStaffSlack(deps: SlackLinkDeps, contactId: string, tri
   };
 
   // 1. eligibility: no Slack call before every condition holds
-  const email = typeof c.email === 'string' ? c.email.trim().toLowerCase() : '';
+  const rawEmail = typeof c.email === 'string' ? c.email.trim() : '';
+  const email = EMAIL_RE.test(rawEmail) ? rawEmail.toLowerCase() : '';
   const eligible = c.kind === 'INTERNAL' && c.customerId === null && c.active && !c.slackUserId && !!email && verifiedAt(c.emailVerifiedAt, now);
-  const domains = (deps.staffEmailDomains ?? []).map((d) => d.toLowerCase());
+  const domains = (deps.staffEmailDomains ?? []).map(normDomain).filter((d) => d !== '');
   const domainOk = eligible && domains.includes(email.slice(email.lastIndexOf('@') + 1));
   if (eligible && domains.length === 0 && !manual) return { kind: 'SKIPPED' };
   // 2. cooldown (judged by the newest attempt row; not locked: two simultaneous requests can both pass, the second then ends at the write step)
@@ -130,10 +138,10 @@ export async function trySlackAutoLink(deps: SlackLinkDeps, contactId: string, t
   const log = (reason: string) => { try { deps.log?.('warn', 'contact.slack_autolink_failed', { reason }); } catch { /* a logger must not break the attempt */ } };
   try {
     if (!deps.slackLookup) return;
-    const ms = timeoutOf(deps);
-    // The Slack legs share the deadline `ms`; the write and the audit row that follow are not cancelled. The outer limit is only a safety net
+    const ms = Math.min(timeoutOf(deps), AUTO_LINK_SLACK_MS);
+    // The Slack legs share the deadline `ms` (never above AUTO_LINK_SLACK_MS); the write and the audit row that follow are not cancelled. The outer limit is only a safety net
     // for a store that hangs: it returns to the caller, it does not stop the attempt.
-    const r = await within(ms * 2, () => linkStaffSlack(deps, contactId, trigger, { userId: null }, Date.now() + ms));
+    const r = await within(Math.min(ms * 2, AUTO_LINK_REQUEST_MS), () => linkStaffSlack(deps, contactId, trigger, { userId: null }, Date.now() + ms));
     if (r === 'timeout') { log('timeout'); return; }
     if (r.value.kind === 'NOT_LINKED') log(r.value.reason);
     else if (r.value.kind === 'BUSY') log('busy');

@@ -9,6 +9,8 @@ import type { AuthContext } from '../../src/index.js';
 import { trySlackAutoLink } from '../../src/index.js';
 import { body } from '../helpers.js';
 import { cworld, type CWorld, type MakeApiFixture } from './apiContract.js';
+import { SU, sworld } from './staffContactContract.js';
+import type { Contact } from '@alarmops/core';
 import { BOT_TOKEN, FakeSlack, OK_EMAIL, SLACK_CLOCK0, SLACK_DOMAINS, SLACK_FOUND, SLACK_OK_CONTACT, slackSeed } from './slackAutoLinkContract.js';
 
 const ADMIN: AuthContext = { userId: 'usr_root', name: 'usr_root', kind: 'INTERNAL', customerIds: '*', role: 'ADMIN' };
@@ -120,6 +122,72 @@ export function slackAutoLinkGapsContract(make: MakeApiFixture): void {
       await auto(slack, 200);
       expect(logs).toContainEqual(['warn', 'contact.slack_autolink_failed', { reason: 'users_not_found' }]);
       expect(JSON.stringify(logs)).not.toContain(OK_EMAIL);
+    });
+
+    describe('security review 2 (#332)', () => {
+      let sw: CWorld | undefined;
+      afterEach(async () => { await sw?.fx.close(); sw = undefined; });
+
+      it('POST /users/{id}/staff-contact with a Slack that never answers and the default 8s limit: 201 within the request-path limit (3s) plus slack, one timeout audit row', async () => {
+        const slack = new FakeSlack();
+        slack.lookupImpl = () => new Promise(() => undefined);
+        logs = [];
+        sw = await sworld(make, { now: () => SLACK_CLOCK0, slackLookup: slack.port, staffEmailDomains: SLACK_DOMAINS, slackLinkTimeoutMs: 8000, log: (...a: unknown[]) => { logs.push(a); } } as never);
+        sw.fx.setClock(() => SLACK_CLOCK0);
+        const t0 = Date.now();
+        const r = await sw.call(ADMIN, 'POST', `/users/${SU.gina.id}/staff-contact`, { body: {} });
+        const took = Date.now() - t0;
+        expect(r.status).toBe(201);
+        expect(took).toBeLessThan(3500);
+        const a = (await sw.fx.audits()).filter((x) => x.action.startsWith('contact.slack_link'));
+        expect(a).toHaveLength(1);
+        expect(a[0]).toMatchObject({ action: 'contact.slack_link_failed', after: { reason: 'timeout', stage: 'lookup', trigger: 'staff_add' } });
+      }, 10_000);
+
+      const VERIFIED = new Date('2026-11-09T00:00:00Z');
+      const staff = (id: string, email: string): Contact => ({ id, name: `Name ${id}`, kind: 'INTERNAL', customerId: null, active: true, email, phone: null, slackUserId: null, emailVerifiedAt: VERIFIED });
+      const openWith = async (slack: FakeSlack, contacts: Contact[], domains: string[]): Promise<CWorld> => {
+        logs = [];
+        w = await cworld(make, (s: any) => { slackSeed(s); for (const c of contacts) s.contacts.set(c.id, c); }, { now: () => SLACK_CLOCK0, slackLookup: slack.port, staffEmailDomains: domains, log: (...a: unknown[]) => { logs.push(a); } } as never);
+        w.fx.setClock(() => SLACK_CLOCK0);
+        return w;
+      };
+      const lookup = (id: string) => w!.call(ADMIN, 'POST', `/staff/${id}/slack-lookup`, {});
+
+      it('an e-mail with two @ ("a@b@<allowed domain>"): not_eligible, zero Slack calls', async () => {
+        const slack = new FakeSlack();
+        await openWith(slack, [staff('ct_two_at', 'a@b@msp.example')], SLACK_DOMAINS);
+        const r = await lookup('ct_two_at');
+        expect([r.status, body(r)]).toEqual([200, { result: 'NOT_LINKED', reason: 'not_eligible' }]);
+        expect(slack.calls).toBe(0);
+      });
+
+      it('a domain with the Kelvin sign (U+212A): not_eligible, zero Slack calls', async () => {
+        const slack = new FakeSlack();
+        await openWith(slack, [staff('ct_kelvin', 'ok@\u212Aorp.example')], ['korp.example']);
+        const r = await lookup('ct_kelvin');
+        expect([r.status, body(r)]).toEqual([200, { result: 'NOT_LINKED', reason: 'not_eligible' }]);
+        expect(slack.calls).toBe(0);
+      });
+
+      it('an allowed-domain list entry " @Acme.COM " is normalised (trim, lower-case, leading @ removed): the e-mail matches', async () => {
+        const slack = new FakeSlack();
+        await openWith(slack, [staff('ct_acme', 'Person@acme.com')], [' @Acme.COM ']);
+        const r = await lookup('ct_acme');
+        expect([r.status, body(r)]).toEqual([200, { result: 'LINKED', reason: null }]);
+        expect(slack.lookups).toEqual(['person@acme.com']);
+      });
+
+      it('Slack answers is_stranger: true: not_eligible at stage lookup, no DM, Contact unchanged', async () => {
+        const slack = new FakeSlack();
+        slack.lookupImpl = async () => ({ ok: true, user: { id: SLACK_FOUND, is_stranger: true } });
+        await open(slack);
+        const r = await w!.call(ADMIN, 'POST', `/staff/${SLACK_OK_CONTACT}/slack-lookup`, {});
+        expect([r.status, body(r)]).toEqual([200, { result: 'NOT_LINKED', reason: 'not_eligible' }]);
+        expect(slack.dms).toHaveLength(0);
+        expect(await w!.fx.contactRow!(SLACK_OK_CONTACT)).toMatchObject({ slackUserId: null });
+        expect((await slackAudits()).map((a) => (a.after as { stage?: string }).stage)).toEqual(['lookup']);
+      });
     });
   });
 }

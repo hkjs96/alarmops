@@ -139,7 +139,7 @@ export const SLACK_LINK_DM_TEXT = 'AlarmOps 호출을 이 DM으로 받습니다.
 export type SlackLookupReason = 'users_not_found' | 'missing_scope' | 'timeout' | 'rate_limited' | 'not_configured' | 'slack_error';
 export type SlackDmReason = 'dm_failed' | 'timeout' | 'rate_limited' | 'not_configured' | 'missing_scope';
 /** Only the id and the flags that decide eligibility. The profile (name, e-mail, phone ...) of the answer is dropped here. */
-export interface SlackDirectoryUser { id: string; deleted?: boolean; is_bot?: boolean; is_app_user?: boolean; is_restricted?: boolean; is_ultra_restricted?: boolean }
+export interface SlackDirectoryUser { id: string; deleted?: boolean; is_bot?: boolean; is_app_user?: boolean; is_restricted?: boolean; is_ultra_restricted?: boolean; is_stranger?: boolean }
 export type SlackLookupResult = { ok: true; user: SlackDirectoryUser } | { ok: false; reason: SlackLookupReason };
 export type SlackDmResult = { ok: true } | { ok: false; reason: SlackDmReason };
 
@@ -222,7 +222,7 @@ export function createSlackDirectory(cfg: SlackDirectoryConfig): SlackDirectory 
           if (!u || typeof u.id !== 'string' || !u.id) return { ok: false, reason: 'slack_error' };
           const flag = (k: string): boolean | undefined => (typeof u[k] === 'boolean' ? (u[k] as boolean) : undefined);
           const user: SlackDirectoryUser = { id: u.id };
-          for (const k of ['deleted', 'is_bot', 'is_app_user', 'is_restricted', 'is_ultra_restricted'] as const) { const v = flag(k); if (v !== undefined) user[k] = v; }
+          for (const k of ['deleted', 'is_bot', 'is_app_user', 'is_restricted', 'is_ultra_restricted', 'is_stranger'] as const) { const v = flag(k); if (v !== undefined) user[k] = v; }
           return { ok: true, user };
         }
       }

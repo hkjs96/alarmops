@@ -37,6 +37,13 @@ describe('Slack directory adapter: lookup', () => {
     expect(out.user).toMatchObject({ id: 'U0FOUND01', deleted: false, is_bot: false });
   });
 
+  it('hands back is_stranger (a Slack Connect user from another workspace) so the caller can refuse it', async () => {
+    const { dir } = make([{ json: { ok: true, user: { id: 'U0FOUND01', is_stranger: true } } }]);
+    const out = await dir.lookupByEmail(EMAIL_ADDR);
+    expect(out.ok).toBe(true);
+    expect(out.user).toMatchObject({ id: 'U0FOUND01', is_stranger: true });
+  });
+
   it.each([
     ['users_not_found', slackErr('users_not_found'), 'users_not_found'],
     ['missing_scope', slackErr('missing_scope'), 'missing_scope'],
