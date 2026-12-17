@@ -505,3 +505,85 @@ test('ci-changes.sh: config/dev.json and the two docs turn on infra', () => {
   assert.ok(run(['docs/CONFIG-VARIABLES.md']).on.includes('infra'));
   assert.equal(run(['config/dev.json']).o.all, 'false');
 });
+
+// ---- format rules of the keys that had no negative case (review of the implementation) ------------------------------------------
+const longDomains = (len) => { // valid SSO_ALLOWED_DOMAINS list of exactly `len` characters, no 32-character run, no 12-digit run
+  const items = Array.from({ length: 34 }, () => 'abcdefghij.com');
+  let s = items.join(',');
+  assert.ok(len >= s.length);
+  items[items.length - 1] += 'x'.repeat(len - s.length);
+  s = items.join(',');
+  assert.equal(s.length, len);
+  return s;
+};
+const failsAt = (values, key, code) => {
+  const r = check(cfg({ values }));
+  fail(r);
+  const ls = errorLines(r).filter((l) => l.includes(key));
+  assert.ok(ls.length > 0, `no problem line names ${key}\n${r.out}`);
+  if (code) assert.ok(ls.some((l) => hasCode(l, code)), `expected ${code} on ${key}\n${r.out}`);
+  assertFormat(r);
+};
+
+test('SSO_ALLOWED_DOMAINS: comma separated lower-case domains; no *, @, spaces, empty items', () => {
+  ok(check(cfg({ values: { SSO_ALLOWED_DOMAINS: 'a.com,b.example.org' } })));
+  for (const v of ['*.example.com', '*', 'user@example.com', '@example.com', 'a.com, b.com', 'a.com ,b.com', 'a.com,', ',a.com', 'a.com,,b.com',
+    'Example.com', 'a.com;b.com', 'a.com/b', 'localhost', '-a.com', 'a-.com']) {
+    failsAt({ SSO_ALLOWED_DOMAINS: v }, 'SSO_ALLOWED_DOMAINS', 'bad-format');
+  }
+});
+
+test('CENTRAL_BUS_NAME: 1 to 64 characters of letters, digits, . _ -', () => {
+  ok(check(cfg({ values: { CENTRAL_BUS_NAME: 'a'.repeat(64) } })), '64 characters');
+  ok(check(cfg({ values: { CENTRAL_BUS_NAME: 'A.b_c-1' } })));
+  for (const v of ['a'.repeat(65), 'bus name', 'bus/name', 'bus:name', 'bus*', 'bus@name', 'bus,name', 'bús']) {
+    failsAt({ CENTRAL_BUS_NAME: v }, 'CENTRAL_BUS_NAME', 'bad-format');
+  }
+});
+
+test('ARN keys: the service and the resource kind are fixed', () => {
+  for (const v of [`arn:aws:sqs:ap-northeast-2:${PLACEHOLDER}:alarmops-alerts`, `arn:aws:s3:ap-northeast-2:${PLACEHOLDER}:alarmops-alerts`,
+    `arn:aws:sns:ap-northeast-2:${PLACEHOLDER}:alarmops/alerts`, 'arn:aws:sns:ap-northeast-2:{OTHER}:alarmops-alerts', 'alarmops-alerts', TOPIC_ARN + ':x']) {
+    failsAt({ ALARM_TOPIC_ARN: v }, 'ALARM_TOPIC_ARN', 'bad-format');
+  }
+  for (const v of [`arn:aws:iam::${PLACEHOLDER}:user/alarmops-dlq-ops`, `arn:aws:iam::${PLACEHOLDER}:policy/alarmops-dlq-ops`,
+    `arn:aws:iam::${PLACEHOLDER}:instance-profile/alarmops-dlq-ops`, `arn:aws:sts::${PLACEHOLDER}:role/alarmops-dlq-ops`,
+    `arn:aws:iam::${PLACEHOLDER}:role/`, `arn:aws:iam::${PLACEHOLDER}:role`, `arn:aws:iam:ap-northeast-2:${PLACEHOLDER}:role/alarmops-dlq-ops`]) {
+    failsAt({ DLQ_OPS_ROLE_ARN: v }, 'DLQ_OPS_ROLE_ARN', 'bad-format');
+  }
+  ok(check(cfg({ values: { DLQ_OPS_ROLE_ARN: `arn:aws:iam::${PLACEHOLDER}:role/path/to/alarmops-dlq-ops` } })), 'role with a path');
+  for (const v of [`arn:aws:sns:ap-northeast-2:${PLACEHOLDER}:identity/example.com`, `arn:aws:ses:ap-northeast-2:${PLACEHOLDER}:configuration-set/example.com`,
+    `arn:aws:sqs:ap-northeast-2:${PLACEHOLDER}:identity/example.com`]) {
+    failsAt({ SES_IDENTITY_ARN: v, SES_FROM_ADDRESS: 'noreply@example.com' }, 'SES_IDENTITY_ARN', 'bad-format');
+  }
+});
+
+// ---- value shape: control characters and length -----------------------------------------------------------------------------------
+test('values: a control character or more than 512 characters is refused', () => {
+  for (const v of ['a\tb', 'a\nb', 'a\rb', 'a\u0000b', 'a\u007fb']) failsAt({ CENTRAL_BUS_NAME: v }, 'CENTRAL_BUS_NAME', 'control-char');
+  failsAt({ SSO_ALLOWED_DOMAINS: `a.com,\tb.com` }, 'SSO_ALLOWED_DOMAINS', 'control-char');
+  ok(check(cfg({ values: { SSO_ALLOWED_DOMAINS: longDomains(512) } })), '512 characters is allowed');
+  failsAt({ SSO_ALLOWED_DOMAINS: longDomains(513) }, 'SSO_ALLOWED_DOMAINS', 'too-long');
+  failsAt({ CENTRAL_BUS_NAME: 'a'.repeat(513) }, 'CENTRAL_BUS_NAME', 'too-long');
+});
+
+// ---- forbidden content on a top-level key name -------------------------------------------------------------------------------------
+test('a top-level key name gets the content rules too, shown by position', () => {
+  const secret = SECRET_SHAPES['github-token'];
+  const r = check(cfg({ extra: { [secret]: 1 } }));
+  fail(r);
+  const ls = errorLines(r).filter((l) => reasonText(l).includes('top-level['));
+  assert.ok(ls.some((l) => hasCode(l, 'unexpected-key')), r.out);
+  assert.ok(ls.some((l) => hasCode(l, 'github-token')), `the content rule must name the key on its top-level line\n${r.out}`);
+  noValue(r, secret);
+  for (const [shape, code] of [['aws-access-key', 'aws-access-key'], ['email', 'email'], ['uuid', 'uuid']]) {
+    const x = check(cfg({ extra: { [SECRET_SHAPES[shape]]: 1 } }));
+    fail(x);
+    assert.ok(errorLines(x).some((l) => reasonText(l).includes('top-level[') && hasCode(l, code)), `${shape}\n${x.out}`);
+    noValue(x, SECRET_SHAPES[shape]);
+  }
+  const plain = check(cfg({ extra: { harmless: 1 } }));
+  fail(plain);
+  assert.ok(errorLines(plain).some((l) => reasonText(l).includes('top-level[') && hasCode(l, 'unexpected-key')), plain.out);
+  assert.ok(!errorLines(plain).some((l) => reasonText(l).includes('top-level[') && !hasCode(l, 'unexpected-key')), 'a harmless key gets no content code');
+});
