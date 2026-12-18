@@ -2,13 +2,16 @@
 //
 //   node .github/scripts/central-params.mjs --config config/dev.json --out "$RUNNER_TEMP/central-params.txt"
 //
-// Input : the config file, env VAR_<KEY> (the GitHub `central` environment variables) and CENTRAL_DEPLOY_ROLE_ARN (the account for
-//         the {CENTRAL_ACCOUNT_ID} placeholder).
+// Input : the config file, env VAR_<KEY> (the GitHub `central` environment variables), env SECRET_<KEY> and VARSET_<KEY> for the five
+//         identifying keys (#422: SECRET_<KEY> = the `central` environment secret, VARSET_<KEY>=true when a variable of that name still
+//         exists) and CENTRAL_DEPLOY_ROLE_ARN (the account for the {CENTRAL_ACCOUNT_ID} placeholder).
 // Output: on success the --out file (written to a temporary file, then renamed): one `Name=value` per line, an empty value as
-//         `Name=""`, the ten parameters always, in a fixed order. stdout: `central-params ok` and `<Name> source=config|variable|default`.
+//         `Name=""`, the ten parameters always, in a fixed order. stdout: `central-params ok` and `<Name> source=config|variable|secret|default`.
 //         When GITHUB_OUTPUT is set, `account=<12 digits>` is appended to it (the plan job compares it with the credentials' account).
 //         On any problem: `::error::central-params <KEY> <reason>` and exit 1, and NO output file. A value is never printed.
-// Reasons: unsafe-char, bad-format, config-var-only-key, deploy-role-arn-format, config-unreadable, schema-invalid.
+// Reasons: unsafe-char, bad-format, config-var-only-key, secret-missing, deploy-role-arn-format, config-unreadable, schema-invalid.
+// Warnings: config-overrides-variable, config-overrides-secret (SES keys), variable-still-set (a secret is used, the old variable remains).
+// A value from a secret is written unchanged (no trimming), so the `Parameter overrides` line matches the secret and GitHub masks it.
 // Only node built-ins and config-schema.mjs are imported (the plan job has no npm).
 import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -27,8 +30,10 @@ const PARAMS = [
   ['DLQ_OPS_ROLE_ARN', 'DlqOpsRoleArn', '', 'config'],
   ['REMEDIATION_EXECUTION', 'RemediationExecution', 'false', 'config'],
 ];
-// Never read from the config file (the value is a company domain).
+// Never read from the config file (the value is a company domain; it is a `central` environment secret, #422).
 export const VAR_ONLY_KEYS = ['SSO_ALLOWED_DOMAINS'];
+// The five identifying values read from `central` environment secrets (SECRET_<KEY>); the old variable is only seen as VARSET_<KEY>.
+const SECRET_KEYS = ['VERCEL_OIDC_PROVIDER_ARN', 'VERCEL_TEAM_SLUG', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'SSO_ALLOWED_DOMAINS'];
 const ARN_KEYS = ['SES_IDENTITY_ARN', 'ALARM_TOPIC_ARN', 'DLQ_OPS_ROLE_ARN']; // the account sits in the value
 // Same patterns as the template parameters (infra/aws/central.yaml).
 const VERCEL_FORMATS = {
@@ -79,7 +84,15 @@ function main() {
 
   const picked = []; // { name, value, source }
   for (const [key, name, dflt, kind] of PARAMS) {
-    const variable = process.env[`VAR_${key}`] ?? '';
+    const fromSecret = SECRET_KEYS.includes(key);
+    const variable = process.env[`${fromSecret ? 'SECRET' : 'VAR'}_${key}`] ?? ''; // the environment value (secret or variable)
+    const envSource = fromSecret ? 'secret' : 'variable';
+    const oldVariableSet = fromSecret && process.env[`VARSET_${key}`] === 'true';
+    const envUsed = kind === 'vercel' || !(Object.hasOwn(values, key) || off.has(key)); // the value comes from the environment
+    if (oldVariableSet) {
+      if (variable === '' && envUsed) { fail(key, 'secret-missing'); picked.push({ name, value: '', source: envSource }); continue; }
+      if (variable !== '') process.stdout.write(`::warning::central-params ${key} variable-still-set\n`);
+    }
     const check = (value, from) => { // returns the value to write, or null after reporting
       if (typeof value !== 'string') { fail(key, 'bad-format'); return null; }
       if (UNSAFE_RE.test(value)) { fail(key, 'unsafe-char'); return null; }
@@ -105,19 +118,19 @@ function main() {
 
     if (kind === 'vercel') {
       const v = check(variable, 'variable');
-      picked.push({ name, value: v ?? '', source: 'variable' });
+      picked.push({ name, value: v ?? '', source: envSource });
       continue;
     }
     if (Object.hasOwn(values, key)) {
       if (VAR_ONLY_KEYS.includes(key)) { fail(key, 'config-var-only-key'); picked.push({ name, value: '', source: 'config' }); continue; }
-      if (variable !== '') process.stdout.write(`::warning::central-params ${key} config-overrides-variable\n`);
+      if (variable !== '') process.stdout.write(`::warning::central-params ${key} config-overrides-${envSource}\n`);
       const v = check(values[key], 'config');
       picked.push({ name, value: v ?? '', source: 'config' });
     } else if (off.has(key)) {
       picked.push({ name, value: dflt, source: 'default' });
     } else if (variable !== '') { // pending (a key placed nowhere is reported by the schema check below)
       const v = check(variable, 'variable');
-      picked.push({ name, value: v ?? '', source: 'variable' });
+      picked.push({ name, value: v ?? '', source: envSource });
     } else {
       picked.push({ name, value: dflt, source: 'default' });
     }

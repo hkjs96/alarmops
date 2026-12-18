@@ -8,6 +8,8 @@
 #   - variables: given with --var ENV:NAME=VALUE, or read from the stack outputs with --from-stack
 # Safe to run again: environments, branch policies and variables are updated in place.
 # Secrets (VERCEL_TOKEN and so on) are never handled here. Set them yourself with `gh secret set` (printed at the end).
+# #422: five identifying values are `central` environment SECRETS, not variables: VERCEL_TEAM_SLUG, VERCEL_OIDC_PROVIDER_ARN,
+# SES_IDENTITY_ARN, SES_FROM_ADDRESS, SSO_ALLOWED_DOMAINS. `--var central:<one of them>=...` is refused before anything is called.
 #
 # Needs: gh (logged in with admin rights on the repo). --from-stack also needs the aws CLI and a session that you opened
 # yourself (SSO, MFA) for the central account. This script does not log in to anything.
@@ -20,9 +22,10 @@ Usage: setup-github-environments.sh --repo OWNER/REPO --reviewer GITHUB_LOGIN [o
   --repo OWNER/REPO       repository (required)
   --reviewer LOGIN        required reviewer, a GitHub user login (required)
   --envs a,b,c            environments to create (default: central,central-bus,production)
-  --var ENV:NAME=VALUE    set an environment variable; repeatable. Example: --var central:VERCEL_TEAM_SLUG=my-team
+  --var ENV:NAME=VALUE    set an environment variable; repeatable. Example: --var central:VERCEL_PROJECT_NAME=my-project
+                            (the five identifying values are secrets and are refused here; see the end of the output)
   --from-stack            read the bootstrap stack outputs with `aws cloudformation describe-stacks --query` and set
-                            central:CENTRAL_DEPLOY_ROLE_ARN, central:VERCEL_OIDC_PROVIDER_ARN, central:SAM_ARTIFACT_BUCKET,
+                            central:CENTRAL_DEPLOY_ROLE_ARN, central:SAM_ARTIFACT_BUCKET,
                             central-bus:CENTRAL_BUS_DEPLOY_ROLE_ARN
   --stack-name NAME       bootstrap stack (default: alarmops-central-bootstrap)
   --region REGION         region of the stack (default: ap-northeast-2)
@@ -59,6 +62,19 @@ for part in "${repo%%/*}" "${repo#*/}"; do
 done
 [[ "$reviewer" =~ ^[A-Za-z0-9-]+$ ]] || { echo "bad --reviewer: $reviewer" >&2; exit 2; }
 
+# #422: refuse the five identifying keys as variables before any gh or aws call. Only the name is printed, never the value.
+SECRET_KEYS="VERCEL_TEAM_SLUG VERCEL_OIDC_PROVIDER_ARN SES_IDENTITY_ARN SES_FROM_ADDRESS SSO_ALLOWED_DOMAINS"
+for kv in "${vars[@]+"${vars[@]}"}"; do
+  if [[ "$kv" =~ ^central:([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+    for sk in $SECRET_KEYS; do
+      if [ "${BASH_REMATCH[1]}" = "$sk" ]; then
+        echo "refusing $sk: it is a secret of the central environment, not a variable. Use: gh secret set $sk --repo $repo --env central" >&2
+        exit 2
+      fi
+    done
+  fi
+done
+
 run() { if [ "$dry" = 1 ]; then echo "DRY-RUN: $*"; else "$@"; fi; }
 
 stack_output() {
@@ -80,7 +96,6 @@ put_kv() {
 
 if [ "$from_stack" = 1 ]; then
   for m in "central:CENTRAL_DEPLOY_ROLE_ARN:DeployCentralRoleArn" \
-           "central:VERCEL_OIDC_PROVIDER_ARN:VercelOidcProviderArn" \
            "central:SAM_ARTIFACT_BUCKET:SamArtifactBucketName" \
            "central-bus:CENTRAL_BUS_DEPLOY_ROLE_ARN:DeployBusRoleArn"; do
     IFS=: read -r e n o <<<"$m"
@@ -178,5 +193,11 @@ Done. Not done by this script (secrets; run them yourself, the value is read fro
   gh secret set VERCEL_TOKEN      --repo $repo --env production
   gh secret set VERCEL_ORG_ID     --repo $repo --env production
   gh secret set VERCEL_PROJECT_ID --repo $repo --env production
-Also set by hand: central:VERCEL_TEAM_SLUG and central:VERCEL_PROJECT_NAME (--var), and the optional variables listed in docs/GO-LIVE.md 4-2.
+Identifying values of the central environment are secrets too (#422; where the value comes from is in the right column):
+  gh secret set VERCEL_OIDC_PROVIDER_ARN --repo $repo --env central   # bootstrap stack output VercelOidcProviderArn
+  gh secret set VERCEL_TEAM_SLUG         --repo $repo --env central   # your Vercel team slug
+  gh secret set SES_IDENTITY_ARN         --repo $repo --env central   # SES identity ARN (docs/GO-LIVE.md 1-2, needed from step 5)
+  gh secret set SES_FROM_ADDRESS         --repo $repo --env central   # From address of that identity (needed from step 5)
+  gh secret set SSO_ALLOWED_DOMAINS      --repo $repo --env central   # company domains, comma separated (optional)
+Also set by hand: central:VERCEL_PROJECT_NAME (--var), and the optional variables listed in docs/GO-LIVE.md 4-2.
 EOF
