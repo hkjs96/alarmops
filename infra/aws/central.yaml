@@ -387,8 +387,8 @@ Resources:
   #  - the only Allow for events.amazonaws.com is bound to exactly 3 rule ARNs (ArnEquals aws:SourceArn): the tag-event
   #    rule on the central bus and the two periodic-sync schedule rules on the default bus. No Principal "*" in any
   #    Allow, no aws:SourceAccount-only condition.
-  #  - DenySendFromOthers: both ArnNotEquals must hold (AND) for the Deny to apply, so the console role, the engine role
-  #    (the engine sends fan-out children and deferred copies back) and those three rules are the only senders.
+  #  - DenySendFromOthers: both ArnNotEquals must hold (AND) for the Deny to apply, so the console role, CentralRole (AlarmOpsCentral-Engine,
+  #    defined in central-bootstrap.yaml since #135; the engine sends fan-out children and deferred copies back) and those three rules are the only senders.
   CommandsQueuePolicy:
     Type: AWS::SQS::QueuePolicy
     Properties:

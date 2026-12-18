@@ -209,11 +209,14 @@ def engine_statements(template: dict) -> list[dict]:
 
 
 def test_central_role_gains_exactly_one_permission_sqs_send_on_the_commands_queue():
-    stmts = engine_statements(C)
+    # [기존 기대 변경] #135 PR-3: CentralRole left central.yaml; read it from central-bootstrap.yaml (same logical ID). The queue is
+    # named there by the stack-independent ARN of "<ResourcePrefix>-alarm-commands" (bootstrap cannot GetAtt a central resource).
+    stmts = engine_statements(load_cfn(BOOTSTRAP))
     sends = [s for s in stmts if "sqs:SendMessage" in as_list(s.get("Action", []))]
     assert len(sends) == 1
     s = sends[0]
-    assert s["Effect"] == "Allow" and as_list(s["Action"]) == ["sqs:SendMessage"] and s["Resource"] == arn("CommandsQueue")
+    assert s["Effect"] == "Allow" and as_list(s["Action"]) == ["sqs:SendMessage"] \
+        and s["Resource"] == {"Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ResourcePrefix}-alarm-commands"}
 
 
 def test_bootstrap_adds_only_the_default_bus_sync_rule_resource():
