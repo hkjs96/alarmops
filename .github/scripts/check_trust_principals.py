@@ -3,7 +3,7 @@
   check_trust_principals.py <account-id> <vercel-oidc-provider-arn> <role-name>=<trust.json> ...
 
 Each trust.json is the AssumeRolePolicyDocument of one role (`aws iam get-role --query Role.AssumeRolePolicyDocument`).
-All three roles must be given. Each is compared with what central.yaml creates, exactly:
+All three roles must be given. Each is compared with what central-bootstrap.yaml creates (central.yaml before #135 PR-3), exactly:
 
   AlarmOpsCentral-Engine            Principal Service == lambda.amazonaws.com only; Action sts:AssumeRole
   AlarmOpsCentral-RemediatorCaller  Principal AWS == the Engine role ARN of this account only; Action sts:AssumeRole

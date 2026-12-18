@@ -571,7 +571,7 @@ http://localhost:3107/auth/dev-login?as=admin
 - [ ] **부트스트랩 스택 `alarmops-central-bootstrap`**(OIDC 공급자 두 개, SAM 아티팩트 버킷, 경계 정책, 배포 역할 두 개와 그 관리형 정책 5개, 버스 허용 목록 함수와 전용 역할을 한 번에)
 
 3. 어디서: CloudFormation 콘솔(중앙 계정, 서울). 손으로 IAM 리소스를 만들지 않는다. 클릭 순서와 파라미터는 `infra/aws/deploy-role-policy.md` 5절이 정본이다. 요약은 다음과 같다.
-   1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`. 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 그 역할을 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. 새 계정도 #135 PR-3 병합 전까지 이 템플릿을 올리면 central 배포가 `AlreadyExists`로 실패한다. **PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번)
+   1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`. 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 그 역할을 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. #135 PR-3 병합 뒤에는 `central.yaml`에 이 역할이 없으므로 **새 계정은 이 템플릿이 역할 3개를 만든다(central보다 먼저 올린다)**. **이미 운영 중인 계정은 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6~8번)
    2. 스택 이름: 정확히 `alarmops-central-bootstrap`
    3. 파라미터
       - `GitHubOidcProviderArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`: 이 계정에 이미 있으면(예: PoC 계정에서 손으로 만들어 둔 것) ARN이나 이름을 넣는다. 비워 두면 스택이 새로 만든다. 새 계정은 비워 둔다.
@@ -603,21 +603,109 @@ http://localhost:3107/auth/dev-login?as=admin
      3. 변경 세트를 만들고 실행 전에 읽는다. **`AlarmOpsDeployCentral-Iam` 관리형 정책(`AWS::IAM::ManagedPolicy`) 한 건의 `Modify`만** 있어야 하고 `Replacement`가 `False`여야 한다. 그 밖의 줄이 하나라도 있거나 `Replacement`가 `True`이면 **실행하지 말고 변경 세트를 삭제한다**(스택 갱신 조건이 다르니 멈추고 알린다).
      4. 실행 뒤 `UPDATE_COMPLETE`를 확인하고 증거를 PR에 붙인다(조회만 한다).
         ```bash
-        # 사람이 SSO 세션에서만. <ACCOUNT_ID>는 중앙 계정 번호다.
-        ROLE=arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsDeployCentral
+        # 사람이 SSO 세션에서만. P는 중앙 계정 프로필 이름이다(PoC는 dev, 다르면 바꾼다). 꺾쇠 자리표시자는 쓰지 않는다.
+        P=dev
+        A=$(aws sts get-caller-identity --query Account --output text --profile $P)
+        ROLE=arn:aws:iam::$A:role/AlarmOpsDeployCentral
         # (a) 임시 TrustChange 정책이 남아 있지 않다: PolicyNames가 빈 목록
-        aws iam list-role-policies --role-name AlarmOpsDeployCentral --profile <중앙 프로필>
+        aws iam list-role-policies --role-name AlarmOpsDeployCentral --profile $P
         # (b) 붙은 관리형 정책이 -Cfn·-Iam·-Services인지 본다
-        aws iam list-attached-role-policies --role-name AlarmOpsDeployCentral --profile <중앙 프로필>
-        # (c) 다섯 동작 모두 EvalDecision이 explicitDeny
+        aws iam list-attached-role-policies --role-name AlarmOpsDeployCentral --profile $P
+        # (c) 15줄(5동작 x 3역할) 모두 explicitDeny. 리소스별 결과는 ResourceSpecificResults에 나온다
         aws iam simulate-principal-policy --policy-source-arn "$ROLE" \
           --action-names iam:UpdateAssumeRolePolicy iam:PutRolePolicy iam:DeleteRole iam:UpdateRole iam:AttachRolePolicy \
-          --resource-arns arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-Engine arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-RemediatorCaller arn:aws:iam::<ACCOUNT_ID>:role/AlarmOpsCentral-VercelConsole \
-          --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
+          --resource-arns arn:aws:iam::$A:role/AlarmOpsCentral-Engine arn:aws:iam::$A:role/AlarmOpsCentral-RemediatorCaller arn:aws:iam::$A:role/AlarmOpsCentral-VercelConsole \
+          --query 'EvaluationResults[].ResourceSpecificResults[].[EvalResourceName,EvalResourceDecision]' --output table --profile $P
         ```
-     5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. PR-3(역할을 부트스트랩으로 옮김) 전에는 `central.yaml`에서 이 세 역할을 바꾸지 않는다.
+     5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. #135 PR-3 병합 뒤에는 `central.yaml`에 이 세 역할이 없다(아래 8번, 역할 변경은 부트스트랩 갱신으로만).
      6. **#135 PR-2b 병합 뒤 경고: 부트스트랩을 "일반 업데이트"하지 않는다.** 이 PR이 `central-bootstrap.yaml`에 역할 3개를 import용으로 더했다. 이 역할은 지금 `alarmops-central` 스택이 갖고 있으므로 일반 업데이트는 `AlreadyExists`로 실패하고 변경 세트가 롤백된다. 병합 뒤 부트스트랩의 **다음 적용은 IMPORT H2(IMPORT 변경 세트, #135 PR-3 병합·배포 뒤)뿐**이다(MIGRATE-CENTRAL의 D-68 갱신 H2와 다른 단계다). H0 완료를 먼저 확인한다: 위 4번의 `explicitDeny` 증거가 PR-2a 본문에 있어야 한다.
-     7. **IMPORT H2에 필요한 값(절차 본문은 #135 PR-3에서 추가한다).** 새 파라미터 `VercelProjectName`은 기본값이 없어 직접 넣는다. 아래 값은 `alarmops-central`의 현재 값과 같아야 한다: `VercelProjectName`, `VercelTeamSlug`, `VercelOidcProviderArn`, `EngineDbSecretName`, `RemediationExecution`, `SesIdentityArn`, `SesFromAddress`, `ResourcePrefix`, `PermissionsBoundaryName`. 출처는 `aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0].Parameters' --profile <중앙 프로필>`(사람이 SSO로)이다. 값이 다르면 import한 역할이 라이브와 달라진다. import 직후 **드리프트 감지**로 세 역할이 `IN_SYNC`인지 본다(비밀 ARN 두 줄의 `-??????` 차이는 예상된 차이다).
+     7. **PR-3 병합 전 사람 작업(기준 저장 H1, Retain 확인 H1b).** #135 PR-3 병합 직전에 한다. 둘 다 조회만 한다. 명령은 Git Bash이고, `P`는 중앙 계정 프로필 이름이다(PoC는 `dev`). 결과 파일은 **저장소 밖**에 두고 올리지 않는다.
+        ```bash
+        P=dev
+        R=ap-northeast-2
+        D=$HOME/alarmops-h1
+        mkdir -p "$D"
+        # H1: 세 역할의 현재 모습을 저장한다(롤백·대조 기준)
+        for n in AlarmOpsCentral-Engine AlarmOpsCentral-RemediatorCaller AlarmOpsCentral-VercelConsole; do
+          aws iam get-role --role-name $n --query Role --profile $P > "$D/h1-$n.json"
+          aws iam list-role-policies --role-name $n --profile $P > "$D/h1-$n-policies.json"
+          for pn in $(aws iam list-role-policies --role-name $n --query PolicyNames --output text --profile $P); do
+            aws iam get-role-policy --role-name $n --policy-name $pn --profile $P > "$D/h1-$n-policy-$pn.json"
+          done
+        done
+        ls -l "$D"
+        # H1b: 지금 배포돼 있는 alarmops-central 템플릿에서 세 역할이 Retain인지 본다
+        aws cloudformation get-template --stack-name alarmops-central --template-stage Original --query TemplateBody --output text --profile $P --region $R > "$D/live-central.yaml"
+        for id in CentralRole RemediatorCallerRole VercelConsoleRole; do
+          echo "== $id"; grep -n -A6 "^  $id:" "$D/live-central.yaml" | grep -E "DeletionPolicy|UpdateReplacePolicy"
+        done
+        ```
+        - H1 통과: 역할마다 `get-role` 파일이 생겼고, 인라인 정책 이름마다 `get-role-policy` 파일이 있다(엔진 `engine`, RemediatorCaller `assume-customer-remediator`, Vercel `console`).
+        - H1b 통과: **세 역할 모두 `DeletionPolicy: Retain`과 `UpdateReplacePolicy: Retain` 두 줄이 나온다(모두 6줄)**. 하나라도 빠졌거나 파일이 비어 있으면 **PR-3을 병합하지 않는다**(템플릿이 JSON으로 저장돼 `grep`이 못 찾는 경우는 `--output json`으로 다시 받아 눈으로 확인한다). 변경 세트로는 보이지 않고 central 적용이 자동이라 이 확인이 유일한 사전 관문이다. 결과를 PR-3 본문 체크리스트에 적는다.
+     8. **IMPORT H2 절차(#135 PR-3 병합 → deploy-central 성공 뒤, 한 번).** 목적: 역할 3개를 `alarmops-central-bootstrap` 스택으로 가져온다. 역할 이름·ARN·신뢰 정책이 그대로라 고객 스택과 Vercel 변수는 바뀌지 않는다.
+        - **PR-3 배포 뒤 IMPORT 전 구간(고아 구간).** PR-3 배포가 끝나면 세 역할은 **어느 스택에도 속하지 않는다**(`alarmops-central`에서 빠졌고 `Retain`이라 역할은 남으며, bootstrap에는 아직 안 들어왔다). 역할은 그대로 동작하므로 엔진·콘솔·고객 신뢰는 영향이 없다. 이 구간에서 배포 역할은 H0의 `DenyTrustAnchorRoles` 때문에 역할을 바꾸거나 지울 수 없다. 이 구간에는 bootstrap 일반 업데이트도, `central.yaml`에서 이 역할을 다시 정의하는 변경도 하지 않는다. 실고객 연결 전에 IMPORT H2를 끝낸다.
+        - 사전 확인(조회만).
+          ```bash
+          P=dev
+          R=ap-northeast-2
+          # 세 역할이 central 스택 리소스에 더는 없다(출력이 비어 있어야 한다. SAM이 만든 *FunctionRole은 이 조건에 안 걸린다)
+          aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R
+          # 역할은 살아 있다
+          aws iam get-role --role-name AlarmOpsCentral-Engine --query Role.Arn --output text --profile $P
+          aws cloudformation describe-stacks --stack-name alarmops-central-bootstrap --query 'Stacks[0].StackStatus' --output text --profile $P --region $R
+          ```
+          앞의 목록이 비어 있고, 역할이 조회되고, bootstrap 상태가 `*_COMPLETE`여야 한다. 아니면 멈춘다.
+        - 파라미터(**하나라도 빠지면 OIDC 공급자·버킷이 기본값으로 돌아간다**). bootstrap의 기존 파라미터는 전부 `UsePreviousValue=true`, 새 파라미터 5개(`EngineDbSecretName`, `RemediationExecution`, `VercelProjectName`, `SesIdentityArn`, `SesFromAddress`)는 `alarmops-central`의 현재 값(`aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0].Parameters'`)과 같게 넣는다.
+          ```bash
+          ARGS=()
+          for k in $(aws cloudformation describe-stacks --stack-name alarmops-central-bootstrap --query 'Stacks[0].Parameters[].ParameterKey' --output text --profile $P --region $R); do
+            ARGS+=("ParameterKey=$k,UsePreviousValue=true")
+          done
+          for k in EngineDbSecretName RemediationExecution VercelProjectName SesIdentityArn SesFromAddress; do
+            v=$(aws cloudformation describe-stacks --stack-name alarmops-central --query "Stacks[0].Parameters[?ParameterKey=='$k'].ParameterValue | [0]" --output text --profile $P --region $R)
+            [ "$v" = "None" ] && v=""
+            ARGS+=("ParameterKey=$k,ParameterValue=$v")
+          done
+          printf '%s\n' "${ARGS[@]}"
+          # 두 스택에서 같아야 하는 값을 나란히 본다
+          for k in ResourcePrefix PermissionsBoundaryName VercelTeamSlug; do
+            for st in alarmops-central alarmops-central-bootstrap; do
+              echo "$k $st $(aws cloudformation describe-stacks --stack-name $st --query "Stacks[0].Parameters[?ParameterKey=='$k'].ParameterValue | [0]" --output text --profile $P --region $R)"
+            done
+          done
+          ```
+          `printf` 목록에서 bootstrap 기존 파라미터가 모두 `UsePreviousValue=true`로, 새 5개가 값과 함께 나오는지 본다(`VercelProjectName`이 비면 안 된다). `ResourcePrefix`·`PermissionsBoundaryName`·`VercelTeamSlug`는 두 스택 값이 같아야 하고 다르면 중단한다. `VercelOidcProviderArn`은 central 값이 곧 공급자 ARN이다. bootstrap이 공급자를 만든 계정이면 bootstrap 파라미터는 빈 값이고 출력 `VercelOidcProviderArn`이 같은 ARN인지 눈으로 본다.
+        - IMPORT 변경 세트를 만든다. 가져올 리소스 목록 파일은 저장소 루트에 만들고 끝나면 지운다(올리지 않는다).
+          ```bash
+          cat > import-h2.json <<'JSON'
+          [
+            {"ResourceType":"AWS::IAM::Role","LogicalResourceId":"CentralRole","ResourceIdentifier":{"RoleName":"AlarmOpsCentral-Engine"}},
+            {"ResourceType":"AWS::IAM::Role","LogicalResourceId":"RemediatorCallerRole","ResourceIdentifier":{"RoleName":"AlarmOpsCentral-RemediatorCaller"}},
+            {"ResourceType":"AWS::IAM::Role","LogicalResourceId":"VercelConsoleRole","ResourceIdentifier":{"RoleName":"AlarmOpsCentral-VercelConsole"}}
+          ]
+          JSON
+          aws cloudformation create-change-set --stack-name alarmops-central-bootstrap --change-set-name import-trust-roles --change-set-type IMPORT --template-body file://infra/aws/central-bootstrap.yaml --resources-to-import file://import-h2.json --capabilities CAPABILITY_NAMED_IAM --parameters "${ARGS[@]}" --profile $P --region $R
+          aws cloudformation wait change-set-create-complete --stack-name alarmops-central-bootstrap --change-set-name import-trust-roles --profile $P --region $R
+          aws cloudformation describe-change-set --stack-name alarmops-central-bootstrap --change-set-name import-trust-roles --query 'Changes[].ResourceChange.[Action,LogicalResourceId,ResourceType]' --output text --profile $P --region $R
+          ```
+        - **`describe-change-set` 결과가 정확히 `Import` 3건뿐이어야 한다**: `Import CentralRole`, `Import RemediatorCallerRole`, `Import VercelConsoleRole`(타입 `AWS::IAM::Role`). 다른 Action(`Add`·`Modify`·`Remove`), 다른 리소스, 3건이 아닌 개수가 하나라도 있으면 **실행하지 않고 삭제한 뒤 멈추고 알린다**.
+          ```bash
+          # 아니면: 변경 세트를 지우고 멈춘다
+          aws cloudformation delete-change-set --stack-name alarmops-central-bootstrap --change-set-name import-trust-roles --profile $P --region $R
+          # 맞으면: 실행한다
+          aws cloudformation execute-change-set --stack-name alarmops-central-bootstrap --change-set-name import-trust-roles --profile $P --region $R
+          aws cloudformation wait stack-import-complete --stack-name alarmops-central-bootstrap --profile $P --region $R
+          rm import-h2.json
+          ```
+        - 실행 뒤 **드리프트 감지**로 세 역할이 라이브와 같은지 본다. 스택 상태는 `IMPORT_COMPLETE`다.
+          ```bash
+          id=$(aws cloudformation detect-stack-drift --stack-name alarmops-central-bootstrap --query StackDriftDetectionId --output text --profile $P --region $R)
+          aws cloudformation describe-stack-drift-detection-status --stack-drift-detection-id $id --query '[DetectionStatus,StackDriftStatus]' --output text --profile $P --region $R
+          aws cloudformation describe-stack-resource-drifts --stack-name alarmops-central-bootstrap --stack-resource-drift-status-filters MODIFIED DELETED --query 'StackResourceDrifts[].[LogicalResourceId,StackResourceDriftStatus,PropertyDifferences[].PropertyPath]' --output json --profile $P --region $R
+          ```
+          첫 명령이 `DETECTION_COMPLETE`가 될 때까지 몇 번 다시 한다. 둘째 명령 결과는 **`CentralRole`(엔진 비밀 `Resource` 한 줄)과 `VercelConsoleRole`(Slack 토큰 비밀 `Resource` 한 줄)의 `MODIFIED`, 곧 비밀 ARN 두 줄(`-??????` 대 실제 접미사)뿐**이어야 하고 나머지는 모두 `IN_SYNC`다. 그 밖의 차이(신뢰 정책, 세션 시간, 경계, 다른 리소스)가 있으면 **중단하고 알린다**(역할 자체는 그대로라 급하지 않다). 이어서 H1 저장본과 `get-role`의 신뢰 정책이 같은지 `diff`로 본다.
+        - 실패하면: IMPORT 변경 세트가 실패해도 역할은 그대로 있다. 변경 세트를 삭제하고 원인을 고친 뒤 처음부터 다시 한다. `IMPORT_COMPLETE` 뒤 되돌리는 일(역방향 import)은 사람이 알리고 정한다. 역할은 `Retain`이라 스택에서 빠져도 남는다.
+        - 이후(PR-2c): 출력 이동·파라미터 정리는 import 뒤 일반 업데이트로 한다. 그때까지 `CentralRoleArn` 등 세 출력은 `alarmops-central` 출력에서 읽는다(값은 이름으로 만든 문자열 ARN이라 그대로 맞다. 4-5).
 
 - [ ] **Vercel 쪽 설정(D-49)**
 
