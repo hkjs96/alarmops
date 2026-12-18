@@ -287,6 +287,17 @@ jobs:
       # passed by env only and are never interpolated into a run string.
       - name: Check config files
         run: node .github/scripts/check-config.mjs
+      # A same-name variable left over from before #424 is told to the resolver as a flag only (an `if:` is not printed in the step
+      # header and carries no value). Secret set: warning; secret empty: the resolver fails and says to move it.
+      - name: Note a leftover variable SES_IDENTITY_ARN
+        if: ${{ vars.SES_IDENTITY_ARN != '' }}
+        run: echo "LEGACY_VAR_SES_IDENTITY_ARN=1" >> "$GITHUB_ENV"
+      - name: Note a leftover variable SES_FROM_ADDRESS
+        if: ${{ vars.SES_FROM_ADDRESS != '' }}
+        run: echo "LEGACY_VAR_SES_FROM_ADDRESS=1" >> "$GITHUB_ENV"
+      - name: Note a leftover variable SSO_ALLOWED_DOMAINS
+        if: ${{ vars.SSO_ALLOWED_DOMAINS != '' }}
+        run: echo "LEGACY_VAR_SSO_ALLOWED_DOMAINS=1" >> "$GITHUB_ENV"
       - name: Resolve central parameters
         id: params
         env:
@@ -294,9 +305,11 @@ jobs:
           VAR_VERCEL_OIDC_PROVIDER_ARN: ${{ vars.VERCEL_OIDC_PROVIDER_ARN }}
           VAR_VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
           VAR_VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
-          VAR_SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
-          VAR_SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
-          VAR_SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
+          # Company-domain keys are environment secrets (#424): GitHub masks them, and a vars.* value in a step env is printed in
+          # the public log before any ::add-mask:: could run.
+          SECRET_SES_IDENTITY_ARN: ${{ secrets.SES_IDENTITY_ARN }}
+          SECRET_SES_FROM_ADDRESS: ${{ secrets.SES_FROM_ADDRESS }}
+          SECRET_SSO_ALLOWED_DOMAINS: ${{ secrets.SSO_ALLOWED_DOMAINS }}
           VAR_ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
           VAR_CENTRAL_BUS_NAME: ${{ vars.CENTRAL_BUS_NAME }}
           VAR_DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}

@@ -41,9 +41,9 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `TRUSTED_PROXY` | Vercel | c | 필수 | 항상 `1` |
 | `DATABASE_POOLER` | Vercel | c | 선택 | `transaction` 또는 `direct` |
 | `GOOGLE_CLIENT_ID` | Vercel | c | 필수 | 공개값이다(로그인 주소에 보인다, `SETUP-GOOGLE-SSO.md`) |
-| `SSO_ALLOWED_DOMAINS` | GitHub, Vercel | c | 필수 | 두 곳에 같은 값을 넣던 이중 입력. **값은 설정 파일에 넣지 않는다**(회사 도메인, D-69 보충): 항상 `pending`이고 central은 GitHub 환경 변수만 읽는다. #412도 이 키를 `values`로 옮기지 않는다 |
-| `SES_IDENTITY_ARN` | GitHub, Vercel | c | 선택 | 같음. 둘 다 있어야 이메일이 켜진다 |
-| `SES_FROM_ADDRESS` | GitHub, Vercel | c | 선택 | 같음 |
+| `SSO_ALLOWED_DOMAINS` | GitHub, Vercel | c | 필수 | 두 곳에 같은 값을 넣던 이중 입력. **값은 설정 파일에 넣지 않는다**(회사 도메인, D-69 보충): 항상 `pending`이고 central은 GitHub `central` 환경 **Secrets**만 읽는다(#424: 공개 로그에 Variables 값이 찍힌다). #412도 이 키를 `values`로 옮기지 않는다 |
+| `SES_IDENTITY_ARN` | GitHub, Vercel | c | 선택 | 같음. central은 GitHub `central` 환경 **Secrets**에서 읽는다(#424). 둘 다 있어야 이메일이 켜진다 |
+| `SES_FROM_ADDRESS` | GitHub, Vercel | c | 선택 | 같음(central은 Secrets) |
 | `ALARM_TOPIC_ARN` | GitHub | c | 선택 | 중앙 스택 파라미터 |
 | `CENTRAL_BUS_NAME` | GitHub | c | 선택 | 중앙 스택 파라미터 |
 | `DLQ_OPS_ROLE_ARN` | GitHub | c | 선택 | 중앙 스택 파라미터 |
@@ -65,7 +65,8 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `pending` | 환경 변수 값. 비어 있으면 템플릿 기본값을 명시해서 넘긴다(`CentralBusName=alarmops-central`, `RemediationExecution=false`, 나머지 `""`) |
 | `off` | 닫히는 기본값(`REMEDIATION_EXECUTION=false`, 나머지 `""`, `CENTRAL_BUS_NAME`은 템플릿 기본값). 환경 변수는 무시한다 |
 
-- **변수 전용 키:** `SSO_ALLOWED_DOMAINS`는 `values`에 있으면 `config-var-only-key`로 실패한다. 값은 언제나 환경 변수에서만 읽는다.
+- **변수 전용 키:** `SSO_ALLOWED_DOMAINS`는 `values`에 있으면 `config-var-only-key`로 실패한다. 값은 언제나 환경 Secrets에서만 읽는다.
+- **Secrets로 읽는 키(#424):** `SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`는 `secrets.<이름>`에서 읽고(리졸버 입력 `SECRET_<이름>`), 형식 검사는 환경 변수 값과 같다(템플릿 `AllowedPattern`). 같은 이름의 Variables가 남아 있으면 `::warning::central-params <키> variable-still-set`을 내고 Secrets 값을 쓴다. Secrets가 비고 Variables만 있으면 `variable-must-move-to-secret`으로 실패한다(값은 출력하지 않는다). 둘 다 없으면 선택 키의 빈 값이다. `ALARM_TOPIC_ARN`·`DLQ_OPS_ROLE_ARN` 등 나머지 키는 그대로 Variables다.
 - **환경 변수 값 검사:** 공통 거부 문자(공백, `"`, `'`, `\`, `=`, 제어문자)가 있으면 `unsafe-char`(다른 코드보다 먼저 검사). 그다음 키별 형식(`bad-format`)을 검사하는데, 환경 변수 값은 파일용 형식이 아니라 `infra/aws/central.yaml`의 `AllowedPattern`(템플릿이 받는 값)으로 검사한다. 그래서 이메일 신원 ARN, 임의 From 주소, 다른 계정의 SNS 주제, 대문자 도메인처럼 템플릿이 허용하는 기존 값은 그대로 동작한다. `ALARM_TOPIC_ARN`은 템플릿에 패턴이 없어 SNS 주제 ARN 형식만 요구한다. 파일 값은 더 엄격한 파일용 형식(역할 주소·도메인 신원·`{CENTRAL_ACCOUNT_ID}`)이다. 이미 환경 변수에 들어 있는 실제 계정 ID의 ARN과 `VERCEL_OIDC_PROVIDER_ARN`이 막히지 않도록, 계정 ID·고엔트로피 금지 규칙은 환경 변수 값에 적용하지 않는다(그 규칙은 저장소 파일용이다). 파일 값은 `check-config`의 모든 규칙을 그대로 받는다.
 - **계정 ID:** `CENTRAL_DEPLOY_ROLE_ARN`에서 `^arn:aws[a-z-]*:iam::([0-9]{12}):role/`로 뽑는다. 자격 증명을 받은 뒤 `aws sts get-caller-identity` 계정과 같지 않으면 `account-mismatch`로 실패한다.
 - **실패하면** `::error::central-params <KEY> <이유 코드>`를 내고 종료 코드 1이며 출력 파일을 만들지 않는다. 변경 세트는 만들어지지 않고 스택은 바뀌지 않는다.
@@ -75,6 +76,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `unsafe-char` | 값에 공백·따옴표·역슬래시·`=`·제어문자가 있다 |
 | `bad-format` | 키별 형식에 맞지 않거나 512자를 넘는다 |
 | `config-var-only-key` | `SSO_ALLOWED_DOMAINS`가 설정 파일 `values`에 있다 |
+| `variable-must-move-to-secret` | 회사 도메인류 세 키가 Secrets에는 없고 Variables에만 있다(Secrets로 옮긴다) |
 | `deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 IAM 역할 ARN이 아니다 |
 | `config-unreadable` | 설정 파일을 읽지 못했다 |
 | `schema-invalid` | `check-config` 규칙 위반(위치만 출력) |

@@ -766,7 +766,9 @@ class DeployWorkflow(unittest.TestCase):
         self.assertEqual(on["workflow_run"], {"workflows": ["ci"], "types": ["completed"], "branches": ["main"]})
         self.assertEqual(wf["permissions"], {"contents": "read"})
         self.assertIn("vars.CENTRAL_DEPLOY_ROLE_ARN", self.text)
-        self.assertNotIn("secrets.", self.text)
+        # 바뀜 (#424): exactly the three company-domain keys are read from secrets; any other secrets.* use still fails.
+        self.assertEqual(sorted(set(re.findall(r"secrets\.([A-Za-z0-9_]+)", self.text))),
+                         ["SES_FROM_ADDRESS", "SES_IDENTITY_ARN", "SSO_ALLOWED_DOMAINS"])
         self.assertNotIn("AWS_ACCESS_KEY_ID", self.text)
         for name, job in self.jobs.items():
             self.assertIn("github.ref == 'refs/heads/main'", job["if"], name)

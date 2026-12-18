@@ -29,6 +29,7 @@ Usage: setup-github-environments.sh --repo OWNER/REPO --reviewer GITHUB_LOGIN [o
   --profile NAME          aws CLI profile for --from-stack (optional; use the one you signed in with)
   --dry-run               print what would be done, call nothing
   -h, --help
+SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN and SES_FROM_ADDRESS are secrets: --var refuses them (use `gh secret set`).
 A --var for the same variable wins over --from-stack.
 EOF
 }
@@ -105,6 +106,12 @@ for kv in "${vars[@]+"${vars[@]}"}"; do
     exit 2
   fi
   shopt -u nocasematch
+  # Company-domain values are environment secrets (#424): a variable would show in a public Actions log.
+  case "$kv_name" in
+    SSO_ALLOWED_DOMAINS|SES_IDENTITY_ARN|SES_FROM_ADDRESS)
+      echo "refusing $kv_name: it is a secret, not a variable. Use: gh secret set $kv_name --repo $repo --env $kv_env" >&2
+      exit 2 ;;
+  esac
   case "$kv_value" in
     AKIA*|ghp_*|github_pat_*|-----BEGIN*)
       echo "refusing the value of $kv_name: it looks like a credential. Use gh secret set." >&2
@@ -178,5 +185,6 @@ Done. Not done by this script (secrets; run them yourself, the value is read fro
   gh secret set VERCEL_TOKEN      --repo $repo --env production
   gh secret set VERCEL_ORG_ID     --repo $repo --env production
   gh secret set VERCEL_PROJECT_ID --repo $repo --env production
+  gh secret set SSO_ALLOWED_DOMAINS --repo $repo --env central   (company domains; also SES_IDENTITY_ARN and SES_FROM_ADDRESS, optional)
 Also set by hand: central:VERCEL_TEAM_SLUG and central:VERCEL_PROJECT_NAME (--var), and the optional variables listed in docs/GO-LIVE.md 4-2.
 EOF

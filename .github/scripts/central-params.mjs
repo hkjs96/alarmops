@@ -2,13 +2,18 @@
 //
 //   node .github/scripts/central-params.mjs --config config/dev.json --out "$RUNNER_TEMP/central-params.txt"
 //
-// Input : the config file, env VAR_<KEY> (the GitHub `central` environment variables) and CENTRAL_DEPLOY_ROLE_ARN (the account for
-//         the {CENTRAL_ACCOUNT_ID} placeholder).
+// Input : the config file, env VAR_<KEY> (the GitHub `central` environment variables), env SECRET_<KEY> for the three company-domain
+//         keys SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN, SES_FROM_ADDRESS (GitHub `central` environment secrets, #424: a variable in a
+//         step `env:` is printed in a public log), LEGACY_VAR_<KEY>=1 for those three when a same-name variable still exists (a flag
+//         only, set by the workflow from an `if:` check; the value never reaches this script) and CENTRAL_DEPLOY_ROLE_ARN (the
+//         account for the {CENTRAL_ACCOUNT_ID} placeholder).
+//         Secret set: used (`source=secret`); a leftover variable adds `::warning::central-params <KEY> variable-still-set`.
+//         Secret empty and only the variable left: `::error::central-params <KEY> variable-must-move-to-secret` (move it to Secrets).
 // Output: on success the --out file (written to a temporary file, then renamed): one `Name=value` per line, an empty value as
-//         `Name=""`, the ten parameters always, in a fixed order. stdout: `central-params ok` and `<Name> source=config|variable|default`.
+//         `Name=""`, the ten parameters always, in a fixed order. stdout: `central-params ok` and `<Name> source=config|variable|secret|default`.
 //         When GITHUB_OUTPUT is set, `account=<12 digits>` is appended to it (the plan job compares it with the credentials' account).
 //         On any problem: `::error::central-params <KEY> <reason>` and exit 1, and NO output file. A value is never printed.
-// Reasons: unsafe-char, bad-format, config-var-only-key, deploy-role-arn-format, config-unreadable, schema-invalid.
+// Reasons: unsafe-char, bad-format, config-var-only-key, variable-must-move-to-secret, deploy-role-arn-format, config-unreadable, schema-invalid.
 // Only node built-ins and config-schema.mjs are imported (the plan job has no npm).
 import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -27,6 +32,8 @@ const PARAMS = [
   ['DLQ_OPS_ROLE_ARN', 'DlqOpsRoleArn', '', 'config'],
   ['REMEDIATION_EXECUTION', 'RemediationExecution', 'false', 'config'],
 ];
+// Company-domain keys: read from environment secrets (SECRET_<KEY>), not variables (#424).
+const SECRET_KEYS = ['SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'SSO_ALLOWED_DOMAINS'];
 // Never read from the config file (the value is a company domain).
 export const VAR_ONLY_KEYS = ['SSO_ALLOWED_DOMAINS'];
 const ARN_KEYS = ['SES_IDENTITY_ARN', 'ALARM_TOPIC_ARN', 'DLQ_OPS_ROLE_ARN']; // the account sits in the value
@@ -79,7 +86,11 @@ function main() {
 
   const picked = []; // { name, value, source }
   for (const [key, name, dflt, kind] of PARAMS) {
-    const variable = process.env[`VAR_${key}`] ?? '';
+    const isSecret = SECRET_KEYS.includes(key);
+    const variable = process.env[`${isSecret ? 'SECRET' : 'VAR'}_${key}`] ?? '';
+    const legacy = isSecret && process.env[`LEGACY_VAR_${key}`] === '1';
+    const from = isSecret ? 'secret' : 'variable';
+    if (legacy && variable !== '') process.stdout.write(`::warning::central-params ${key} variable-still-set\n`);
     const check = (value, from) => { // returns the value to write, or null after reporting
       if (typeof value !== 'string') { fail(key, 'bad-format'); return null; }
       if (UNSAFE_RE.test(value)) { fail(key, 'unsafe-char'); return null; }
@@ -110,14 +121,17 @@ function main() {
     }
     if (Object.hasOwn(values, key)) {
       if (VAR_ONLY_KEYS.includes(key)) { fail(key, 'config-var-only-key'); picked.push({ name, value: '', source: 'config' }); continue; }
-      if (variable !== '') process.stdout.write(`::warning::central-params ${key} config-overrides-variable\n`);
+      if (variable !== '') process.stdout.write(`::warning::central-params ${key} config-overrides-${isSecret ? 'secret' : 'variable'}\n`);
       const v = check(values[key], 'config');
       picked.push({ name, value: v ?? '', source: 'config' });
     } else if (off.has(key)) {
       picked.push({ name, value: dflt, source: 'default' });
     } else if (variable !== '') { // pending (a key placed nowhere is reported by the schema check below)
       const v = check(variable, 'variable');
-      picked.push({ name, value: v ?? '', source: 'variable' });
+      picked.push({ name, value: v ?? '', source: from });
+    } else if (legacy) { // only the old variable is left: no value is read, the person moves it
+      fail(key, 'variable-must-move-to-secret');
+      picked.push({ name, value: '', source: from });
     } else {
       picked.push({ name, value: dflt, source: 'default' });
     }
@@ -126,6 +140,9 @@ function main() {
   // The whole file must also pass check-config (forbidden content, shape, every key placed once). Only positions are printed.
   if (text !== null && errors.length === 0) {
     for (const p of checkConfigText(args.config.split(/[\\/]/).pop(), text).problems) fail(p.loc, 'schema-invalid');
+  }
+  if (errors.some((e) => e.endsWith(' variable-must-move-to-secret'))) {
+    errors.push('::error::central-params move the listed keys from Variables to Secrets (repository Settings > Environments > central), then run again; values are never shown');
   }
   if (errors.length > 0) return null;
   return { picked, account, args };
