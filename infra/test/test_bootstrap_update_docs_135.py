@@ -168,6 +168,12 @@ class TemplateComments(unittest.TestCase):
     def test_the_stale_import_sentence_is_gone(self):
         self.assertNotIn("The next apply of this stack after this template is merged is the IMPORT change set", BOOT_TEXT)
 
+    def test_remediator_caller_output_description_is_not_conditional(self):
+        # the role is an unconditional resource; the output must not say "only when EnableRemediator"
+        d = BOOT["Outputs"]["RemediatorCallerRoleArn"]["Description"]
+        self.assertNotIn("only when EnableRemediator", d)
+        self.assertNotIn("EnableRemediator", d)
+
     def test_the_role_section_comment_points_to_step_10(self):
         self.assertIn("GO-LIVE 4-1 10", self.role_section_comment())
 
@@ -226,6 +232,89 @@ class BashBlockRules(unittest.TestCase):
         self.check("deploy-role-policy 4", chapter4())
 
 
+def commands10() -> list[str]:
+    return logical(bash_lines(step10()))
+
+
+def first_index(cmds: list[str], needle: str, start: int = 0) -> int:
+    for i in range(start, len(cmds)):
+        if needle in cmds[i]:
+            return i
+    return -1
+
+
+H1_CHECK = re.compile(r'check_trust_principals\.py".*AlarmOpsCentral-Engine=h1-AlarmOpsCentral-Engine-trust\.json '
+                      r'AlarmOpsCentral-RemediatorCaller=h1-AlarmOpsCentral-RemediatorCaller-trust\.json '
+                      r'AlarmOpsCentral-VercelConsole=h1-AlarmOpsCentral-VercelConsole-trust\.json')
+
+
+class GoLiveStep10ReviewRound2(unittest.TestCase):
+    def test_every_get_role_to_a_file_says_output_json(self):
+        gets = [c for c in commands10() if "aws iam get-role" in c]
+        self.assertGreaterEqual(len(gets), 2)  # step 1 (now-) and step 12 (after-)
+        for c in gets:
+            with self.subTest(command=c[:80]):
+                self.assertIn("--output json", c)
+
+    def test_every_diff_against_h1_shows_a_stop_line_on_mismatch(self):
+        diffs = [c for c in commands10() if "diff --strip-trailing-cr" in c]
+        self.assertGreaterEqual(len(diffs), 2)
+        for c in diffs:
+            with self.subTest(command=c[:80]):
+                self.assertRegex(c, r'\|\| echo "STOP: ')
+
+    def test_h1_is_checked_with_check_trust_principals_before_the_change_set_is_made(self):
+        cmds = commands10()
+        chk = [i for i, c in enumerate(cmds) if H1_CHECK.search(c)]
+        self.assertGreaterEqual(len(chk), 2, "H1 check before the change set and before the rollback recovery")
+        create = first_index(cmds, "create-change-set")
+        self.assertGreater(create, 0)
+        self.assertLess(chk[0], create)
+        # it needs the account id and the provider arn first
+        self.assertLess(first_index(cmds, "A=$(aws sts get-caller-identity"), chk[0])
+        self.assertLess(first_index(cmds, "VP=$(aws cloudformation describe-stacks"), chk[0])
+
+    def test_the_h1_check_prints_a_stop_line_on_failure(self):
+        chk = [c for c in commands10() if H1_CHECK.search(c)]
+        for c in chk:
+            with self.subTest(command=c[:60]):
+                self.assertRegex(c, r'\|\| echo "STOP: ')
+
+    def test_rollback_recovery_is_preceded_by_the_h1_check_and_scoped_to_vercel_console(self):
+        cmds = commands10()
+        rec = first_index(cmds, "update-assume-role-policy")
+        self.assertGreater(rec, 0)
+        before = [i for i in range(rec) if H1_CHECK.search(cmds[i])]
+        self.assertGreaterEqual(len(before), 2, "a second H1 check must sit between the first one and the recovery command")
+        self.assertEqual(rec - max(before), 1, "the H1 check is the line right before update-assume-role-policy")
+        text = "\n".join(step10())
+        self.assertIn("앵커 3개 전체 복구는 범위 밖", text)
+        self.assertIn("VercelConsole만", text)
+
+    def test_stuck_table_row_d_also_runs_the_h1_check(self):
+        rows = [r for r in stuck_table_rows() if r.startswith("| bootstrap 갱신 (d)")]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("check_trust_principals.py", rows[0])
+
+    def test_drift_takes_the_detection_status_file(self):
+        cmds = commands10()
+        st = [c for c in cmds if "describe-stack-drift-detection-status" in c and "> " in c]
+        self.assertEqual(len(st), 1)
+        self.assertIn("--output json", st[0])
+        self.assertIn("--stack-drift-detection-id", st[0])
+        drift = [c for c in cmds if 'bootstrap_update_check.py" drift' in c]
+        self.assertEqual(len(drift), 1)
+        self.assertRegex(drift[0], r"--status \S+")
+        # the status file is made before the tool reads it, and after the drift list is not required
+        self.assertLess(cmds.index(st[0]), cmds.index(drift[0]))
+        self.assertIn("DETECTION_COMPLETE", "\n".join(step10()))
+
+    def test_step_13_forbids_posting_diff_and_echo_output(self):
+        l13 = [ln for ln in step10() if ln.lstrip().startswith("- 13단계")]
+        self.assertEqual(len(l13), 1)
+        self.assertIn("diff·echo 출력(계정 ID, 버킷 이름, 신뢰 JSON)은 댓글에 올리지 않는다", l13[0])
+
+
 FAKE_NAME = re.compile(r"\$")
 
 
@@ -282,7 +371,16 @@ class OldWordingIsGone(unittest.TestCase):
         self.scan("deploy-role-policy.md", POLICY_DOC.read_text(encoding="utf-8"))
         self.scan("README.md", README.read_text(encoding="utf-8"))
         self.scan("MIGRATE-CENTRAL.md", MIGRATE.read_text(encoding="utf-8"))
-        self.scan("GO-LIVE.md (line 597 on)", "\n".join(lines_of(GOLIVE)[596:]))
+        # whole file: line 574 (4-1 step 1) used to carry the PR-2b-time rule; no GO-LIVE line may keep it. Lines that state the H0
+        # situation of the time (602, 652) do not match these patterns, so no line needs an allowance.
+        self.scan("GO-LIVE.md (all lines)", "\n".join(lines_of(GOLIVE)))
+
+    def test_line_574_points_to_step_9_then_10_and_the_line_count_is_kept(self):
+        line = lines_of(GOLIVE)[573]
+        self.assertTrue(line.startswith("   1. 스택 생성 → 템플릿 파일 업로드"), line[:40])
+        self.assertIn("IMPORT H2(4-1 H0 9번)를 아직 안 한 계정은 9번을 먼저 하고", line)
+        self.assertIn("bootstrap 갱신은 4-1 10번", line)
+        self.assertNotIn("위 1번 줄의 PR-2b 시점", "\n".join(lines_of(GOLIVE)))
 
     def test_the_four_places_point_to_step_10(self):
         ref = "GO-LIVE 4-1 10번"

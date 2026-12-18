@@ -77,8 +77,11 @@ def template_text(names=PARAMS16) -> str:
         "Resources:\n  Dummy:\n    Type: AWS::SNS::Topic\n"
 
 
-def stack(status, params: dict, outputs: dict | None = None) -> dict:
-    s = {"StackName": "x", "StackStatus": status,
+BOOT_STACK, CENTRAL_STACK = "alarmops-central-bootstrap", "alarmops-central"
+
+
+def stack(status, params: dict, outputs: dict | None = None, name: str = "x") -> dict:
+    s = {"StackName": name, "StackStatus": status,
          "Parameters": [{"ParameterKey": k, "ParameterValue": v} for k, v in params.items()]}
     if outputs is not None:
         s["Outputs"] = [{"OutputKey": k, "OutputValue": v} for k, v in outputs.items()]
@@ -161,9 +164,9 @@ class ParamsBase(Base):
             self.F.write_text("stale", encoding="utf-8")
         elif self.F.exists():
             self.F.unlink()
-        bf = self.write("b.json", bootstrap_text if bootstrap_text is not None else stack(status_b, b, boot_outputs))
+        bf = self.write("b.json", bootstrap_text if bootstrap_text is not None else stack(status_b, b, boot_outputs, BOOT_STACK))
         cf = self.write("c.json", central_text if central_text is not None else
-                        stack(status_c, c, role_arns() if central_outputs is None else central_outputs))
+                        stack(status_c, c, role_arns() if central_outputs is None else central_outputs, CENTRAL_STACK))
         tf = self.write("t.yaml", template if template is not None else template_text())
         args = ["params", "--template", tf, "--bootstrap", bf, "--central", cf, "--write-args", self.F]
         if all_previous:
@@ -492,6 +495,15 @@ def res(logical, status="MODIFIED", *diffs):
     return d
 
 
+def good_status(**over) -> dict:
+    """`describe-stack-drift-detection-status --output json` of a finished detection on the bootstrap stack."""
+    d = {"StackId": f"arn:aws:cloudformation:ap-northeast-2:{ACCT}:stack/alarmops-central-bootstrap/abc-123",
+         "StackDriftDetectionId": "det-1", "StackDriftStatus": "DRIFTED", "DetectionStatus": "DETECTION_COMPLETE",
+         "DriftedStackResourceCount": 2}
+    d.update(over)
+    return d
+
+
 def good_drifts() -> dict:
     return {"StackResourceDrifts": [res("CentralRole", "MODIFIED", pdiff()),
                                     res("VercelConsoleRole", "MODIFIED", pdiff("/Policies/0/PolicyDocument/Statement/1/Resource"))]}
@@ -499,7 +511,7 @@ def good_drifts() -> dict:
 
 class Drift(Base):
     def go(self, doc):
-        return self.run_tool("drift", "--drifts", self.write("d.json", doc))
+        return self.run_tool("drift", "--drifts", self.write("d.json", doc), "--status", self.write("s.json", good_status()))
 
     def ok(self, doc):
         cp = self.go(doc)
@@ -581,9 +593,10 @@ class Drift(Base):
         self.bad(d)
 
     def test_broken_or_empty_input_fails(self):
-        cp = self.run_tool("drift", "--drifts", self.write("broken.json", "{oops"))
+        st = self.write("s.json", good_status())
+        cp = self.run_tool("drift", "--drifts", self.write("broken.json", "{oops"), "--status", st)
         self.assertEqual(cp.returncode, 1)
-        cp = self.run_tool("drift", "--drifts", self.tmp / "missing.json")
+        cp = self.run_tool("drift", "--drifts", self.tmp / "missing.json", "--status", st)
         self.assertEqual(cp.returncode, 1)
 
 
@@ -642,7 +655,7 @@ class ChangesetAnchorPairing(Base):
 
 class DriftNarrow(Base):
     def bad(self, doc):
-        cp = self.run_tool("drift", "--drifts", self.write("d.json", doc))
+        cp = self.run_tool("drift", "--drifts", self.write("d.json", doc), "--status", self.write("s.json", good_status()))
         self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
 
     def test_only_inline_policy_zero_is_allowed_even_with_a_secret_suffix_difference(self):
@@ -658,6 +671,119 @@ class DriftNarrow(Base):
         d["StackResourceDrifts"].append(res("CentralRole", "MODIFIED", pdiff()))
         self.bad(d)
 
+
+
+# ------------------------------------------------------------------ review round 2: no false PASS (drift status, stack names)
+
+class DriftStatusFile(Base):
+    def go(self, drifts, status, *, use_status=True):
+        args = ["drift", "--drifts", self.write("d.json", drifts)]
+        if use_status:
+            args += ["--status", self.write("s.json", status)]
+        return self.run_tool(*args)
+
+    def test_status_is_a_required_option(self):
+        cp = self.go(good_drifts(), None, use_status=False)
+        self.assertEqual(cp.returncode, 2, cp.stdout + cp.stderr)
+
+    def test_complete_and_expected_drifts_pass(self):
+        cp = self.go(good_drifts(), good_status())
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_unfinished_detection_fails(self):
+        for st in ("DETECTION_IN_PROGRESS", "DETECTION_FAILED", None):
+            with self.subTest(status=st):
+                s = good_status(DetectionStatus=st)
+                if st is None:
+                    del s["DetectionStatus"]
+                cp = self.go(good_drifts(), s)
+                self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_empty_list_with_complete_passes(self):
+        cp = self.go({"StackResourceDrifts": []}, good_status(StackDriftStatus="IN_SYNC"))
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_empty_list_with_unfinished_detection_fails(self):
+        cp = self.go({"StackResourceDrifts": []}, good_status(DetectionStatus="DETECTION_IN_PROGRESS"))
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_another_stack_in_the_status_file_fails(self):
+        for sid in (f"arn:aws:cloudformation:ap-northeast-2:{ACCT}:stack/alarmops-central/abc-123",
+                    f"arn:aws:cloudformation:ap-northeast-2:{ACCT}:stack/alarmops-central-bootstrap-x/abc-123",
+                    f"arn:aws:cloudformation:ap-northeast-2:{ACCT}:stack/other/alarmops-central-bootstrap", "", None):
+            with self.subTest(stack_id=sid):
+                s = good_status(StackId=sid)
+                if sid is None:
+                    del s["StackId"]
+                cp = self.go({"StackResourceDrifts": []}, s)
+                self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_broken_status_file_fails(self):
+        d = self.write("d.json", good_drifts())
+        cp = self.run_tool("drift", "--drifts", d, "--status", self.write("s.json", "{oops"))
+        self.assertEqual(cp.returncode, 1)
+        cp = self.run_tool("drift", "--drifts", d, "--status", self.write("s2.json", []))
+        self.assertEqual(cp.returncode, 1)
+
+
+class ChangesetStackName(Base):
+    def go(self, cs):
+        return self.run_tool("changeset", "--change-set", self.write("cs.json", cs), "--trust", self.write("h1.json", H1_TRUST),
+                             "--expect-change", "VercelConsoleRole:Modify")
+
+    def test_the_bootstrap_change_set_passes(self):
+        cp = self.go(change_set(change()))
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_another_stack_fails(self):
+        for name in ("alarmops-central", "alarmops-central-bootstrap-x", "", None):
+            with self.subTest(stack=name):
+                cs = change_set(change())
+                if name is None:
+                    del cs["StackName"]
+                else:
+                    cs["StackName"] = name
+                cp = self.go(cs)
+                self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+
+class ParamsStackNames(ParamsBase):
+    def files(self, bname, cname):
+        b = self.write("b.json", stack("IMPORT_COMPLETE", bootstrap_params(), None, bname))
+        c = self.write("c.json", stack("UPDATE_COMPLETE", central_params(), role_arns(), cname))
+        return b, c
+
+    def run_params(self, b, c):
+        self.F = self.tmp / "F.json"
+        t = self.write("t.yaml", template_text())
+        return self.run_tool("params", "--template", t, "--bootstrap", b, "--central", c, "--write-args", self.F)
+
+    def test_the_right_stacks_pass(self):
+        cp = self.run_params(*self.files(BOOT_STACK, CENTRAL_STACK))
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_the_same_file_twice_fails(self):
+        for name in (BOOT_STACK, CENTRAL_STACK):
+            with self.subTest(name=name):
+                b, _ = self.files(name, name)
+                self.F = self.tmp / "F.json"
+                self.assert_fail(self.run_params(b, b))
+
+    def test_swapped_files_fail(self):
+        b, c = self.files(BOOT_STACK, CENTRAL_STACK)
+        self.assert_fail(self.run_params(c, b))
+
+    def test_wrong_names_fail(self):
+        for bn, cn in (("other", CENTRAL_STACK), (BOOT_STACK, "other"), (CENTRAL_STACK, CENTRAL_STACK), (BOOT_STACK, BOOT_STACK)):
+            with self.subTest(bootstrap=bn, central=cn):
+                self.assert_fail(self.run_params(*self.files(bn, cn)))
+
+    def test_a_missing_name_fails(self):
+        b, c = self.files(BOOT_STACK, CENTRAL_STACK)
+        doc = json.loads(c.read_text(encoding="utf-8"))
+        del doc["Stacks"][0]["StackName"]
+        c.write_text(json.dumps(doc), encoding="utf-8")
+        self.assert_fail(self.run_params(b, c))
 
 
 if __name__ == "__main__":
