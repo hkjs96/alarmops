@@ -373,6 +373,36 @@ class CentralParams(unittest.TestCase):
         self.assert_no_fragments(out.replace("example.test", ""), extra=["noreply"])
         self.assertNotIn("config-overrides-variable", out)
 
+    def test_old_variable_set_and_empty_secret_is_fine_when_config_supplies_the_value(self):
+        # GO-LIVE 4-5: the SES values move to config `values`; the old variable may still exist and the secret is empty.
+        values = {
+            "SES_IDENTITY_ARN": "arn:aws:ses:ap-northeast-2:{CENTRAL_ACCOUNT_ID}:identity/example.test",
+            "SES_FROM_ADDRESS": "noreply@example.test",
+        }
+        for k in values:
+            sec = {**SECRET_VALUES, k: ""}
+            r, out, written = self.resolve(secrets=sec, varset={k: "true"}, values=values)
+            self.assertEqual(r.returncode, 0, f"{k}\n{out}")
+            self.assertIn(f"{PARAM[k]} source=config", out.split("\n"), k)
+            self.assertNotIn("secret-missing", out, k)
+            self.assertIsNotNone(written, k)
+
+    def test_old_variable_set_and_empty_secret_is_fine_when_the_key_is_off(self):
+        d = tempfile.mkdtemp(prefix="cp422off-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        cfg, out_f = Path(d) / "dev.json", Path(d) / "central-params.txt"
+        cfg.write_text(json.dumps({"version": 1, "env": "dev", "values": {}, "pending": [k for k in C_KEYS if k != "SES_FROM_ADDRESS"],
+                                   "off": ["SES_FROM_ADDRESS"]}, indent=2) + "\n", encoding="utf-8")
+        env = {"PATH": os.environ["PATH"], "CENTRAL_DEPLOY_ROLE_ARN": DEPLOY_ROLE, "VAR_VERCEL_PROJECT_NAME": "alarmops-console",
+               "VARSET_SES_FROM_ADDRESS": "true", "SECRET_SES_FROM_ADDRESS": ""}
+        for k in FIVE:
+            if k != "SES_FROM_ADDRESS":
+                env["SECRET_" + k] = SECRET_VALUES[k]
+        r = subprocess.run(["node", str(SCRIPTS / "central-params.mjs"), "--config", str(cfg), "--out", str(out_f)],
+                           cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("secret-missing", r.stdout + r.stderr)
+
     def test_no_override_warning_when_the_secret_is_empty(self):
         values = {
             "SES_IDENTITY_ARN": "arn:aws:ses:ap-northeast-2:{CENTRAL_ACCOUNT_ID}:identity/example.test",

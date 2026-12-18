@@ -770,7 +770,7 @@ http://localhost:3107/auth/dev-login?as=admin
    1. 비밀 5개 입력: `central` 환경에 `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`를 4-2의 6번 명령(`gh secret set <이름> --repo hkjs96/alarmops --env central`)으로 넣는다. 비밀은 다시 읽을 수 없으므로 값의 출처를 쓴다. 공급자 ARN은 스택 출력 `VercelOidcProviderArn`(부트스트랩 스택 출력의 설명에 'GitHub variable VERCEL_OIDC_PROVIDER_ARN'이라 적혀 있어도 이제 `central` 환경 비밀로 넣는다. bootstrap 문구는 다음 변경 때 고친다), 팀 슬러그는 Vercel 팀 설정, SES 두 값은 SES 콘솔, 도메인은 `docs/SETUP-GOOGLE-SSO.md`. 기존 변수 값은 지우기 전에 같은 값으로 옮긴다.
    2. 병합: 이 PR을 병합한다. 비밀이 없는 채로 병합하면 `plan`이 `Environment secret … is not set in the central environment`로 이름만 말하고 멈춘다(AWS 호출 전).
    3. 첫 배포 확인: `deploy-central` `plan` 로그에서 resolver 단계의 env와 `Parameter overrides` 줄의 값이 `***`로 가려졌는지, 경고가 `central-params <키> variable-still-set`뿐인지 본다. 변수가 남아 있는 동안 값은 비밀을 쓴다. 변수를 지우기 전까지 값을 바꾸려면 비밀을 바꾼다(변수는 무시된다).
-   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 4-7의 preflight를 돌려 `vars` 작업이 OK인지 본다(변수가 남아 있으면 NG 행이 나온다).
+   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 확인한다. preflight `vars` 작업(4-7)은 `SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 세 키의 남은 변수만 NG 행으로 알려 준다. `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG` 두 키는 preflight가 보지 않으므로, 다음 `deploy-central` `plan` 로그에 `variable-still-set` 경고가 없는지로 확인한다.
    5. 되돌리기: 변수 삭제 전이면 이 PR을 revert하기만 하면 된다(변수가 그대로 있다). 삭제 후이면 위 출처에서 변수를 다시 만든 뒤 revert한다. 변수를 다시 만든 뒤에 revert하지 않으면 옛 워크플로가 빈 값으로 멈춘다.
 
 ### 4-6. [사람] 권한 실측 (반나절, #38)
