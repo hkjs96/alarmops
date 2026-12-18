@@ -488,7 +488,7 @@ def pdiff(path="/Policies/0/PolicyDocument/Statement/5/Resource", expected=None,
 
 
 def res(logical, status="MODIFIED", *diffs):
-    d = {"StackId": f"arn:aws:cloudformation:ap-northeast-2:{ACCT}:stack/alarmops-central-bootstrap/x", "LogicalResourceId": logical,
+    d = {"StackId": f"arn:aws:cloudformation:ap-northeast-2:{ACCT}:stack/alarmops-central-bootstrap/abc-123", "LogicalResourceId": logical,
          "PhysicalResourceId": logical, "ResourceType": "AWS::IAM::Role", "StackResourceDriftStatus": status}
     if diffs:
         d["PropertyDifferences"] = list(diffs)
@@ -724,6 +724,53 @@ class DriftStatusFile(Base):
         self.assertEqual(cp.returncode, 1)
         cp = self.run_tool("drift", "--drifts", d, "--status", self.write("s2.json", []))
         self.assertEqual(cp.returncode, 1)
+
+
+# ------------------------------------------------------------------ review round 3: the drift list and the status file must belong together
+
+class DriftPairing(Base):
+    def go(self, drifts, status):
+        return self.run_tool("drift", "--drifts", self.write("d.json", drifts), "--status", self.write("s.json", status))
+
+    def test_an_item_of_another_stack_fails(self):
+        other = f"arn:aws:cloudformation:ap-northeast-2:{ACCT}:stack/alarmops-central-bootstrap/zzz-999"
+        d = good_drifts()
+        d["StackResourceDrifts"][1]["StackId"] = other
+        cp = self.go(d, good_status())
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+        self.assertNotIn("zzz-999", cp.stdout + cp.stderr)
+
+    def test_an_item_with_a_missing_or_non_string_stack_id_fails(self):
+        for bad in (None, 5, ["x"], {"a": 1}, ""):
+            with self.subTest(stack_id=bad):
+                d = good_drifts()
+                if bad is None:
+                    del d["StackResourceDrifts"][0]["StackId"]
+                else:
+                    d["StackResourceDrifts"][0]["StackId"] = bad
+                cp = self.go(d, good_status())
+                self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_empty_list_with_drifted_status_fails(self):
+        cp = self.go({"StackResourceDrifts": []}, good_status(StackDriftStatus="DRIFTED", DriftedStackResourceCount=1))
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_empty_list_with_in_sync_passes(self):
+        cp = self.go({"StackResourceDrifts": []}, good_status(StackDriftStatus="IN_SYNC", DriftedStackResourceCount=0))
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_two_expected_items_with_drifted_status_pass(self):
+        cp = self.go(good_drifts(), good_status(StackDriftStatus="DRIFTED"))
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_items_with_a_status_other_than_drifted_fail(self):
+        for st in ("IN_SYNC", "NOT_CHECKED", None):
+            with self.subTest(status=st):
+                s = good_status(StackDriftStatus=st)
+                if st is None:
+                    del s["StackDriftStatus"]
+                cp = self.go(good_drifts(), s)
+                self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
 
 
 class ChangesetStackName(Base):

@@ -285,8 +285,11 @@ class GoLiveStep10ReviewRound2(unittest.TestCase):
         rec = first_index(cmds, "update-assume-role-policy")
         self.assertGreater(rec, 0)
         before = [i for i in range(rec) if H1_CHECK.search(cmds[i])]
-        self.assertGreaterEqual(len(before), 2, "a second H1 check must sit between the first one and the recovery command")
-        self.assertEqual(rec - max(before), 1, "the H1 check is the line right before update-assume-role-policy")
+        self.assertGreaterEqual(len(before), 1, "the first H1 check must come before the recovery command")
+        # review round 3: the check and the write are one `&&` chain, so a failed check never runs the write
+        self.assertRegex(cmds[rec], r'check_trust_principals\.py".*AlarmOpsCentral-VercelConsole=h1-AlarmOpsCentral-VercelConsole-trust\.json'
+                                    r'\s*&&\s*aws iam update-assume-role-policy')
+        self.assertRegex(cmds[rec], r'\|\| echo "STOP: ')
         text = "\n".join(step10())
         self.assertIn("앵커 3개 전체 복구는 범위 밖", text)
         self.assertIn("VercelConsole만", text)
@@ -313,6 +316,44 @@ class GoLiveStep10ReviewRound2(unittest.TestCase):
         l13 = [ln for ln in step10() if ln.lstrip().startswith("- 13단계")]
         self.assertEqual(len(l13), 1)
         self.assertIn("diff·echo 출력(계정 ID, 버킷 이름, 신뢰 JSON)은 댓글에 올리지 않는다", l13[0])
+
+
+class GoLiveStep10ReviewRound3(unittest.TestCase):
+    def test_every_update_assume_role_policy_follows_an_h1_check_with_and_and(self):
+        for c in commands10():
+            if "update-assume-role-policy" in c:
+                with self.subTest(command=c[:60]):
+                    self.assertRegex(c, r'check_trust_principals\.py".*?\.json\s*&&\s*aws iam update-assume-role-policy')
+
+    def test_every_list_stack_resources_line_has_a_stop_check(self):
+        lines = [ln.strip() for ln in bash_lines(lines_of(GOLIVE)) if "list-stack-resources" in ln]
+        self.assertGreaterEqual(len(lines), 5)
+        for ln in lines:
+            with self.subTest(line=ln[:70]):
+                self.assertIn("$(", ln)
+                self.assertIn("tr -d '\\r')", ln)
+                self.assertIn('echo "STOP: ', ln)
+
+    def test_the_precheck_block_is_announced_with_the_bold_stop_rule(self):
+        lines = lines_of(GOLIVE)
+        idx = [i for i, ln in enumerate(lines) if ln.lstrip().startswith("- 1단계 사전 확인(조회만)")]
+        self.assertEqual(len(idx), 1)
+        self.assertTrue(lines[idx[0] + 1].strip().startswith("```bash"))
+        self.assertIn("**STOP: 줄이 하나라도 나오면 아래로 가지 않는다**", lines[idx[0]])
+
+    def test_step_13_also_forbids_the_tool_table_output(self):
+        l13 = [ln for ln in step10() if ln.lstrip().startswith("- 13단계")]
+        self.assertEqual(len(l13), 1)
+        self.assertIn("검사 도구의 표 출력도", l13[0])
+        self.assertIn("댓글에 올리지 않는다", l13[0])
+
+    def test_migrate_central_points_to_step_10_after_import(self):
+        line = [ln for ln in lines_of(MIGRATE) if "IMPORT H2" in ln and "DenyTrustAnchorRoles" in ln]
+        self.assertEqual(len(line), 1)
+        self.assertIn("IMPORT 뒤 bootstrap 갱신은 GO-LIVE 4-1 10번", line[0])
+
+    def test_the_test_file_of_the_tool_ends_with_a_newline(self):
+        self.assertTrue((Path(__file__).resolve().parent / "test_bootstrap_update_check.py").read_bytes().endswith(b"\n"))
 
 
 FAKE_NAME = re.compile(r"\$")
