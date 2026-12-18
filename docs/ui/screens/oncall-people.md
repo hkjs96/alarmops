@@ -46,3 +46,30 @@ GET `/staff?q=` → `{id,name,customerCount,onShift[],nextShift,channels}`; GET 
 - 저장 전에 입력하는 동안 경고한다: 지금 확인된 채널에 새 값을 넣거나 Remove하면 확인이 풀린다(같은 값은 유지). 새로 넣는 채널은 "starts not verified".
 - 오류 위치: Slack id 중복(409)은 Slack 칸 옆, 형식 오류는 그 칸 옆, 권한·나머지는 대화상자 안. 실패하면 입력을 그대로 둔다.
 - Undo는 없다. 값을 되돌려도 풀린 확인은 돌아오지 않기 때문이다. 되돌리려면 다시 Edit하고 다시 확인한다.
+
+## 직원 행 Find in Slack… · EMAIL_LOOKUP 표시 (#398)
+백엔드의 직원 Slack 자동 연결(API-CONTRACT "직원 Slack 자동 연결", `POST /staff/{id}/slack-lookup`, #332·#399)을 People에 연결한다. 서버 API·계약은 바뀌지 않는다.
+- **노출 조건(`canFindInSlack`)**: 전 고객 범위 ADMIN(GET `/me` `mspWide` true, 그리고 GET `/users`가 답함) + 그 행의 Slack이 NOT_SET + E-mail이 VERIFIED. 그 외 행·OPERATOR·VIEWER에게는 버튼이 없다. 범위가 좁은 ADMIN에게는 버튼 대신 기존 `MSP_WIDE_NARROWED` 문구가 페이지에 있다.
+- **버튼** `Find in Slack…`(`pp-slack-find-btn`, 44px). 누르면 확인 대화상자가 먼저 열린다: "회사 이메일로 Slack에서 이 사람을 찾고, 찾으면 Slack DM 1통을 보낸 뒤, DM이 가면 Slack을 연결·확인 처리하고 감사 기록에 남긴다." 확인 전에는 아무것도 보내지 않는다. 확인 단추는 처리 중 비활성(중복 클릭 방지).
+- **표시** `✓ Slack found by e-mail`(`pp-slack-verified-lookup`): Slack이 VERIFIED이고 via가 `EMAIL_LOOKUP`일 때만(admin:*·code·null은 아님). 글자가 있으므로 색·모양만으로 말하지 않는다. via는 ADMIN 경로(GET `/contacts`)에만 있다.
+- **성공(LINKED)**: 대화상자를 닫고 토스트 "Slack of {name} is linked and verified (found by e-mail). Recorded in the audit log." 뒤 목록을 다시 읽는다.
+- **실패는 대화상자 안**(`pp-slack-find-result`, role alert)에 문구로 보이고 대화상자는 닫지 않는다. 이유 코드 문구(`slackLookupText`):
+
+| reason | 문구의 뜻 |
+|---|---|
+| users_not_found | Slack에 이 이메일의 사용자가 없다. 바뀐 것 없음 |
+| missing_scope | Slack 앱에 `users:read.email` 권한이 없다. 앱 관리자가 범위를 추가하고 재설치해야 한다. 바뀐 것 없음 |
+| not_configured | Slack 또는 회사 도메인 설정이 없다. 바뀐 것 없음 |
+| not_eligible | 확인된 회사 이메일이 없거나, 이미 Slack id가 있거나, 정회원 Slack 계정이 아니다(게스트·외부·봇·비활성). 바뀐 것 없음 |
+| already_linked | 그 Slack 계정은 다른 사람에게 연결돼 있다. 바뀐 것 없음 |
+| rate_limited | Slack이 요청을 제한 중이다. 몇 분 뒤에 |
+| slack_error | Slack 응답 이상. 바뀐 것 없음 |
+| dm_failed | 찾았지만 DM이 가지 않아 연결하지 않았다 |
+| timeout | Slack이 제때 답하지 않았다. DM 1통이 이미 갔을 수 있다. 연결은 저장되지 않았다. 1분 뒤 다시 |
+| 그 밖의 코드 | 일반 문구. 코드 자체는 화면에 보이지 않는다 |
+
+- **HTTP 오류**: 429 RATE_LIMITED는 "1분 안에 시도했다, N초 뒤"; 503 NOT_CONFIGURED는 설정 없음, 바뀐 것 없음; 403 FORBIDDEN·ROLE_REQUIRED는 `MSP_WIDE_FORBIDDEN`; 404는 기존 오류 문구.
+- **DM 중복 경고**: `timeout`과 503 `BUSY`는 DM이 이미 나갔을 수 있다("Nothing was changed"라고 쓰지 않는다). 연결은 저장되지 않았다. 콘솔은 BUSY를 자동 재시도하지 않는다(재시도하면 DM이 한 통 더 간다). 쿨다운 60초, BUSY는 감사가 롤백돼 쿨다운에 걸리지 않는다.
+- **느림**: 요청은 Slack 응답을 기다려 몇 초 걸릴 수 있다. 처리 중에는 확인 단추가 "Working…"이다.
+- **되돌리기**: EMAIL_LOOKUP으로 연결된 행은 Edit…의 Slack Remove로 푼다. `SLACK_BOT_TOKEN_SECRET_ARN` 또는 `SSO_ALLOWED_DOMAINS`를 비우면 Find in Slack은 not_configured, 자동 연결은 건너뛴다(fail-closed).
+- **자동 연결**: 첫 Google 로그인(`bound`)이 끝난 뒤 응답과 별개로(`after`) 서버가 같은 시도를 한 번 한다. 화면에 나타나지 않고 감사·로그에만 남는다.

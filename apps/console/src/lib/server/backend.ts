@@ -1,12 +1,13 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { authFromPrincipal, createApi, normalizeAuth, loadApiConfig, type ApiRequest, type ApiResponse, type AuthContext } from "@alarmops/api";
+import { authFromPrincipal, createApi, trySlackAutoLink, type SlackLinkDeps, normalizeAuth, loadApiConfig, type ApiRequest, type ApiResponse, type AuthContext } from "@alarmops/api";
 import { SqlApiStore, pgClient, type SqlClient } from "@alarmops/store-sql";
 import { NotConfiguredError } from "../mode";
 import { databaseConfig } from "./db-config";
 import { commands, resolvePartition, retention, verificationSecret } from "./wiring";
 import { toResponse } from "./response";
-import { testSlackSender } from "./senders";
+import { testSlackSender, slackDirectoryFromEnv } from "./senders";
+import { staffEmailDomains } from "../auth/sso-config";
 
 export { toResponse };
 
@@ -31,7 +32,7 @@ class ConsoleStore extends SqlApiStore {
   }
 }
 
-interface Backend { repo: ConsoleStore; /** the same pool the repo uses (the tick's sent-message lookups run on it) */ sql: SqlClient; api: ReturnType<typeof createApi>; close(): Promise<void> }
+interface Backend { repo: ConsoleStore; /** the Slack lookup deps the API was given: the automatic attempt after a first sign-in uses the SAME ones */ slackLink: Pick<SlackLinkDeps, "slackLookup" | "staffEmailDomains">; /** the same pool the repo uses (the tick's sent-message lookups run on it) */ sql: SqlClient; api: ReturnType<typeof createApi>; close(): Promise<void> }
 const g = globalThis as unknown as { __aoBackend?: Backend };
 
 /**
@@ -44,6 +45,16 @@ function slackSenderFor(env: Record<string, string | undefined>) {
     return testSlackSender(env);
   } catch {
     console.warn("[api] the Slack sender could not be built: channel tests answer NOT_CONFIGURED");
+    return undefined;
+  }
+}
+
+/** The Slack directory for "Find in Slack" and the automatic attempt. One that cannot be built is logged without detail and leaves the lookup NOT_CONFIGURED. */
+function slackLookupFor(env: Record<string, string | undefined>) {
+  try {
+    return slackDirectoryFromEnv(env);
+  } catch {
+    console.warn("[api] the Slack directory could not be built: Find in Slack answers NOT_CONFIGURED");
     return undefined;
   }
 }
@@ -62,11 +73,12 @@ export function backend(env: Record<string, string | undefined> = process.env): 
   const client = pgClient({ connectionString: cfg.url, pooler: cfg.pooler, max: cfg.max });
   const repo = new ConsoleStore(client);
   const slackSender = slackSenderFor(env);
+  const slackLink = { slackLookup: slackLookupFor(env), staffEmailDomains: staffEmailDomains(env) };
   const api = createApi({
-    repo, config, partition, retention: retentionConfig, commands: commandPublisher, verificationSecret: verifySecret, slackSender,
+    repo, config, partition, retention: retentionConfig, commands: commandPublisher, verificationSecret: verifySecret, slackSender, ...slackLink,
     log: (level, msg, data) => console[level === "error" ? "error" : "warn"](`[api] ${msg}`, data ?? {}),
   });
-  g.__aoBackend = { repo, sql: client, api, close: () => client.close?.() ?? Promise.resolve() };
+  g.__aoBackend = { repo, sql: client, api, slackLink, close: () => client.close?.() ?? Promise.resolve() };
   return g.__aoBackend;
 }
 
@@ -107,6 +119,25 @@ export async function enrolByLoginDomain(email: string): Promise<{ user: SignInU
   const auth = await authForSession(out.user.id);
   if (!auth || !normalizeAuth(auth) || auth.kind !== "CUSTOMER") return { refused: "PRINCIPAL_REFUSED" };
   return { user: { id: out.user.id, name: auth.name ?? out.user.id, kind: "CUSTOMER" } };
+}
+
+/**
+ * After a first Google sign-in (`bound`): the automatic Slack link attempt for the user's staff Contact (API-CONTRACT 직원 Slack 자동 연결 ②).
+ * INTERNAL users with a linked Contact only; the API's own `trySlackAutoLink` checks the rest. It uses the SAME directory and domains the API
+ * was given. Never throws; only a code reaches the log (no address, no error text).
+ */
+export async function autoLinkStaffSlackAfterBind(userId: string): Promise<void> {
+  try {
+    const b = backend();
+    const p = await b.repo.sessionPrincipal(userId);
+    if (!p || p.customerId || !p.contactId) return;
+    await trySlackAutoLink(
+      { repo: b.repo, now: () => new Date(), slackLookup: b.slackLink.slackLookup, staffEmailDomains: b.slackLink.staffEmailDomains, log: (level, msg, data) => console[level === "error" ? "error" : "warn"](`[api] ${msg}`, data ?? {}) },
+      p.contactId, "sso_verify",
+    );
+  } catch {
+    console.warn("[sso] slack autolink failed");
+  }
 }
 
 /** Binds the verified Google `sub` to the user (first sign-in) or compares it (later ones). */

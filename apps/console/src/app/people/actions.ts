@@ -159,3 +159,23 @@ export async function markStaffSlackVerified(contactId: string, note?: string): 
     return fail(e);
   }
 }
+
+/**
+ * People › "Find in Slack…" (#398; POST /staff/{id}/slack-lookup): an ADMIN with access to all customers only. Order: session, role, the all-customers probe,
+ * the id, the API. The answer is `{ result, reason }` and nothing else: no Slack id, e-mail or profile comes back. Never sent twice by the console (a BUSY
+ * comes after the DM).
+ */
+export async function findStaffInSlack(contactId: string): Promise<ActionResult<{ result: "LINKED" | "NOT_LINKED"; reason: string | null }>> {
+  try {
+    await requireSession();
+    const api = await getApi();
+    await requireAllCustomersAdmin(api);
+    const id = assertId(contactId, "person");
+    const r = await api.slackLookupStaff(id);
+    revalidatePath("/people");
+    revalidatePath("/settings/users");
+    return { ok: true, data: { result: r.result === "LINKED" ? "LINKED" : "NOT_LINKED", reason: typeof r.reason === "string" ? r.reason : null } };
+  } catch (e) {
+    return fail(e);
+  }
+}

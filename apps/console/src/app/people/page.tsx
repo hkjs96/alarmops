@@ -9,13 +9,14 @@ import { SubNav } from "@/components/SubNav";
 import { ScopeEcho } from "@/components/ShellContext";
 import type { SP } from "@/lib/query";
 import { VerifyStaffEmail } from "./VerifyEmail";
-import { canVerifyEmail, canVerifySlack, noSignInLinked, chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
+import { canFindInSlack, slackFoundByEmail, canVerifyEmail, canVerifySlack, noSignInLinked, chipsOf, hasUnappliedFilter, onShiftNow, type PersonRow } from "@/lib/people-view";
 import { roleAtLeast } from "@/lib/roles";
 import { loadPeople } from "./load-people";
 import { MSP_WIDE_NARROWED, canManageMspWide, narrowedAdmin } from "@/lib/msp-wide";
 import { AddStaff } from "./AddStaff";
 import { EditStaff } from "./EditStaff";
 import { VerifyStaffSlack } from "./VerifySlack";
+import { FindStaffInSlack } from "./FindInSlack";
 import "./people.css";
 
 /**
@@ -105,6 +106,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                         {noSignInLinked(p, linkedIds) ? <span className="pp-nolink" data-testid="pp-no-login"><span aria-hidden="true">▲</span> No sign-in linked, so no summary e-mail copies. <Link href="/settings/users">Settings › Users</Link></span> : null}
                         {canVerifyEmail(p, mspWide) ? <VerifyStaffEmail id={p.id} name={p.name} emailMasked={p.emailMasked!} signInLinked={linkedIds === undefined ? undefined : linkedIds.has(p.id)} /> : null}
                         {canManageStaff ? <EditStaff person={p} /> : null}
+                        {slackFoundByEmail(p) ? <span className="pp-ok" data-testid="pp-slack-verified-lookup"><span aria-hidden="true">✓</span> Slack found by e-mail</span> : null}
+                        {canFindInSlack(p, mspWide && canManageStaff) ? <FindStaffInSlack id={p.id} name={p.name} /> : null}
                         {canVerifySlack(p, canManageStaff) ? <VerifyStaffSlack id={p.id} name={p.name} /> : null}
                       </td>
                     ) : null}

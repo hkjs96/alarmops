@@ -38,7 +38,7 @@ export function createPeopleApi(x: {
   const view = (k: FxContact): ContactRecord => {
     const channels = Object.fromEntries(KEYS.map((key) => {
       const status: ChannelState = k.channels[key] ?? "NOT_SET";
-      const info: ContactChannelInfo = { status, via: null, at: null, expiresAt: null };
+      const info: ContactChannelInfo = { status, via: key === "SLACK" && status === "VERIFIED" ? k.slackVia ?? null : null, at: null, expiresAt: null };
       return [key, info];
     })) as Record<ContactChannelKey, ContactChannelInfo>;
     const mine = x.customers.filter((c) => directoryOf(paging, c).staff.some((s) => s.contactId === k.id));
@@ -74,6 +74,27 @@ export function createPeopleApi(x: {
       if (cur === undefined || cur === "NOT_SET") throw err(422, "VALIDATION_FAILED", "That channel has no value to verify.", { fields: [{ field: "channel", message: "No value." }] });
       k.channels[channel] = "VERIFIED";
       return true;
+    },
+
+    /**
+     * POST /staff/{id}/slack-lookup (#398). Gate as the API: portal 404, below ADMIN 403 ROLE_REQUIRED, a narrowed ADMIN 403 FORBIDDEN, unknown id 404.
+     * A staff person with a verified e-mail and no Slack id is linked (VERIFIED, via EMAIL_LOOKUP; the id is made up and never returned); anyone else is
+     * `not_eligible`. Deterministic, nothing but { result, reason } comes back.
+     */
+    async slackLookupStaff(id: string): Promise<{ result: "LINKED" | "NOT_LINKED"; reason: string | null }> {
+      if (me.kind === "CUSTOMER") throw err(404, "NOT_FOUND", "Not found.");
+      if (RANK[me.role] < RANK.ADMIN) throw err(403, "ROLE_REQUIRED", "This action needs the ADMIN role.", { role: "ADMIN" });
+      if (me.scoped) throw err(403, "FORBIDDEN", "Finding people in Slack needs access to all customers.");
+      const k = paging.contacts[id];
+      if (!k || k.kind !== "STAFF") throw err(404, "NOT_FOUND", "Not found.");
+      const slack = k.channels.SLACK;
+      if (k.active === false || (slack !== undefined && slack !== "NOT_SET") || k.channels.EMAIL !== "VERIFIED") return { result: "NOT_LINKED", reason: "not_eligible" };
+      const sid = `U0LK${id.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 12).padEnd(6, "0")}`;
+      k.channels.SLACK = "VERIFIED";
+      k.slackVia = "EMAIL_LOOKUP";
+      paging.staffSlack[sid] = id;
+      paging.staffValues[id] = { ...(paging.staffValues[id] ?? {}), slackUserId: sid };
+      return { result: "LINKED", reason: null };
     },
 
     async listStaffContacts(): Promise<{ items: ContactRecord[]; nextCursor: string | null }> {
@@ -201,6 +222,7 @@ export function createPeopleApi(x: {
         k.phoneMasked = phone ? maskPhone(phone) : undefined;
       }
       if (slackChanged) {
+        delete k.slackVia;
         if (cur.slackUserId) delete paging.staffSlack[cur.slackUserId];
         if (slack) { k.channels.SLACK = unv; paging.staffSlack[slack] = id; } else delete k.channels.SLACK;
       }
