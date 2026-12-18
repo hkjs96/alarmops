@@ -178,12 +178,16 @@ def compact_len(doc: dict) -> int:
 # intentionally changed; "### 3-3." 0/1 (dedicated bus allow list role trust/policy) are new pins.
 # #135 PR-2a (changed, not relaxed): "### 3b." gains DenyTrustAnchorRoles (a Deny; no Allow removed). The unchanged statements are
 # pinned one by one in test_central_trust_anchor_deny.py.
+# #405 (changed, not relaxed): "### 3c." gains ONE Allow statement, Sid LambdaIngestEventInvokeConfig, placed right after
+# LambdaFunctions: lambda:Put/Get/Update/DeleteFunctionEventInvokeConfig (in that order) on the ingest-eventbridge function ARN
+# and its ":*" only. The new value is derived from the old document plus that statement (see test_ingest_failure_destination.py),
+# not from the implementation. Nothing else in 3c changes (old hash 9677fb8b...).
 DOC_HASHES = {
     ("## 1.", 0): "a0bea8d89843e52d7805d6b8b2b7f215a87f16afb3b27b1cbe189da25dfc9bdb",
     ("## 2.", 0): "13aabf29273a09e2160000cff4e49c23ba5ffe313139d2a0c016b17b1db5a342",
     ("### 3a.", 0): "f312d3465cfee7a1cacb55df0e268c2ee67aba9e8ff8e341637e35fd126a29be",
     ("### 3b.", 0): "239bfc31c4d462f09d389afb1fe5877dd64a454ba9b5e37c15ea69c2b01119f8",
-    ("### 3c.", 0): "9677fb8bea7c5767ca3e848503e24665ebf51958930bf8a2f9f4beda07b83a34",
+    ("### 3c.", 0): "2b57ac2e51aa9f562ae1961f070e08720ae446a689bdc0e4d5ed20ca2c26aefb",
     ("### 3-1.", 0): "71fc111a3162ef97264aa3dd69ecf81dbaf97834ba17431c6045a1b8d14bbab8",
     ("### 3-1.", 1): "dba3cb5ded82c23d33113e68f395bad1cac68ce8ff875cf882b9363d3f79546e",
     ("### 3-3.", 0): "aed4bef67924c6d2484cf4d505fcfd54d73c7658681e585fb8c741c2e6a599ce",

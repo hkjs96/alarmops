@@ -1313,6 +1313,6 @@ D-60에서 쓰는 방식:
   - CloudAccount 행이 없으면 `account_unmapped`, ACTIVE·SUSPENDED 고객의 계정이 `connectionPurgedAt`이면 `account_purged`, `disabled`면 `account_disabled`로 거절한다(purged가 우선). TERMINATED 고객은 계정 상태와 무관하게 D-43 잔여로 센다.
   - 거절한 이벤트는 인시던트·Slack·RawEvent 원문을 남기지 않는다. 지표 `IngestAccountRejected{source,reason}`, 경고 로그, IngestRejection(인스턴스별 계정당 1시간 1건)만 남긴다.
   - 고객 상태 조회 실패 시 비활성·삭제 계정은 거절하고 정상 계정은 큐에 넣는다. 웹훅(B2)은 바뀌지 않는다.
-- **남는 위험**: 계정 상태는 5분 캐시라 비활성·재활성 반영이 최대 5분 늦다(새 등록 계정도 최대 5분 거절, 조회 실패 중에는 만료 후 최대 30분까지 이전 값을 쓰고 그 뒤는 오류를 던지며, 함수 오류는 Lambda 비동기 재시도(최대 2회) 뒤 버려지므로 약 30분을 넘는 DB 장애 동안의 이벤트는 잃는다: #376, 실패 목적지 #405). 거절한 원문은 저장하지 않아 되살릴 수 없다. IngestRejection은 인스턴스(컨테이너)별 1시간 1건이라 동시 실행이면 여러 건 생길 수 있다.
+- **남는 위험**: 계정 상태는 5분 캐시라 비활성·재활성 반영이 최대 5분 늦다(새 등록 계정도 최대 5분 거절, 조회 실패 중에는 만료 후 최대 30분까지 이전 값을 쓰고 그 뒤는 오류를 던지며, 함수 오류는 Lambda 비동기 재시도(최대 2회) 뒤 원문과 함께 실패 큐 `alarmops-ingest-eventbridge-failures`에 14일 남고 알람과 GO-LIVE 재전송 절로 되살린다. 14일 안에 처리하지 않으면 잃는다: #376, #405). 거절한 원문은 저장하지 않아 되살릴 수 없다. IngestRejection은 인스턴스(컨테이너)별 1시간 1건이라 동시 실행이면 여러 건 생길 수 있다.
 - **바뀌는 것**: `services/ingest`(eventbridge, accountCache, ports, memoryRepo), `packages/store-sql` ingestRepo, `db/sql/roles.sql`(alarmops_ingest의 CloudAccount 열 2개 SELECT, 선행 PR), SETUP-PROD-DB 6단계, API-CONTRACT 수집 절, org-tenant R2·R5.
 - **확정일**: 12/17 (사용자 결정 B안, 이슈 #338)

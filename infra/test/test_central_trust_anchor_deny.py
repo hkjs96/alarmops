@@ -169,7 +169,14 @@ class NothingElseChanged(unittest.TestCase):
         self.assertEqual(order, list(IAM_BEFORE))
 
     def test_the_other_policies_are_identical(self):
-        self.assertEqual({k: h(self.got[k]) for k in OTHER_POLICIES_BEFORE}, OTHER_POLICIES_BEFORE)
+        # 바뀜, 완화 아님 (#405): 3c(policy_central_services)는 옛 문서 + IngestEventInvokeConfig 한 문장이다.
+        # 그 한 문장을 빼면 옛 해시와 같아야 한다.
+        now = {k: self.got[k] for k in OTHER_POLICIES_BEFORE}
+        sv = now["policy_central_services"]
+        added = [s for s in sv["Statement"] if s.get("Sid") == "LambdaIngestEventInvokeConfig"]
+        self.assertEqual(len(added), 1)
+        now["policy_central_services"] = {**sv, "Statement": [s for s in sv["Statement"] if s is not added[0]]}
+        self.assertEqual({k: h(v) for k, v in now.items()}, OTHER_POLICIES_BEFORE)
 
     def test_bus_allowlist_anchor_deny_is_untouched(self):
         (st,) = [s for s in self.got["policy_central_iam"]["Statement"] if s["Sid"] == "DenyBusAllowlistAnchor"]

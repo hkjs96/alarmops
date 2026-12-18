@@ -164,8 +164,9 @@ Parameters:
     Default: ""
     AllowedPattern: '^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$'
     Description: >-
-      Optional break-glass role that may receive/delete messages in the alarm-commands DLQ (redrive, inspection).
-      Without it nobody but the central role can read the DLQ (the Deny also blocks StartMessageMoveTask).
+      Optional break-glass role that may receive/delete messages in BOTH the alarm-commands DLQ and the ingest-eventbridge
+      failure queue (#405) (redrive, inspection). Use a temporary role granted only what the task needs. Without it nobody but
+      the central role can read those queues (the Deny also blocks StartMessageMoveTask).
   RemediationExecution:
     Type: String
     Default: "false"
@@ -334,6 +335,50 @@ Resources:
             Principal: "*"
             Action: sqs:*
             Resource: !GetAtt IngestEventsRuleDlq.Arn
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  IngestEventBridgeFailuresQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${ResourcePrefix}-ingest-eventbridge-failures"
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  # Records hold customer account IDs and alarm text: read only by the central role (and the optional break-glass role), write only by
+  # the ingest-eventbridge execution role (Lambda writes the failure record with the function role's permissions).
+  IngestEventBridgeFailuresQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    DependsOn: [CentralRole]
+    Properties:
+      Queues: [!Ref IngestEventBridgeFailuresQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyReadFromOthers
+            Effect: Deny
+            Principal: "*"
+            Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:ChangeMessageVisibility]
+            Resource: !GetAtt IngestEventBridgeFailuresQueue.Arn
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": !If
+                  - HasDlqOpsRole
+                  - [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine", !Ref DlqOpsRoleArn]
+                  - [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"]
+          - Sid: DenySendFromOthers
+            Effect: Deny
+            Principal: "*"
+            Action: sqs:SendMessage
+            Resource: !GetAtt IngestEventBridgeFailuresQueue.Arn
+            Condition:
+              ArnNotEquals:
+                "aws:PrincipalArn": [!GetAtt IngestEventBridgeFunctionRole.Arn]
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: sqs:*
+            Resource: !GetAtt IngestEventBridgeFailuresQueue.Arn
             Condition:
               Bool: { "aws:SecureTransport": "false" }
 
@@ -844,8 +889,8 @@ Resources:
 
   # ================================================================ monitor watcher (D-44, D-66)
   # Runs every minute, independent of the tick. Reserved concurrency 1: overlapping runs cannot happen.
-  # Lambda's default async retries (up to 2) stay on: no EventInvokeConfig, because the deploy role has no
-  # lambda:*FunctionEventInvokeConfig and is not widened for this. Safe by design (security review): a sure failure rolls the
+  # Lambda's default async retries (up to 2) stay on: no EventInvokeConfig here, because the deploy role's
+  # lambda:*FunctionEventInvokeConfig exists for the ingest-eventbridge function only (#405) and is not widened for this one. Safe by design (security review): a sure failure rolls the
   # claim back so the retry sends again; if the claim stayed, the retry does nothing; concurrency 1 prevents overlap.
   MonitorWatcherFunction:
     Type: AWS::Serverless::Function
@@ -973,6 +1018,23 @@ Resources:
             - Effect: Allow
               Action: secretsmanager:GetSecretValue
               Resource: !Ref IngestDbSecret
+            # Async failure destination (#405). Written by hand: the SAM EventInvokeConfig property would add sqs:SendMessage*.
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: [!GetAtt IngestEventBridgeFailuresQueue.Arn]
+
+  # Failure destination of the async invocation: after 2 retries (or 6 hours) the event and the error go to the failure queue.
+  # OnSuccess is not set. The deploy role may manage this one function's config only (#405, H1 in GO-LIVE 4-1).
+  IngestEventInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref IngestEventBridgeFunction
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      MaximumEventAgeInSeconds: 21600
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt IngestEventBridgeFailuresQueue.Arn
 
   # Explicit rule (not the SAM EventBridgeRule event) so the DLQ is ours: SSE, TLS-only, one-rule send policy.
   IngestAlarmEventsRule:
@@ -1047,6 +1109,24 @@ Resources:
       Dimensions:
         - Name: QueueName
           Value: !GetAtt CommandsDlq.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
+
+  IngestEventBridgeFailuresNotEmptyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ResourcePrefix}-ingest-eventbridge-failures-not-empty"
+      AlarmDescription: Alarm events the ingest-eventbridge function failed on after its retries. Resend them (GO-LIVE) within 14 days.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt IngestEventBridgeFailuresQueue.QueueName
       Statistic: Maximum
       Period: 300
       EvaluationPeriods: 1
