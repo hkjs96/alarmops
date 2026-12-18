@@ -1,6 +1,6 @@
 /**
  * Who may receive a digest e-mail copy (user decision 12/6, D-55): only addresses in the domains that may sign in to the
- * console. The source is the console's own setting `SSO_ALLOWED_DOMAINS` (comma separated; the value is not secret-grade but is kept out of public logs), parsed the
+ * console. The source is the console's own setting `SSO_ALLOWED_DOMAINS` (comma separated; handled as a secret in GitHub so public Actions logs mask it, #422), parsed the
  * same way as apps/console/src/lib/users.ts `staffFenceDomains`. The Lambda gets it as an environment variable from the central stack parameter `SsoAllowedDomains`
  * (GitHub `central` environment secret `SSO_ALLOWED_DOMAINS`, #270, #422).
  * Missing or empty = no domain = no e-mail copy (fail closed); the Slack digest and the watcher are not affected.

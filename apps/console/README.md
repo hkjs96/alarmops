@@ -54,7 +54,7 @@ Routes: `/auth/google/start` (public) → Google → `/auth/google/callback` (pu
 | Variable | Meaning |
 |---|---|
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | the OAuth client (Web application). The secret is Sensitive and never reaches the build (`strip-deploy-env.mjs` is an allowlist). |
-| `SSO_ALLOWED_DOMAINS` | comma-separated domains whose addresses MSP staff may sign in with (initial: `mz.co.kr`, `megazone.com`). Plain Vercel variable (the deploy check reads it). |
+| `SSO_ALLOWED_DOMAINS` | comma-separated domains whose addresses MSP staff may sign in with (the company domains; values are not written in this repository). Plain Vercel variable (the deploy check reads it). |
 | `SSO_ALLOWED_EMAILS` | optional, comma-separated exact addresses outside those domains. Values only in configuration, never in the repo. |
 
 - **Fail closed** (`lib/auth/sso-config.ts`): missing client id/secret/`SESSION_SECRET`, or no valid list entry → `/login?sso=unavailable`, never "allow all". Entries are trimmed and lowercased; wildcards, spaces, `@`, non-ASCII, single labels are dropped with one warning (no values in it).
