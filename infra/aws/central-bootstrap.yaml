@@ -1085,7 +1085,7 @@ Outputs:
     Description: Customer stack parameter CentralRoleArn (same value as the output of central.yaml).
     Value: !GetAtt CentralRole.Arn
   RemediatorCallerRoleArn:
-    Description: Customer stack parameter RemediatorCallerRoleArn, only when EnableRemediator (same value as the output of central.yaml).
+    Description: Customer stack parameter RemediatorCallerRoleArn (same value as the output of central.yaml; the role exists unconditionally in this stack).
     Value: !GetAtt RemediatorCallerRole.Arn
   VercelConsoleRoleArn:
     Description: Vercel env AWS_ROLE_ARN (same value as the output of central.yaml).

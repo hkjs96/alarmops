@@ -3,7 +3,7 @@ Standard library only; run as `python3 -I`. It reads files the AWS CLI printed a
 
   bootstrap_update_check.py params    --template T --bootstrap B --central C --write-args F [--all-previous]
   bootstrap_update_check.py changeset --change-set CS --trust [LogicalId=]H1 [--trust ...] [--expect-change LogicalId:Action ...]
-  bootstrap_update_check.py drift     --drifts D
+  bootstrap_update_check.py drift     --drifts D --status S
 
   T   central-bootstrap.yaml (only the names under Parameters are read).
   B,C `aws cloudformation describe-stacks` JSON of the bootstrap and the central stack (`--query 'Stacks[0]'` or the whole output).
@@ -12,6 +12,11 @@ Standard library only; run as `python3 -I`. It reads files the AWS CLI printed a
   H1  the trust policy saved before IMPORT (`h1-AlarmOpsCentral-<role>-trust.json`). `LogicalId=file` names the anchor role
       (CentralRole, RemediatorCallerRole, VercelConsoleRole); a bare file means VercelConsoleRole.
   D   `aws cloudformation describe-stack-resource-drifts --stack-resource-drift-status-filters MODIFIED DELETED --output json`.
+  S   `aws cloudformation describe-stack-drift-detection-status --output json` of the detection that made D. FAIL unless
+      DetectionStatus is DETECTION_COMPLETE and StackId is a stack named alarmops-central-bootstrap (an empty list D alone
+      would also PASS for an unfinished detection or an old file).
+
+The stacks are checked by name: B must be alarmops-central-bootstrap, C alarmops-central, CS a change set of alarmops-central-bootstrap.
 
 Output: key names and PASS/FAIL only; no value of an input is printed. Exit 0 PASS, 1 FAIL, 2 wrong usage.
 """
@@ -29,6 +34,9 @@ SYNC_OTHER = ("EngineDbSecretName", "RemediationExecution", "VercelProjectName",
 ROLE_OUTPUTS = ("CentralRoleArn", "RemediatorCallerRoleArn", "VercelConsoleRoleArn")
 ANCHORS = ("CentralRole", "RemediatorCallerRole", "VercelConsoleRole")
 DRIFT_ROLES = ("CentralRole", "VercelConsoleRole")
+BOOT_STACK = "alarmops-central-bootstrap"
+CENTRAL_STACK = "alarmops-central"
+BOOT_STACK_ID = re.compile(r"arn:aws[a-z-]*:cloudformation:[a-z0-9-]+:\d{12}:stack/" + BOOT_STACK + r"/[^/\s]+")
 PROVIDER = re.compile(r"arn:aws[a-z-]*:iam::(\d{12}):oidc-provider/oidc\.vercel\.com(?:/(.+))?")
 
 
@@ -77,6 +85,10 @@ def params(a):
     names = template_params(a.template)
     boot = one_stack(load(a.bootstrap), "bootstrap")
     cen = one_stack(load(a.central), "central")
+    if boot.get("StackName") != BOOT_STACK:
+        raise Fail("--bootstrap is not the %s stack" % BOOT_STACK)
+    if cen.get("StackName") != CENTRAL_STACK:
+        raise Fail("--central is not the %s stack" % CENTRAL_STACK)
     if boot["StackStatus"] not in OK_BOOTSTRAP:
         raise Fail("bootstrap stack state is not one of %s" % ", ".join(sorted(OK_BOOTSTRAP)))
     if cen["StackStatus"] not in OK_CENTRAL:
@@ -158,6 +170,8 @@ def changeset(a):
     cs = load(a.change_set)
     if not isinstance(cs, dict):
         raise Fail("change set JSON is not an object")
+    if cs.get("StackName") != BOOT_STACK:
+        raise Fail("change set is not a change set of the %s stack" % BOOT_STACK)
     if cs.get("Status") != "CREATE_COMPLETE":
         raise Fail("change set Status is not CREATE_COMPLETE")
     if cs.get("ExecutionStatus") != "AVAILABLE":
@@ -249,6 +263,14 @@ def secret_suffix_equal(expected, actual):
 
 
 def drift(a):
+    st = load(a.status)
+    if not isinstance(st, dict):
+        raise Fail("detection status JSON is not an object")
+    sid = st.get("StackId")
+    if not isinstance(sid, str) or BOOT_STACK_ID.fullmatch(sid) is None:
+        raise Fail("detection status is not of the %s stack" % BOOT_STACK)
+    if st.get("DetectionStatus") != "DETECTION_COMPLETE":
+        raise Fail("DetectionStatus is not DETECTION_COMPLETE (detection not finished or failed)")
     doc = load(a.drifts)
     items = doc.get("StackResourceDrifts") if isinstance(doc, dict) else None
     if not isinstance(items, list):
@@ -291,6 +313,7 @@ def main(argv=None):
     c.add_argument("--expect-change", action="append", default=[])
     d = sub.add_parser("drift")
     d.add_argument("--drifts", required=True)
+    d.add_argument("--status", required=True)
     a = ap.parse_args(argv)
     try:
         {"params": params, "changeset": changeset, "drift": drift}[a.cmd](a)
