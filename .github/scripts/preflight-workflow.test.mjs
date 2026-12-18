@@ -59,3 +59,28 @@ test('no run: block contains ${{ (values reach scripts through env:)', () => {
   }
   assert.ok(runs >= 1, 'preflight.yml has run: steps');
 });
+
+// ---- #426 ----
+const jobBlock = (name) => {
+  const start = preflight.findIndex((l) => l === `  ${name}:`);
+  assert.ok(start >= 0, `job ${name}`);
+  let end = start + 1;
+  while (end < preflight.length && !/^ {2}\S/.test(preflight[end])) end++;
+  return preflight.slice(start, end).join('\n');
+};
+
+test('#426: the vars step gets a VARSET flag for each of the five identifying keys', () => {
+  const block = jobBlock('vars');
+  for (const k of ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'VERCEL_TEAM_SLUG', 'VERCEL_OIDC_PROVIDER_ARN']) {
+    assert.ok(block.includes(`VARSET_${k}: \${{ vars.${k} != '' }}`), k);
+  }
+});
+
+test('#426: no identifying-derived value (a hash of the SES identity) crosses jobs or sits in a step env', () => {
+  const text = preflight.join('\n');
+  assert.ok(!/ses_identity_sha256/i.test(text), 'ses_identity_sha256 output must be gone');
+  assert.ok(!/needs\.vars\.outputs\.(?!topic_name\b)/.test(text), 'only topic_name may cross from vars to aws');
+  const aws = jobBlock('aws');
+  assert.ok(aws.includes('SES_IDENTITY_ARN: ${{ secrets.SES_IDENTITY_ARN }}'), 'aws reads the secret directly (masked in the step header)');
+  assert.ok(!/SES_IDENTITY_SHA256/.test(aws));
+});

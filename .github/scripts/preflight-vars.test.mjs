@@ -53,11 +53,10 @@ test('a malformed ALARM_TOPIC_ARN is NG', () => {
   }
 });
 
-test('outputs are exactly topic_name and a 64-hex ses_identity_sha256, with no account, region or address', () => {
+test('outputs are exactly topic_name (#426: no hash of the SES identity), with no account, region or address', () => {
   const r = pf.checkVars(GOOD);
-  assert.deepEqual(Object.keys(r.outputs).sort(), ['ses_identity_sha256', 'topic_name']);
+  assert.deepEqual(Object.keys(r.outputs).sort(), ['topic_name']);
   assert.equal(r.outputs.topic_name, 'alarmops-alarms');
-  assert.match(r.outputs.ses_identity_sha256, /^[0-9a-f]{64}$/);
   const out = JSON.stringify(r.outputs);
   for (const s of [ACCOUNT, 'ap-northeast-2', 'example.test', 'arn:', '@']) assert.ok(!out.includes(s), s);
 });

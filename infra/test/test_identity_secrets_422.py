@@ -112,7 +112,8 @@ class WorkflowSecrets(unittest.TestCase):
         jobs = PREFLIGHT["jobs"]
         self.assertEqual(secret_names(job_dump(jobs["db"])), {"DEV_DATABASE_URL", "DEV_DIRECT_URL"})
         self.assertEqual(secret_names(job_dump(jobs["vars"])), {"SSO_ALLOWED_DOMAINS", "SES_IDENTITY_ARN", "SES_FROM_ADDRESS"})
-        self.assertEqual(secret_names(job_dump(jobs["aws"])), set())
+        # #426: the aws job compares the SES identity itself, from its own `preflight` environment secret (no hash crosses jobs)
+        self.assertEqual(secret_names(job_dump(jobs["aws"])), {"SES_IDENTITY_ARN"})
         self.assertEqual(secret_names(json.dumps({k: v for k, v in PREFLIGHT.items() if k != "jobs"})), set())
         extra = set(jobs) - {"vars", "db", "aws"}
         self.assertEqual(extra, set(), "unexpected jobs need their own assertion")
@@ -120,9 +121,10 @@ class WorkflowSecrets(unittest.TestCase):
     def test_preflight_vars_job_passes_secret_and_set_flag(self):
         step = next(s for s in steps_of(PREFLIGHT["jobs"]["vars"]) if "preflight-vars.mjs" in run_of(s))
         env = step["env"]
+        for k in FIVE:  # #426: the two Vercel keys get a leftover-variable flag too
+            self.assertEqual(env.get("VARSET_" + k), "${{ vars.%s != '' }}" % k, k)
         for k in ("SSO_ALLOWED_DOMAINS", "SES_IDENTITY_ARN", "SES_FROM_ADDRESS"):
             self.assertEqual(env.get(k), "${{ secrets.%s }}" % k, k)
-            self.assertEqual(env.get("VARSET_" + k), "${{ vars.%s != '' }}" % k, k)
         self.assertEqual(env.get("ALARM_TOPIC_ARN"), "${{ vars.ALARM_TOPIC_ARN }}")
 
     def test_no_secret_or_var_fallback_and_no_inherit(self):
@@ -148,11 +150,13 @@ class WorkflowSecrets(unittest.TestCase):
                 names = secret_names(job_dump(job)) & set(FIVE)
                 if names:
                     referencing.append(jname)
-                    self.assertEqual(job.get("environment"), "central", f"{name}:{jname}")
+                    # #426: preflight's aws job holds SES_IDENTITY_ARN in the `preflight` environment (it needs it next to the AWS role)
+                    want_env = "preflight" if (name, jname) == ("preflight.yml", "aws") else "central"
+                    self.assertEqual(job.get("environment"), want_env, f"{name}:{jname}")
             if name == "deploy-central.yml":
                 self.assertEqual(sorted(referencing), ["apply", "plan"])
             else:
-                self.assertEqual(referencing, ["vars"])
+                self.assertEqual(sorted(referencing), ["aws", "vars"])
 
     def test_permissions_are_those_of_fe722c6(self):
         self.assertEqual(DEPLOY["permissions"], {"contents": "read"})
