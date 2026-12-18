@@ -10,6 +10,7 @@
 # Secrets (VERCEL_TOKEN and so on) are never handled here. Set them yourself with `gh secret set` (printed at the end).
 # #422: five identifying values are `central` environment SECRETS, not variables: VERCEL_TEAM_SLUG, VERCEL_OIDC_PROVIDER_ARN,
 # SES_IDENTITY_ARN, SES_FROM_ADDRESS, SSO_ALLOWED_DOMAINS. `--var central:<one of them>=...` is refused before anything is called.
+# The `preflight` environment (not made here) also needs the secret SES_IDENTITY_ARN, same value (docs/GO-LIVE.md 4-7).
 #
 # Needs: gh (logged in with admin rights on the repo). --from-stack also needs the aws CLI and a session that you opened
 # yourself (SSO, MFA) for the central account. This script does not log in to anything.
@@ -85,7 +86,7 @@ stack_output() {
   aws "${args[@]}"
 }
 
-# ENV:NAME=VALUE pairs, "env:name" -> value. Bash 3 compatible (Git Bash): two parallel arrays.
+# ENV:NAME=VALUE pairs, "env:name" -> value. Two parallel arrays instead of an associative array (declare -A). Needs Bash 4+ anyway (${kv,,} above); Git Bash ships Bash 4+.
 declare -a kv_key=() kv_val=()
 put_kv() {
   local i
@@ -200,5 +201,6 @@ Identifying values of the central environment are secrets too (#422; where the v
   gh secret set SES_IDENTITY_ARN         --repo $repo --env central   # SES identity ARN (docs/GO-LIVE.md 1-2, needed from step 5)
   gh secret set SES_FROM_ADDRESS         --repo $repo --env central   # From address of that identity (needed from step 5)
   gh secret set SSO_ALLOWED_DOMAINS      --repo $repo --env central   # company domains, comma separated (optional)
+Also the `preflight` environment needs the secret SES_IDENTITY_ARN with the same value as central (docs/GO-LIVE.md 4-7).
 Also set by hand: central:VERCEL_PROJECT_NAME (--var), and the optional variables listed in docs/GO-LIVE.md 4-2.
 EOF

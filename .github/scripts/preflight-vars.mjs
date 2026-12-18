@@ -1,8 +1,8 @@
 // preflight job `vars` (environment central): are the three `central` environment SECRETS (SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN,
 // SES_FROM_ADDRESS, #422) and the variable ALARM_TOPIC_ARN set and well-formed? VARSET_<KEY>=true says a variable of the secret's name still
-// exists (an NG row: delete it, GO-LIVE 4-5). Prints no value. Outputs for the aws job: topic_name (the SNS topic name only) and ses_identity_sha256 (hash of the SES identity name).
+// exists (an NG row: delete it, GO-LIVE 4-5); this is checked for all five #422 keys (also VERCEL_TEAM_SLUG, VERCEL_OIDC_PROVIDER_ARN).
+// Prints no value. Output for the aws job: topic_name (the SNS topic name only). Nothing derived from an identifying value (no hash) leaves this job (#426).
 // Tests: node --test .github/scripts/preflight-vars.test.mjs
-import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { isEntryStrict } from './entry-guard.mjs';
 
@@ -17,7 +17,7 @@ const blank = (v) => typeof v !== 'string' || v.trim() === '';
 
 export function checkVars(env) {
   const items = [];
-  const outputs = { topic_name: '', ses_identity_sha256: '' };
+  const outputs = { topic_name: '' };
   const add = (id, okFlag, detail) => items.push({ id, ok: okFlag, detail });
 
   const sso = env.SSO_ALLOWED_DOMAINS;
@@ -30,10 +30,7 @@ export function checkVars(env) {
   if (blank(arn)) add('SES_IDENTITY_ARN', false, '비밀이 비어 있음 → GO-LIVE 4-2, 5-2의 8');
   else if (!m) add('SES_IDENTITY_ARN', false, '비밀 형식 오류(arn:aws:ses:…:identity/…) → GO-LIVE 4-2, 5-2의 8');
   else if (m[1] !== REGION) add('SES_IDENTITY_ARN', false, '비밀의 리전이 서울(ap-northeast-2)이 아님 → GO-LIVE 1-2');
-  else {
-    add('SES_IDENTITY_ARN', true, '설정됨');
-    outputs.ses_identity_sha256 = createHash('sha256').update(m[2]).digest('hex');
-  }
+  else add('SES_IDENTITY_ARN', true, '설정됨');
 
   const from = env.SES_FROM_ADDRESS;
   if (blank(from)) add('SES_FROM_ADDRESS', false, '비밀이 비어 있음 → GO-LIVE 4-2, 5-2의 8');
@@ -51,7 +48,7 @@ export function checkVars(env) {
   }
 
   // #422: the old variable of the same name must be gone (a variable is not masked in logs). Only the name is printed.
-  for (const key of ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS']) {
+  for (const key of ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'VERCEL_TEAM_SLUG', 'VERCEL_OIDC_PROVIDER_ARN']) {
     if (env[`VARSET_${key}`] === 'true') add(`${key} (옛 변수)`, false, `변수 남음: GitHub 변수 ${key}가 남아 있음 → 지운다(GO-LIVE 4-5)`);
   }
 
@@ -66,7 +63,7 @@ function main() {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, r.summary);
   // Written even on NG so that the aws job can still run; an empty value there makes its item NG.
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `topic_name=${r.outputs.topic_name}\nses_identity_sha256=${r.outputs.ses_identity_sha256}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `topic_name=${r.outputs.topic_name}\n`);
   }
   process.exitCode = r.exitCode;
 }

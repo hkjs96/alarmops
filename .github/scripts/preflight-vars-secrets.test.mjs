@@ -6,7 +6,7 @@
 // Contract fixed here:
 //   checkVars(env): env.<KEY> = the secret value, env.VARSET_<KEY> = 'true' when the variable still exists.
 //   A still-set variable gives an NG item whose id contains the key and whose detail says '변수 남음' (exit code 1), also in the summary.
-//   No value (account, domain, address) reaches the summary or stdout; outputs.ses_identity_sha256 stays the hash of the identity name.
+//   No value (account, domain, address) reaches the summary or stdout; outputs carry the topic name only (#426: no hash of the identity name).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
@@ -26,9 +26,9 @@ const GOOD = {
   SES_FROM_ADDRESS: 'alarms@alerts.example.test',
   ALARM_TOPIC_ARN: `arn:aws:sns:ap-northeast-2:${ACCOUNT}:alarmops-alarms`,
 };
-const SECRET_KEYS = ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS'];
+const SECRET_KEYS = ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'VERCEL_TEAM_SLUG', 'VERCEL_OIDC_PROVIDER_ARN']; // #426: all five #422 keys
 const PIECES = [ACCOUNT, 'example.test', 'alerts', 'alarms@', 'corp.'];
-const HASH = createHash('sha256').update(IDENTITY).digest('hex');
+const HASH = createHash('sha256').update(IDENTITY).digest('hex'); // must appear nowhere (#426)
 
 const flags = (v) => Object.fromEntries(SECRET_KEYS.map((k) => [`VARSET_${k}`, v]));
 const stillSet = (r, key) => r.items.filter((i) => i.id.includes(key) && i.ok === false && i.detail.includes('변수 남음'));
@@ -67,24 +67,25 @@ for (const key of SECRET_KEYS) {
   });
 }
 
-test('VARSET flags true for all three give a row for each; nothing but "true" counts as set', () => {
+test('VARSET flags true for all five give a row for each; nothing but "true" counts as set', () => {
   const r = pf.checkVars({ ...GOOD, ...flags('true') });
   assert.equal(r.exitCode, 1);
   for (const k of SECRET_KEYS) assert.ok(stillSet(r, k).length >= 1, k);
   for (const v of ['false', '', 'no', '0']) assert.equal(pf.checkVars({ ...GOOD, ...flags(v) }).exitCode, 0, v);
 });
 
-test('no value reaches the items, the summary or the outputs except the hash and the topic name; the hash stays sha256 of the identity name', () => {
+test('no value reaches the items, the summary or the outputs except the topic name; no hash of the identity either (#426)', () => {
   for (const f of [{}, flags('false'), flags('true'), { VARSET_SES_IDENTITY_ARN: 'true' }]) {
     const r = pf.checkVars({ ...GOOD, ...f });
     noPieces(r.summary, 'summary');
     noPieces(JSON.stringify(r.items), 'items');
-    assert.equal(r.outputs.ses_identity_sha256, HASH);
+    assert.deepEqual(Object.keys(r.outputs), ['topic_name']);
+    assert.ok(!JSON.stringify(r).includes(HASH), 'hash leaked');
     assert.equal(r.outputs.topic_name, 'alarmops-alarms');
   }
 });
 
-test('script run: secrets in env, flags true -> exit 1, stdout and the summary file hold no value, GITHUB_OUTPUT has the hash', () => {
+test('script run: secrets in env, flags true -> exit 1, stdout and the summary file hold no value, GITHUB_OUTPUT has the topic name only', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pfv422-'));
   try {
     const summary = join(dir, 'summary.md');
@@ -98,7 +99,8 @@ test('script run: secrets in env, flags true -> exit 1, stdout and the summary f
     noPieces(readFileSync(summary, 'utf8'), 'summary file');
     assert.ok(r.stdout.includes('변수 남음'));
     const out = readFileSync(output, 'utf8').split('\n');
-    assert.ok(out.includes(`ses_identity_sha256=${HASH}`), out.join('\n'));
+    assert.deepEqual(out.filter(Boolean), ['topic_name=alarmops-alarms']);
+    assert.ok(!out.join('\n').includes(HASH));
     const ok = spawnSync(process.execPath, [SCRIPT], { env: { PATH: process.env.PATH, ...GOOD, ...flags('false') }, encoding: 'utf8' });
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
     noPieces(ok.stdout + ok.stderr, 'stdout/stderr (ok run)');

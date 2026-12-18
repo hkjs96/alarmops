@@ -28,7 +28,7 @@ const canon = ({ values, pending, off = [] }) => JSON.stringify({ version: 1, en
 const tmp = [];
 test.after(() => { for (const d of tmp) rmSync(d, { recursive: true, force: true }); });
 
-function run({ cfgText, vars = {}, role = ROLE, githubOutput = false } = {}) {
+function run({ cfgText, vars = {}, varset = {}, role = ROLE, githubOutput = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cpv-'));
   tmp.push(dir);
   const cfg = join(dir, 'dev.json');
@@ -37,6 +37,7 @@ function run({ cfgText, vars = {}, role = ROLE, githubOutput = false } = {}) {
   if (cfgText !== null) writeFileSync(cfg, cfgText ?? canon({ values: {}, pending: C }));
   const env = { PATH: process.env.PATH, CENTRAL_DEPLOY_ROLE_ARN: role };
   for (const [k, v] of Object.entries({ ...VERCEL, ...vars })) env[`${SECRET_KEYS.includes(k) ? 'SECRET' : 'VAR'}_${k}`] = v;
+  for (const [k, v] of Object.entries(varset)) env[`VARSET_${k}`] = v;
   if (githubOutput) { writeFileSync(gh, ''); env.GITHUB_OUTPUT = gh; }
   const r = spawnSync(process.execPath, [SCRIPT, '--config', cfg, '--out', out], { cwd: ROOT, encoding: 'utf8', env });
   return {
@@ -121,3 +122,17 @@ test('schema-invalid: a config file that breaks the schema (key placed nowhere, 
   assert.ok(junk.out.split('\n').some((l) => /^::error::central-params \S+ schema-invalid$/.test(l)), junk.out);
   assert.ok(!junk.out.includes('zq7'));
 });
+
+// #426 item 3: a leftover variable of a Vercel secret's name warns (names only) and the secret is still used.
+for (const key of ['VERCEL_OIDC_PROVIDER_ARN', 'VERCEL_TEAM_SLUG']) {
+  test(`${key}: VARSET=true with the secret present warns variable-still-set, exits 0 and uses the secret`, () => {
+    const r = run({ varset: { [key]: 'true' } });
+    assert.equal(r.status, 0, r.out);
+    assert.ok(r.out.split('\n').includes(`::warning::central-params ${key} variable-still-set`), r.out);
+    assert.equal(r.out.split('\n').filter((l) => l.includes('variable-still-set')).length, 1, r.out);
+    assert.ok(line(r, key === 'VERCEL_TEAM_SLUG' ? 'VercelTeamSlug' : 'VercelOidcProviderArn')?.includes(VERCEL[key]), r.written);
+    for (const frag of [VERCEL[key], ACCOUNT]) assert.ok(!r.out.includes(frag), `value fragment ${frag} printed\n${r.out}`);
+    const quiet = run({ varset: { [key]: 'false' } });
+    assert.ok(!quiet.out.includes('variable-still-set'), quiet.out);
+  });
+}

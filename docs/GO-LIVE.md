@@ -894,7 +894,7 @@ http://localhost:3107/auth/dev-login?as=admin
    1. 비밀 5개 입력: `central` 환경에 `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`를 4-2의 6번 명령(`gh secret set <이름> --repo hkjs96/alarmops --env central`)으로 넣는다. 비밀은 다시 읽을 수 없으므로 값의 출처를 쓴다. 공급자 ARN은 스택 출력 `VercelOidcProviderArn`(부트스트랩 스택 출력의 설명에 'GitHub variable VERCEL_OIDC_PROVIDER_ARN'이라 적혀 있어도 이제 `central` 환경 비밀로 넣는다. bootstrap 문구는 다음 변경 때 고친다), 팀 슬러그는 Vercel 팀 설정, SES 두 값은 SES 콘솔, 도메인은 `docs/SETUP-GOOGLE-SSO.md`. 기존 변수 값은 지우기 전에 같은 값으로 옮긴다. 값은 `gh secret set`의 프롬프트에만 붙이고 채팅·이슈·PR에 붙이지 않는다.
    2. 병합: 이 PR을 병합한다. 비밀이 없는 채로 병합하면 `plan`이 `Environment secret … is not set in the central environment`로 이름만 말하고 멈춘다(AWS 호출 전).
    3. 첫 배포 확인: `deploy-central` `plan` 로그에서 resolver 단계의 env와 `Parameter overrides` 줄의 값이 `***`로 가려졌는지, 경고가 `central-params <키> variable-still-set`뿐인지 본다. 변수가 남아 있는 동안 값은 비밀을 쓴다. 변수를 지우기 전까지 값을 바꾸려면 비밀을 바꾼다(변수는 무시된다).
-   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 확인한다. preflight `vars` 작업(4-7)은 `SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 세 키의 남은 변수만 NG 행으로 알려 준다. `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG` 두 키는 preflight가 보지 않으므로, 다음 `deploy-central` `plan` 로그에 `variable-still-set` 경고가 없는지로 확인한다. plan 로그에서 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`가 `source=default`로 나오면 비밀 이름·환경이 틀린 것이다(빈 값으로 배포된다).
+   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 확인한다. preflight `vars` 작업(4-7)이 다섯 키 모두(`VERCEL_TEAM_SLUG`·`VERCEL_OIDC_PROVIDER_ARN` 포함)의 남은 변수를 NG 행으로 알려 준다. 다음 `deploy-central` `plan` 로그에 `variable-still-set` 경고가 없는지도 함께 본다. plan 로그에서 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`가 `source=default`로 나오면 비밀 이름·환경이 틀린 것이다(빈 값으로 배포된다).
    5. 되돌리기: 변수 삭제 전이면 이 PR을 revert하기만 하면 된다(변수가 그대로 있다). 삭제 후이면 위 출처에서 변수를 다시 만든 뒤 revert한다. 변수를 다시 만든 뒤에 revert하지 않으면 옛 워크플로가 빈 값으로 멈춘다.
 
 ### 4-6. [사람] 권한 실측 (반나절, #38)
@@ -994,7 +994,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 1. CloudFormation 콘솔(서울)에서 `infra/preflight/preflight-role.yaml`을 올려 스택 `alarmops-preflight`를 만든다(4-1과 같은 방식, `CAPABILITY_NAMED_IAM`). 파라미터는 `GitHubOidcProviderArn`(4-1의 공급자 ARN), `GitHubRepo`(4-1과 같은 값), `AlarmTopicName`이다. `AlarmTopicName`에는 `ALARM_TOPIC_ARN` 맨 끝 이름(`arn:…:계정:` 뒤)을 넣는다(5-2의 1에서 정한 주제 이름과 같아야 한다). `MonitorDbSecretName`은 기본값(`alarmops/central/monitor-database-url`)을 그대로 둔다. 4-3에서 감시자 DB 비밀 이름을 바꿨을 때만 같은 이름을 넣는다(다르면 `secret` 행이 NG).
 2. 출력 `PreflightRoleArn`을 복사한다.
-3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 빠뜨리지 않는다(확인: Environments → `preflight`에 `main`만 보인다). 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다.
+3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이고, 이 환경은 이제 비밀 `SES_IDENTITY_ARN`도 가지므로 **필수 확인**이다: Deployment branches가 `main`만이 아니면 다른 브랜치의 워크플로가 비밀을 한 글자씩 빼낼 수 있다. 빠뜨리지 않는다(확인: Environments → `preflight`에 `main`만 보인다). 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다. 같은 환경의 Secrets에 `SES_IDENTITY_ARN`을 `central` 환경과 같은 값으로 넣는다(Environments → `preflight` → Environment secrets → Add secret). 값을 바꿀 때(5-2의 8번)도 `central`과 `preflight` 둘 다 바꾼다. `aws` 작업이 SES 신원을 이 비밀로 직접 비교한다. 비어 있으면 `ses` 행이 NG다.
 
 이 역할은 읽기 4개(경보 조회, 비밀 존재 조회, SNS 구독 조회, SES 신원 목록)만 있고, 비밀 값 읽기와 쓰기는 없다. 배포 역할과 별개이고, 배포 역할은 이 역할을 바꿀 수 없다.
 
@@ -1011,6 +1011,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | OK | 그 항목은 통과 |
 | NG | 같은 줄의 조치 절을 따른다. 고친 뒤 다시 실행한다 |
 | AWS 항목이 모두 NG | 역할을 못 가졌다. 위 준비의 1~3(스택 배포, 변수 `PREFLIGHT_ROLE_ARN`, 환경 `preflight`와 main 제한)을 본다 |
+| `ses`만 NG | `preflight` 환경 비밀 `SES_IDENTITY_ARN`이 없거나 `central` 값과 다르다(또는 다른 계정). 위 준비 3으로 같은 값을 넣는다 |
 | `sns`만 NG이고 AlarmTopicName 안내가 있다 | 스택의 `AlarmTopicName`이 `ALARM_TOPIC_ARN`의 이름과 다르다. 스택 파라미터를 고친다 |
 
 - heartbeat는 `lastStatus=ERROR`도 NG로 본다. 그래서 `/health`는 OK인데 preflight는 NG일 수 있다. 이때는 preflight가 맞다고 보고 3단계 막혔을 때 표를 따른다.
@@ -1260,7 +1261,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.
    - SES 계정 대시보드에서 프로덕션 액세스(sandbox 해제)를 요청한다. 용도는 "사내 직원에게 장애 알림, 받는 사람은 회사 직원만"으로 적는다. 답이 오기까지 하루 이상 걸릴 수 있다.
-   - 인증되면 `central` 환경 비밀 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 `gh secret set <이름> --repo hkjs96/alarmops --env central`로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). Vercel의 같은 이름 변수도 바꾼다(9번).
+   - 인증되면 `central` 환경 비밀 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 `gh secret set <이름> --repo hkjs96/alarmops --env central`로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). `SES_IDENTITY_ARN`은 `preflight` 환경 비밀도 같은 값으로 바꾼다(4-7). Vercel의 같은 이름 변수도 바꾼다(9번).
    - **sandbox가 풀리기 전**에는 받는 주소도 SES(서울)에 인증된 신원이어야 한다. 나에서 넣은 직원 이메일마다 SES → 신원 생성 → 이메일 주소로 등록하고, 그 사람이 받은 메일의 링크를 누른다. 회사 도메인 신원이 인증됐으면 그 도메인 주소는 따로 하지 않아도 된다. 요약 사본은 회사 도메인 주소로만 받으므로(나의 2번) 도메인 인증이 끝나면 이 일은 없어진다.
      - 하지 않으면 그 주소로 가는 감시자 알림과 요약 사본이 거절된다(`MessageRejected`). 업무일마다 10:00에 `monitor.digest_failed`(경보 `alarmops-monitor-watcher-errors`)가 나고, 10:30부터 감시자가 직원에게 "10시 요약 발송" 이상 알림을 보낸다. sandbox를 풀거나 주소를 인증할 때까지 이 경보는 예상된 것이다.
 9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 환경변수만 바꾼 것은 자동 배포가 돌지 않으므로 손으로 실행한다. 실행 뒤 **Review deployments**가 뜨면 승인한다(4-2 스크립트가 배포 환경에 필수 승인자를 둔다). Vercel 화면의 Redeploy로는 바뀐 변수가 반영되지 않는다. Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
@@ -1268,7 +1269,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    | Vercel 변수 | 값 |
    |---|---|
    | `SLACK_BOT_TOKEN_SECRET_ARN` | 4-3 출력 `SlackBotTokenSecretArn` |
-   | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 4-2에 넣은 값과 같게(둘을 같이) |
+   | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 4-2에 넣은 값과 같게(둘을 같이). `SES_IDENTITY_ARN`은 `preflight` 환경 비밀(4-7)도 같은 값 |
    | `SSO_ALLOWED_DOMAINS` | 이미 SETUP-VERCEL 표대로 넣은 값. 4-2의 `central` 환경 `SSO_ALLOWED_DOMAINS`와 **같아야** 한다. 도메인을 바꾸면 두 곳을 같이 바꾸고 `deploy-central`을 다시 실행한다 |
 
    - 확인: 실행이 초록 체크로 끝난다(스모크 검사 포함).
@@ -1309,7 +1310,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 감시자·호출 메일에 Gmail "주의해야 할 메일" 경고(보낸 사람이 받는 사람 자신으로 보임) | `SES_FROM_ADDRESS`가 개인 주소의 이메일 신원이라 SPF·DKIM이 맞지 않는다. 개발에서는 무시해도 된다. 파일럿 전에 5-2의 8번(도메인은 1-4)대로 회사 도메인 신원(Easy DKIM)을 인증하고 sandbox 해제를 신청한다. 전용 주소(예: `alarmops@<도메인>`)로 `central`·Vercel의 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`를 같이 바꾼 뒤 `deploy-central`·`deploy-console`을 실행한다 |
 | 직원이 Google로 로그인했는데 메일이 계속 미확인, 콘솔 로그에 `user.google_bind.sso_confirm_failed` | 첫 로그인 때 자동 메일 확인이 DB 오류로 건너뛰어졌다(로그인은 정상). 다시 시도되지 않으므로 Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `DATABASE_URL_SECRET_ARN` | 감시자 DB 비밀 값이 비어 있거나, 연결 문자열 모양이 아니거나, `sslmode=require`(또는 `verify-ca`·`verify-full`)가 없다. Lambda는 `sslmode`가 없는 주소를 거부한다. 5-2의 7번 5·6을 다시 한다 |
-| 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 비밀 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
+| 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 비밀 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다. `SES_IDENTITY_ARN`을 바꿨으면 `preflight` 환경 비밀(4-7)도 같은 값으로 맞춘다 |
 | 로그에 `monitor.failed`, `error`가 `resource_not_found` | 감시자 DB 비밀에 값이 아직 한 번도 들어가지 않았다. 5-2의 7번 6 |
 | 로그에 `monitor.failed`, `error`가 그 밖의 라벨(`error` 등) | DB 접속·질의 실패 등 감시자 내부 오류. 연결 문자열이 `alarmops_monitor.<프로젝트ID>` 사용자·풀러 `:6543`인지, 비밀번호가 5-2의 7번 4에서 정한 것인지, 최신 `dev-db`의 roles 표에 다른 행이 없는지(5-2의 7번 1·2) 본다. 라벨만 있고 원인은 안 나온다. 허브에 로그 시각을 알린다 |
 | 로그에 `monitor.delivery_failed`, `label`이 `no_recipient`(앞 줄 `monitor.no_recipients`) | 감시할 문제가 열렸는데 받을 MSP 직원이 없다. 5-2의 나: 직원 연락처에 Slack user id나 이메일이 있고, MSP 공용 교대표의 당번이거나 Role Admin·Active 사용자에 연결돼 있어야 한다. 선점이 되돌려지므로 고칠 때까지 매분 난다 |

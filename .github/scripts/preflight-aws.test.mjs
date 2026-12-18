@@ -4,6 +4,7 @@
 //   export async function runAwsPreflight({ env, runner })
 //        env.CREDS_OUTCOME   outcome of the credentials step ('success' | 'failure' | ...)
 //        env.TOPIC_NAME      topic_name output of the vars job (the topic name only)
+//        env.SES_IDENTITY_ARN  the SES identity ARN, read by this job from its own `preflight` environment secret (#426: no hash crosses jobs)
 //        runner(service, command, args) -> parsed JSON result; throws on an AWS error. Calls the AWS CLI in production.
 //        returns { exitCode, items: [{ id, ok, detail }], summary }
 //        item ids: sts, alarms, secret, sns, ses
@@ -14,7 +15,7 @@ import { createHash } from 'node:crypto';
 import * as pf from './preflight-aws.mjs';
 
 const IDENT = 'sender@leak-corp.example';
-const IDENT_SHA = createHash('sha256').update(IDENT).digest('hex');
+const IDENT_ARN = `arn:aws:ses:ap-northeast-2:123456789012:identity/${IDENT}`; // #426: the secret itself, read inside this job
 const ACCOUNT = '123456789012';
 const TOPIC = 'my-custom-alarms';
 const LEAKS = ['db.leakhost-7f3a.supabase.co', 'leak_db_user_9x', 'LeakPassw0rd!zz', 'leak.person@leak-corp.example', '987654321098'];
@@ -45,7 +46,7 @@ async function run(env = {}, opts = {}) {
   const orig = process.stdout.write;
   process.stdout.write = (c) => { writes.push(String(c)); return true; };
   let res;
-  try { res = await pf.runAwsPreflight({ env: { CREDS_OUTCOME: 'success', TOPIC_NAME: TOPIC, SES_IDENTITY_SHA256: IDENT_SHA, ...env }, runner: f.runner }); } finally { process.stdout.write = orig; }
+  try { res = await pf.runAwsPreflight({ env: { CREDS_OUTCOME: 'success', TOPIC_NAME: TOPIC, SES_IDENTITY_ARN: IDENT_ARN, ...env }, runner: f.runner }); } finally { process.stdout.write = orig; }
   return { ...res, calls: f.calls, stdout: writes.join(''), item: (id) => res.items.find((i) => i.id === id) };
 }
 
@@ -143,7 +144,7 @@ test('sns: zero subscriptions, only pending, non-email are NG; one confirmed ema
   await ok('sns', { [k]: { Subscriptions: [{ Protocol: 'email', SubscriptionArn: 'PendingConfirmation' }, { Protocol: 'email', SubscriptionArn: 'arn:aws:sns:x:1:t:a' }] } });
 });
 
-test('ses: matching hash verified and enabled is OK; mismatch, unverified, disabled, no hash, bad hash are NG', async () => {
+test('ses: matching identity verified and enabled is OK; mismatch, unverified, disabled, no/bad/foreign-region ARN are NG', async () => {
   const k = 'sesv2 list-email-identities';
   const id = (o) => ({ [k]: { EmailIdentities: [{ IdentityName: IDENT, VerificationStatus: 'SUCCESS', SendingEnabled: true, ...o }] } });
   await ok('ses', id({}));
@@ -151,7 +152,28 @@ test('ses: matching hash verified and enabled is OK; mismatch, unverified, disab
   await ng('ses', { [k]: { EmailIdentities: [] } });
   await ng('ses', id({ VerificationStatus: 'PENDING' }));
   await ng('ses', id({ SendingEnabled: false }));
-  await ng('ses', id({}), { SES_IDENTITY_SHA256: '' });
-  await ng('ses', id({}), { SES_IDENTITY_SHA256: 'xyz' });
-  await ng('ses', id({}), { SES_IDENTITY_SHA256: createHash('sha256').update('different').digest('hex') });
+  await ng('ses', id({}), { SES_IDENTITY_ARN: '' });
+  await ng('ses', id({}), { SES_IDENTITY_ARN: undefined });
+  await ng('ses', id({}), { SES_IDENTITY_ARN: 'xyz' });
+  await ng('ses', id({}), { SES_IDENTITY_ARN: 'arn:aws:ses:us-east-1:123456789012:identity/sender@leak-corp.example' });
+  await ng('ses', id({}), { SES_IDENTITY_ARN: 'arn:aws:ses:ap-northeast-2:123456789012:identity/different@leak-corp.example' });
+});
+
+test('#426: the old hash input is ignored and the identity ARN/name never reaches stdout or the summary', async () => {
+  const sha = createHash('sha256').update(IDENT).digest('hex');
+  const r = await run({ SES_IDENTITY_ARN: '', SES_IDENTITY_SHA256: sha });
+  assert.equal(r.item('ses').ok, false, 'a hash alone must not satisfy the ses row');
+  const good = await run();
+  for (const frag of [IDENT, '123456789012', 'leak-corp']) assert.ok(!good.stdout.includes(frag) && !good.summary.includes(frag), frag);
+});
+
+test('#426 S2: an ARN of another account with the same identity name is NG (fixed text, no value printed); the caller account is OK', async () => {
+  const other = 'arn:aws:ses:ap-northeast-2:987654321098:identity/sender@leak-corp.example';
+  const r = await run({ SES_IDENTITY_ARN: other });
+  assert.equal(r.item('ses').ok, false, JSON.stringify(r.item('ses')));
+  for (const frag of ['987654321098', ACCOUNT, IDENT, 'leak-corp']) assert.ok(!r.item('ses').detail.includes(frag) && !r.stdout.includes(frag) && !r.summary.includes(frag), frag);
+  // the sts call failed: the account is unknown, so the identity cannot be bound to it
+  const noSts = await run({}, { fail: { 'sts get-caller-identity': 'AccessDenied' } });
+  assert.equal(noSts.item('ses').ok, false);
+  assert.equal((await run()).item('ses').ok, true);
 });

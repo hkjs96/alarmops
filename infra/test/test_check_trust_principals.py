@@ -208,6 +208,94 @@ class ProviderIsNotPrinted(unittest.TestCase):
         self.assertEqual(cp.returncode, 1)
         self.assertIn("accounts.google.com", cp.stdout)
 
+    # ---- #426 item 8: any Vercel OIDC provider principal is replaced, equal to the expected value or not ----
+    def _federated_run(self, federated, provider=None):
+        d = doc(stmt({"Federated": federated}, "sts:AssumeRoleWithWebIdentity", Condition=self.C))
+        return self.run_with(d) if provider is None else self._run_provider(d, provider)
+
+    def _run_provider(self, console_doc, provider):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+        args = []
+        for role, d in {ENGINE: engine(), CALLER: caller(), CONSOLE: console_doc}.items():
+            p = tmp / (role + ".json")
+            p.write_text(json.dumps(d))
+            args.append(f"{role}={p}")
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), ACCT, provider, *args], capture_output=True, text=True)
+
+    def test_case_variants_of_a_vercel_provider_are_labelled_not_printed(self):
+        base = "arn:aws:iam::123456789602:oidc-provider/oidc.vercel.com/other-team-example"
+        variants = [base, base.upper(), base.replace("oidc.vercel.com", "OIDC.Vercel.COM"),
+                    base.replace("arn:aws:", "ARN:AWS:"), base.replace("oidc-provider", "OIDC-Provider"),
+                    "arn:aws-cn:iam::123456789602:oidc-provider/oidc.vercel.com/other-team-example",
+                    "arn:aws:iam::123456789602:oidc-provider/oidc.vercel.com"]
+        for v in variants:
+            with self.subTest(v=v):
+                cp = self._federated_run(v)  # expected provider is the example.test one, so this principal is wrong
+                out = cp.stdout + cp.stderr
+                self.assertEqual(cp.returncode, 1, out)
+                self.assertIn(self.LABEL, out)
+                self.assertNotIn("other-team-example", out.lower())
+                self.assertNotIn("other-team-example".upper(), out)
+                self.assertNotIn("123456789602", out)
+                self.assertNotIn("oidc.vercel.com", out.lower())
+
+    def test_expected_provider_given_in_other_case_is_labelled_in_table_errors_and_why(self):
+        prov = "arn:aws:iam::123456789603:oidc-provider/oidc.vercel.com/team-example"
+        cond = {"StringEquals": {"oidc.vercel.com/team-example:aud": "a", "oidc.vercel.com/team-example:sub": "b"}}
+        for fed in (prov, prov.upper(), prov.replace("oidc.vercel.com", "OIDC.VERCEL.COM")):
+            with self.subTest(fed=fed):
+                cp = self._run_provider(doc(stmt({"Federated": [fed, "accounts.google.com"]}, "sts:AssumeRoleWithWebIdentity", Condition=cond)), prov)
+                out = cp.stdout + cp.stderr
+                self.assertEqual(cp.returncode, 1, out)
+                for frag in ("team-example", "TEAM-EXAMPLE", "123456789603", "vercel.com", "VERCEL.COM"):
+                    self.assertNotIn(frag, out, frag)
+                self.assertIn(self.LABEL, out)
+        # condition keys written in another case: the "lacks <path>:aud" why text must not print the path either
+        bad = {"StringEquals": {"OTHER.example.test:aud": "x"}}
+        cp = self._run_provider(doc(stmt({"Federated": prov}, "sts:AssumeRoleWithWebIdentity", Condition=bad)), prov.upper())
+        self.assertEqual(cp.returncode, 1, cp.stdout)
+        self.assertNotIn("team-example", (cp.stdout + cp.stderr).lower())
+
+    def test_non_vercel_providers_are_still_printed(self):
+        cp = self._federated_run("arn:aws:iam::123456789602:oidc-provider/token.actions.githubusercontent.com")
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("token.actions.githubusercontent.com", cp.stdout)
+
+    # ---- #431 S3: wildcard account, bare host/path outside an ARN, whitespace around the expected provider ----
+    def test_wildcard_or_odd_account_vercel_arns_are_labelled(self):
+        for fed in ("arn:aws:iam::*:oidc-provider/oidc.vercel.com/wild-team-example",
+                    "arn:aws:iam::12345:oidc-provider/oidc.vercel.com/short-team-example",
+                    "arn:*:iam::*:oidc-provider/OIDC.VERCEL.COM/wild-team-example"):
+            with self.subTest(fed=fed):
+                cp = self._federated_run(fed)
+                out = cp.stdout + cp.stderr
+                self.assertEqual(cp.returncode, 1, out)
+                self.assertIn(self.LABEL, out)
+                self.assertNotIn("team-example", out.lower())
+                self.assertNotIn("vercel.com", out.lower())
+
+    def test_bare_vercel_host_and_path_outside_an_arn_is_labelled(self):
+        for fed in ("oidc.vercel.com/bare-team-example", "OIDC.VERCEL.COM/bare-team-example", "https://oidc.vercel.com/bare-team-example"):
+            with self.subTest(fed=fed):
+                cp = self._federated_run(fed)
+                out = cp.stdout + cp.stderr
+                self.assertEqual(cp.returncode, 1, out)
+                self.assertNotIn("bare-team-example", out.lower())
+                self.assertNotIn("vercel.com", out.lower())
+                self.assertIn(self.LABEL, out)
+
+    def test_expected_provider_with_surrounding_whitespace_still_matches_and_is_labelled(self):
+        for suffix in ("\n", " ", "\r\n"):
+            with self.subTest(suffix=repr(suffix)):
+                cp = self._run_provider(self.good_console(self.FAKE), self.FAKE + suffix)
+                self.assertEqual(cp.returncode, 0, cp.stdout)
+                self.assertNotIn("team-example", cp.stdout + cp.stderr)
+                self.assertIn(f"`{self.LABEL}`", cp.stdout)
+        cp = self._run_provider(self.good_console(self.FAKE + "/x"), self.FAKE + "\n")
+        self.assertEqual(cp.returncode, 1)
+        self.assertNotIn("team-example", cp.stdout + cp.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
