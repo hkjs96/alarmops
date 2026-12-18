@@ -771,10 +771,10 @@
 
 ### 3-2. 막은 우회 경로 (Deny 설명)
 
-- `DenyPivotAndQueueData`: `sts:AssumeRole`·`TagSession`·`SetSourceIdentity`와 SQS 메시지 동작(`SendMessage`, `ReceiveMessage`, `DeleteMessage`, `PurgeQueue`, `StartMessageMoveTask`)을 `*`에 거부한다. `CreateRole`(그리고 임시로 받는 `UpdateAssumeRolePolicy`)이 있으면 배포 역할이 **자기를 신뢰하는 역할**을 만들거나 기존 역할의 신뢰를 바꾼 뒤 그 역할을 맡아 비밀을 읽거나 고객 역할에 닿을 수 있다. 명시적 Deny는 신뢰 정책 기반 허용보다 이긴다. 그래서 배포 역할 세션으로는 어떤 역할도 맡지 못한다. 배포 역할이 만든 역할은 CloudFormation이 아니라 서비스(Lambda, Vercel)가 맡는다.
+- `DenyPivotAndQueueData`: `sts:AssumeRole`·`TagSession`·`SetSourceIdentity`와 SQS 메시지 동작(`SendMessage`, `ReceiveMessage`, `DeleteMessage`, `PurgeQueue`, `StartMessageMoveTask`)을 `*`에 거부한다. `CreateRole`과 신뢰 정책 변경 권한이 있으면 배포 역할이 **자기를 신뢰하는 역할**을 만들거나 기존 역할의 신뢰를 바꾼 뒤 그 역할을 맡아 비밀을 읽거나 고객 역할에 닿을 수 있다. 명시적 Deny는 신뢰 정책 기반 허용보다 이긴다. 그래서 배포 역할 세션으로는 어떤 역할도 맡지 못한다. 배포 역할이 만든 역할은 CloudFormation이 아니라 서비스(Lambda, Vercel)가 맡는다.
   - **남는 경로(위험 수용).** 배포 역할이 만든 역할을 **외부**에서 맡는 경로는 막지 못한다. 외부 OIDC 공급자(`AssumeRoleWithWebIdentity`)나 외부 계정이 그 역할의 신뢰 정책에 들어 있으면, 배포 역할 세션 밖에서 맡을 수 있다. IAM은 `CreateRole`·`UpdateAssumeRolePolicy`가 쓰는 신뢰 정책의 **내용을 조건으로 제한하지 못하기** 때문이다(권한 경계는 만든 역할의 권한 상한만 건다).
   - 이 위험은 D-57에서 수용했다(사용자 결정).
-  - 보완책 세 가지: (1) CloudTrail 알림 규칙(4-2절), (2) plan 승인 전 신뢰 정책·큐 정책 본문 확인(4-1절), (3) 임시 권한 폐지: `iam:UpdateAssumeRolePolicy`의 상시·임시 허용이 없다(4절). 기존 역할의 신뢰 정책은 배포 역할로 바꿀 수 없지만, 새 역할 생성(`CreateRole`)으로 임의 신뢰를 만드는 경로는 D-57 수용 위험으로 남아 (1)·(2)가 이를 본다. 고객이 신뢰하는 세 역할은 `DenyTrustAnchorRoles`로 변경 자체가 막힌다.
+  - 보완책 세 가지: (1) CloudTrail 알림 규칙(4-2절), (2) plan 승인 전 신뢰 정책·큐 정책 본문 확인(4-1절), (3) 임시 권한 폐지: `iam:UpdateAssumeRolePolicy`의 상시·임시 허용이 없다(4절). 기존 역할의 신뢰 정책은 배포 역할로 바꿀 수 없지만, 새 역할 생성(`CreateRole`)으로 임의 신뢰를 만드는 경로, 그리고 비앵커 `AlarmOpsCentral-*`·`alarmops-central-*` 역할을 `IamChangeRoles`의 `DeleteRole`로 지우고 `CreateRole`로 다시 만드는 경로(사실상 신뢰를 바꾼다)는 D-57 수용 위험으로 남고 (1)·(2)가 이를 본다. 새 역할의 권한 상한은 권한 경계다. 고객이 신뢰하는 세 역할은 `DenyTrustAnchorRoles`로 변경 자체가 막힌다.
 - `DenyForceDeleteSecret`: 비밀을 복구 기간 없이 지우는 삭제(`ForceDeleteWithoutRecovery=true`)를 거부한다. `UpdateSecret`은 허용하지 않는다. 템플릿의 비밀에는 이름·설명뿐이라 필요 없고, 바꿀 일은 사람이 한다.
 - `DenySecretValues`: 비밀 값 읽기·쓰기 거부.
 - 경계 쪽 `NeverAssumeCustomerRemediatorExceptCaller`: 만든 역할 중 `AlarmOpsCentral-RemediatorCaller` 말고는 고객 `AlarmOps-Remediator`를 맡지 못한다.
@@ -860,7 +860,7 @@
 - 중앙 스택 `alarmops-central`(`central.yaml`)에는 명시적 IAM 역할이 하나도 없다. 신뢰 정책이 바뀔 역할이 없다(SAM 함수 역할은 Lambda 서비스 신뢰로 고정이다). `infra/test/test_trust_anchor_docs_135.py`가 이 전제를 지킨다.
 - 고객 계정이 신뢰하는 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)는 `central-bootstrap.yaml`이 소유하고 `DenyTrustAnchorRoles`(3-2절)가 배포 역할의 변경을 막는다.
 
-**남는 경로(D-57 수용 위험).** 새 역할을 만드는 `CreateRole`로 임의 신뢰를 만드는 경로는 그대로다. 보완책은 CloudTrail 알림(4-2절)과 plan 승인 전 본문 확인(4-1절)이다.
+**남는 경로(D-57 수용 위험).** 새 역할을 만드는 `CreateRole`로 임의 신뢰를 만드는 경로, 비앵커 역할을 `DeleteRole`로 지우고 다시 만드는 경로는 그대로다. 새 역할의 권한 상한은 권한 경계다. 보완책은 CloudTrail 알림(4-2절)과 plan 승인 전 본문 확인(4-1절)이다.
 
 `deploy-central`의 plan에 신뢰 정책 변경이 보이면 **승인하지 말고 멈춘다.** apply가 `AccessDenied`로 실패하고 롤백될 변경이다. 그 변경이 정말 필요하면 아래 bootstrap 절차로 한다.
 
@@ -870,39 +870,40 @@
 2. 갱신 전에 신뢰 JSON을 저장한다(Git Bash, SSO 세션. 변수에 담는 출력은 `tr -d '\r'`을 거친다).
 
 ```bash
-P=dev
+P=dev   # 중앙 계정이 따로면 그 계정의 프로필로 바꾼다
 D=$(mktemp -d)
 for n in AlarmOpsCentral-Engine AlarmOpsCentral-RemediatorCaller AlarmOpsCentral-VercelConsole; do
-  aws iam get-role --role-name $n --query Role.AssumeRolePolicyDocument --profile $P > "$D/before-$n.json"
+  aws iam get-role --role-name $n --query Role.AssumeRolePolicyDocument --output json --profile $P > "$D/before-$n.json"
 done
-aws cloudformation detect-stack-drift --stack-name alarmops-central-bootstrap --profile $P
-# 위 명령이 낸 StackDriftDetectionId로 detect 끝을 기다린 뒤 결과를 본다
+ID=$(aws cloudformation detect-stack-drift --stack-name alarmops-central-bootstrap --query StackDriftDetectionId --output text --profile $P | tr -d '\r')
+# DetectionStatus가 DETECTION_COMPLETE가 될 때까지 되풀이해서 본다
+aws cloudformation describe-stack-drift-detection-status --stack-drift-detection-id "$ID" --query DetectionStatus --output text --profile $P | tr -d '\r'
 aws cloudformation describe-stack-resource-drifts --stack-name alarmops-central-bootstrap --stack-resource-drift-status-filters MODIFIED --profile $P
 ```
 
 3. 콘솔에서 스택 `alarmops-central-bootstrap`을 업데이트하고 **변경 세트를 만들어 실행 전에 읽는다.** 의도한 역할의 `Modify`만 있어야 한다. 다른 줄이 있으면 실행하지 말고 변경 세트를 삭제한다.
 4. 변경 세트 세부 정보의 `AssumeRolePolicyDocument`를 `central-bootstrap.yaml`의 해당 역할과 `diff`로 비교한다. `Principal`·`Federated`·외부 계정·`sub`·`aud`가 다르면 중단하고 보안 담당과 정한다.
-5. 실행 뒤 `UPDATE_COMPLETE`를 확인하고, 같은 명령으로 신뢰 JSON을 `after-`로 저장해 `diff`한다. 바뀐 줄이 의도한 것뿐이어야 하고, 드리프트 결과(`describe-stack-resource-drifts`)에 그 역할의 `AssumeRolePolicyDocument` 항목이 새로 생기지 않아야 한다.
+5. 실행 뒤 `UPDATE_COMPLETE`를 확인하고, 같은 `get-role` 명령(`--output json`)으로 신뢰 JSON을 `after-`로 저장해 `diff`한다. 바뀐 줄이 의도한 것뿐이어야 하고, 드리프트 결과(`describe-stack-resource-drifts`)에 그 역할의 `AssumeRolePolicyDocument` 항목이 새로 생기지 않아야 한다.
 6. 스택이 `UPDATE_ROLLBACK_FAILED`이면 콘솔에서 스택 → 스택 작업 → **업데이트 롤백 계속**(Continue update rollback)을 한다. 막힌 리소스를 건너뛰는 선택은 원인을 본 뒤에만 한다.
 7. **PR-2c 예정(#135 12/18 댓글).** `VercelConsole`의 Principal은 지금 Team 공급자(`oidc.vercel.com/<팀>`)이고 central은 Global 공급자(`oidc.vercel.com`)다. PR-2c 때 bootstrap 파라미터 `VercelOidcProviderArn`·`VercelTeamSlug`에 central 값을 넣는 갱신으로 맞춘다.
 
 ### "Check trust principals" 단계의 역할
 
-`apply`가 끝나면 워크플로(`.github/workflows/deploy-central.yml` 490~510행)의 **"Check trust principals"** 단계가 위 세 역할의 신뢰 정책을 읽는다(`GetRole`은 허용). Principal이 같은 계정 ARN, `lambda.amazonaws.com`, `VERCEL_OIDC_PROVIDER_ARN`과 정확히 같은 Federated가 아니면 단계가 실패하고 결과 표가 요약에 남는다(`.github/scripts/check_trust_principals.py`). 배포 역할이 이 역할들을 바꿀 수 없게 된 지금 이 단계는 **변경을 막는 장치가 아니라 드리프트 탐지**다. 실패하면 누가 bootstrap 밖에서 신뢰를 바꿨다는 뜻이다. 즉시 보안 담당에게 알리고 bootstrap 사람 갱신으로 템플릿 값으로 되돌린다.
+`apply`가 끝나면 워크플로(`.github/workflows/deploy-central.yml` 490~510행)의 **"Check trust principals"** 단계가 위 세 역할의 신뢰 정책을 읽는다(`GetRole`은 허용). Principal이 같은 계정 ARN, `lambda.amazonaws.com`, `VERCEL_OIDC_PROVIDER_ARN`과 정확히 같은 Federated가 아니면 단계가 실패하고 결과 표가 요약에 남는다(`.github/scripts/check_trust_principals.py`). 이 단계는 Condition 키(`aud`·`sub`)가 있는지만 보고 값은 보지 않는다. 값이 바뀐 것은 CloudFormation 드리프트(위 `describe-stack-resource-drifts`)로만 잡힌다. 배포 역할이 이 역할들을 바꿀 수 없게 된 지금 이 단계는 **변경을 막는 장치가 아니라 드리프트 탐지**다. 실패하면 누가 bootstrap 밖에서 신뢰를 바꿨다는 뜻이다. 즉시 보안 담당에게 알리고 bootstrap 사람 갱신으로 템플릿 값으로 되돌린다.
 
 ### 계정에 남은 옛 인라인 정책 확인 (사람, 1회)
 
-옛 임시 권한 절차가 정책을 남겼을 수 있다. 템플릿 테스트(`test_deploy_roles_have_no_inline_policies`)는 템플릿만 보므로 라이브는 사람이 한 번 본다.
+옛 임시 권한 절차가 정책을 남겼을 수 있다. 지울 대상은 정확한 옛 이름 `AlarmOpsDeployCentral-TrustChange` 하나뿐이다. 그 밖의 이름이 보이면 지우지 말고 보안 담당에게 알린다. 템플릿 테스트(`test_deploy_roles_have_no_inline_policies`)는 템플릿만 보므로 라이브는 사람이 한 번 본다.
 
 ```bash
-P=dev
+P=dev   # 중앙 계정이 따로면 그 계정의 프로필로 바꾼다
 aws iam list-role-policies --role-name AlarmOpsDeployCentral --profile $P
 ```
 
-`PolicyNames`가 빈 목록이면 끝이다. 정책이 남아 있으면 이름을 확인하고(옛 이름은 `AlarmOpsDeployCentral-` 접두의 임시 정책) 지운다.
+`PolicyNames`가 빈 목록이면 끝이다. `AlarmOpsDeployCentral-TrustChange`가 남아 있으면 지운다.
 
 ```bash
-aws iam delete-role-policy --role-name AlarmOpsDeployCentral --policy-name 위에서_본_정책_이름 --profile $P
+aws iam delete-role-policy --role-name AlarmOpsDeployCentral --policy-name AlarmOpsDeployCentral-TrustChange --profile $P
 ```
 
 ## 4-1. plan 승인 전 확인
@@ -1367,7 +1368,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
    - VercelOidcProviderArn → `central` 환경 비밀 `VERCEL_OIDC_PROVIDER_ARN`(`gh secret set VERCEL_OIDC_PROVIDER_ARN --repo hkjs96/alarmops --env central`, 스크립트는 넣지 않는다)
    - `SamArtifactBucketName` → `central` 변수 `SAM_ARTIFACT_BUCKET`
    - `PermissionsBoundaryArn`, `GitHubOidcProviderArn`: 확인용
-   - `BusAllowlistFunctionName`, `BusAllowlistRoleArn`(D-68): 확인용. 전용 역할의 신뢰 정책은 이 스택(사람 SSO)이 만들고 배포 역할은 바꾸지 못한다(`DenyBusAllowlistAnchor`). 그래서 4장의 임시 권한 절차가 필요 없다
+   - `BusAllowlistFunctionName`, `BusAllowlistRoleArn`(D-68): 확인용. 전용 역할의 신뢰 정책은 이 스택(사람 SSO)이 만들고 배포 역할은 바꾸지 못한다(`DenyBusAllowlistAnchor`). 배포 역할은 이 역할의 신뢰를 바꾸지 못하고, 바꿀 때는 bootstrap 갱신만 쓴다(4장)
 8. Vercel 대시보드에서 OIDC 발급자 모드가 **Global**인지 본다(GO-LIVE 4-1의 5번). 이것만은 AWS 밖이라 손으로 한다.
 9. 변수는 복사하지 않고 5-4의 스크립트가 출력에서 읽어 넣게 해도 된다.
 
