@@ -3,7 +3,6 @@
 // Tests: node --test .github/scripts/preflight-aws.test.mjs
 import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { isEntryStrict } from './entry-guard.mjs';
 
 const REGION = 'ap-northeast-2';
@@ -11,7 +10,6 @@ const ALARM_NAME = 'alarmops-monitor-watcher-errors';
 const SECRET_NAME = 'alarmops/central/monitor-database-url';
 const ALLOWED = new Set(['sts get-caller-identity', 'cloudwatch describe-alarms', 'secretsmanager describe-secret', 'sns list-subscriptions-by-topic', 'sesv2 list-email-identities']);
 const TOPIC_NAME_RE = /^[A-Za-z0-9_-]{1,256}$/;
-const SHA_RE = /^[0-9a-f]{64}$/;
 const IDS = ['sts', 'alarms', 'secret', 'sns', 'ses'];
 const TOPIC_HINT = 'AlarmTopicName을 ALARM_TOPIC_ARN의 이름으로(4-7)';
 
@@ -75,16 +73,15 @@ export async function runAwsPreflight({ env, runner }) {
       } catch (e) { add('sns', false, denied(e) ? `주제 조회 거부/없음 → ${TOPIC_HINT}` : `SNS 조회 실패 → ${TOPIC_HINT}`); }
     }
 
+    // #424: the identity name is not handed over (a hash of it would be public). The vars job only says whether one is configured;
+    // here the account must have a verified identity that can send.
     try {
-      const sha = env.SES_IDENTITY_SHA256;
       const r = await call('sesv2', 'list-email-identities', []);
-      if (sha === undefined || sha === '') add('ses', false, '신원 이름 해시를 받지 못함 → GO-LIVE 4-7');
-      else if (!SHA_RE.test(sha)) add('ses', false, '신원 해시 형식 오류 → GO-LIVE 5-2의 8');
+      if (env.SES_IDENTITY_SET !== 'true') add('ses', false, 'SES_IDENTITY_ARN이 비었거나 형식 오류(변수 점검 표 참고) → GO-LIVE 4-2, 5-2의 8');
       else {
-        const hit = (r.EmailIdentities ?? []).find((i) => typeof i.IdentityName === 'string' && createHash('sha256').update(i.IdentityName).digest('hex') === sha);
-        if (!hit) add('ses', false, 'SES 신원이 서울 리전에 없음 → GO-LIVE 1-2, 5-2의 8');
-        else if (hit.VerificationStatus !== 'SUCCESS' || hit.SendingEnabled !== true) add('ses', false, `SES 신원 검증 ${String(hit.VerificationStatus)}, 발송 ${hit.SendingEnabled === true ? '켜짐' : '꺼짐'} → GO-LIVE 1-2, 5-2의 8`);
-        else add('ses', true, 'SES 신원 검증됨, 발송 켜짐');
+        const good = (r.EmailIdentities ?? []).some((i) => i.VerificationStatus === 'SUCCESS' && i.SendingEnabled === true);
+        if (good) add('ses', true, '검증됐고 발송이 켜진 SES 신원 있음(이름은 비교하지 않음)');
+        else add('ses', false, 'SES 신원이 서울 리전에 없거나 검증·발송이 아님 → GO-LIVE 1-2, 5-2의 8');
       }
     } catch { add('ses', false, 'SES 조회 실패 → GO-LIVE 1-2, 5-2의 8'); }
   }
@@ -98,7 +95,7 @@ export async function runAwsPreflight({ env, runner }) {
 
 async function main() {
   const res = await runAwsPreflight({
-    env: { CREDS_OUTCOME: process.env.CREDS_OUTCOME, TOPIC_NAME: process.env.TOPIC_NAME, SES_IDENTITY_SHA256: process.env.SES_IDENTITY_SHA256 },
+    env: { CREDS_OUTCOME: process.env.CREDS_OUTCOME, TOPIC_NAME: process.env.TOPIC_NAME, SES_IDENTITY_SET: process.env.SES_IDENTITY_SET },
     runner: cliRunner,
   });
   process.stdout.write(res.summary);

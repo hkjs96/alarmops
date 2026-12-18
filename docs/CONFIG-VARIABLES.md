@@ -2,7 +2,7 @@
 
 D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/<환경>.json`)에 두고 PR로 바꾸게 한다. 이 문서는 어떤 변수가 그 파일에 들어가고 어떤 변수는 들어가지 않는지, 파일 형식, 파일에 절대 넣지 않는 것을 정한다.
 
-> **지금 상태 (2부, #391):** `deploy-central`은 설정 파일을 읽는다(`.github/scripts/central-params.mjs`, 아래 "중앙 배포의 값 결정"). `deploy-console`은 아직 읽지 않는다(#412). 콘솔(Vercel) 변수를 넣는 사람 절차(GO-LIVE 5-2, SETUP-VERCEL 8-3)는 #412 전까지 그대로다. 부트스트랩(d) 변수는 계속 GitHub `central` 환경 변수다.
+> **지금 상태 (2부, #391):** `deploy-central`은 설정 파일을 읽는다(`.github/scripts/central-params.mjs`, 아래 "중앙 배포의 값 결정"). `deploy-console`은 아직 읽지 않는다(#412). 콘솔(Vercel) 변수를 넣는 사람 절차(GO-LIVE 5-2, SETUP-VERCEL 8-3)는 #412 전까지 그대로다. 부트스트랩(d) 변수는 계속 GitHub `central` 환경 변수다(회사 도메인류 세 키만 Secrets, #424).
 
 ## 분류
 
@@ -15,7 +15,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 
 ## 변수표 (이름 31개)
 
-출처의 "GitHub"는 `central` 환경 변수(`deploy-central.yml`이 읽는 `vars.*` 12개), "Vercel"은 SETUP-VERCEL 8-3 표(22개)다. 세 이름은 양쪽에 있다.
+출처의 "GitHub"는 `central` 환경 Variables·Secrets(`deploy-central.yml`이 읽는 Variables 9개 + Secrets 3개: `SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`), "Vercel"은 SETUP-VERCEL 8-3 표(22개)다. 세 이름은 양쪽에 있다.
 
 | 이름 | 출처 | 분류 | 필수·선택 | 근거 |
 |---|---|---|---|---|
@@ -75,7 +75,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 |---|---|
 | `unsafe-char` | 값에 공백·따옴표·역슬래시·`=`·제어문자가 있다 |
 | `bad-format` | 키별 형식에 맞지 않거나 512자를 넘는다 |
-| `config-var-only-key` | `SSO_ALLOWED_DOMAINS`가 설정 파일 `values`에 있다 |
+| `config-var-only-key` | `SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 설정 파일 `values`에 있다(`check-config`는 같은 경우를 `secret-only-key`로 막는다) |
 | `variable-must-move-to-secret` | 회사 도메인류 세 키가 Secrets에는 없고 Variables에만 있다(Secrets로 옮긴다) |
 | `deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 IAM 역할 ARN이 아니다 |
 | `config-unreadable` | 설정 파일을 읽지 못했다 |
@@ -104,7 +104,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 - `TRUSTED_PROXY`: `1`
 - `DATABASE_POOLER`: `transaction` 또는 `direct`
 - `GOOGLE_CLIENT_ID`: `12자리 숫자-영소문자숫자 32자.apps.googleusercontent.com`
-- `SSO_ALLOWED_DOMAINS`: (파일에 넣지 않음, 환경 변수 전용. `values`에 넣으면 CI는 통과하지만 deploy-central plan이 `config-var-only-key`로 실패한다) 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
+- `SSO_ALLOWED_DOMAINS`: (파일에 넣지 않음, 환경 Secrets 전용. `values`에 넣으면 `check-config`가 `secret-only-key`로 실패한다) 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
 - `SES_IDENTITY_ARN`: `arn:<파티션>:ses:<리전>:{CENTRAL_ACCOUNT_ID}:identity/<도메인>`. 도메인 identity만 받는다(이메일 identity 불가)
 - `SES_FROM_ADDRESS`: 역할 주소(`noreply`, `no-reply`, `alarmops`, `alerts`, `notifications`, `ops`)만. 도메인은 identity 도메인과 같거나 그 하위 도메인
 - `ALARM_TOPIC_ARN`: SNS 주제 ARN. `DLQ_OPS_ROLE_ARN`: IAM 역할 ARN
@@ -113,7 +113,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 - `BUS_ALLOWLIST_GUARD`: `true`만(끄려면 `off`)
 - `AWS_PARTITION`: `aws`, `aws-cn`, `aws-us-gov`
 
-키 사이의 규칙: `SES_IDENTITY_ARN`과 `SES_FROM_ADDRESS`는 둘 다 `values`에 있거나 둘 다 없어야 한다(SETUP-VERCEL 8-3). `AWS_PARTITION` 값이 있으면 모든 ARN의 파티션이 같아야 한다.
+키 사이의 규칙: `SES_IDENTITY_ARN`과 `SES_FROM_ADDRESS`는 둘 다 설정하거나 둘 다 비워 둔다(SETUP-VERCEL 8-3). #424부터 이 두 키와 `SSO_ALLOWED_DOMAINS`는 파일 `values`에 넣을 수 없어서(`secret-only-key`) 이 규칙은 Secrets 값 사이에서 지킨다. `AWS_PARTITION` 값이 있으면 모든 ARN의 파티션이 같아야 한다.
 
 > **dev 이메일:** 지금 dev 환경은 개인 주소의 이메일 identity를 쓴다(GO-LIVE 5-2). 설정 파일은 도메인 identity와 역할 주소만 받으므로, 도메인 identity를 인증하기 전까지 SES 두 키는 `pending`이고 GitHub·Vercel 변수로 계속 넣는다.
 
@@ -125,6 +125,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 |---|---|
 | `aws-access-key`, `github-token`, `slack-token`, `google-secret`, `pem-block`, `jwt`, `url-credentials` | 비밀 모양 |
 | `high-entropy` | 영숫자·`+/=` 32자 이상 연속이면서 문자와 숫자가 섞인 것, 또는 13자리 이상 연속한 숫자열(영숫자가 아닌 문자를 뺀 뒤 13자리 이상 숫자가 되는 것도 포함, `GOOGLE_CLIENT_ID`의 정확한 형식은 면제) |
+| `secret-only-key` | `SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 `values`에 있다(공개 저장소라 값을 파일에 못 둔다). `pending`으로 두고 `central` 환경 Secrets로 넣는다 |
 | `email` | `SES_FROM_ADDRESS`의 역할 주소 외 이메일 모양 |
 | `sso-address` | `awsapps.com`, `portal.sso.*`, `identitycenter` 주소 |
 | `externalid`, `uuid` | ExternalId(키·값에 `externalid`, `external_id`, `external-id`) 또는 UUID 모양 |

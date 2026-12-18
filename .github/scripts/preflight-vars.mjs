@@ -1,9 +1,8 @@
 // preflight job `vars` (environment central): are the four GitHub variables of the central setup set and well-formed?
-// Prints no value. Outputs for the aws job: topic_name (the SNS topic name only) and ses_identity_sha256 (hash of the SES identity name).
+// Prints no value. Outputs for the aws job: topic_name (the SNS topic name only) and ses_identity_set ('true' or 'false' only; no hash or other value derived from the identity, a public unsalted hash of a company domain can be guessed).
 // #424: SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN, SES_FROM_ADDRESS are environment secrets (env names unchanged, mapped from secrets.*).
 // LEGACY_VAR_<KEY>=1 only says a same-name variable still exists (set by an `if:` step; its value never reaches this script).
 // Tests: node --test .github/scripts/preflight-vars.test.mjs
-import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { isEntryStrict } from './entry-guard.mjs';
 
@@ -20,7 +19,7 @@ const blank = (v) => typeof v !== 'string' || v.trim() === '';
 
 export function checkVars(env) {
   const items = [];
-  const outputs = { topic_name: '', ses_identity_sha256: '' };
+  const outputs = { topic_name: '', ses_identity_set: 'false' };
   const add = (id, okFlag, detail) => items.push({ id, ok: okFlag, detail });
   const legacy = (id) => env[`LEGACY_VAR_${id}`] === '1';
   const emptyDetail = (id, dflt) => (legacy(id) ? MOVE : dflt);
@@ -38,7 +37,7 @@ export function checkVars(env) {
   else if (m[1] !== REGION) add('SES_IDENTITY_ARN', false, '리전이 서울(ap-northeast-2)이 아님 → GO-LIVE 1-2');
   else {
     add('SES_IDENTITY_ARN', true, setDetail('SES_IDENTITY_ARN'));
-    outputs.ses_identity_sha256 = createHash('sha256').update(m[2]).digest('hex');
+    outputs.ses_identity_set = 'true';
   }
 
   const from = env.SES_FROM_ADDRESS;
@@ -67,7 +66,7 @@ function main() {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, r.summary);
   // Written even on NG so that the aws job can still run; an empty value there makes its item NG.
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `topic_name=${r.outputs.topic_name}\nses_identity_sha256=${r.outputs.ses_identity_sha256}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `topic_name=${r.outputs.topic_name}\nses_identity_set=${r.outputs.ses_identity_set}\n`);
   }
   process.exitCode = r.exitCode;
 }

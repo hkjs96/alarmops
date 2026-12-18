@@ -21,6 +21,8 @@ export const CONFIG_KEYS = Object.keys(CLASSES).filter((k) => CLASSES[k] === 'c'
 export const REQUIRED_KEYS = ['CONSOLE_ORIGIN', 'TRUSTED_PROXY', 'GOOGLE_CLIENT_ID', 'SSO_ALLOWED_DOMAINS'];
 export const GITHUB_VARS = ['CENTRAL_DEPLOY_ROLE_ARN', 'VERCEL_OIDC_PROVIDER_ARN', 'VERCEL_TEAM_SLUG', 'VERCEL_PROJECT_NAME', 'SAM_ARTIFACT_BUCKET',
   'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'SSO_ALLOWED_DOMAINS', 'ALARM_TOPIC_ARN', 'CENTRAL_BUS_NAME', 'DLQ_OPS_ROLE_ARN', 'REMEDIATION_EXECUTION'];
+// #424: company-domain values are GitHub environment secrets; the file is public, so they stay `pending` (never in `values`).
+export const SECRET_ONLY_KEYS = ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS'];
 export const TOP_KEYS = ['version', 'env', 'values', 'pending', 'off'];
 export const ROLE_LOCAL_PARTS = ['noreply', 'no-reply', 'alarmops', 'alerts', 'notifications', 'ops'];
 export const PLACEHOLDER = '{CENTRAL_ACCOUNT_ID}';
@@ -165,6 +167,7 @@ export function checkConfigText(fileName, text) {
       const loc = known(k) ? `values.${k}` : `values[${i}]`;
       const isC = checkName(k, loc, 'values');
       const v = values[k];
+      if (isC && SECRET_ONLY_KEYS.includes(k)) add(loc, 'secret-only-key');
       if (typeof v !== 'string') { add(loc, 'not-string'); return; }
       let shapeOk = true;
       if (v.trim() === '') { add(loc, 'empty-value'); shapeOk = false; }

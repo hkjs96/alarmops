@@ -185,6 +185,6 @@ Done. Not done by this script (secrets; run them yourself, the value is read fro
   gh secret set VERCEL_TOKEN      --repo $repo --env production
   gh secret set VERCEL_ORG_ID     --repo $repo --env production
   gh secret set VERCEL_PROJECT_ID --repo $repo --env production
-  gh secret set SSO_ALLOWED_DOMAINS --repo $repo --env central   (company domains; also SES_IDENTITY_ARN and SES_FROM_ADDRESS, optional)
+  gh secret set SSO_ALLOWED_DOMAINS --repo $repo --env central   (company domains, optional; also SES_IDENTITY_ARN and SES_FROM_ADDRESS, required from GO-LIVE stage 5)
 Also set by hand: central:VERCEL_TEAM_SLUG and central:VERCEL_PROJECT_NAME (--var), and the optional variables listed in docs/GO-LIVE.md 4-2.
 EOF

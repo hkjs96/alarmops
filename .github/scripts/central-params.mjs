@@ -34,8 +34,8 @@ const PARAMS = [
 ];
 // Company-domain keys: read from environment secrets (SECRET_<KEY>), not variables (#424).
 const SECRET_KEYS = ['SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'SSO_ALLOWED_DOMAINS'];
-// Never read from the config file (the value is a company domain).
-export const VAR_ONLY_KEYS = ['SSO_ALLOWED_DOMAINS'];
+// Never read from the config file (the repository is public and the value is a company domain, #424).
+export const VAR_ONLY_KEYS = ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS'];
 const ARN_KEYS = ['SES_IDENTITY_ARN', 'ALARM_TOPIC_ARN', 'DLQ_OPS_ROLE_ARN']; // the account sits in the value
 // Same patterns as the template parameters (infra/aws/central.yaml).
 const VERCEL_FORMATS = {
@@ -121,7 +121,7 @@ function main() {
     }
     if (Object.hasOwn(values, key)) {
       if (VAR_ONLY_KEYS.includes(key)) { fail(key, 'config-var-only-key'); picked.push({ name, value: '', source: 'config' }); continue; }
-      if (variable !== '') process.stdout.write(`::warning::central-params ${key} config-overrides-${isSecret ? 'secret' : 'variable'}\n`);
+      if (variable !== '') process.stdout.write(`::warning::central-params ${key} config-overrides-variable\n`);
       const v = check(values[key], 'config');
       picked.push({ name, value: v ?? '', source: 'config' });
     } else if (off.has(key)) {

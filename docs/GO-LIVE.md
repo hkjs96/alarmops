@@ -683,11 +683,11 @@ http://localhost:3107/auth/dev-login?as=admin
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` (**Secrets**) | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 이 표에서 이 두 키와 `SSO_ALLOWED_DOMAINS`만 Variables가 아니라 **Secrets**(`gh secret set <이름> --repo <owner/repo> --env central`, 값은 프롬프트로 입력)다. 저장소가 공개라 Variables 값은 Actions 로그에 평문으로 남기 때문이다(#424). 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
    | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). **Secrets**에 넣는다(`gh secret set SSO_ALLOWED_DOMAINS --repo <owner/repo> --env central`, 값은 프롬프트로 입력, 설정 스크립트의 `--var`는 이 이름을 거부한다). 같은 이름의 Variables가 남아 있으면 경고만 나오고 Secrets 값을 쓴다. Secrets가 비고 Variables만 있으면 `plan`이 `variable-must-move-to-secret`으로 멈춘다(Variables에서 Secrets로 옮기고 Variables는 지운다). 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 이 값은 설정 파일에 넣지 않고 이 환경 변수로만 넣는다(D-69 보충). 끄려면 Secrets를 지우고 `deploy-central`을 다시 실행한다. 빈 값이 명시돼 넘어가 스택 값도 비워진다(#391). |
 
-5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.
+5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고(`gh secret list --repo <owner/repo> --env central`로 Secrets 이름 세 개도 이름만 확인한다. 값은 나오지 않는다), `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.
 
 - [ ] **비밀 값**(스크립트가 하지 않는다)
 
-6. `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`는 사람이 직접 `gh secret set <이름> --repo hkjs96/alarmops --env production`으로 넣는다(값은 프롬프트로 입력). 스크립트는 이름에 `TOKEN`·`SECRET`·`PASSWORD`·`PRIVATE`·`KEY`가 들어간 `--var`를 거부한다.
+6. `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`는 사람이 직접 `gh secret set <이름> --repo hkjs96/alarmops --env production`으로 넣는다(값은 프롬프트로 입력). `central` 환경의 `SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`도 같은 방식이다: `gh secret set <이름> --repo hkjs96/alarmops --env central`. 스크립트는 이름에 `TOKEN`·`SECRET`·`PASSWORD`·`PRIVATE`·`KEY`가 들어간 `--var`를 거부한다.
 
 ### 4-3. [사람] 배포 실행 (30분)
 
@@ -759,7 +759,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 4. [중앙 설정 값, #391] `deploy-central`은 이제 중앙 스택의 선택 값 7개(`SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`, `ALARM_TOPIC_ARN`, `CENTRAL_BUS_NAME`, `DLQ_OPS_ROLE_ARN`, `REMEDIATION_EXECUTION`)를 `config/dev.json`에서 읽는다(`docs/CONFIG-VARIABLES.md`).
    - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 다른 계정의 ARN(예: 다른 계정의 SNS 주제)이나 이메일 신원처럼 이 형식에 맞지 않는 값은 `pending`에 남기고 환경 변수로 넣는다. 파일은 2칸 들여쓰기 JSON 뒤 줄바꿈 하나(canonical) 형식이어야 한다(아니면 `not-canonical`). PR 전에 저장소 루트에서 Git Bash로 `node .github/scripts/check-config.mjs`를 돌려 `config-check ok`를 확인한다. 병합하면 `deploy-central`이 반영한다. `REMEDIATION_EXECUTION`을 `true`로 켜는 것은 파일 PR이든 환경 변수든 security 검토가 필요하다.
-   - 회사 도메인류 세 키(`SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`)는 4-2 표대로 GitHub `central` 환경 **Secrets**에 넣는다(#424). `SSO_ALLOWED_DOMAINS`는 파일에 넣지 않는다. `pending`으로 둔 나머지 키는 같은 이름의 환경 변수를 읽는다. **옮기는 순서(사람):** 병합 전에 `central` 환경 Secrets에 세 값을 추가한다 → #424를 병합하고 `deploy-central`이 성공하면 → Variables의 같은 이름 세 개를 지운다(남아 있으면 로그에 `variable-still-set` 경고만 나온다). 바뀐 점: 이제 비어 있는 선택 키도 `""`(빈 값)로 명시해 넘기므로, 환경 변수를 지우면 스택 파라미터도 실제로 비워진다(예전에는 이전 값을 유지했다). 첫 실행의 변경 세트 요약에서 의도한 파라미터만 바뀌는지 확인한다. `ALARM_TOPIC_ARN`은 다른 계정 주제도 받으므로 알람이 그 계정으로 나간다. 이 변수 변경은 사람이 승인한다.
+   - 회사 도메인류 세 키(`SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`)는 4-2 표대로 GitHub `central` 환경 **Secrets**에 넣는다(#424). `SSO_ALLOWED_DOMAINS`는 파일에 넣지 않는다. `pending`으로 둔 나머지 키는 같은 이름의 환경 변수를 읽는다. **옮기는 순서(사람):** 병합 전에 `central` 환경 Secrets에 세 값을 추가한다 → #424를 병합하고 `deploy-central`이 성공하면 → Variables의 같은 이름 세 개를 지운다(남아 있으면 로그에 `variable-still-set` 경고만 나온다). 옛 Variables를 지우기 전에는 공개 저장소에서 debug logging(`ACTIONS_STEP_DEBUG`)으로 `deploy-central`·preflight를 다시 실행하지 않는다. 병합 뒤 첫 `plan` 로그에서 세 값의 일부(도메인 조각 등)가 가려지지 않고 찍혔는지 확인한다. 바뀐 점: 이제 비어 있는 선택 키도 `""`(빈 값)로 명시해 넘기므로, 환경 변수를 지우면 스택 파라미터도 실제로 비워진다(예전에는 이전 값을 유지했다). 첫 실행의 변경 세트 요약에서 의도한 파라미터만 바뀌는지 확인한다. `ALARM_TOPIC_ARN`은 다른 계정 주제도 받으므로 알람이 그 계정으로 나간다. 이 변수 변경은 사람이 승인한다.
    - Vercel·부트스트랩 변수(`CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`, `SAM_ARTIFACT_BUCKET`)는 지금처럼 환경 변수다.
    - 같은 키가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 로그에 `config-overrides-variable` 경고가 나온다. 환경 변수를 지운다(GitHub 저장소 Settings → Environments → `central` → Variables).
 
@@ -909,6 +909,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | `plan`: `central-params <키> bad-format` | 그 키의 형식이 다르다(`docs/CONFIG-VARIABLES.md` 키별 형식). 설정 파일 값은 그 표의 엄격한 형식(ARN 계정 자리는 `{CENTRAL_ACCOUNT_ID}`), 환경 변수 값은 `infra/aws/central.yaml`의 AllowedPattern에 맞아야 한다 |
 | `plan`: `central-params SSO_ALLOWED_DOMAINS config-var-only-key` | `config/dev.json`의 `values`에 회사 도메인을 넣었다. `pending`으로 되돌리고 GitHub `central` 환경 Secrets로 넣는다 |
 | `plan`: `central-params <SSO_ALLOWED_DOMAINS·SES_IDENTITY_ARN·SES_FROM_ADDRESS> variable-must-move-to-secret` | 그 값이 Variables에만 있고 Secrets에는 없다. 저장소 Settings → Environments → `central` → Secrets에 같은 이름으로 넣고(`gh secret set <이름> --repo <owner/repo> --env central`), Variables의 같은 이름은 지운 뒤 다시 실행한다. preflight의 `vars` 표도 같은 이름을 `variable-must-move-to-secret`로 NG 처리한다. 로그에 값은 나오지 않는다 |
+| `check-config`(`ci`): `values.<SSO_ALLOWED_DOMAINS·SES_IDENTITY_ARN·SES_FROM_ADDRESS> secret-only-key` | 이 값을 `config/<환경>.json`의 `values`에 넣었다. 공개 저장소라 안 된다. `pending`으로 되돌리고 `central` 환경 Secrets로 넣는다 |
 | `plan`: 경고 `central-params <키> variable-still-set` | Secrets 값을 썼다. 같은 이름의 Variables가 남아 있으니 지운다 |
 | `plan`: `central-params CENTRAL_DEPLOY_ROLE_ARN deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 `arn:aws:iam::<계정 12자리>:role/<이름>` 모양이 아니다 |
 | `plan`: `central-params … config-unreadable` 또는 `schema-invalid` | 설정 파일이 깨졌다. 로컬에서 `node .github/scripts/check-config.mjs`로 위치를 본다 |

@@ -72,7 +72,7 @@
     | `central` | `CENTRAL_DEPLOY_ROLE_ARN` | 새 중앙 배포 역할 ARN |
     | `central` | `VERCEL_OIDC_PROVIDER_ARN` | 새 Vercel 공급자 ARN |
     | `central` | `SAM_ARTIFACT_BUCKET` | 새 버킷 이름 |
-    | `central` | `ALARM_TOPIC_ARN` (Variables), `SES_IDENTITY_ARN` (Secrets, #424) | 새 계정 값(쓸 때만) |
+    | `central` | `ALARM_TOPIC_ARN` (Variables), `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` (Secrets, #424) | 새 계정 값(쓸 때만) |
     | `central-bus` | `CENTRAL_BUS_DEPLOY_ROLE_ARN` | 새 `AlarmOpsDeployBus` ARN |
 
   - 확인: `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`은 그대로다. 옛 계정의 ARN이 남지 않았다.

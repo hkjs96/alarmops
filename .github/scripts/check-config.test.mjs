@@ -107,6 +107,14 @@ const fail = (r, msg) => {
   assert.equal(r.status, 1, `${msg ?? ''}\n${r.out}`);
   assert.match(r.stdout, /^::error::config-check /m, `the checker itself must report the failure\n${r.out}`); // not a crash of a missing script
 };
+// #424: SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN, SES_FROM_ADDRESS may no longer sit in `values`. A case that used one of them to prove a
+// format/pair rule is valid now fails with nothing but secret-only-key: every other rule still accepted it.
+const SECRET_ONLY = ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS'];
+const okSecretOnly = (r, msg) => {
+  assert.equal(r.status, 1, `${msg ?? ''}\n${r.out}`);
+  const es = r.stdout.split('\n').filter((l) => l.startsWith('::error::config-check ') && !/config-check FAIL/.test(l));
+  assert.ok(es.length > 0 && es.every((l) => /(^|[^a-z-])secret-only-key([^a-z-]|$)/.test(l)), `only secret-only-key expected\n${r.out}`);
+};
 const errorLines = (r) => lines(r).filter((l) => l.startsWith('::error::config-check '));
 // the text after the fixed line head; the head itself ('config-check') must never be mistaken for a reason code
 const reasonText = (l) => l.replace(/^::error::config-check /, '');
@@ -210,10 +218,12 @@ test('CONFIG-VARIABLES.md: 31 names with the classes of the schema; GitHub c7 d5
 // ---- (c) keys: exactly one place ---------------------------------------------------------------------------------------
 test('baseline: all 13 (c) keys pending is valid; a valid mix of values passes', () => {
   ok(check(cfg()));
-  const all = check(cfg({ values: { ...VALID } }));
-  ok(all, 'all 13 values');
-  assert.ok(lines(all).includes('config-check ok dev.json values=13 pending=0 off=0'), all.out);
+  const rest = Object.fromEntries(Object.entries(VALID).filter(([k]) => !SECRET_ONLY.includes(k)));
+  const all = check(cfg({ values: rest }));
+  ok(all, 'the 10 values that may be in the file');
+  assert.ok(lines(all).includes('config-check ok dev.json values=10 pending=3 off=0'), all.out);
   assertFormat(all);
+  okSecretOnly(check(cfg({ values: { ...VALID } })), 'all 13 values: the three company-domain keys are refused');
 });
 
 for (const k of C) {
@@ -315,7 +325,7 @@ for (const [label, shape] of Object.entries(SECRET_SHAPES)) {
 }
 
 test('role-address e-mail is allowed in SES_FROM_ADDRESS, other addresses are not', () => {
-  ok(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'noreply@example.com' } })));
+  okSecretOnly(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'noreply@example.com' } })));
   const r = check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'taro.yamada@example.com' } }));
   fail(r);
   noValue(r, 'taro.yamada');
@@ -394,7 +404,7 @@ test('a GOOGLE_CLIENT_ID off by one character is not exempt: the rules fire on i
 
 // ---- ARN keys and the account placeholder --------------------------------------------------------------------------------
 test('SES_IDENTITY_ARN, ALARM_TOPIC_ARN, DLQ_OPS_ROLE_ARN: placeholder passes, a real 12-digit account fails', () => {
-  ok(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'noreply@example.com', ALARM_TOPIC_ARN: TOPIC_ARN, DLQ_OPS_ROLE_ARN: DLQ_ARN } })));
+  okSecretOnly(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'noreply@example.com', ALARM_TOPIC_ARN: TOPIC_ARN, DLQ_OPS_ROLE_ARN: DLQ_ARN } })));
   for (const [k, arn] of [['ALARM_TOPIC_ARN', TOPIC_ARN], ['DLQ_OPS_ROLE_ARN', DLQ_ARN], ['SES_IDENTITY_ARN', SES_ARN]]) {
     const real = arn.replace(PLACEHOLDER, ACC);
     const values = { [k]: real };
@@ -418,7 +428,7 @@ test('the placeholder is refused in every other key', () => {
 test('SES_IDENTITY_ARN and SES_FROM_ADDRESS: both or neither in values; domains must match', () => {
   fail(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN } })), 'arn only');
   fail(check(cfg({ values: { SES_FROM_ADDRESS: 'noreply@example.com' } })), 'address only');
-  ok(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'noreply@mail.example.com' } })), 'sub-domain of the identity');
+  okSecretOnly(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'noreply@mail.example.com' } })), 'sub-domain of the identity');
   fail(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'noreply@other.org' } })), 'other domain');
   fail(check(cfg({ values: { SES_IDENTITY_ARN: SES_ARN, SES_FROM_ADDRESS: 'noreply@notexample.com' } })), 'suffix without a dot');
   const emailArn = `arn:aws:ses:ap-northeast-2:${PLACEHOLDER}:identity/noreply@example.com`;
@@ -556,7 +566,7 @@ const failsAt = (values, key, code) => {
 };
 
 test('SSO_ALLOWED_DOMAINS: comma separated lower-case domains; no *, @, spaces, empty items', () => {
-  ok(check(cfg({ values: { SSO_ALLOWED_DOMAINS: 'a.com,b.example.org' } })));
+  okSecretOnly(check(cfg({ values: { SSO_ALLOWED_DOMAINS: 'a.com,b.example.org' } })));
   for (const v of ['*.example.com', '*', 'user@example.com', '@example.com', 'a.com, b.com', 'a.com ,b.com', 'a.com,', ',a.com', 'a.com,,b.com',
     'Example.com', 'a.com;b.com', 'a.com/b', 'localhost', '-a.com', 'a-.com']) {
     failsAt({ SSO_ALLOWED_DOMAINS: v }, 'SSO_ALLOWED_DOMAINS', 'bad-format');
@@ -592,7 +602,7 @@ test('ARN keys: the service and the resource kind are fixed', () => {
 test('values: a control character or more than 512 characters is refused', () => {
   for (const v of ['a\tb', 'a\nb', 'a\rb', 'a\u0000b', 'a\u007fb']) failsAt({ CENTRAL_BUS_NAME: v }, 'CENTRAL_BUS_NAME', 'control-char');
   failsAt({ SSO_ALLOWED_DOMAINS: `a.com,\tb.com` }, 'SSO_ALLOWED_DOMAINS', 'control-char');
-  ok(check(cfg({ values: { SSO_ALLOWED_DOMAINS: longDomains(512) } })), '512 characters is allowed');
+  okSecretOnly(check(cfg({ values: { SSO_ALLOWED_DOMAINS: longDomains(512) } })), '512 characters is allowed');
   failsAt({ SSO_ALLOWED_DOMAINS: longDomains(513) }, 'SSO_ALLOWED_DOMAINS', 'too-long');
   failsAt({ CENTRAL_BUS_NAME: 'a'.repeat(513) }, 'CENTRAL_BUS_NAME', 'too-long');
 });

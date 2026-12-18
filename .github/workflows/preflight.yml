@@ -2,7 +2,7 @@ name: preflight
 
 # Read-only check of the central setup, started by a person (workflow_dispatch, no inputs). Nothing is written anywhere.
 # Guide: docs/GO-LIVE.md 4-7. Three jobs, each in its own environment, each with only the secrets or the role it needs:
-#   vars  (environment central)   the four central values (three secrets, ALARM_TOPIC_ARN a variable) are set and well-formed; passes the topic NAME and a hash of the SES identity name on
+#   vars  (environment central)   the four central values (three secrets, ALARM_TOPIC_ARN a variable) are set and well-formed; passes the topic NAME and whether an SES identity is set (true/false, no hash) on
 #   db    (environment dev)       pg_cron job, last cron response, Vault secret name (never the value), TickHeartbeat (one READ ONLY transaction, rolled back)
 #   aws   (environment preflight) role AlarmOpsPreflight-Read (infra/preflight/preflight-role.yaml): watcher alarm, DB secret exists, SNS subscription, SES identity
 # Each job writes a table (item | OK/NG | what to do) to the job summary and fails when any row is NG. Values (hosts, accounts,
@@ -28,7 +28,7 @@ jobs:
       contents: read
     outputs:
       topic_name: ${{ steps.check.outputs.topic_name }}
-      ses_identity_sha256: ${{ steps.check.outputs.ses_identity_sha256 }}
+      ses_identity_set: ${{ steps.check.outputs.ses_identity_set }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,5 +126,5 @@ jobs:
         env:
           CREDS_OUTCOME: ${{ steps.creds.outcome }}
           TOPIC_NAME: ${{ needs.vars.outputs.topic_name }}
-          SES_IDENTITY_SHA256: ${{ needs.vars.outputs.ses_identity_sha256 }}
+          SES_IDENTITY_SET: ${{ needs.vars.outputs.ses_identity_set }}
         run: node .github/scripts/preflight-aws.mjs
