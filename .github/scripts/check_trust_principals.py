@@ -105,6 +105,20 @@ def check_document(doc, exp):
 
 
 PROVIDER_LABEL = "<vercel-oidc-provider>"
+# Any Vercel OIDC provider ARN (any partition, account and team path, any letter case): always replaced by the label, whether or not
+# it equals the expected value (#426). A wrong or other-team provider is as identifying as the right one.
+VERCEL_ARN_RE = re.compile(r"arn:[a-z0-9-]+:iam::\d{12}:oidc-provider/oidc\.vercel\.com[A-Za-z0-9._/-]*", re.IGNORECASE)
+
+
+def _hide(text, provider):
+    """Replace every Vercel provider ARN, the expected provider and its path (case-insensitive) with the label."""
+    text = VERCEL_ARN_RE.sub(PROVIDER_LABEL, text)
+    if provider:
+        text = re.sub(re.escape(provider), PROVIDER_LABEL, text, flags=re.IGNORECASE)
+        m = PROVIDER_RE.fullmatch(provider)
+        if m and m.group(2):  # condition keys are named after the provider path, which holds the team slug
+            text = re.sub(re.escape(m.group(2)), PROVIDER_LABEL, text, flags=re.IGNORECASE)
+    return text
 
 
 def run(account, provider, items, out=sys.stdout):
@@ -126,11 +140,7 @@ def run(account, provider, items, out=sys.stdout):
                 rows = [(0, "-", "-", False, f"cannot read trust policy ({type(e).__name__})")]
         for idx, ptype, val, ok, why in rows:
             # the provider ARN is a secret and the step summary is not reliably masked: print a fixed label instead
-            if provider:
-                val = val.replace(provider, PROVIDER_LABEL)
-                m = PROVIDER_RE.fullmatch(provider)
-                if m and m.group(2):  # condition keys are named after the provider path, which holds the team slug
-                    val, why = (t.replace(m.group(2), PROVIDER_LABEL) for t in (val, why))
+            val, why = _hide(val, provider), _hide(why, provider)
             table.append(f"| {role} | {idx} | {ptype} | `{val}` | {'ok' if ok else 'FAIL'}: {why} |")
             if not ok:
                 failed += 1

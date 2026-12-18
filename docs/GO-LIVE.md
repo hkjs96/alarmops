@@ -894,7 +894,7 @@ http://localhost:3107/auth/dev-login?as=admin
    1. 비밀 5개 입력: `central` 환경에 `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`를 4-2의 6번 명령(`gh secret set <이름> --repo hkjs96/alarmops --env central`)으로 넣는다. 비밀은 다시 읽을 수 없으므로 값의 출처를 쓴다. 공급자 ARN은 스택 출력 `VercelOidcProviderArn`(부트스트랩 스택 출력의 설명에 'GitHub variable VERCEL_OIDC_PROVIDER_ARN'이라 적혀 있어도 이제 `central` 환경 비밀로 넣는다. bootstrap 문구는 다음 변경 때 고친다), 팀 슬러그는 Vercel 팀 설정, SES 두 값은 SES 콘솔, 도메인은 `docs/SETUP-GOOGLE-SSO.md`. 기존 변수 값은 지우기 전에 같은 값으로 옮긴다. 값은 `gh secret set`의 프롬프트에만 붙이고 채팅·이슈·PR에 붙이지 않는다.
    2. 병합: 이 PR을 병합한다. 비밀이 없는 채로 병합하면 `plan`이 `Environment secret … is not set in the central environment`로 이름만 말하고 멈춘다(AWS 호출 전).
    3. 첫 배포 확인: `deploy-central` `plan` 로그에서 resolver 단계의 env와 `Parameter overrides` 줄의 값이 `***`로 가려졌는지, 경고가 `central-params <키> variable-still-set`뿐인지 본다. 변수가 남아 있는 동안 값은 비밀을 쓴다. 변수를 지우기 전까지 값을 바꾸려면 비밀을 바꾼다(변수는 무시된다).
-   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 확인한다. preflight `vars` 작업(4-7)은 `SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 세 키의 남은 변수만 NG 행으로 알려 준다. `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG` 두 키는 preflight가 보지 않으므로, 다음 `deploy-central` `plan` 로그에 `variable-still-set` 경고가 없는지로 확인한다. plan 로그에서 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`가 `source=default`로 나오면 비밀 이름·환경이 틀린 것이다(빈 값으로 배포된다).
+   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 확인한다. preflight `vars` 작업(4-7)이 다섯 키 모두(`VERCEL_TEAM_SLUG`·`VERCEL_OIDC_PROVIDER_ARN` 포함)의 남은 변수를 NG 행으로 알려 준다. 다음 `deploy-central` `plan` 로그에 `variable-still-set` 경고가 없는지도 함께 본다. plan 로그에서 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`가 `source=default`로 나오면 비밀 이름·환경이 틀린 것이다(빈 값으로 배포된다).
    5. 되돌리기: 변수 삭제 전이면 이 PR을 revert하기만 하면 된다(변수가 그대로 있다). 삭제 후이면 위 출처에서 변수를 다시 만든 뒤 revert한다. 변수를 다시 만든 뒤에 revert하지 않으면 옛 워크플로가 빈 값으로 멈춘다.
 
 ### 4-6. [사람] 권한 실측 (반나절, #38)
@@ -994,7 +994,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 1. CloudFormation 콘솔(서울)에서 `infra/preflight/preflight-role.yaml`을 올려 스택 `alarmops-preflight`를 만든다(4-1과 같은 방식, `CAPABILITY_NAMED_IAM`). 파라미터는 `GitHubOidcProviderArn`(4-1의 공급자 ARN), `GitHubRepo`(4-1과 같은 값), `AlarmTopicName`이다. `AlarmTopicName`에는 `ALARM_TOPIC_ARN` 맨 끝 이름(`arn:…:계정:` 뒤)을 넣는다(5-2의 1에서 정한 주제 이름과 같아야 한다). `MonitorDbSecretName`은 기본값(`alarmops/central/monitor-database-url`)을 그대로 둔다. 4-3에서 감시자 DB 비밀 이름을 바꿨을 때만 같은 이름을 넣는다(다르면 `secret` 행이 NG).
 2. 출력 `PreflightRoleArn`을 복사한다.
-3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 빠뜨리지 않는다(확인: Environments → `preflight`에 `main`만 보인다). 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다.
+3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 빠뜨리지 않는다(확인: Environments → `preflight`에 `main`만 보인다). 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다. 같은 환경의 Secrets에 `SES_IDENTITY_ARN`을 `central` 환경과 같은 값으로 넣는다(`gh secret set SES_IDENTITY_ARN --repo hkjs96/alarmops --env preflight`). `aws` 작업이 SES 신원을 이 비밀로 직접 비교한다. 비어 있으면 `ses` 행이 NG다.
 
 이 역할은 읽기 4개(경보 조회, 비밀 존재 조회, SNS 구독 조회, SES 신원 목록)만 있고, 비밀 값 읽기와 쓰기는 없다. 배포 역할과 별개이고, 배포 역할은 이 역할을 바꿀 수 없다.
 

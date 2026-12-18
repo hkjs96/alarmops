@@ -1,9 +1,8 @@
 // preflight job `aws` (role AlarmOpsPreflight-Read, read only): watcher alarm, DB secret, SNS subscription, SES identity.
-// Prints no account number, ARN, endpoint or mail address. An AWS error is judged by its text but never printed.
+// Prints no account number, ARN, endpoint or mail address (SES_IDENTITY_ARN comes from this job's `preflight` environment secret, masked). An AWS error is judged by its text but never printed.
 // Tests: node --test .github/scripts/preflight-aws.test.mjs
 import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { isEntryStrict } from './entry-guard.mjs';
 
 const REGION = 'ap-northeast-2';
@@ -11,7 +10,8 @@ const ALARM_NAME = 'alarmops-monitor-watcher-errors';
 const SECRET_NAME = 'alarmops/central/monitor-database-url';
 const ALLOWED = new Set(['sts get-caller-identity', 'cloudwatch describe-alarms', 'secretsmanager describe-secret', 'sns list-subscriptions-by-topic', 'sesv2 list-email-identities']);
 const TOPIC_NAME_RE = /^[A-Za-z0-9_-]{1,256}$/;
-const SHA_RE = /^[0-9a-f]{64}$/;
+// central.yaml SesIdentityArn pattern; the region is checked separately (Seoul). #426: read here from this job's own secret, no hash crosses jobs.
+const SES_RE = /^arn:aws[a-z-]*:ses:([a-z0-9-]+):[0-9]{12}:identity\/([A-Za-z0-9.@_-]+)$/;
 const IDS = ['sts', 'alarms', 'secret', 'sns', 'ses'];
 const TOPIC_HINT = 'AlarmTopicName을 ALARM_TOPIC_ARN의 이름으로(4-7)';
 
@@ -76,12 +76,14 @@ export async function runAwsPreflight({ env, runner }) {
     }
 
     try {
-      const sha = env.SES_IDENTITY_SHA256;
+      const arn = env.SES_IDENTITY_ARN;
       const r = await call('sesv2', 'list-email-identities', []);
-      if (sha === undefined || sha === '') add('ses', false, '신원 이름 해시를 받지 못함 → GO-LIVE 4-7');
-      else if (!SHA_RE.test(sha)) add('ses', false, '신원 해시 형식 오류 → GO-LIVE 5-2의 8');
+      const m = typeof arn === 'string' ? SES_RE.exec(arn.trim()) : null;
+      if (arn === undefined || String(arn).trim() === '') add('ses', false, '신원 비밀(preflight 환경의 SES_IDENTITY_ARN)이 비어 있음 → GO-LIVE 4-7');
+      else if (!m) add('ses', false, '신원 비밀 형식 오류 → GO-LIVE 5-2의 8');
+      else if (m[1] !== REGION) add('ses', false, '신원 비밀의 리전이 서울(ap-northeast-2)이 아님 → GO-LIVE 1-2');
       else {
-        const hit = (r.EmailIdentities ?? []).find((i) => typeof i.IdentityName === 'string' && createHash('sha256').update(i.IdentityName).digest('hex') === sha);
+        const hit = (r.EmailIdentities ?? []).find((i) => typeof i.IdentityName === 'string' && i.IdentityName === m[2]);
         if (!hit) add('ses', false, 'SES 신원이 서울 리전에 없음 → GO-LIVE 1-2, 5-2의 8');
         else if (hit.VerificationStatus !== 'SUCCESS' || hit.SendingEnabled !== true) add('ses', false, `SES 신원 검증 ${String(hit.VerificationStatus)}, 발송 ${hit.SendingEnabled === true ? '켜짐' : '꺼짐'} → GO-LIVE 1-2, 5-2의 8`);
         else add('ses', true, 'SES 신원 검증됨, 발송 켜짐');
@@ -98,7 +100,7 @@ export async function runAwsPreflight({ env, runner }) {
 
 async function main() {
   const res = await runAwsPreflight({
-    env: { CREDS_OUTCOME: process.env.CREDS_OUTCOME, TOPIC_NAME: process.env.TOPIC_NAME, SES_IDENTITY_SHA256: process.env.SES_IDENTITY_SHA256 },
+    env: { CREDS_OUTCOME: process.env.CREDS_OUTCOME, TOPIC_NAME: process.env.TOPIC_NAME, SES_IDENTITY_ARN: process.env.SES_IDENTITY_ARN },
     runner: cliRunner,
   });
   process.stdout.write(res.summary);

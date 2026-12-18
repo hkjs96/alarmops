@@ -85,7 +85,7 @@ stack_output() {
   aws "${args[@]}"
 }
 
-# ENV:NAME=VALUE pairs, "env:name" -> value. Bash 3 compatible (Git Bash): two parallel arrays.
+# ENV:NAME=VALUE pairs, "env:name" -> value. Two parallel arrays instead of an associative array (declare -A). Needs Bash 4+ anyway (${kv,,} above); Git Bash ships Bash 4+.
 declare -a kv_key=() kv_val=()
 put_kv() {
   local i
