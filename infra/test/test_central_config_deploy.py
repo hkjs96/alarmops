@@ -164,10 +164,16 @@ class PlanJob(unittest.TestCase):
     def test_resolver_step_gets_the_ten_variables_and_the_deploy_role(self):
         res = next(s for s in self.steps if "central-params.mjs" in run_of(s))
         env = res["env"]
+        # #424: the three company-domain keys are secrets (SECRET_<KEY>), the other seven stay variables.
+        secret_keys = ["SES_IDENTITY_ARN", "SES_FROM_ADDRESS", "SSO_ALLOWED_DOMAINS"]
         for k in VAR_KEYS:
-            self.assertEqual(env.get(f"VAR_{k}"), "${{ vars.%s }}" % k, k)
+            if k in secret_keys:
+                self.assertEqual(env.get(f"SECRET_{k}"), "${{ secrets.%s }}" % k, k)
+                self.assertNotIn(f"VAR_{k}", env, k)
+            else:
+                self.assertEqual(env.get(f"VAR_{k}"), "${{ vars.%s }}" % k, k)
         self.assertEqual(env.get("CENTRAL_DEPLOY_ROLE_ARN"), "${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}")
-        self.assertEqual(len([k for k in env if k.startswith("VAR_")]), 10)
+        self.assertEqual(len([k for k in env if k.startswith("VAR_")]), 7)
 
     def test_no_run_string_interpolates_config_values(self):
         for job, body in JOBS.items():

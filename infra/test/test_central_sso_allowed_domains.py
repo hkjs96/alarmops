@@ -70,9 +70,10 @@ class Workflow(unittest.TestCase):
     # step (central-params.mjs) reads it as VAR_SSO_ALLOWED_DOMAINS, the key is variable-only (never taken from config/), and the
     # change-set step has no SSO env at all (it reads the resolver's output file).
     def test_passed_to_the_resolver_not_to_the_change_set_step(self):
-        self.assertIn("SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}", WF)
+        # 바뀜, 완화 아님 (#424): a GitHub secret (SECRET_SSO_ALLOWED_DOMAINS), not a variable; a step env shows in a public log.
+        self.assertIn("SECRET_SSO_ALLOWED_DOMAINS: ${{ secrets.SSO_ALLOWED_DOMAINS }}", WF)
         resolve = _plan_step("central-params.mjs")
-        self.assertEqual(resolve["env"]["VAR_SSO_ALLOWED_DOMAINS"], "${{ vars.SSO_ALLOWED_DOMAINS }}")
+        self.assertEqual(resolve["env"]["SECRET_SSO_ALLOWED_DOMAINS"], "${{ secrets.SSO_ALLOWED_DOMAINS }}")
         create = _plan_step("--parameter-overrides")
         self.assertNotIn("SSO_ALLOWED_DOMAINS", create.get("env", {}))
         self.assertNotIn("SSO_ALLOWED_DOMAINS", create["run"])
