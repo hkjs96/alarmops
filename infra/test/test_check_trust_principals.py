@@ -152,5 +152,53 @@ class Check(unittest.TestCase):
         self.assertIn(f"Trust policy of {CALLER}", cp.stdout)
 
 
+class ProviderIsNotPrinted(unittest.TestCase):
+    """#422 B1: the provider ARN is a secret; the summary file is not reliably masked, so the script never prints it."""
+    FAKE = "arn:aws:iam::123456789601:oidc-provider/oidc.example.test/team-example"
+    LABEL = "<vercel-oidc-provider>"
+    C = {"StringEquals": {"oidc.example.test/team-example:aud": "https://example.test/team"}}
+
+    def run_with(self, console_doc):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+        docs = {ENGINE: engine(), CALLER: caller(), CONSOLE: console_doc}
+        args = []
+        for role, d in docs.items():
+            p = tmp / (role + ".json")
+            p.write_text(json.dumps(d))
+            args.append(f"{role}={p}")
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), ACCT, self.FAKE, *args], capture_output=True, text=True)
+
+    def good_console(self, federated):
+        return doc(stmt({"Federated": federated}, "sts:AssumeRoleWithWebIdentity", Condition=self.C))
+
+    def test_accepted_run_prints_the_label_and_never_the_value(self):
+        cp = self.run_with(self.good_console(self.FAKE))
+        self.assertEqual(cp.returncode, 0, cp.stdout)
+        self.assertNotIn(self.FAKE, cp.stdout + cp.stderr)
+        self.assertNotIn("team-example", cp.stdout + cp.stderr)
+        self.assertIn(f"`{self.LABEL}`", cp.stdout)
+
+    def test_rejected_run_never_prints_the_value_in_table_or_error_line(self):
+        # extra principal that contains the provider: set differs -> FAIL rows and ::error:: lines
+        d = doc(stmt({"Federated": [self.FAKE, "accounts.google.com"]}, "sts:AssumeRoleWithWebIdentity", Condition=self.C))
+        cp = self.run_with(d)
+        self.assertEqual(cp.returncode, 1, cp.stdout)
+        self.assertIn("::error::", cp.stdout)
+        self.assertNotIn(self.FAKE, cp.stdout + cp.stderr)
+        self.assertNotIn("team-example", cp.stdout + cp.stderr)
+        self.assertIn(self.LABEL, cp.stdout)
+        # a wrong value that merely contains the provider must not leak it either
+        cp = self.run_with(self.good_console(self.FAKE + "/x"))
+        self.assertEqual(cp.returncode, 1, cp.stdout)
+        self.assertNotIn(self.FAKE, cp.stdout + cp.stderr)
+        self.assertNotIn("team-example", cp.stdout + cp.stderr)
+
+    def test_other_values_are_still_printed(self):
+        cp = self.run_with(self.good_console("accounts.google.com"))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("accounts.google.com", cp.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

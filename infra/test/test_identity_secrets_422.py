@@ -477,6 +477,16 @@ class SetupScript(unittest.TestCase):
             self.assertIn("--env central", r.stderr)
             self.assertNotIn("zz-sentinel", r.stdout + r.stderr)
 
+    def test_var_key_and_environment_are_matched_case_insensitively(self):
+        for k in FIVE:
+            for arg in (f"central:{k.lower()}", f"central:{k.title()}", f"Central:{k}", f"CENTRAL:{k.lower()}", f"Central:{k.swapcase()}"):
+                value = "zz-sentinel-example.test"
+                r, gh = self.run_script("--var", f"{arg}={value}")
+                self.assertEqual(r.returncode, 2, f"{arg}\n{r.stdout}{r.stderr}")
+                self.assertEqual(gh, "", f"{arg}: gh must not be called")
+                self.assertNotIn("zz-sentinel", r.stdout + r.stderr)
+                self.assertIn(f"gh secret set {k} ", r.stderr)
+
     def test_var_for_a_remaining_key_still_works(self):
         r, gh = self.run_script("--envs", "central", "--var", "central:VERCEL_PROJECT_NAME=proj-example-test")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -645,6 +655,22 @@ class GoLive(unittest.TestCase):
         self.assertGreaterEqual(span.count("revert"), 2)
         self.assertTrue(any("VercelOidcProviderArn" in l and "비밀" in l and "central" in l and "bootstrap" in l.lower()
                             for l in lines_of(span)), "bootstrap output VercelOidcProviderArn goes into a central environment secret")
+
+    def test_review_fixes_in_go_live(self):
+        """security R2/R6/N3 and docs 1/2 after the first review."""
+        s42 = self.sec("### 4-2.", "### 4-3.")
+        s45 = self.sec("### 4-5.", "### 4-6.")
+        self.assertNotIn("저장소 비밀이 되어 `plan`이 읽지 못한다", self.TAIL)
+        self.assertIn("저장소 비밀로 넣으면 `central` 환경 규칙(main만)의 보호 밖이다. 저장소 비밀은 지우고 `--env central`로 다시 넣는다", s42)
+        confirm = next(l for l in lines_of(s42) if l.startswith("5. 확인:"))
+        self.assertIn("6번 뒤에", confirm)
+        row = next(l for l in lines_of(self.TAIL) if l.startswith("|") and "secret-missing" in l)
+        self.assertIn("SES·SSO 세 키에서 난다. VERCEL 두 키는 필수 확인 단계가 먼저 `Environment secret … is not set`으로 멈춘다", row)
+        step4 = next(l for l in lines_of(s45) if l.startswith("   4. 변수 5개 삭제"))
+        self.assertIn("`source=default`", step4)
+        self.assertIn("비밀 이름·환경이 틀린 것이다(빈 값으로 배포된다)", step4)
+        step1 = next(l for l in lines_of(s45) if l.startswith("   1. 비밀 5개 입력"))
+        self.assertIn("값은 `gh secret set`의 프롬프트에만 붙이고 채팅·이슈·PR에 붙이지 않는다", step1)
 
     def test_no_variable_wording_for_the_five_keys_outside_the_422_section(self):
         span = self.case_422_span()
