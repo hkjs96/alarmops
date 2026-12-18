@@ -65,9 +65,10 @@ done
 # #422: refuse the five identifying keys as variables before any gh or aws call. Only the name is printed, never the value.
 SECRET_KEYS="VERCEL_TEAM_SLUG VERCEL_OIDC_PROVIDER_ARN SES_IDENTITY_ARN SES_FROM_ADDRESS SSO_ALLOWED_DOMAINS"
 for kv in "${vars[@]+"${vars[@]}"}"; do
-  if [[ "$kv" =~ ^central:([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+  # environment and key are compared case-insensitively (gh treats names case-insensitively)
+  if [[ "${kv,,}" =~ ^central:([a-z_][a-z0-9_]*)= ]]; then
     for sk in $SECRET_KEYS; do
-      if [ "${BASH_REMATCH[1]}" = "$sk" ]; then
+      if [ "${BASH_REMATCH[1]}" = "${sk,,}" ]; then
         echo "refusing $sk: it is a secret of the central environment, not a variable. Use: gh secret set $sk --repo $repo --env central" >&2
         exit 2
       fi

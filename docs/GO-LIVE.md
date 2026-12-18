@@ -683,11 +683,11 @@ http://localhost:3107/auth/dev-login?as=admin
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수(비밀) | 1-2에서 적어 둔 값(D-52). `gh secret set SES_IDENTITY_ARN --repo hkjs96/alarmops --env central`와 `gh secret set SES_FROM_ADDRESS --repo hkjs96/alarmops --env central`로 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
    | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수, 비밀) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). `gh secret set SSO_ALLOWED_DOMAINS --repo hkjs96/alarmops --env central`로 넣는다(값은 프롬프트로 입력). 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 이 값은 설정 파일에 넣지 않고 이 환경 비밀로만 넣는다(D-69 보충). 끄려면 비밀을 지우고 `deploy-central`을 다시 실행한다. 빈 값이 명시돼 넘어가 스택 값도 비워진다(#391). |
 
-5. 확인: `central` 환경의 Variables에 3개(`CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`)가, Secrets에 필수 2개(`VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`)가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(비밀) 또는 `Environment variable for … is not set in the central environment`(변수)로 멈춘다. 비밀은 다시 읽을 수 없으므로 목록에 이름만 보인다.
+5. 확인(6번 뒤에): `central` 환경의 Variables에 3개(`CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`)가, Secrets에 필수 2개(`VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`)가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(비밀) 또는 `Environment variable for … is not set in the central environment`(변수)로 멈춘다. 비밀은 다시 읽을 수 없으므로 목록에 이름만 보인다.
 
 - [ ] **비밀 값**(스크립트가 하지 않는다)
 
-6. 식별 값 다섯 개(4번 표의 비밀)는 사람이 `gh secret set <이름> --repo hkjs96/alarmops --env central`로 넣는다(값은 프롬프트로 입력). `--env central`을 빼면 저장소 비밀이 되어 `plan`이 읽지 못한다. 값의 출처는 표에 적었다.
+6. 식별 값 다섯 개(4번 표의 비밀)는 사람이 `gh secret set <이름> --repo hkjs96/alarmops --env central`로 넣는다(값은 프롬프트로 입력). 저장소 비밀로 넣으면 `central` 환경 규칙(main만)의 보호 밖이다. 저장소 비밀은 지우고 `--env central`로 다시 넣는다. 값의 출처는 표에 적었다.
 7. `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`는 사람이 직접 `gh secret set <이름> --repo hkjs96/alarmops --env production`으로 넣는다(값은 프롬프트로 입력). 스크립트는 이름에 `TOKEN`·`SECRET`·`PASSWORD`·`PRIVATE`·`KEY`가 들어간 `--var`를 거부한다.
 
 ### 4-3. [사람] 배포 실행 (30분)
@@ -769,10 +769,10 @@ http://localhost:3107/auth/dev-login?as=admin
    - 변수로 남은 키(`ALARM_TOPIC_ARN`·`CENTRAL_BUS_NAME`·`DLQ_OPS_ROLE_ARN`·`REMEDIATION_EXECUTION`)가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 `config-overrides-variable` 경고가 나온다. 변수를 지운다(같은 화면의 Variables).
 
 5. [#422 이전에 만든 환경이라면, 한 번만] 이전에는 식별 값 다섯 개가 `central` 환경 변수였다. 변수는 Actions 로그에 그대로 찍혀 비밀로 옮긴다. 순서대로 한다. 체크박스는 없다.
-   1. 비밀 5개 입력: `central` 환경에 `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`를 4-2의 6번 명령(`gh secret set <이름> --repo hkjs96/alarmops --env central`)으로 넣는다. 비밀은 다시 읽을 수 없으므로 값의 출처를 쓴다. 공급자 ARN은 스택 출력 `VercelOidcProviderArn`(부트스트랩 스택 출력의 설명에 'GitHub variable VERCEL_OIDC_PROVIDER_ARN'이라 적혀 있어도 이제 `central` 환경 비밀로 넣는다. bootstrap 문구는 다음 변경 때 고친다), 팀 슬러그는 Vercel 팀 설정, SES 두 값은 SES 콘솔, 도메인은 `docs/SETUP-GOOGLE-SSO.md`. 기존 변수 값은 지우기 전에 같은 값으로 옮긴다.
+   1. 비밀 5개 입력: `central` 환경에 `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`를 4-2의 6번 명령(`gh secret set <이름> --repo hkjs96/alarmops --env central`)으로 넣는다. 비밀은 다시 읽을 수 없으므로 값의 출처를 쓴다. 공급자 ARN은 스택 출력 `VercelOidcProviderArn`(부트스트랩 스택 출력의 설명에 'GitHub variable VERCEL_OIDC_PROVIDER_ARN'이라 적혀 있어도 이제 `central` 환경 비밀로 넣는다. bootstrap 문구는 다음 변경 때 고친다), 팀 슬러그는 Vercel 팀 설정, SES 두 값은 SES 콘솔, 도메인은 `docs/SETUP-GOOGLE-SSO.md`. 기존 변수 값은 지우기 전에 같은 값으로 옮긴다. 값은 `gh secret set`의 프롬프트에만 붙이고 채팅·이슈·PR에 붙이지 않는다.
    2. 병합: 이 PR을 병합한다. 비밀이 없는 채로 병합하면 `plan`이 `Environment secret … is not set in the central environment`로 이름만 말하고 멈춘다(AWS 호출 전).
    3. 첫 배포 확인: `deploy-central` `plan` 로그에서 resolver 단계의 env와 `Parameter overrides` 줄의 값이 `***`로 가려졌는지, 경고가 `central-params <키> variable-still-set`뿐인지 본다. 변수가 남아 있는 동안 값은 비밀을 쓴다. 변수를 지우기 전까지 값을 바꾸려면 비밀을 바꾼다(변수는 무시된다).
-   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 확인한다. preflight `vars` 작업(4-7)은 `SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 세 키의 남은 변수만 NG 행으로 알려 준다. `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG` 두 키는 preflight가 보지 않으므로, 다음 `deploy-central` `plan` 로그에 `variable-still-set` 경고가 없는지로 확인한다.
+   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 확인한다. preflight `vars` 작업(4-7)은 `SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 세 키의 남은 변수만 NG 행으로 알려 준다. `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG` 두 키는 preflight가 보지 않으므로, 다음 `deploy-central` `plan` 로그에 `variable-still-set` 경고가 없는지로 확인한다. plan 로그에서 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`가 `source=default`로 나오면 비밀 이름·환경이 틀린 것이다(빈 값으로 배포된다).
    5. 되돌리기: 변수 삭제 전이면 이 PR을 revert하기만 하면 된다(변수가 그대로 있다). 삭제 후이면 위 출처에서 변수를 다시 만든 뒤 revert한다. 변수를 다시 만든 뒤에 revert하지 않으면 옛 워크플로가 빈 값으로 멈춘다.
 
 ### 4-6. [사람] 권한 실측 (반나절, #38)
@@ -915,8 +915,8 @@ http://localhost:3107/auth/dev-login?as=admin
 | (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
 | `deploy-central` 작업이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 |
 | `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수(`CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`)가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
-| `plan`: `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(또는 `VERCEL_TEAM_SLUG`) | 필수 비밀이 없거나 `--env central` 없이 저장소 비밀로 넣었다. 4-2의 6번 명령으로 `central` 환경 비밀에 넣는다 |
-| `plan`: `central-params <키> secret-missing` | 그 키의 같은 이름 변수는 남아 있는데 `central` 환경 비밀이 비어 있다. 비밀을 넣는다(4-5의 5번). 변수는 읽지 않는다 |
+| `plan`: `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(또는 `VERCEL_TEAM_SLUG`) | 필수 비밀이 없거나 `--env central` 없이 저장소 비밀로 넣었다(저장소 비밀은 `central` 환경 규칙(main만)의 보호 밖이다. 지우고 다시 넣는다). 4-2의 6번 명령으로 `central` 환경 비밀에 넣는다 |
+| `plan`: `central-params <키> secret-missing` | 그 키의 같은 이름 변수는 남아 있는데 `central` 환경 비밀이 비어 있다. SES·SSO 세 키에서 난다. VERCEL 두 키는 필수 확인 단계가 먼저 `Environment secret … is not set`으로 멈춘다. 비밀을 넣는다(4-5의 5번). 변수는 읽지 않는다 |
 | `plan`: 경고 `central-params <키> variable-still-set` | 비밀을 쓰고 있고 같은 이름의 옛 변수가 남아 있다. 변수를 지운다(4-5의 5번). 값을 바꿀 때는 비밀을 바꾼다 |
 | `plan`: AWS 자격 증명 단계에서 실패 | 배포 역할의 신뢰 조건이 다르다. `sub`가 정확히 `repo:<GITHUB_REPO_SUBJECT>:environment:central`(불변 ID 형식)인지, 공급자의 대상이 `sts.amazonaws.com`인지 본다 |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | CloudTrail의 `AssumeRoleWithWebIdentity` 이벤트에서 `userIdentity.userName`의 실제 sub를 확인하고, 스택 `alarmops-central-bootstrap`의 파라미터 `GitHubRepo`를 그 값(`owner@ID/repo@ID`)으로 업데이트한다 |

@@ -662,7 +662,7 @@ class GoLive(unittest.TestCase):
         s45 = self.sec("### 4-5.", "### 4-6.")
         self.assertNotIn("저장소 비밀이 되어 `plan`이 읽지 못한다", self.TAIL)
         self.assertIn("저장소 비밀로 넣으면 `central` 환경 규칙(main만)의 보호 밖이다. 저장소 비밀은 지우고 `--env central`로 다시 넣는다", s42)
-        confirm = next(l for l in lines_of(s42) if l.startswith("5. 확인:"))
+        confirm = next(l for l in lines_of(s42) if "5. 확인" in l and l.lstrip().startswith("5."))
         self.assertIn("6번 뒤에", confirm)
         row = next(l for l in lines_of(self.TAIL) if l.startswith("|") and "secret-missing" in l)
         self.assertIn("SES·SSO 세 키에서 난다. VERCEL 두 키는 필수 확인 단계가 먼저 `Environment secret … is not set`으로 멈춘다", row)

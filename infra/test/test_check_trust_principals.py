@@ -156,7 +156,8 @@ class ProviderIsNotPrinted(unittest.TestCase):
     """#422 B1: the provider ARN is a secret; the summary file is not reliably masked, so the script never prints it."""
     FAKE = "arn:aws:iam::123456789601:oidc-provider/oidc.example.test/team-example"
     LABEL = "<vercel-oidc-provider>"
-    C = {"StringEquals": {"oidc.example.test/team-example:aud": "https://example.test/team"}}
+    C = {"StringEquals": {"oidc.example.test/team-example:aud": "https://example.test/team",
+                          "oidc.example.test/team-example:sub": "owner:team:project:p:environment:production"}}
 
     def run_with(self, console_doc):
         tmp = Path(tempfile.mkdtemp())
@@ -193,6 +194,14 @@ class ProviderIsNotPrinted(unittest.TestCase):
         self.assertEqual(cp.returncode, 1, cp.stdout)
         self.assertNotIn(self.FAKE, cp.stdout + cp.stderr)
         self.assertNotIn("team-example", cp.stdout + cp.stderr)
+
+    def test_missing_condition_keys_do_not_leak_the_provider_path(self):
+        bad = {"StringEquals": {"other.example.test:aud": "x"}}
+        cp = self.run_with(doc(stmt({"Federated": self.FAKE}, "sts:AssumeRoleWithWebIdentity", Condition=bad)))
+        self.assertEqual(cp.returncode, 1, cp.stdout)
+        self.assertIn("lacks", cp.stdout)
+        for frag in ("team-example", "oidc.example.test/", self.FAKE):
+            self.assertNotIn(frag, cp.stdout + cp.stderr)
 
     def test_other_values_are_still_printed(self):
         cp = self.run_with(self.good_console("accounts.google.com"))
