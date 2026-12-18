@@ -80,8 +80,9 @@ def step10() -> list[str]:
     lines = lines_of(GOLIVE)
     starts = [i for i, ln in enumerate(lines) if re.match(r"^\s*10\. \*\*", ln)]
     assert len(starts) == 1, f"GO-LIVE needs exactly one step 10 line, found {len(starts)}"
-    nine = [i for i, ln in enumerate(lines) if re.match(r"^\s*9\. \*\*", ln)]
-    assert nine and nine[-1] < starts[0], "step 10 comes after step 9 of 4-1"
+    # step 9 of 4-1 is the closest `9. **` line before step 10 (later sections have their own 9.)
+    nine = [i for i, ln in enumerate(lines[: starts[0]]) if re.match(r"^\s*9\. \*\*", ln)]
+    assert nine and starts[0] - nine[-1] < 120, "step 10 comes right after step 9 of 4-1"
     ends = [i for i, ln in enumerate(lines) if i > starts[0] and ln.startswith("- [ ] **Vercel 쪽 설정")]
     assert ends, "the Vercel section line must follow step 10"
     return lines[starts[0]:ends[0]]

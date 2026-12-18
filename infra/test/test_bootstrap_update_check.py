@@ -587,5 +587,78 @@ class Drift(Base):
         self.assertEqual(cp.returncode, 1)
 
 
+# ------------------------------------------------------------------ review round: tests that pin the trust-policy gate
+
+
+class ParamsProviderAccount(ParamsBase):
+    def test_bootstrap_provider_arn_of_another_account_fails(self):
+        b = bootstrap_params()
+        b["VercelOidcProviderArn"] = GLOBAL_ARN.replace(ACCT, "999999999999")
+        self.assert_fail(self.go(bootstrap=b))
+        b["VercelOidcProviderArn"] = "not-an-arn"
+        self.assert_fail(self.go(bootstrap=b))
+
+
+CENTRAL_TRUST = {"Version": "2012-10-17",
+                 "Statement": [{"Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{ACCT}:role/caller"},
+                                "Action": "sts:AssumeRole"}]}
+CENTRAL_BEFORE = {"Version": "2012-10-17",
+                  "Statement": [{"Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{ACCT}:role/old"},
+                                 "Action": "sts:AssumeRole"}]}
+
+
+class ChangesetAnchorPairing(Base):
+    def go(self, cs, *expect, trusts):
+        args = ["changeset", "--change-set", self.write("cs.json", cs)]
+        for role, doc in trusts.items():
+            args += ["--trust", f"{role}={self.write('h1-' + role + '.json', doc)}"]
+        for e in expect:
+            args += ["--expect-change", e]
+        return self.run_tool(*args)
+
+    def two(self):
+        return change_set(change(), change(logical="CentralRole", before_trust=CENTRAL_BEFORE, after_trust=CENTRAL_TRUST))
+
+    def test_each_role_is_compared_with_its_own_trust_file(self):
+        cp = self.go(self.two(), "VercelConsoleRole:Modify", "CentralRole:Modify",
+                     trusts={"VercelConsoleRole": H1_TRUST, "CentralRole": CENTRAL_TRUST})
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_swapped_trust_files_fail(self):
+        cp = self.go(self.two(), "VercelConsoleRole:Modify", "CentralRole:Modify",
+                     trusts={"VercelConsoleRole": CENTRAL_TRUST, "CentralRole": H1_TRUST})
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_an_anchor_role_without_its_own_trust_file_fails(self):
+        cp = self.go(self.two(), "VercelConsoleRole:Modify", "CentralRole:Modify", trusts={"VercelConsoleRole": H1_TRUST})
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_modify_with_an_empty_details_list_fails_even_if_the_context_matches(self):
+        c = change()
+        c["ResourceChange"]["Details"] = []
+        cp = self.go(change_set(c), "VercelConsoleRole:Modify", trusts={"VercelConsoleRole": H1_TRUST})
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+
+class DriftNarrow(Base):
+    def bad(self, doc):
+        cp = self.run_tool("drift", "--drifts", self.write("d.json", doc))
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_only_inline_policy_zero_is_allowed_even_with_a_secret_suffix_difference(self):
+        for path in ("/Policies/1/PolicyDocument/Statement/0/Resource", "/Policies/PolicyDocument/Statement/0/Resource",
+                     "/Policies/0/PolicyName"):
+            with self.subTest(path=path):
+                d = good_drifts()
+                d["StackResourceDrifts"][0]["PropertyDifferences"] = [pdiff(path)]
+                self.bad(d)
+
+    def test_the_same_resource_twice_fails(self):
+        d = good_drifts()
+        d["StackResourceDrifts"].append(res("CentralRole", "MODIFIED", pdiff()))
+        self.bad(d)
+
+
+
 if __name__ == "__main__":
     unittest.main()
