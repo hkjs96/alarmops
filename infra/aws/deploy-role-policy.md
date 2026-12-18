@@ -1370,7 +1370,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
 7. 상태가 `CREATE_COMPLETE`가 되면 **출력** 탭을 연다.
    - `DeployCentralRoleArn` → GitHub `central` 변수 `CENTRAL_DEPLOY_ROLE_ARN`
    - `DeployBusRoleArn` → GitHub `central-bus` 변수 `CENTRAL_BUS_DEPLOY_ROLE_ARN`
-   - `VercelOidcProviderArn` → `central` 변수 `VERCEL_OIDC_PROVIDER_ARN`
+   - VercelOidcProviderArn → `central` 환경 비밀 `VERCEL_OIDC_PROVIDER_ARN`(`gh secret set VERCEL_OIDC_PROVIDER_ARN --repo hkjs96/alarmops --env central`, 스크립트는 넣지 않는다)
    - `SamArtifactBucketName` → `central` 변수 `SAM_ARTIFACT_BUCKET`
    - `PermissionsBoundaryArn`, `GitHubOidcProviderArn`: 확인용
    - `BusAllowlistFunctionName`, `BusAllowlistRoleArn`(D-68): 확인용. 전용 역할의 신뢰 정책은 이 스택(사람 SSO)이 만들고 배포 역할은 바꾸지 못한다(`DenyBusAllowlistAnchor`). 그래서 4장의 임시 권한 절차가 필요 없다
@@ -1409,11 +1409,11 @@ CloudFormation은 GitHub 환경을 만들 수 없다. `infra/scripts/setup-githu
 infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <본인 GitHub ID> --from-stack --dry-run
 # 본인이 연 SSO 세션에서 실행. --from-stack은 describe-stacks --query로 스택 출력을 읽는다.
 infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <본인 GitHub ID> --from-stack \
-  --var central:VERCEL_TEAM_SLUG=<팀 슬러그> --var central:VERCEL_PROJECT_NAME=<프로젝트 이름>
+  --var central:VERCEL_PROJECT_NAME=<프로젝트 이름>
 ```
 
 - 환경 `central`, `central-bus`, `production`(`--envs`로 바꿈)을 만들고, 필수 승인자 한 명, `prevent_self_review=false`, `can_admins_bypass=false`, 배포 브랜치는 사용자 지정 정책으로 `main`만 둔다. 이미 있으면 설정을 덮어쓰고 type이 branch이고 name이 `main`인 것 외 정책은 지운다(목록을 읽지 못하면 중단한다).
-- `--from-stack`이 넣는 변수: `central`의 `CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `SAM_ARTIFACT_BUCKET`과 `central-bus`의 `CENTRAL_BUS_DEPLOY_ROLE_ARN`. 그 밖의 변수(`VERCEL_TEAM_SLUG` 등 GO-LIVE 4-2 표)는 `--var 환경:이름=값`으로 준다. 같은 이름이면 `--var`가 이긴다.
+- `--from-stack`이 넣는 변수: `central`의 `CENTRAL_DEPLOY_ROLE_ARN`, `SAM_ARTIFACT_BUCKET`과 `central-bus`의 `CENTRAL_BUS_DEPLOY_ROLE_ARN`. 그 밖의 변수(`VERCEL_PROJECT_NAME` 등 GO-LIVE 4-2 표)는 `--var 환경:이름=값`으로 준다. 같은 이름이면 `--var`가 이긴다. 식별 값 다섯 개는 비밀이라 `--var`를 거부하고 `gh secret set … --env central`로 넣는다(GO-LIVE 4-2).
 - 여러 번 실행해도 같은 결과다(변수는 있으면 갱신, 없으면 생성).
 - **비밀 값은 스크립트에 넣지 않는다.** 이름에 `TOKEN`·`SECRET`·`PASSWORD`·`PASS`·`PRIVATE`·`KEY`·`CREDENTIAL`·`AUTH`·`CERT`·`APIKEY`가 있는 `--var`는 대소문자와 상관없이 거부하고, 값이 `AKIA`·`ghp_`·`github_pat_`·`-----BEGIN`으로 시작해도 거부한다. `VERCEL_TOKEN` 등은 `gh secret set`을 사람이 직접 실행한다(스크립트가 끝에 명령을 안내한다).
 - 두 환경의 ARN은 서로 다르다. `central` 환경에는 `CENTRAL_BUS_DEPLOY_ROLE_ARN`을 두지 않는다.

@@ -622,8 +622,8 @@ http://localhost:3107/auth/dev-login?as=admin
 4. 순서대로 한다. AWS 쪽 공급자는 위 스택이 만들었다.
    1. 어디서: Vercel 프로젝트 Settings → Security → Secure backend access with OIDC federation
    2. 발급자 모드는 **Global**이나 **Team** 어느 쪽이든 된다. 템플릿이 공급자 ARN에서 조건 키 접두사를 계산한다. Team이면 사람이 IAM에서 URL `https://oidc.vercel.com/<팀 슬러그>`, 대상 `https://vercel.com/<팀 슬러그>`로 공급자를 만들고 그 ARN을 `VercelOidcProviderArn`으로 쓴다(부트스트랩 스택은 Global만 만든다).
-   3. 스택 파라미터 `VercelTeamSlug`가 이 팀 슬러그와 같은지 확인한다(공급자 대상이 `https://vercel.com/<팀 슬러그>`다). Team 모드면 공급자 ARN 끝의 `<팀 슬러그>`와 변수 `VERCEL_TEAM_SLUG`가 글자 그대로 같아야 한다. 다르면 `plan`의 "Check the required variables" 단계가 `::error::the Team provider path in VERCEL_OIDC_PROVIDER_ARN does not equal VERCEL_TEAM_SLUG`로 멈춘다(AWS 호출 전, `.github/scripts/check_vercel_oidc_params.py`). `VercelTeamSlug`(변수 `VERCEL_TEAM_SLUG`)는 **소문자·숫자·하이픈**만, 1~63자, 하이픈으로 시작하지 않는다(Vercel 팀 슬러그 형식). 대문자나 `_`가 있으면 스택 파라미터 패턴 위반이다.
-   4. 공급자 ARN은 스택 출력 `VercelOidcProviderArn`이다. 4-2의 스크립트가 변수 `VERCEL_OIDC_PROVIDER_ARN`에 넣는다.
+   3. 스택 파라미터 `VercelTeamSlug`가 이 팀 슬러그와 같은지 확인한다(공급자 대상이 `https://vercel.com/<팀 슬러그>`다). Team 모드면 공급자 ARN 끝의 `<팀 슬러그>`와 `central` 환경 비밀 `VERCEL_TEAM_SLUG`가 글자 그대로 같아야 한다. 다르면 `plan`의 "Check the required variables" 단계가 `::error::the Team provider path in VERCEL_OIDC_PROVIDER_ARN does not equal VERCEL_TEAM_SLUG`로 멈춘다(AWS 호출 전, `.github/scripts/check_vercel_oidc_params.py`). `VercelTeamSlug`(`central` 환경 비밀 `VERCEL_TEAM_SLUG`)는 **소문자·숫자·하이픈**만, 1~63자, 하이픈으로 시작하지 않는다(Vercel 팀 슬러그 형식). 대문자나 `_`가 있으면 스택 파라미터 패턴 위반이다.
+   4. 공급자 ARN은 스택 출력 `VercelOidcProviderArn`이다. 이 값은 `central` 환경 비밀 `VERCEL_OIDC_PROVIDER_ARN`으로 사람이 넣는다(4-2의 4번 표, 스크립트는 넣지 않는다).
       - ARN 모양(Global): `arn:aws:iam::<중앙 계정 ID>:oidc-provider/oidc.vercel.com`
       - ARN 모양(Team): `arn:aws:iam::<중앙 계정 ID>:oidc-provider/oidc.vercel.com/<팀 슬러그>`(슬러그는 소문자·숫자·하이픈)
 
@@ -647,10 +647,10 @@ http://localhost:3107/auth/dev-login?as=admin
 > |---|---|---|---|---|
 > | `production` | `deploy-console` | 콘솔 → Vercel | Vercel 토큰·ID(비밀) | 3-2 |
 > | `production-db` | `prod-db` | 운영 DB 마이그레이션 | DB 연결 주소(비밀) | `SETUP-PROD-DB.md` |
-> | `central` | `deploy-central` | 엔진·수집 → AWS 중앙 계정 | 배포 역할 ARN, SAM 버킷, Vercel OIDC 공급자 ARN 등(변수) | 이 절 |
+> | `central` | `deploy-central` | 엔진·수집 → AWS 중앙 계정 | 배포 역할 ARN, SAM 버킷 등(변수)과 계정·도메인을 가리키는 식별 값 5개(비밀) | 이 절 |
 > | `central-bus` | `bus-allowlist` | 고객 허용 목록 → AWS 버스 | 버스 전용 역할 ARN(변수) | 이 절 |
 >
-> 값을 넣을 환경을 헷갈리지 않는다. 예: `VERCEL_OIDC_PROVIDER_ARN`은 AWS 중앙 배포가 쓰므로 `production`이 아니라 `central`에 넣는다.
+> 값을 넣을 환경을 헷갈리지 않는다. 예: 비밀 `VERCEL_OIDC_PROVIDER_ARN`은 AWS 중앙 배포가 쓰므로 `production`이 아니라 `central`에 넣는다.
 
 - [ ] **스크립트 실행**
 
@@ -658,34 +658,35 @@ http://localhost:3107/auth/dev-login?as=admin
    ```bash
    infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <본인 GitHub ID> --from-stack --dry-run
    ```
-2. 이어서 실제로 실행한다. `--from-stack`이 `aws cloudformation describe-stacks --query`로 4-1 스택 출력을 읽는다. 나머지 변수는 `--var 환경:이름=값`으로 준다.
+2. 이어서 실제로 실행한다. `--from-stack`이 `aws cloudformation describe-stacks --query`로 4-1 스택 출력을 읽는다. 나머지 변수는 `--var 환경:이름=값`으로 준다. 식별 값 다섯 개(비밀)는 `--var`로 받지 않는다(스크립트가 거부한다). 6번에서 따로 넣는다.
    ```bash
    infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <본인 GitHub ID> --from-stack \
-     --var central:VERCEL_TEAM_SLUG=<팀 슬러그> --var central:VERCEL_PROJECT_NAME=<Vercel 프로젝트 이름>
+     --var central:VERCEL_PROJECT_NAME=<Vercel 프로젝트 이름>
    ```
 3. 스크립트가 하는 일
    - 환경 `central`, `central-bus`, `production`을 만든다. 필수 승인자는 본인 한 명이고, **Prevent self-review는 끈다**(승인자가 1인이다). 배포 브랜치는 사용자 지정 정책으로 `main`만 둔다.
-   - 변수: `central`에 `CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `SAM_ARTIFACT_BUCKET`, `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`(스택 출력에서). 두 ARN은 서로 다르다. `central` 환경에는 `CENTRAL_BUS_DEPLOY_ROLE_ARN`을 두지 않는다.
+   - 변수: `central`에 `CENTRAL_DEPLOY_ROLE_ARN`, `SAM_ARTIFACT_BUCKET`, `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`(스택 출력에서). 두 역할 ARN은 서로 다르다. 스크립트는 비밀을 넣지 않는다. `central` 환경에는 `CENTRAL_BUS_DEPLOY_ROLE_ARN`을 두지 않는다.
    - 이미 있는 환경과 변수는 덮어쓴다(여러 번 실행해도 된다).
-4. 변수 표(환경 `central`)
+4. 변수·비밀 표(환경 `central`). 계정 ID·도메인이 드러나는 다섯 키는 비밀이다. 비밀은 로그에 `***`로 가려진다.
 
-   | 변수 | 필수 | 값 |
+   | 이름 | 필수 | 값 |
    |---|---|---|
    | `CENTRAL_DEPLOY_ROLE_ARN` | 필수 | 스택 출력 `DeployCentralRoleArn`(스크립트가 넣음) |
-   | `VERCEL_OIDC_PROVIDER_ARN` | 필수 | 스택 출력 `VercelOidcProviderArn`(스크립트가 넣음) |
-   | `VERCEL_TEAM_SLUG` | 필수 | Vercel 팀 슬러그(`--var`) |
+   | `VERCEL_OIDC_PROVIDER_ARN` | 필수(비밀) | 스택 출력 `VercelOidcProviderArn`. `gh secret set VERCEL_OIDC_PROVIDER_ARN --repo hkjs96/alarmops --env central` |
+   | `VERCEL_TEAM_SLUG` | 필수(비밀) | Vercel 팀 슬러그. `gh secret set VERCEL_TEAM_SLUG --repo hkjs96/alarmops --env central` |
    | `VERCEL_PROJECT_NAME` | 필수 | 3-1에서 만든 Vercel 프로젝트 이름(`--var`) |
    | `SAM_ARTIFACT_BUCKET` | 필수 | 스택 출력 `SamArtifactBucketName`(스크립트가 넣음) |
    | `ALARM_TOPIC_ARN` | 선택(5단계부터 사실상 필수) | DLQ가 비어 있지 않을 때, 감시자 오류·DB 연결 실패 때 알릴 SNS 주제 ARN(`--var`) |
    | `CENTRAL_BUS_NAME` | 선택 | 기본 `alarmops-central`. 버스 이름을 바꾸지 않았으면 넣지 않는다 |
-   | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
-   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). 스크립트로는 `--var central:SSO_ALLOWED_DOMAINS=<도메인,도메인>`으로 넣는다. 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 이 값은 설정 파일에 넣지 않고 이 환경 변수로만 넣는다(D-69 보충). 끄려면 변수를 지우고 `deploy-central`을 다시 실행한다. 빈 값이 명시돼 넘어가 스택 값도 비워진다(#391). |
+   | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수(비밀) | 1-2에서 적어 둔 값(D-52). `gh secret set SES_IDENTITY_ARN --repo hkjs96/alarmops --env central`와 `gh secret set SES_FROM_ADDRESS --repo hkjs96/alarmops --env central`로 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
+   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수, 비밀) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). `gh secret set SSO_ALLOWED_DOMAINS --repo hkjs96/alarmops --env central`로 넣는다(값은 프롬프트로 입력). 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 이 값은 설정 파일에 넣지 않고 이 환경 비밀로만 넣는다(D-69 보충). 끄려면 비밀을 지우고 `deploy-central`을 다시 실행한다. 빈 값이 명시돼 넘어가 스택 값도 비워진다(#391). |
 
-5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.
+5. 확인: `central` 환경의 Variables에 3개(`CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`)가, Secrets에 필수 2개(`VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`)가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(비밀) 또는 `Environment variable for … is not set in the central environment`(변수)로 멈춘다. 비밀은 다시 읽을 수 없으므로 목록에 이름만 보인다.
 
 - [ ] **비밀 값**(스크립트가 하지 않는다)
 
-6. `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`는 사람이 직접 `gh secret set <이름> --repo hkjs96/alarmops --env production`으로 넣는다(값은 프롬프트로 입력). 스크립트는 이름에 `TOKEN`·`SECRET`·`PASSWORD`·`PRIVATE`·`KEY`가 들어간 `--var`를 거부한다.
+6. 식별 값 다섯 개(4번 표의 비밀)는 사람이 `gh secret set <이름> --repo hkjs96/alarmops --env central`로 넣는다(값은 프롬프트로 입력). `--env central`을 빼면 저장소 비밀이 되어 `plan`이 읽지 못한다. 값의 출처는 표에 적었다.
+7. `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`는 사람이 직접 `gh secret set <이름> --repo hkjs96/alarmops --env production`으로 넣는다(값은 프롬프트로 입력). 스크립트는 이름에 `TOKEN`·`SECRET`·`PASSWORD`·`PRIVATE`·`KEY`가 들어간 `--var`를 거부한다.
 
 ### 4-3. [사람] 배포 실행 (30분)
 
@@ -755,11 +756,22 @@ http://localhost:3107/auth/dev-login?as=admin
 
    웹훅 주소는 출력 `WebhookUrl`이다.
 
-4. [중앙 설정 값, #391] `deploy-central`은 이제 중앙 스택의 선택 값 7개(`SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`, `ALARM_TOPIC_ARN`, `CENTRAL_BUS_NAME`, `DLQ_OPS_ROLE_ARN`, `REMEDIATION_EXECUTION`)를 `config/dev.json`에서 읽는다(`docs/CONFIG-VARIABLES.md`).
-   - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 다른 계정의 ARN(예: 다른 계정의 SNS 주제)이나 이메일 신원처럼 이 형식에 맞지 않는 값은 `pending`에 남기고 환경 변수로 넣는다. 파일은 2칸 들여쓰기 JSON 뒤 줄바꿈 하나(canonical) 형식이어야 한다(아니면 `not-canonical`). PR 전에 저장소 루트에서 Git Bash로 `node .github/scripts/check-config.mjs`를 돌려 `config-check ok`를 확인한다. 병합하면 `deploy-central`이 반영한다. `REMEDIATION_EXECUTION`을 `true`로 켜는 것은 파일 PR이든 환경 변수든 security 검토가 필요하다.
-   - `SSO_ALLOWED_DOMAINS`(회사 도메인)는 파일에 넣지 않는다. 4-2 표대로 GitHub `central` 환경 변수에 넣는다. `pending`으로 둔 키는 같은 이름의 환경 변수를 읽는다(기존 환경 변수가 그대로 동작한다). 바뀐 점: 이제 비어 있는 선택 키도 `""`(빈 값)로 명시해 넘기므로, 환경 변수를 지우면 스택 파라미터도 실제로 비워진다(예전에는 이전 값을 유지했다). 첫 실행의 변경 세트 요약에서 의도한 파라미터만 바뀌는지 확인한다. `ALARM_TOPIC_ARN`은 다른 계정 주제도 받으므로 알람이 그 계정으로 나간다. 이 변수 변경은 사람이 승인한다.
-   - Vercel·부트스트랩 변수(`CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`, `SAM_ARTIFACT_BUCKET`)는 지금처럼 환경 변수다.
-   - 같은 키가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 로그에 `config-overrides-variable` 경고가 나온다. 환경 변수를 지운다(GitHub 저장소 Settings → Environments → `central` → Variables).
+4. [중앙 설정 값, #391·#422] `deploy-central`은 이제 중앙 스택의 선택 값 7개(`SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`, `ALARM_TOPIC_ARN`, `CENTRAL_BUS_NAME`, `DLQ_OPS_ROLE_ARN`, `REMEDIATION_EXECUTION`)를 `config/dev.json`에서 읽는다(`docs/CONFIG-VARIABLES.md`). 이 중 계정·도메인이 드러나는 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`(와 Vercel 쪽 두 키)는 GitHub `central` 환경 비밀이다(#422).
+   - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 이 형식에 맞지 않는 값은 `pending`에 남기고 아래 줄대로 넣는다. 파일은 2칸 들여쓰기 JSON 뒤 줄바꿈 하나(canonical) 형식이어야 한다(아니면 `not-canonical`). PR 전에 저장소 루트에서 Git Bash로 `node .github/scripts/check-config.mjs`를 돌려 `config-check ok`를 확인한다. 병합하면 `deploy-central`이 반영한다.
+   - 다른 계정의 ARN(SNS 주제·역할: `ALARM_TOPIC_ARN`, `DLQ_OPS_ROLE_ARN`)처럼 이 형식에 맞지 않는 값은 `pending`에 남기고 같은 이름의 `central` 환경 변수(Variables)로 넣는다. `ALARM_TOPIC_ARN`은 다른 계정 주제도 받으므로 알람이 그 계정으로 나간다. 이 변수 변경은 사람이 승인한다. `CENTRAL_BUS_NAME`·`REMEDIATION_EXECUTION`도 변수다. `REMEDIATION_EXECUTION`을 `true`로 켜는 것은 파일 PR이든 변수든 security 검토가 필요하다.
+   - 이메일 신원(`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`)처럼 이 형식에 맞지 않는 값은 `pending`에 남기고 같은 이름의 `central` 환경 비밀로 넣는다(`gh secret set SES_IDENTITY_ARN --repo hkjs96/alarmops --env central`).
+   - `SSO_ALLOWED_DOMAINS`(회사 도메인)는 파일에 넣지 않는다. 4-2 표대로 GitHub `central` 환경 비밀에 넣는다. `pending`으로 둔 키는 같은 이름의 환경 값(비밀 또는 변수)을 읽는다. 비밀이 비어 있으면 스택 파라미터도 실제로 비워진다(#391: 비어 있는 선택 키도 `""`로 명시해 넘긴다). 첫 실행의 변경 세트 요약에서 의도한 파라미터만 바뀌는지 확인한다.
+   - Vercel 쪽 `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`는 `central` 환경 비밀이다(4-2 표).
+   - 부트스트랩 쪽 `CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`은 지금처럼 환경 변수다.
+   - SES 두 키(`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`)가 파일과 `central` 환경 비밀에 둘 다 있으면 파일 값을 쓰고 로그에 `config-overrides-secret` 경고가 나온다. 비밀을 지운다(GitHub 저장소 Settings → Environments → `central` → Secrets).
+   - 변수로 남은 키(`ALARM_TOPIC_ARN`·`CENTRAL_BUS_NAME`·`DLQ_OPS_ROLE_ARN`·`REMEDIATION_EXECUTION`)가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 `config-overrides-variable` 경고가 나온다. 변수를 지운다(같은 화면의 Variables).
+
+5. [#422 이전에 만든 환경이라면, 한 번만] 이전에는 식별 값 다섯 개가 `central` 환경 변수였다. 변수는 Actions 로그에 그대로 찍혀 비밀로 옮긴다. 순서대로 한다. 체크박스는 없다.
+   1. 비밀 5개 입력: `central` 환경에 `VERCEL_OIDC_PROVIDER_ARN`·`VERCEL_TEAM_SLUG`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`·`SSO_ALLOWED_DOMAINS`를 4-2의 6번 명령(`gh secret set <이름> --repo hkjs96/alarmops --env central`)으로 넣는다. 비밀은 다시 읽을 수 없으므로 값의 출처를 쓴다. 공급자 ARN은 스택 출력 `VercelOidcProviderArn`(부트스트랩 스택 출력의 설명에 'GitHub variable VERCEL_OIDC_PROVIDER_ARN'이라 적혀 있어도 이제 `central` 환경 비밀로 넣는다. bootstrap 문구는 다음 변경 때 고친다), 팀 슬러그는 Vercel 팀 설정, SES 두 값은 SES 콘솔, 도메인은 `docs/SETUP-GOOGLE-SSO.md`. 기존 변수 값은 지우기 전에 같은 값으로 옮긴다.
+   2. 병합: 이 PR을 병합한다. 비밀이 없는 채로 병합하면 `plan`이 `Environment secret … is not set in the central environment`로 이름만 말하고 멈춘다(AWS 호출 전).
+   3. 첫 배포 확인: `deploy-central` `plan` 로그에서 resolver 단계의 env와 `Parameter overrides` 줄의 값이 `***`로 가려졌는지, 경고가 `central-params <키> variable-still-set`뿐인지 본다. 변수가 남아 있는 동안 값은 비밀을 쓴다. 변수를 지우기 전까지 값을 바꾸려면 비밀을 바꾼다(변수는 무시된다).
+   4. 변수 5개 삭제: 같은 이름의 변수 5개를 `central` 환경 Variables에서 지운다(Settings → Environments → `central`). 그 뒤 4-7의 preflight를 돌려 `vars` 작업이 OK인지 본다(변수가 남아 있으면 NG 행이 나온다).
+   5. 되돌리기: 변수 삭제 전이면 이 PR을 revert하기만 하면 된다(변수가 그대로 있다). 삭제 후이면 위 출처에서 변수를 다시 만든 뒤 revert한다. 변수를 다시 만든 뒤에 revert하지 않으면 옛 워크플로가 빈 값으로 멈춘다.
 
 ### 4-6. [사람] 권한 실측 (반나절, #38)
 
@@ -900,20 +912,23 @@ http://localhost:3107/auth/dev-login?as=admin
 |---|---|
 | (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
 | `deploy-central` 작업이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 |
-| `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
+| `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수(`CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`)가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
+| `plan`: `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(또는 `VERCEL_TEAM_SLUG`) | 필수 비밀이 없거나 `--env central` 없이 저장소 비밀로 넣었다. 4-2의 6번 명령으로 `central` 환경 비밀에 넣는다 |
+| `plan`: `central-params <키> secret-missing` | 그 키의 같은 이름 변수는 남아 있는데 `central` 환경 비밀이 비어 있다. 비밀을 넣는다(4-5의 5번). 변수는 읽지 않는다 |
+| `plan`: 경고 `central-params <키> variable-still-set` | 비밀을 쓰고 있고 같은 이름의 옛 변수가 남아 있다. 변수를 지운다(4-5의 5번). 값을 바꿀 때는 비밀을 바꾼다 |
 | `plan`: AWS 자격 증명 단계에서 실패 | 배포 역할의 신뢰 조건이 다르다. `sub`가 정확히 `repo:<GITHUB_REPO_SUBJECT>:environment:central`(불변 ID 형식)인지, 공급자의 대상이 `sts.amazonaws.com`인지 본다 |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | CloudTrail의 `AssumeRoleWithWebIdentity` 이벤트에서 `userIdentity.userName`의 실제 sub를 확인하고, 스택 `alarmops-central-bootstrap`의 파라미터 `GitHubRepo`를 그 값(`owner@ID/repo@ID`)으로 업데이트한다 |
 | `plan`: `::error::central-params <키> unsafe-char` | 그 값(설정 파일 또는 같은 이름의 환경 변수)에 공백·따옴표·역슬래시·`=`·줄바꿈이 있다. 값을 고친다. 값은 로그에 나오지 않는다 |
 | `plan`: `central-params <키> bad-format` | 그 키의 형식이 다르다(`docs/CONFIG-VARIABLES.md` 키별 형식). 설정 파일 값은 그 표의 엄격한 형식(ARN 계정 자리는 `{CENTRAL_ACCOUNT_ID}`), 환경 변수 값은 `infra/aws/central.yaml`의 AllowedPattern에 맞아야 한다 |
-| `plan`: `central-params SSO_ALLOWED_DOMAINS config-var-only-key` | `config/dev.json`의 `values`에 회사 도메인을 넣었다. `pending`으로 되돌리고 GitHub 환경 변수로 넣는다 |
+| `plan`: `central-params SSO_ALLOWED_DOMAINS config-var-only-key` | `config/dev.json`의 `values`에 회사 도메인을 넣었다. `pending`으로 되돌리고 GitHub `central` 환경 비밀로 넣는다(4-2의 6번) |
 | `plan`: `central-params CENTRAL_DEPLOY_ROLE_ARN deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 `arn:aws:iam::<계정 12자리>:role/<이름>` 모양이 아니다 |
 | `plan`: `central-params … config-unreadable` 또는 `schema-invalid` | 설정 파일이 깨졌다. 로컬에서 `node .github/scripts/check-config.mjs`로 위치를 본다 |
 | `plan`: `account-mismatch` | 자격 증명의 계정이 `CENTRAL_DEPLOY_ROLE_ARN`의 계정과 다르다. 변수 값을 확인한다. 변경 세트는 만들어지지 않았다 |
 | `plan`: `Check the central bus stack exists`에서 실패 | 버스 스택이 없거나 이름이 `alarmops-central-bus`가 아니다. 4-1의 1~2번 |
 | `plan`: 파라미터 `VercelOidcProviderArn` 형식 오류 | ARN이 `…:oidc-provider/oidc.vercel.com` 또는 `…:oidc-provider/oidc.vercel.com/<팀 슬러그>`로 끝나야 한다. 4-1의 4번 |
-| `plan`: `the Team provider path in VERCEL_OIDC_PROVIDER_ARN does not equal VERCEL_TEAM_SLUG` | Team 모드 공급자 ARN 끝의 슬러그와 `VERCEL_TEAM_SLUG`가 다르다. 둘 중 틀린 쪽을 고친다(4-1의 3번). 신뢰 정책은 바뀌지 않았다 |
+| `plan`: `the Team provider path in VERCEL_OIDC_PROVIDER_ARN does not equal VERCEL_TEAM_SLUG` | Team 모드 공급자 ARN 끝의 슬러그와 `VERCEL_TEAM_SLUG`(둘 다 비밀)가 다르다. 둘 중 틀린 쪽을 고친다(4-1의 3번). 신뢰 정책은 바뀌지 않았다 |
 | `plan`: `VERCEL_TEAM_SLUG must be lowercase letters, digits and hyphens` 또는 파라미터 `VercelTeamSlug` 패턴 위반 | 슬러그에 대문자·`_`·공백이 있다. Vercel 팀 슬러그(소문자·숫자·하이픈, 1~63자)로 `VERCEL_TEAM_SLUG`를 고친다. 4-1의 3번 |
-| 콘솔 "The check could not be queued", CloudTrail `AssumeRoleWithWebIdentity` AccessDenied, `identityProvider`가 `…/oidc.vercel.com/<팀>` | 신뢰 정책이 다른 공급자를 가리킨다. `aws iam get-role --role-name AlarmOpsCentral-VercelConsole`의 `Federated`와 조건 키를 본다. GitHub `central` 환경 변수 `VERCEL_OIDC_PROVIDER_ARN`을 실제 공급자 ARN(Team이면 `…/oidc.vercel.com/<팀>`)으로 바꾸고 deploy-central을 Run workflow로 다시 돌린다. 신뢰 정책이 바뀌므로 먼저 `infra/aws/deploy-role-policy.md` 4장의 임시 권한(`AlarmOpsDeployCentral-TrustChange`)을 붙인다. 단 `AlarmOpsCentral-VercelConsole`은 배포 역할 `DenyTrustAnchorRoles`가 막으므로(#135 PR-2a, 부트스트랩 갱신 뒤) 임시 권한으로도 못 바꾼다. 그때는 사람이 bootstrap 스택으로 바꾼다 |
+| 콘솔 "The check could not be queued", CloudTrail `AssumeRoleWithWebIdentity` AccessDenied, `identityProvider`가 `…/oidc.vercel.com/<팀>` | 신뢰 정책이 다른 공급자를 가리킨다. `aws iam get-role --role-name AlarmOpsCentral-VercelConsole`의 `Federated`와 조건 키를 본다. GitHub `central` 환경 비밀 `VERCEL_OIDC_PROVIDER_ARN`을 실제 공급자 ARN(Team이면 `…/oidc.vercel.com/<팀>`)으로 바꾸고 deploy-central을 Run workflow로 다시 돌린다. 신뢰 정책이 바뀌므로 먼저 `infra/aws/deploy-role-policy.md` 4장의 임시 권한(`AlarmOpsDeployCentral-TrustChange`)을 붙인다. 단 `AlarmOpsCentral-VercelConsole`은 배포 역할 `DenyTrustAnchorRoles`가 막으므로(#135 PR-2a, 부트스트랩 갱신 뒤) 임시 권한으로도 못 바꾼다. 그때는 사람이 bootstrap 스택으로 바꾼다 |
 | deploy-central `apply`가 `UPDATE_ROLLBACK_FAILED`, 알림 메일 `iam-denied` `UpdateAssumeRolePolicy` AccessDenied | 신뢰 정책 변경에 임시 권한이 없었다. (부트스트랩 갱신(H0) 뒤부터 `AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`은 `DenyTrustAnchorRoles` 때문에 임시 권한으로도 안 된다. 이 세 역할을 deploy-central로 바꾸지 않는다.) 임시 권한을 붙이고 `aws cloudformation continue-update-rollback --stack-name alarmops-central`(리소스 건너뛰지 않음) → `UPDATE_ROLLBACK_COMPLETE` 확인 → Run workflow로 다시 배포 → 임시 권한 삭제. **세 역할 중 하나가 원인이면(H0 뒤 `central.yaml`이 그 역할을 바꾼 경우, 예: `VercelConsole` 인라인 정책)** 알림 메일·CloudTrail에 `iam-denied`와 대상 역할 이름(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)이 나오고 임시 권한을 붙여도 같은 오류다(명시적 Deny가 이긴다). 이때는 임시 권한을 붙이지 말고 그 역할을 바꾸는 변경을 되돌리는 PR을 병합해 다시 배포한다. 스택이 `UPDATE_ROLLBACK_FAILED`이면 `continue-update-rollback`에서 그 역할 리소스를 건너뛰고(`--resources-to-skip`) 실패 원인을 확인한 뒤 사람이 부트스트랩 스택으로 그 역할을 맞춘다 |
 | `plan`: `SesFromAddress is required when SesIdentityArn is set` | `SES_FROM_ADDRESS`도 같이 넣는다 |
 | `apply`: 예약 동시성 관련 실패 | Lambda 동시 실행 한도가 140 미만이다. 4-1의 5번 |
@@ -1000,7 +1015,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 이 단계는 **개발 환경(PoC)** 기준이다. 콘솔과 감시자가 쓰는 DB는 2-3의 개발 DB다.
 
-순서: 8번(SES 도메인)을 먼저 시작한다 → 아래 "받는 사람 준비"(가·나) → `central` 환경 변수 `SSO_ALLOWED_DOMAINS`(4-2 표, 없으면 넣고 `deploy-central` 다시 실행) → 1~5번 → 9번의 Slack 변수와 콘솔 재배포 → 6~7번 → 9번의 SES 변수(8번 인증 뒤).
+순서: 8번(SES 도메인)을 먼저 시작한다 → 아래 "받는 사람 준비"(가·나) → `central` 환경 비밀 `SSO_ALLOWED_DOMAINS`(4-2 표, 없으면 넣고 `deploy-central` 다시 실행) → 1~5번 → 9번의 Slack 변수와 콘솔 재배포 → 6~7번 → 9번의 SES 변수(8번 인증 뒤).
 
 > **주의** 키·토큰·DB 비밀번호는 Slack·AWS·Supabase·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
 
@@ -1041,7 +1056,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    3. **이메일 확인.** 요약 이메일은 **확인된** 회사 도메인 주소로만 간다(감시자는 미확인 주소에도 보낸다).
       - **1번으로 만든 사람**은 그 사람이 콘솔에 **처음** Google로 로그인할 때 자동으로 확인된다(로그인 메일과 staff member 메일이 같을 때).
       - **이미 Google로 로그인한 적이 있는 계정**(Users 목록에서 Google linked가 Yes인 본인·기존 직원, 로그인한 뒤에 2번으로 연결한 사람)은 다시 로그인해도 자동 확인되지 않는다. Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인 표시한다(감사 기록이 남는다). SQL로 고치지 않는다.
-   4. **회사 도메인 제한.** 요약 이메일 사본은 `central` 환경 변수 `SSO_ALLOWED_DOMAINS`(4-2 표)의 도메인 주소로만 간다(12/6 사용자 결정, 감시자가 막는다). 이 변수가 없으면 사본이 하나도 나가지 않는다. 개인 메일(Gmail 등)로 만든 사람은 사본을 받지 못한다.
+   4. **회사 도메인 제한.** 요약 이메일 사본은 `central` 환경 비밀 `SSO_ALLOWED_DOMAINS`(4-2 표)의 도메인 주소로만 간다(12/6 사용자 결정, 감시자가 막는다). 이 비밀이 없으면 사본이 하나도 나가지 않는다. 개인 메일(Gmail 등)로 만든 사람은 사본을 받지 못한다.
    5. (선택) 당번을 정한다. **Call order › Rotations** → **New shared rotation**으로 MSP 공용 교대표를 만들고 직원을 넣으면 감시자는 지금 당번에게만 보낸다. 교대표가 없으면 Admin 직원 모두에게 간다. 파일럿 전에는 이것으로 충분하다.
    6. **기존 직원의 Slack id 넣기·확인 표시.** 전 고객 범위 Admin이 **People** → MSP staff의 그 사람 행 → **Edit…** → **Slack user id**에 `U…`(1번의 Copy member ID 값)를 넣고 **Save**. 저장 전에 "A new Slack user id starts not verified" 안내가 나오고, 저장하면 그 행에 `Slack: Needs action: not verified`가 붙는다. 그 Slack 계정이 그 사람 것임을 알면 같은 행의 **Mark Slack verified…** → **Mark Slack verified**(메모는 선택, 주소·번호·Slack ID는 적지 않는다). SQL로 넣지 않는다(감사 기록이 남지 않는다).
       - 확인: 그 행의 Channels needing action이 `None`(다른 채널이 남았으면 그 채널만). 저장·확인 직후 토스트에 "Recorded in the audit log"가 뜬다(DB 감사 기록 `contact.update`·`contact.verify.manual`). 콘솔 Settings › Audit log 화면에는 아직 이 기록이 보이지 않는다(연락처 열람·로그인 연결 기록만 보인다).
@@ -1121,7 +1136,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 8. **SES 도메인 인증과 sandbox 해제(먼저 시작).** 도메인(1-4)이 생기면 바로 한다.
    - SES(서울) → 신원 생성 → 도메인 → Easy DKIM. 나온 CNAME 3개를 DNS에 넣는다. 확인: 신원 상태가 인증됨.
    - SES 계정 대시보드에서 프로덕션 액세스(sandbox 해제)를 요청한다. 용도는 "사내 직원에게 장애 알림, 받는 사람은 회사 직원만"으로 적는다. 답이 오기까지 하루 이상 걸릴 수 있다.
-   - 인증되면 `central` 환경의 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). Vercel의 같은 이름 변수도 바꾼다(9번).
+   - 인증되면 `central` 환경 비밀 `SES_IDENTITY_ARN`을 도메인 신원 ARN으로, `SES_FROM_ADDRESS`를 그 도메인 주소로 `gh secret set <이름> --repo hkjs96/alarmops --env central`로 바꾸고 `deploy-central`을 다시 실행한다(4-2, 4-3). Vercel의 같은 이름 변수도 바꾼다(9번).
    - **sandbox가 풀리기 전**에는 받는 주소도 SES(서울)에 인증된 신원이어야 한다. 나에서 넣은 직원 이메일마다 SES → 신원 생성 → 이메일 주소로 등록하고, 그 사람이 받은 메일의 링크를 누른다. 회사 도메인 신원이 인증됐으면 그 도메인 주소는 따로 하지 않아도 된다. 요약 사본은 회사 도메인 주소로만 받으므로(나의 2번) 도메인 인증이 끝나면 이 일은 없어진다.
      - 하지 않으면 그 주소로 가는 감시자 알림과 요약 사본이 거절된다(`MessageRejected`). 업무일마다 10:00에 `monitor.digest_failed`(경보 `alarmops-monitor-watcher-errors`)가 나고, 10:30부터 감시자가 직원에게 "10시 요약 발송" 이상 알림을 보낸다. sandbox를 풀거나 주소를 인증할 때까지 이 경보는 예상된 것이다.
 9. **Vercel 변수.** 아래를 **Config**(Secret 아님)로 넣고 콘솔을 다시 배포한다. GitHub **Actions** → `deploy-console` → **Run workflow**(브랜치 `main`). 환경변수만 바꾼 것은 자동 배포가 돌지 않으므로 손으로 실행한다. 실행 뒤 **Review deployments**가 뜨면 승인한다(4-2 스크립트가 배포 환경에 필수 승인자를 둔다). Vercel 화면의 Redeploy로는 바뀐 변수가 반영되지 않는다. Slack 변수(`SLACK_BOT_TOKEN_SECRET_ARN`)는 6번 전에 넣는다.
@@ -1133,7 +1148,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    | `SSO_ALLOWED_DOMAINS` | 이미 SETUP-VERCEL 표대로 넣은 값. 4-2의 `central` 환경 `SSO_ALLOWED_DOMAINS`와 **같아야** 한다. 도메인을 바꾸면 두 곳을 같이 바꾸고 `deploy-central`을 다시 실행한다 |
 
    - 확인: 실행이 초록 체크로 끝난다(스모크 검사 포함).
-   - 4-2·4-3을 이미 끝냈다면: `central` 환경에 `SSO_ALLOWED_DOMAINS`가 없을 때 4-2 표대로 넣고 `deploy-central`을 다시 실행한다(5-2의 `ALARM_TOPIC_ARN`과 같은 방식).
+   - 4-2·4-3을 이미 끝냈다면: `central` 환경 비밀에 `SSO_ALLOWED_DOMAINS`가 없을 때 4-2 표대로 넣고 `deploy-central`을 다시 실행한다(5-2의 `ALARM_TOPIC_ARN`과 같은 방식).
    - 이메일(SES)은 키가 없다. IAM으로 보낸다(D-52).
    - 문자·전화 업체 키는 #10 PR이 정한 이름으로 나중에 넣는다.
 
@@ -1164,13 +1179,13 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 증상 | 원인과 할 일 |
 |---|---|
 | (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
-| 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 `central`의 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
+| 요약 이메일 사본이 안 옴, 로그에 `digest.recipients_excluded` | 이 로그는 값이 바뀔 때만 한 번 남으므로 배포 직후 첫 실행 무렵에서 찾는다. `allowedDomains: 0`이면 `central` 환경 비밀 `SSO_ALLOWED_DOMAINS`가 비었거나 반영되지 않았다(4-2 표대로 넣고 `deploy-central` 다시 실행). `count`가 1 이상이면 그 수만큼의 직원 주소가 허용 도메인 밖이다(개인 메일 등). 미확인·미연결 직원은 이 수와 별개로 이미 빠진다(나의 2·3번). 로그에는 주소가 없으니 People에서 직원 메일을 확인한다 |
 | 로그에 `monitor.store_dropped` (`code` 필드) | DB 연결·로그인이 실패해 감시자가 연결을 버렸다. `code`로 가른다. `SELF_SIGNED_CERT_IN_CHAIN`·`DEPTH_ZERO_SELF_SIGNED_CERT`·`CERT_HAS_EXPIRED`·`UNABLE_TO_*`(TLS 인증서)면 허브에 알린다. 번들한 Supabase Root 2021 CA(2031-04-26까지 유효)와 서버 인증서가 맞지 않거나 만료된 것이라 CA 상수 교체 PR과 재배포가 필요하다. `ERR_TLS_CERT_ALTNAME_INVALID`면 비밀 주소의 호스트가 pooler 인증서 이름과 다르다. CA 교체가 아니라 5-2의 7번 5대로 호스트를 Connect 화면 값 그대로 다시 넣는다. `28xxx`(`28P01` 등)이면 비밀번호·사용자가 틀렸으니 5-2의 7번 4·5를 다시 한다. `ENOTFOUND`·`EAI_AGAIN`이면 호스트 이름이 틀렸거나 DNS 문제다. 5-2의 7번 5의 호스트를 확인한다. `08xxx`·`57Pxx`·`ECONN*`·`ETIMEDOUT`·`EPIPE`·`EHOSTUNREACH`·`ENETUNREACH`면 DB 상태(Supabase 일시 중지·재시작·네트워크)를 본다. `UNKNOWN`이면 오류 메시지만으로 연결 실패로 판정된 경우다(코드 없음). 허브에 로그 시각을 알린다. 비밀·DB 원인이면 고친 뒤 다음 분에 비밀을 다시 읽어 회복한다(재배포 불필요) |
 | 인시던트 호출 이메일이 안 옴. `NotificationJob.lastError`(또는 콘솔 로그)가 `No EMAIL sender is configured`. Slack DM·채널은 옴 | 콘솔(Vercel)에 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(호출 메일은 콘솔이 보낸다. 감시자 메일은 중앙이 보내므로 따로 온다). 5-2의 9번 표대로 두 값을 Config로 넣고 **Actions → `deploy-console` → Run workflow**를 손으로 실행한다(변수만 바꾸면 자동 배포가 돌지 않는다). `AWS_ROLE_ARN`이 없으면 이메일뿐 아니라 Slack도 `No SLACK sender is configured`로 실패한다(4-5, `docs/SETUP-VERCEL.md` 변수 표). 같은 값 두 번 입력을 없애는 개선은 #330(12/14 리허설) |
 | 감시자·호출 메일에 Gmail "주의해야 할 메일" 경고(보낸 사람이 받는 사람 자신으로 보임) | `SES_FROM_ADDRESS`가 개인 주소의 이메일 신원이라 SPF·DKIM이 맞지 않는다. 개발에서는 무시해도 된다. 파일럿 전에 5-2의 8번(도메인은 1-4)대로 회사 도메인 신원(Easy DKIM)을 인증하고 sandbox 해제를 신청한다. 전용 주소(예: `alarmops@<도메인>`)로 `central`·Vercel의 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`를 같이 바꾼 뒤 `deploy-central`·`deploy-console`을 실행한다 |
 | 직원이 Google로 로그인했는데 메일이 계속 미확인, 콘솔 로그에 `user.google_bind.sso_confirm_failed` | 첫 로그인 때 자동 메일 확인이 DB 오류로 건너뛰어졌다(로그인은 정상). 다시 시도되지 않으므로 Admin이 **People** 목록에서 그 사람 행의 메일 옆 **Mark e-mail verified…**로 확인한다 |
 | 로그에 `monitor.not_configured`, `setting`이 `DATABASE_URL_SECRET_ARN` | 감시자 DB 비밀 값이 비어 있거나, 연결 문자열 모양이 아니거나, `sslmode=require`(또는 `verify-ca`·`verify-full`)가 없다. Lambda는 `sslmode`가 없는 주소를 거부한다. 5-2의 7번 5·6을 다시 한다 |
-| 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 변수 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
+| 로그에 `monitor.not_configured`, `setting`이 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | `central` 환경 비밀 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`가 없다(4-2 표, 5단계부터 필수). 넣고 `deploy-central`을 다시 실행한다 |
 | 로그에 `monitor.failed`, `error`가 `resource_not_found` | 감시자 DB 비밀에 값이 아직 한 번도 들어가지 않았다. 5-2의 7번 6 |
 | 로그에 `monitor.failed`, `error`가 그 밖의 라벨(`error` 등) | DB 접속·질의 실패 등 감시자 내부 오류. 연결 문자열이 `alarmops_monitor.<프로젝트ID>` 사용자·풀러 `:6543`인지, 비밀번호가 5-2의 7번 4에서 정한 것인지, 최신 `dev-db`의 roles 표에 다른 행이 없는지(5-2의 7번 1·2) 본다. 라벨만 있고 원인은 안 나온다. 허브에 로그 시각을 알린다 |
 | 로그에 `monitor.delivery_failed`, `label`이 `no_recipient`(앞 줄 `monitor.no_recipients`) | 감시할 문제가 열렸는데 받을 MSP 직원이 없다. 5-2의 나: 직원 연락처에 Slack user id나 이메일이 있고, MSP 공용 교대표의 당번이거나 Role Admin·Active 사용자에 연결돼 있어야 한다. 선점이 되돌려지므로 고칠 때까지 매분 난다 |

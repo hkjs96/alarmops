@@ -69,12 +69,13 @@
     | 환경 | 변수 | 새 값 |
     |---|---|---|
     | `central` | `CENTRAL_DEPLOY_ROLE_ARN` | 새 중앙 배포 역할 ARN |
-    | `central` | `VERCEL_OIDC_PROVIDER_ARN` | 새 Vercel 공급자 ARN |
+    | `central`(비밀) | `VERCEL_OIDC_PROVIDER_ARN` | 새 Vercel 공급자 ARN. `gh secret set VERCEL_OIDC_PROVIDER_ARN --repo hkjs96/alarmops --env central` |
     | `central` | `SAM_ARTIFACT_BUCKET` | 새 버킷 이름 |
-    | `central` | `SES_IDENTITY_ARN`, `ALARM_TOPIC_ARN` | 새 계정 값(쓸 때만) |
+    | `central`(비밀) | `SES_IDENTITY_ARN` | 새 계정 값(쓸 때만). `gh secret set SES_IDENTITY_ARN --repo hkjs96/alarmops --env central` |
+    | `central` | `ALARM_TOPIC_ARN` | 새 계정 값(쓸 때만) |
     | `central-bus` | `CENTRAL_BUS_DEPLOY_ROLE_ARN` | 새 `AlarmOpsDeployBus` ARN |
 
-  - 확인: `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`은 그대로다. 옛 계정의 ARN이 남지 않았다.
+  - 확인: `VERCEL_TEAM_SLUG`(비밀), `VERCEL_PROJECT_NAME`은 그대로다. 옛 계정의 ARN이 남지 않았다.
   - 주의: 바꾸는 순간 `deploy-central`과 `bus-allowlist`는 새 계정만 가리킨다. 옛 버스에서 고객을 제거할 때(2-5)의 주의를 본다.
   - 참조: `docs/GO-LIVE.md` 4-2
 - [ ] **비밀(값 재사용 금지)**

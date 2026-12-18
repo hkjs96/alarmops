@@ -1255,6 +1255,7 @@ D-60에서 쓰는 방식:
   - 계정 ID는 설정 파일에 넣지 않고 `{CENTRAL_ACCOUNT_ID}` 자리표시자를 쓴다.
   - 1부(#333): 설정 파일·스키마 검사·CI. 2부(#391): 배포 연결. 2부 전까지 설정 파일은 배포에 쓰이지 않는다.
   - 보충(#391): 회사 도메인(`SSO_ALLOWED_DOMAINS`)은 설정 파일에 넣지 않고 `pending`으로 둔다. central 배포는 이 값을 GitHub 환경 변수에서만 읽고, #412의 콘솔 연결도 `values`로 옮기지 않는다(사용자 결정 12/17).
+  - 보충(#422): 계정·도메인이 드러나는 다섯 식별 값(`VERCEL_TEAM_SLUG`, `VERCEL_OIDC_PROVIDER_ARN`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`)은 GitHub `central` 환경 변수가 아니라 환경 비밀에 둔다(변수는 Actions 로그에 마스킹되지 않고 찍힌다). 설정 파일 규칙은 그대로다(`SSO_ALLOWED_DOMAINS`는 여전히 설정 파일 금지).
 - **바뀌는 것**: 배포 워크플로, `docs/SETUP-VERCEL.md`, GO-LIVE 4-2·4-5·5-2, D-09 개발 원칙 4번(개정 표시).
 - **확정일**: 12/14 (사용자 결정: "중앙 계정에서 콘솔을 위한 것 말고 나머지는 코드로 처리하는 방향". 이슈 #333)
 

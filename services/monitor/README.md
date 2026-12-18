@@ -45,7 +45,7 @@ carrying only an error label. In Lambda the connection string must carry `sslmod
 (`@alarmops/core` `SUPABASE_ROOT_2021_CA`, valid until 2031-04-26; see `docs/security/reviews/lambda-packaging.md`). A dropped
 connection logs `monitor.store_dropped` with only `code` (a driver/SQLSTATE code, else `UNKNOWN`).
 
-Optional `SSO_ALLOWED_DOMAINS` (the console's login domains, D-55): digest e-mail copies go only to single plain addresses in these domains; empty = no copies. The central stack passes it from the `SsoAllowedDomains` parameter (GitHub `central` variable `SSO_ALLOWED_DOMAINS`, #270). A connection or login failure (also one inside the digest step) closes and drops the cached pool, so a corrected secret is read on the next minute.
+Optional `SSO_ALLOWED_DOMAINS` (the console's login domains, D-55): digest e-mail copies go only to single plain addresses in these domains; empty = no copies. The central stack passes it from the `SsoAllowedDomains` parameter (GitHub `central` environment secret `SSO_ALLOWED_DOMAINS`, #270, #422). A connection or login failure (also one inside the digest step) closes and drops the cached pool, so a corrected secret is read on the next minute.
 
 Logs are JSON lines with fixed event names, job names, counts and adapter reason codes. No token, address, Slack id, customer
 name, provider text or ARN.
