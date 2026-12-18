@@ -3,7 +3,7 @@
 Why: the roles are later moved to the bootstrap stack by an import (#135). Removing a role from a template without
 DeletionPolicy Retain deletes it, so Retain must already be live. The !GetAtt references become literal ARNs built from
 the role names, so no resource of this template points at the role resources any more (behaviour is identical).
-The trust policies must not change at all: the fixture is the parsed AssumeRolePolicyDocument of origin/main (e0b3de6),
+PR-3 removed the roles from this template (see RolesAreGoneFromCentral). The trust policies must not change at all: the fixture is the parsed AssumeRolePolicyDocument of origin/main (e0b3de6),
 with the one reference to CentralRole written as the literal ARN it now is.
 
 Run from the repo root:  python -m unittest discover -s infra/test -v
@@ -70,18 +70,53 @@ def getatt_target(node):
     return v[0] if isinstance(v, list) else str(v).split(".", 1)[0]
 
 
-class RolesAreRetained(unittest.TestCase):
-    def test_the_three_roles_exist_with_the_expected_names(self):
-        for logical, name in ROLE_NAMES.items():
-            with self.subTest(role=logical):
-                self.assertEqual(T["Resources"][logical]["Type"], "AWS::IAM::Role")
-                self.assertEqual(T["Resources"][logical]["Properties"]["RoleName"], name)
-
-    def test_deletion_and_replace_policy_are_retain(self):
+class RolesAreGoneFromCentral(unittest.TestCase):
+    # [기존 기대 변경] #135 PR-3: PR-1 asserted the three roles exist in central.yaml with Retain (so that removing them
+    # later would not delete them). PR-3 is that removal: the roles are gone, the stack only names them by literal ARN.
+    # Retain on the live roles is checked by the person (H1b, docs/GO-LIVE.md) and by the bootstrap import template.
+    def test_the_three_roles_are_not_resources_of_central(self):
         for logical in ROLE_NAMES:
             with self.subTest(role=logical):
-                self.assertEqual(T["Resources"][logical].get("DeletionPolicy"), "Retain")
-                self.assertEqual(T["Resources"][logical].get("UpdateReplacePolicy"), "Retain")
+                self.assertNotIn(logical, T["Resources"])
+
+    def test_central_has_no_iam_role_or_policy_resource_of_its_own(self):
+        self.assertEqual([k for k, v in T["Resources"].items() if v["Type"].startswith("AWS::IAM::")], [])
+
+    def test_the_bootstrap_import_template_keeps_the_same_logical_ids_and_names_with_retain(self):
+        boot = _load(ROOT / "aws" / "central-bootstrap.yaml")["Resources"]
+        for logical, name in ROLE_NAMES.items():
+            with self.subTest(role=logical):
+                self.assertEqual(boot[logical]["Properties"]["RoleName"], name)
+                self.assertEqual(boot[logical].get("DeletionPolicy"), "Retain")
+                self.assertEqual(boot[logical].get("UpdateReplacePolicy"), "Retain")
+
+
+class CrossTemplateNames(unittest.TestCase):
+    """central.yaml names the roles by literal ARN; the names must be the RoleNames in central-bootstrap.yaml."""
+
+    def test_every_role_name_central_uses_is_a_bootstrap_role_name(self):
+        boot_names = {r["Properties"]["RoleName"] for r in _load(ROOT / "aws" / "central-bootstrap.yaml")["Resources"].values()
+                      if r["Type"] == "AWS::IAM::Role" and "RoleName" in r["Properties"]}
+        used = set()
+        for n in walk(T):
+            if isinstance(n, dict) and set(n) == {"Fn::Sub"} and isinstance(n["Fn::Sub"], str) and ":role/AlarmOpsCentral-" in n["Fn::Sub"]:
+                used.add(n["Fn::Sub"].rsplit(":role/", 1)[1])
+        self.assertEqual(used, set(ROLE_NAMES.values()))
+        self.assertLessEqual(used, boot_names)
+
+    def test_engine_function_role_is_the_bootstrap_engine_role(self):
+        boot = _load(ROOT / "aws" / "central-bootstrap.yaml")["Resources"]
+        self.assertEqual(T["Resources"]["AlarmEngineFunction"]["Properties"]["Role"],
+                         role_arn(boot["CentralRole"]["Properties"]["RoleName"]))
+
+    def test_the_deploy_role_deny_names_the_same_three_roles_and_covers_delete_role(self):
+        # Retain means CloudFormation never calls iam:DeleteRole when the roles leave this template; the deploy role is
+        # denied it anyway (DenyTrustAnchorRoles, H0), so removing them needs no new permission.
+        pol = _load(ROOT / "aws" / "central-bootstrap.yaml")["Resources"]["DeployCentralIamPolicy"]
+        stmts = pol["Properties"]["PolicyDocument"]["Statement"]
+        (deny,) = [x for x in stmts if x.get("Sid") == "DenyTrustAnchorRoles"]
+        self.assertIn("iam:DeleteRole", deny["Action"])
+        self.assertEqual(len(deny["Resource"]), 3)
 
 
 class NoReferenceToTheRoleResources(unittest.TestCase):
@@ -120,7 +155,6 @@ class NoReferenceToTheRoleResources(unittest.TestCase):
             res["AlarmEngineFunction"]["Properties"]["Environment"]["Variables"]["REMEDIATOR_CALLER_ROLE_ARN"],
             {"Fn::If": ["RemediationEnabled", remed, {"Ref": "AWS::NoValue"}]},
         )
-        self.assertEqual(res["RemediatorCallerRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]["Principal"], {"AWS": engine})
         self.assertEqual(out["CentralRoleArn"]["Value"], engine)
         self.assertEqual(out["RemediatorCallerRoleArn"]["Value"], remed)
         self.assertEqual(out["VercelConsoleRoleArn"]["Value"], vercel)
@@ -137,28 +171,25 @@ class NoReferenceToTheRoleResources(unittest.TestCase):
             {"Fn::If": ["HasDlqOpsRole", [engine, {"Ref": "DlqOpsRoleArn"}], [engine]]},
         )
 
-    def test_creation_order_is_kept_with_depends_on(self):
-        # A literal ARN creates no dependency. Without DependsOn a first deployment could create the function, the queue
-        # policies or the trust statement before the role exists, and those reject an unknown principal / role.
-        def deps(logical):
-            d = T["Resources"][logical].get("DependsOn", [])
-            return {d} if isinstance(d, str) else set(d)
-
-        self.assertIn("CentralRole", deps("AlarmEngineFunction"))
-        self.assertIn("CentralRole", deps("RemediatorCallerRole"))
-        for logical in ("CommandsQueuePolicy", "CommandsDlqPolicy"):
-            with self.subTest(resource=logical):
-                self.assertIn("CentralRole", deps(logical))
-        self.assertIn("VercelConsoleRole", deps("CommandsQueuePolicy"))
+    def test_no_depends_on_points_at_a_removed_role(self):
+        # [기존 기대 변경] #135 PR-3: PR-1 required DependsOn on the role resources; they no longer exist, and a DependsOn on
+        # a missing logical ID fails the template. The order now comes from the stack order (bootstrap first, D-58).
+        for logical, r in T["Resources"].items():
+            d = r.get("DependsOn", [])
+            for x in ([d] if isinstance(d, str) else d):
+                with self.subTest(resource=logical):
+                    self.assertNotIn(x, ROLE_NAMES)
 
 
 class TrustPoliciesAreUnchanged(unittest.TestCase):
-    def test_parsed_assume_role_policies_equal_origin_main(self):
+    def test_bootstrap_trust_policies_equal_the_pr1_baseline_where_they_have_no_parameter(self):
+        # The full, parameter-rendered comparison with the roles of central.yaml 64b6ea1 is in
+        # test_central_bootstrap_import_roles.py (stored fixture). Here: the two parameter-free trust statements.
+        boot = _load(ROOT / "aws" / "central-bootstrap.yaml")["Resources"]
         baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
-        self.assertEqual(set(baseline), set(ROLE_NAMES))
-        for logical in ROLE_NAMES:
+        for logical in ("CentralRole", "RemediatorCallerRole"):
             with self.subTest(role=logical):
-                self.assertEqual(T["Resources"][logical]["Properties"]["AssumeRolePolicyDocument"], baseline[logical])
+                self.assertEqual(boot[logical]["Properties"]["AssumeRolePolicyDocument"], baseline[logical])
 
 
 if __name__ == "__main__":

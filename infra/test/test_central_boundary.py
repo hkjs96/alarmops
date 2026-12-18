@@ -51,8 +51,10 @@ class PermissionsBoundary(unittest.TestCase):
         self.assertEqual(T["Parameters"]["PermissionsBoundaryName"]["Default"], "AlarmOpsCentral-RoleBoundary")
 
     def test_every_iam_role_has_the_boundary(self):
+        # [기존 기대 변경] #135 PR-3: the three roles left this template (they live in central-bootstrap.yaml, whose
+        # boundary is pinned by test_central_bootstrap_import_roles.py). Any role written here again must carry it.
         roles = {k: v for k, v in T["Resources"].items() if v["Type"] == "AWS::IAM::Role"}
-        self.assertGreaterEqual(len(roles), 3)
+        self.assertEqual(roles, {})
         for name, r in roles.items():
             with self.subTest(role=name):
                 self.assertEqual(r["Properties"].get("PermissionsBoundary"), EXPECTED)
@@ -68,14 +70,15 @@ class PermissionsBoundary(unittest.TestCase):
 
 
 class ResourceShape(unittest.TestCase):
-    def test_only_the_engine_function_sets_role_and_it_is_central_role(self):
+    def test_only_the_engine_function_sets_role_and_it_is_the_bootstrap_engine_role(self):
         with_role = {k: v["Properties"]["Role"] for k, v in T["Resources"].items()
                      if v["Type"] == "AWS::Serverless::Function" and "Role" in v["Properties"]}
         self.assertEqual(with_role, {"AlarmEngineFunction": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"}})
 
     def test_no_other_iam_resource_types(self):
+        # [기존 기대 변경] #135 PR-3: was {"AWS::IAM::Role"}; central.yaml owns no IAM resource of its own any more.
         types = {v["Type"] for v in T["Resources"].values() if v["Type"].startswith("AWS::IAM::")}
-        self.assertEqual(types, {"AWS::IAM::Role"})
+        self.assertEqual(types, set())
 
 
 class Portability(unittest.TestCase):

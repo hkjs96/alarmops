@@ -1,0 +1,1224 @@
+{
+ "_meta": {
+  "source": "infra/aws/central.yaml of origin/main 64b6ea1 (the commit just before #135 PR-3): the three roles rendered by the evaluator of test_central_bootstrap_import_roles.py (git show 64b6ea1:infra/test/test_central_bootstrap_import_roles.py) with the variants of VARIANTS in that test (account 123456789012, partition aws, region ap-northeast-2). Secret ARNs carry the fake suffix -AbCdEf."
+ },
+ "cases": {
+  "defaults": {
+   "CentralRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Condition": {
+         "StringEquals": {
+          "aws:SourceAccount": "123456789012"
+         }
+        },
+        "Effect": "Allow",
+        "Principal": {
+         "Service": "lambda.amazonaws.com"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Alarm engine; the role customers trust. Assumes customer AlarmOps-* roles with ExternalId.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-*",
+          "Sid": "AssumeCustomerRoles"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Deny",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator",
+          "Sid": "NeverAssumeCustomerRemediator"
+         },
+         {
+          "Action": [
+           "sqs:ReceiveMessage",
+           "sqs:DeleteMessage",
+           "sqs:GetQueueAttributes",
+           "sqs:ChangeMessageVisibility"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "ConsumeAlarmCommands"
+         },
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendSyncCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/engine-database-url-AbCdEf",
+          "Sid": "ReadEngineDbSecret"
+         },
+         {
+          "Action": [
+           "logs:CreateLogStream",
+           "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:ap-northeast-2:123456789012:log-group:/aws/lambda/alarmops-alarm-engine:*:*",
+          "Sid": "Logs"
+         },
+         {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": "arn:aws:lambda:ap-northeast-2:123456789012:function:alarmops-bus-allowlist",
+          "Sid": "InvokeBusAllowlist"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "engine"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-Engine"
+    }
+   },
+   "RemediatorCallerRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Effect": "Allow",
+        "Principal": {
+         "AWS": "arn:aws:iam::123456789012:role/AlarmOpsCentral-Engine"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Assumed by the engine only to run a Slack-approved remediation in a customer account.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "assume-customer-remediator"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-RemediatorCaller"
+    }
+   },
+   "VercelConsoleRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.vercel.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.vercel.com:aud\":\"https://vercel.com/my-team\",\"oidc.vercel.com:sub\":\"owner:my-team:project:my-proj:environment:production\"}}}]}\n",
+     "Description": "Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendAlarmCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/slack-bot-token-AbCdEf",
+          "Sid": "ReadSlackBotToken"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "console"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-VercelConsole"
+    }
+   }
+  },
+  "foreign_ses_account": {
+   "CentralRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Condition": {
+         "StringEquals": {
+          "aws:SourceAccount": "123456789012"
+         }
+        },
+        "Effect": "Allow",
+        "Principal": {
+         "Service": "lambda.amazonaws.com"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Alarm engine; the role customers trust. Assumes customer AlarmOps-* roles with ExternalId.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-*",
+          "Sid": "AssumeCustomerRoles"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Deny",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator",
+          "Sid": "NeverAssumeCustomerRemediator"
+         },
+         {
+          "Action": [
+           "sqs:ReceiveMessage",
+           "sqs:DeleteMessage",
+           "sqs:GetQueueAttributes",
+           "sqs:ChangeMessageVisibility"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "ConsumeAlarmCommands"
+         },
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendSyncCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/engine-database-url-AbCdEf",
+          "Sid": "ReadEngineDbSecret"
+         },
+         {
+          "Action": [
+           "logs:CreateLogStream",
+           "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:ap-northeast-2:123456789012:log-group:/aws/lambda/alarmops-alarm-engine:*:*",
+          "Sid": "Logs"
+         },
+         {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": "arn:aws:lambda:ap-northeast-2:123456789012:function:alarmops-bus-allowlist",
+          "Sid": "InvokeBusAllowlist"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "engine"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-Engine"
+    }
+   },
+   "RemediatorCallerRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Effect": "Allow",
+        "Principal": {
+         "AWS": "arn:aws:iam::123456789012:role/AlarmOpsCentral-Engine"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Assumed by the engine only to run a Slack-approved remediation in a customer account.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "assume-customer-remediator"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-RemediatorCaller"
+    }
+   },
+   "VercelConsoleRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.vercel.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.vercel.com:aud\":\"https://vercel.com/my-team\",\"oidc.vercel.com:sub\":\"owner:my-team:project:my-proj:environment:production\"}}}]}\n",
+     "Description": "Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendAlarmCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/slack-bot-token-AbCdEf",
+          "Sid": "ReadSlackBotToken"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "console"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-VercelConsole"
+    }
+   }
+  },
+  "other_names": {
+   "CentralRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Condition": {
+         "StringEquals": {
+          "aws:SourceAccount": "123456789012"
+         }
+        },
+        "Effect": "Allow",
+        "Principal": {
+         "Service": "lambda.amazonaws.com"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Alarm engine; the role customers trust. Assumes customer AlarmOps-* roles with ExternalId.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/ZzBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-*",
+          "Sid": "AssumeCustomerRoles"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Deny",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator",
+          "Sid": "NeverAssumeCustomerRemediator"
+         },
+         {
+          "Action": [
+           "sqs:ReceiveMessage",
+           "sqs:DeleteMessage",
+           "sqs:GetQueueAttributes",
+           "sqs:ChangeMessageVisibility"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:zzprefix-alarm-commands",
+          "Sid": "ConsumeAlarmCommands"
+         },
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:zzprefix-alarm-commands",
+          "Sid": "SendSyncCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:other/engine-secret-AbCdEf",
+          "Sid": "ReadEngineDbSecret"
+         },
+         {
+          "Action": [
+           "logs:CreateLogStream",
+           "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:ap-northeast-2:123456789012:log-group:/aws/lambda/zzprefix-alarm-engine:*:*",
+          "Sid": "Logs"
+         },
+         {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": "arn:aws:lambda:ap-northeast-2:123456789012:function:zzprefix-bus-allowlist",
+          "Sid": "InvokeBusAllowlist"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "engine"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-Engine"
+    }
+   },
+   "RemediatorCallerRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Effect": "Allow",
+        "Principal": {
+         "AWS": "arn:aws:iam::123456789012:role/AlarmOpsCentral-Engine"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Assumed by the engine only to run a Slack-approved remediation in a customer account.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/ZzBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "assume-customer-remediator"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-RemediatorCaller"
+    }
+   },
+   "VercelConsoleRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.vercel.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.vercel.com:aud\":\"https://vercel.com/my-team\",\"oidc.vercel.com:sub\":\"owner:my-team:project:other.proj:environment:production\"}}}]}\n",
+     "Description": "Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/ZzBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:zzprefix-alarm-commands",
+          "Sid": "SendAlarmCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/slack-bot-token-AbCdEf",
+          "Sid": "ReadSlackBotToken"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "console"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-VercelConsole"
+    }
+   }
+  },
+  "remediation_and_ses": {
+   "CentralRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Condition": {
+         "StringEquals": {
+          "aws:SourceAccount": "123456789012"
+         }
+        },
+        "Effect": "Allow",
+        "Principal": {
+         "Service": "lambda.amazonaws.com"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Alarm engine; the role customers trust. Assumes customer AlarmOps-* roles with ExternalId.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-*",
+          "Sid": "AssumeCustomerRoles"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Deny",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator",
+          "Sid": "NeverAssumeCustomerRemediator"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::123456789012:role/AlarmOpsCentral-RemediatorCaller",
+          "Sid": "AssumeRemediatorCaller"
+         },
+         {
+          "Action": [
+           "sqs:ReceiveMessage",
+           "sqs:DeleteMessage",
+           "sqs:GetQueueAttributes",
+           "sqs:ChangeMessageVisibility"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "ConsumeAlarmCommands"
+         },
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendSyncCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/engine-database-url-AbCdEf",
+          "Sid": "ReadEngineDbSecret"
+         },
+         {
+          "Action": [
+           "logs:CreateLogStream",
+           "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:ap-northeast-2:123456789012:log-group:/aws/lambda/alarmops-alarm-engine:*:*",
+          "Sid": "Logs"
+         },
+         {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": "arn:aws:lambda:ap-northeast-2:123456789012:function:alarmops-bus-allowlist",
+          "Sid": "InvokeBusAllowlist"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "engine"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-Engine"
+    }
+   },
+   "RemediatorCallerRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Effect": "Allow",
+        "Principal": {
+         "AWS": "arn:aws:iam::123456789012:role/AlarmOpsCentral-Engine"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Assumed by the engine only to run a Slack-approved remediation in a customer account.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "assume-customer-remediator"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-RemediatorCaller"
+    }
+   },
+   "VercelConsoleRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.vercel.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.vercel.com:aud\":\"https://vercel.com/my-team\",\"oidc.vercel.com:sub\":\"owner:my-team:project:my-proj:environment:production\"}}}]}\n",
+     "Description": "Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendAlarmCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/slack-bot-token-AbCdEf",
+          "Sid": "ReadSlackBotToken"
+         },
+         {
+          "Action": "ses:SendEmail",
+          "Condition": {
+           "StringEquals": {
+            "ses:FromAddress": "n@example.com"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:ses:ap-northeast-2:123456789012:identity/example.com",
+          "Sid": "SendEmailFromVerifiedIdentity"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "console"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-VercelConsole"
+    }
+   }
+  },
+  "remediation_on": {
+   "CentralRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Condition": {
+         "StringEquals": {
+          "aws:SourceAccount": "123456789012"
+         }
+        },
+        "Effect": "Allow",
+        "Principal": {
+         "Service": "lambda.amazonaws.com"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Alarm engine; the role customers trust. Assumes customer AlarmOps-* roles with ExternalId.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-*",
+          "Sid": "AssumeCustomerRoles"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Deny",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator",
+          "Sid": "NeverAssumeCustomerRemediator"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::123456789012:role/AlarmOpsCentral-RemediatorCaller",
+          "Sid": "AssumeRemediatorCaller"
+         },
+         {
+          "Action": [
+           "sqs:ReceiveMessage",
+           "sqs:DeleteMessage",
+           "sqs:GetQueueAttributes",
+           "sqs:ChangeMessageVisibility"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "ConsumeAlarmCommands"
+         },
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendSyncCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/engine-database-url-AbCdEf",
+          "Sid": "ReadEngineDbSecret"
+         },
+         {
+          "Action": [
+           "logs:CreateLogStream",
+           "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:ap-northeast-2:123456789012:log-group:/aws/lambda/alarmops-alarm-engine:*:*",
+          "Sid": "Logs"
+         },
+         {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": "arn:aws:lambda:ap-northeast-2:123456789012:function:alarmops-bus-allowlist",
+          "Sid": "InvokeBusAllowlist"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "engine"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-Engine"
+    }
+   },
+   "RemediatorCallerRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Effect": "Allow",
+        "Principal": {
+         "AWS": "arn:aws:iam::123456789012:role/AlarmOpsCentral-Engine"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Assumed by the engine only to run a Slack-approved remediation in a customer account.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "assume-customer-remediator"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-RemediatorCaller"
+    }
+   },
+   "VercelConsoleRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.vercel.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.vercel.com:aud\":\"https://vercel.com/my-team\",\"oidc.vercel.com:sub\":\"owner:my-team:project:my-proj:environment:production\"}}}]}\n",
+     "Description": "Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendAlarmCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/slack-bot-token-AbCdEf",
+          "Sid": "ReadSlackBotToken"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "console"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-VercelConsole"
+    }
+   }
+  },
+  "ses": {
+   "CentralRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Condition": {
+         "StringEquals": {
+          "aws:SourceAccount": "123456789012"
+         }
+        },
+        "Effect": "Allow",
+        "Principal": {
+         "Service": "lambda.amazonaws.com"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Alarm engine; the role customers trust. Assumes customer AlarmOps-* roles with ExternalId.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-*",
+          "Sid": "AssumeCustomerRoles"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Deny",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator",
+          "Sid": "NeverAssumeCustomerRemediator"
+         },
+         {
+          "Action": [
+           "sqs:ReceiveMessage",
+           "sqs:DeleteMessage",
+           "sqs:GetQueueAttributes",
+           "sqs:ChangeMessageVisibility"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "ConsumeAlarmCommands"
+         },
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendSyncCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/engine-database-url-AbCdEf",
+          "Sid": "ReadEngineDbSecret"
+         },
+         {
+          "Action": [
+           "logs:CreateLogStream",
+           "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:ap-northeast-2:123456789012:log-group:/aws/lambda/alarmops-alarm-engine:*:*",
+          "Sid": "Logs"
+         },
+         {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": "arn:aws:lambda:ap-northeast-2:123456789012:function:alarmops-bus-allowlist",
+          "Sid": "InvokeBusAllowlist"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "engine"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-Engine"
+    }
+   },
+   "RemediatorCallerRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Effect": "Allow",
+        "Principal": {
+         "AWS": "arn:aws:iam::123456789012:role/AlarmOpsCentral-Engine"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Assumed by the engine only to run a Slack-approved remediation in a customer account.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "assume-customer-remediator"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-RemediatorCaller"
+    }
+   },
+   "VercelConsoleRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.vercel.com\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.vercel.com:aud\":\"https://vercel.com/my-team\",\"oidc.vercel.com:sub\":\"owner:my-team:project:my-proj:environment:production\"}}}]}\n",
+     "Description": "Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendAlarmCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/slack-bot-token-AbCdEf",
+          "Sid": "ReadSlackBotToken"
+         },
+         {
+          "Action": "ses:SendEmail",
+          "Condition": {
+           "StringEquals": {
+            "ses:FromAddress": "noreply@example.com"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:ses:ap-northeast-2:123456789012:identity/example.com",
+          "Sid": "SendEmailFromVerifiedIdentity"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "console"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-VercelConsole"
+    }
+   }
+  },
+  "team_issuer": {
+   "CentralRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Condition": {
+         "StringEquals": {
+          "aws:SourceAccount": "123456789012"
+         }
+        },
+        "Effect": "Allow",
+        "Principal": {
+         "Service": "lambda.amazonaws.com"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Alarm engine; the role customers trust. Assumes customer AlarmOps-* roles with ExternalId.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-*",
+          "Sid": "AssumeCustomerRoles"
+         },
+         {
+          "Action": "sts:AssumeRole",
+          "Effect": "Deny",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator",
+          "Sid": "NeverAssumeCustomerRemediator"
+         },
+         {
+          "Action": [
+           "sqs:ReceiveMessage",
+           "sqs:DeleteMessage",
+           "sqs:GetQueueAttributes",
+           "sqs:ChangeMessageVisibility"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "ConsumeAlarmCommands"
+         },
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendSyncCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/engine-database-url-AbCdEf",
+          "Sid": "ReadEngineDbSecret"
+         },
+         {
+          "Action": [
+           "logs:CreateLogStream",
+           "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:ap-northeast-2:123456789012:log-group:/aws/lambda/alarmops-alarm-engine:*:*",
+          "Sid": "Logs"
+         },
+         {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": "arn:aws:lambda:ap-northeast-2:123456789012:function:alarmops-bus-allowlist",
+          "Sid": "InvokeBusAllowlist"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "engine"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-Engine"
+    }
+   },
+   "RemediatorCallerRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": {
+      "Statement": [
+       {
+        "Action": "sts:AssumeRole",
+        "Effect": "Allow",
+        "Principal": {
+         "AWS": "arn:aws:iam::123456789012:role/AlarmOpsCentral-Engine"
+        }
+       }
+      ],
+      "Version": "2012-10-17"
+     },
+     "Description": "Assumed by the engine only to run a Slack-approved remediation in a customer account.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+           "Null": {
+            "sts:ExternalId": "false"
+           }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:iam::*:role/AlarmOps-Remediator"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "assume-customer-remediator"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-RemediatorCaller"
+    }
+   },
+   "VercelConsoleRole": {
+    "DeletionPolicy": "Retain",
+    "UpdateReplacePolicy": "Retain",
+    "props": {
+     "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"arn:aws:iam::123456789012:oidc-provider/oidc.vercel.com/my-team\"},\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"oidc.vercel.com/my-team:aud\":\"https://vercel.com/my-team\",\"oidc.vercel.com/my-team:sub\":\"owner:my-team:project:my-proj:environment:production\"}}}]}\n",
+     "Description": "Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.",
+     "MaxSessionDuration": 3600,
+     "PermissionsBoundary": "arn:aws:iam::123456789012:policy/AlarmOpsCentral-RoleBoundary",
+     "Policies": [
+      {
+       "PolicyDocument": {
+        "Statement": [
+         {
+          "Action": "sqs:SendMessage",
+          "Effect": "Allow",
+          "Resource": "arn:aws:sqs:ap-northeast-2:123456789012:alarmops-alarm-commands",
+          "Sid": "SendAlarmCommands"
+         },
+         {
+          "Action": "secretsmanager:GetSecretValue",
+          "Effect": "Allow",
+          "Resource": "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:alarmops/central/slack-bot-token-AbCdEf",
+          "Sid": "ReadSlackBotToken"
+         }
+        ],
+        "Version": "2012-10-17"
+       },
+       "PolicyName": "console"
+      }
+     ],
+     "RoleName": "AlarmOpsCentral-VercelConsole"
+    }
+   }
+  }
+ }
+}

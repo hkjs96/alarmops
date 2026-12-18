@@ -1,8 +1,11 @@
-"""#135 PR-2b: the three trust-anchor roles in central-bootstrap.yaml are the import template of central.yaml's live roles.
+"""#135 PR-2b/PR-3: the three trust-anchor roles in central-bootstrap.yaml are the import template of the live roles.
 
-An IMPORT change set adopts a role as it is; the template must describe it as it is live. So both templates are
-rendered with the SAME parameter values and every property of the three roles is compared (name, description,
-session, boundary, trust policy, inline policies, DeletionPolicy). Offline; needs only PyYAML.
+An IMPORT change set adopts a role as it is; the template must describe it as it is live. The live roles were created
+by central.yaml. PR-3 removed them from central.yaml, so the comparison basis is the stored fixture
+fixtures/central_trust_anchor_roles_64b6ea1.json: the three roles of central.yaml of origin/main 64b6ea1 (the commit
+just before PR-3), rendered by the evaluator below with the variants below. The bootstrap template is rendered with
+the SAME parameter values and every property of the three roles is compared (name, description, session, boundary,
+trust policy, inline policies, DeletionPolicy). Offline; needs only PyYAML.
 
 Known, pinned differences (cannot be removed offline, same effect):
   * ReadEngineDbSecret and ReadSlackBotToken: live Resource is `Ref <secret>` = the ARN with Secrets Manager's random
@@ -14,7 +17,7 @@ Run from the repo root:  python3 -m unittest discover -s infra/test -v
 
 from __future__ import annotations
 
-import copy
+import json
 import re
 import unittest
 from pathlib import Path
@@ -47,6 +50,7 @@ def _load(path: Path) -> dict:
 
 CENTRAL = _load(ROOT / "aws" / "central.yaml")
 BOOT = _load(ROOT / "aws" / "central-bootstrap.yaml")
+FIXTURE = json.loads((Path(__file__).resolve().parent / "fixtures" / "central_trust_anchor_roles_64b6ea1.json").read_text(encoding="utf-8"))
 
 
 class Ev:
@@ -107,17 +111,6 @@ class Ev:
         return re.sub(r"\$\{([^}]+)\}", sub, tmpl)
 
 
-def central_ev(p: dict) -> Ev:
-    pre = p["ResourcePrefix"]
-    refs = {"EngineDbSecret": f"arn:{PARTITION}:secretsmanager:{REGION}:{ACCOUNT}:secret:{p['EngineDbSecretName']}{SUFFIX}",
-            "SlackBotTokenSecret": f"arn:{PARTITION}:secretsmanager:{REGION}:{ACCOUNT}:secret:alarmops/central/slack-bot-token{SUFFIX}"}
-    log_name = f"/aws/lambda/{pre}-alarm-engine"
-    ga = {"CommandsQueue.Arn": f"arn:{PARTITION}:sqs:{REGION}:{ACCOUNT}:{pre}-alarm-commands",
-          # AWS::Logs::LogGroup Arn ends with ":*" (the template appends another ":*")
-          "EngineLogGroup.Arn": f"arn:{PARTITION}:logs:{REGION}:{ACCOUNT}:log-group:{log_name}:*"}
-    return Ev(CENTRAL, p, refs, ga)
-
-
 def boot_ev(p: dict) -> Ev:
     refs = {"RoleBoundaryPolicy": f"arn:{PARTITION}:iam::{ACCOUNT}:policy/{p['PermissionsBoundaryName']}",
             "VercelOidcProvider": f"arn:{PARTITION}:iam::{ACCOUNT}:oidc-provider/oidc.vercel.com",
@@ -141,13 +134,15 @@ VARIANTS = {
     "ses": {"SesIdentityArn": f"arn:{PARTITION}:ses:{REGION}:{ACCOUNT}:identity/example.com", "SesFromAddress": "noreply@example.com"},
     "foreign_ses_account": {"SesIdentityArn": f"arn:{PARTITION}:ses:{REGION}:999999999999:identity/example.com", "SesFromAddress": "a@b.co"},
     "team_issuer": {"VercelOidcProviderArn": f"arn:{PARTITION}:iam::{ACCOUNT}:oidc-provider/oidc.vercel.com/my-team"},
+    "remediation_and_ses": {"RemediationExecution": "true", "SesIdentityArn": f"arn:{PARTITION}:ses:{REGION}:{ACCOUNT}:identity/example.com", "SesFromAddress": "n@example.com"},
     "other_names": {"ResourcePrefix": "zzprefix", "PermissionsBoundaryName": "ZzBoundary", "EngineDbSecretName": "other/engine-secret", "VercelProjectName": "other.proj"},
 }
 
 
 def both(variant: dict):
     """Same values for both templates. The central template's VercelOidcProviderArn is always given; bootstrap's is
-    given too (an existing provider) or empty (created -> the template resolves to the provider's ARN)."""
+    given too (an existing provider) or empty (created -> the template resolves to the provider's ARN). The central
+    side only supplies the parameter defaults here (central.yaml keeps these parameters); its roles come from FIXTURE."""
     base = {"VercelTeamSlug": "my-team", "VercelProjectName": "my-proj",
             "VercelOidcProviderArn": f"arn:{PARTITION}:iam::{ACCOUNT}:oidc-provider/oidc.vercel.com"}
     base.update(variant)
@@ -180,8 +175,25 @@ def diff(a, b, path=""):
         yield path
 
 
+def stored(vname: str) -> dict:
+    return FIXTURE["cases"][vname]
+
+
 class RolesAreEquivalent(unittest.TestCase):
-    def test_every_property_equals_central_after_the_secret_suffix(self):
+    def test_fixture_has_every_variant_and_role(self):
+        self.assertEqual(set(FIXTURE["cases"]), set(VARIANTS))
+        for vname in VARIANTS:
+            self.assertEqual(set(stored(vname)), set(ROLES))
+        self.assertIn("64b6ea1", FIXTURE["_meta"]["source"])
+
+    def test_fixture_parameters_are_the_ones_central_still_has(self):
+        # the fixture was rendered with these defaults; if central.yaml changes one, the stored values would be stale
+        pc, _ = both({})
+        self.assertEqual(pc["ResourcePrefix"], "alarmops")
+        self.assertEqual(pc["PermissionsBoundaryName"], "AlarmOpsCentral-RoleBoundary")
+        self.assertEqual(pc["EngineDbSecretName"], "alarmops/central/engine-database-url")
+
+    def test_every_property_equals_the_stored_central_roles_after_the_secret_suffix(self):
         for vname, variant in VARIANTS.items():
             for created in (False, True):
                 pc, pb = both(variant)
@@ -189,19 +201,17 @@ class RolesAreEquivalent(unittest.TestCase):
                     if "VercelOidcProviderArn" in variant:
                         continue  # team issuer provider is never created by bootstrap
                     pb["VercelOidcProviderArn"] = ""
-                cev, bev = central_ev(pc), boot_ev(pb)
+                bev = boot_ev(pb)
                 for r in ROLES:
                     with self.subTest(variant=vname, created=created, role=r):
-                        want, got = role(cev, r), role(bev, r)
-                        self.assertEqual(normalize_secret(want), got)
+                        self.assertEqual(normalize_secret(stored(vname)[r]), role(bev, r))
 
     def test_the_only_raw_differences_are_the_two_secret_arns(self):
-        pc, pb = both({"RemediationExecution": "true",
-                       "SesIdentityArn": f"arn:{PARTITION}:ses:{REGION}:{ACCOUNT}:identity/example.com", "SesFromAddress": "n@example.com"})
-        cev, bev = central_ev(pc), boot_ev(pb)
+        _, pb = both(VARIANTS["remediation_and_ses"])
+        bev = boot_ev(pb)
         found = []
         for r in ROLES:
-            found += [f"{r}{p}" for p in diff(role(cev, r), role(bev, r))]
+            found += [f"{r}{p}" for p in diff(stored("remediation_and_ses")[r], role(bev, r))]
         self.assertEqual(sorted(found), [
             "CentralRole/props/Policies[0]/PolicyDocument/Statement[5]/Resource",
             "VercelConsoleRole/props/Policies[0]/PolicyDocument/Statement[1]/Resource",
@@ -282,9 +292,10 @@ class SharedParametersMatchCentral(unittest.TestCase):
 
 
 class ImportOnlyScope(unittest.TestCase):
-    def test_central_template_is_untouched_here(self):
+    def test_central_template_no_longer_has_the_roles(self):
+        # [기존 기대 변경] #135 PR-3: the roles left central.yaml (they stay live, Retain); only the outputs remain there.
         for r in ROLES:
-            self.assertIn(r, CENTRAL["Resources"])  # removal is PR-3
+            self.assertNotIn(r, CENTRAL["Resources"])
         for o in ("CentralRoleArn", "RemediatorCallerRoleArn", "VercelConsoleRoleArn"):
             self.assertIn(o, CENTRAL["Outputs"])
             self.assertNotIn(o, BOOT["Outputs"])  # outputs move in PR-2c

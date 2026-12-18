@@ -397,8 +397,8 @@ def render_sub(node, params: dict | None = None):
 
 
 def engine_statements() -> list[dict]:
-    central = tcb._load(CENTRAL)
-    role = central["Resources"]["CentralRole"]
+    # [기존 기대 변경] #135 PR-3: the engine role is no longer in central.yaml; it lives in central-bootstrap.yaml.
+    role = tcb.RES["CentralRole"]
     assert role["Properties"]["RoleName"] == "AlarmOpsCentral-Engine"
     out = []
     for pol in role["Properties"]["Policies"]:
