@@ -59,3 +59,26 @@ test('no run: block contains ${{ (values reach scripts through env:)', () => {
   }
   assert.ok(runs >= 1, 'preflight.yml has run: steps');
 });
+
+// ---- #424: the company-domain keys are secrets in the vars job ---------------------------------------------------------------
+test('preflight.yml: no env or with line carries vars.SSO_ALLOWED_DOMAINS / SES_IDENTITY_ARN / SES_FROM_ADDRESS (public log header)', () => {
+  for (const [i, l] of preflight.entries()) {
+    if (/^\s*if:/.test(l)) continue; // an `if:` check is not printed in a step header
+    assert.ok(!/vars\.(SSO_ALLOWED_DOMAINS|SES_IDENTITY_ARN|SES_FROM_ADDRESS)\b/.test(l), `line ${i + 1}: ${l.trim()}`);
+  }
+});
+
+test('preflight.yml: the check step gets secrets.* for the three keys, ALARM_TOPIC_ARN stays vars, flags come from if: steps', () => {
+  const text = preflight.join('\n');
+  for (const k of ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS']) {
+    assert.ok(text.includes(`${k}: \${{ secrets.${k} }}`), k);
+    assert.ok(new RegExp(`if: \\$\\{\\{ vars\\.${k} != '' \\}\\}`).test(text), `${k} flag step`);
+    assert.ok(text.includes(`LEGACY_VAR_${k}=1`) && text.includes('GITHUB_ENV'), `${k} flag`);
+  }
+  assert.ok(text.includes('ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}'));
+});
+
+test('preflight.yml: secrets.* names are exactly the three company-domain keys plus the existing DEV_DATABASE_URL / DEV_DIRECT_URL', () => {
+  const names = [...new Set([...preflight.join('\n').matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(names, ['DEV_DATABASE_URL', 'DEV_DIRECT_URL', 'SES_FROM_ADDRESS', 'SES_IDENTITY_ARN', 'SSO_ALLOWED_DOMAINS']);
+});

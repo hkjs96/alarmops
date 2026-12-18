@@ -66,3 +66,52 @@ test('the summary does not print the values (account, address, domain)', () => {
   const r = pf.checkVars(GOOD);
   for (const s of [ACCOUNT, 'alarms@alerts.example.test', 'alerts.example.test']) assert.ok(!r.summary.includes(s), s);
 });
+
+// ---- #424: SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN, SES_FROM_ADDRESS come from environment secrets -----------------------------
+// env keeps the same names (the workflow maps secrets.* to them); LEGACY_VAR_<KEY>=1 says a same-name variable still exists
+// (a flag set by an `if:` step; the variable's value never reaches the script).
+const SECRET_NAMES = ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS'];
+for (const name of SECRET_NAMES) {
+  test(`${name}: only a leftover variable -> NG with variable-must-move-to-secret, no value`, () => {
+    const env = { ...GOOD, [name]: '', [`LEGACY_VAR_${name}`]: '1' };
+    const r = pf.checkVars(env);
+    assert.equal(r.exitCode, 1);
+    const item = r.items.find((i) => i.id === name);
+    assert.equal(item.ok, false);
+    assert.match(item.detail, /variable-must-move-to-secret/);
+    assert.match(item.detail, /Secrets/);
+    assert.ok(r.summary.includes('variable-must-move-to-secret'));
+  });
+
+  test(`${name}: secret and leftover variable -> OK, the row names the variable to delete`, () => {
+    const r = pf.checkVars({ ...GOOD, [`LEGACY_VAR_${name}`]: '1' });
+    assert.equal(r.exitCode, 0);
+    const item = r.items.find((i) => i.id === name);
+    assert.equal(item.ok, true);
+    assert.match(item.detail, /variable-still-set/);
+  });
+
+  test(`${name}: neither -> still the plain empty NG (no move hint)`, () => {
+    const r = pf.checkVars({ ...GOOD, [name]: '' });
+    assert.equal(r.exitCode, 1);
+    assert.doesNotMatch(r.items.find((i) => i.id === name).detail, /variable-must-move-to-secret/);
+  });
+}
+
+test('ALARM_TOPIC_ARN stays a variable: a LEGACY_VAR_ALARM_TOPIC_ARN flag changes nothing', () => {
+  const r = pf.checkVars({ ...GOOD, LEGACY_VAR_ALARM_TOPIC_ARN: '1' });
+  assert.equal(r.exitCode, 0);
+  assert.doesNotMatch(r.items.find((i) => i.id === 'ALARM_TOPIC_ARN').detail, /variable-/);
+});
+
+test('no output holds a value: summary, details and outputs, with every flag and secret set', () => {
+  const env = { ...GOOD, LEGACY_VAR_SSO_ALLOWED_DOMAINS: '1', LEGACY_VAR_SES_IDENTITY_ARN: '1', LEGACY_VAR_SES_FROM_ADDRESS: '1' };
+  const r = pf.checkVars(env);
+  const all = r.summary + JSON.stringify(r.items) + JSON.stringify(r.outputs);
+  for (const v of ['example.test', 'alerts.example.test', 'alarms@', ACCOUNT, 'identity/']) assert.ok(!all.includes(v), v);
+  // ses_identity_sha256 is a hash, not the identity name (the name is the company domain)
+  assert.match(r.outputs.ses_identity_sha256, /^[0-9a-f]{64}$/);
+  assert.notEqual(r.outputs.ses_identity_sha256, 'alerts.example.test');
+  const bad = pf.checkVars({ ...GOOD, SES_IDENTITY_ARN: 'zqarn-not-an-arn', SSO_ALLOWED_DOMAINS: 'zq sso', SES_FROM_ADDRESS: 'zqfrom' });
+  assert.ok(!(bad.summary + JSON.stringify(bad.items)).includes('zq'));
+});
