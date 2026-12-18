@@ -15,4 +15,5 @@ docs/qa/shots/
 # rehearsal harness (#122): local account table and run logs
 infra/scripts/rehearsal/accounts.local.json
 rehearsal-logs/
+# 폐지된 임시 권한 절차의 로그(계정 번호가 들어 있다). 사람 PC에 남아 있을 수 있어 유지
 trust-change-logs/

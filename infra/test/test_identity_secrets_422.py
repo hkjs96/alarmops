@@ -544,8 +544,8 @@ class GoLive(unittest.TestCase):
     TEXT = DOC_GO_LIVE.read_text(encoding="utf-8")
     LINES = lines_of(TEXT)
     TAIL = "\n".join(LINES[596:])  # line 597 on; lines 1..596 are fixed (below)
-    # sha256 of lines 1..596 of docs/GO-LIVE.md on main before #422 (head -596 | sha256sum); re-pinned to main 64b6ea1 after #414 changed lines 574-579; re-pinned again by #426 (lines 80, 119: SES values are secrets, no real company domains; user-approved 12/18)
-    HEAD_SHA = "486eec11e71734ef4182b26dbf5de5f56e90b5d8c7a8b01bb0afa06c2bbb5c18"
+    # sha256 of lines 1..596 of docs/GO-LIVE.md on main before #422 (head -596 | sha256sum); re-pinned to main 64b6ea1 after #414 changed lines 574-579; re-pinned in #135 PR-3b: line 596 (D-57) no longer cites the temporary trust policy; re-pinned again by #426 (lines 80, 119: SES values are secrets, no real company domains; user-approved 12/18)
+    HEAD_SHA = "3ccec1ac8dbce71fb721bea5e12e31c786a8d7c223dbc2cce409964df6cdbc04"
 
     def sec(self, a: str, b: str) -> str:
         return between(self.TEXT, a, b)

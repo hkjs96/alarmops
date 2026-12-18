@@ -445,8 +445,9 @@ class ManagedPolicySize(unittest.TestCase):
             with self.subTest(policy=key):
                 self.assertLessEqual(compact_len(got[key]), MANAGED_LIMIT)
 
-    def test_trust_change_policy_still_fits_the_inline_limit(self):
-        # The temporary TrustChange policy (document section 4) is the only inline policy; about 400 characters of 10,240.
+    def test_deploy_roles_have_no_inline_policies(self):
+        # Reads the template only. A leftover inline policy in the live account is checked once by a human
+        # (deploy-role-policy.md section 4, GO-LIVE "막혔을 때" table).
         self.assertEqual(sum("Policies" in RES[n]["Properties"] for n in ("DeployCentralRole", "DeployBusRole")), 0)
 
 
