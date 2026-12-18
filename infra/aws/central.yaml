@@ -1146,6 +1146,27 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
 
+  IngestAccountUnmappedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ResourcePrefix}-ingest-account-unmapped"
+      AlarmDescription: Bus events from an account that has no CloudAccount row are rejected and dropped (D-71, issue 408). Check IngestRejection in the console, then register the account or fix its status. A newly registered account is rejected for up to 5 minutes (account cache), which never reaches 3 datapoints, so this alarm means the problem is not the cache.
+      Namespace: AlarmOps/Ingest
+      MetricName: IngestAccountRejected
+      Dimensions:
+        - Name: source
+          Value: CLOUDWATCH
+        - Name: reason
+          Value: account_unmapped
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 4
+      DatapointsToAlarm: 3
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
+
 Outputs:
   AlarmCommandsQueueUrl:
     Value: !Ref CommandsQueue

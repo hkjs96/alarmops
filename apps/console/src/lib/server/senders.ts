@@ -1,6 +1,6 @@
 import "server-only";
 import type { Senders } from "@alarmops/core";
-import { SecretTokenSource, createSesSender, isSingleAddress, createSlackSender, type SecretsClientLike, type SentMessageLookup, type SesClientLike } from "@alarmops/core/senders";
+import { SecretTokenSource, createSesSender, isSingleAddress, createSlackSender, createSlackDirectory, type SlackDirectory, type SecretsClientLike, type SentMessageLookup, type SesClientLike } from "@alarmops/core/senders";
 import { SqlEmailSentLookup, SqlSlackSentLookup, type SqlExecutor } from "@alarmops/store-sql";
 
 type Env = Record<string, string | undefined>;
@@ -101,4 +101,29 @@ export function testSlackSender(env: Env = process.env, deps?: Partial<SenderDep
   const sender = sendersFromEnv({ AWS_ROLE_ARN: env.AWS_ROLE_ARN, SLACK_BOT_TOKEN_SECRET_ARN: env.SLACK_BOT_TOKEN_SECRET_ARN }, { ...deps, slackLookup: NO_RECORD, emailLookup: NO_RECORD }).SLACK;
   if (!deps) gt.__aoTestSlack = { key, sender };
   return sender;
+}
+
+const gd = globalThis as unknown as { __aoSlackDir?: { key: string; dir: SlackDirectory | undefined } };
+
+/**
+ * The Slack directory behind "Find in Slack" and the automatic link attempt (#398, ApiDeps.slackLookup): the same Secrets Manager token source as the
+ * Slack sender (ARN + AWS_ROLE_ARN; the token is never read from env). No role, no ARN, or a value that is not an ARN: undefined (the API then answers
+ * NOT_CONFIGURED). Values are never printed. `deps` is for tests; with it nothing is cached.
+ */
+export function slackDirectoryFromEnv(env: Env = process.env, deps?: Partial<SenderDeps>): SlackDirectory | undefined {
+  const roleArn = set(env.AWS_ROLE_ARN);
+  const tokenArn = set(env.SLACK_BOT_TOKEN_SECRET_ARN);
+  const key = `${roleArn ?? ""}|${tokenArn ?? ""}`;
+  if (!deps && gd.__aoSlackDir?.key === key) return gd.__aoSlackDir.dir;
+  let dir: SlackDirectory | undefined;
+  if (roleArn && tokenArn) {
+    if (tokenArn.startsWith("arn:")) {
+      dir = createSlackDirectory({
+        tokens: new SecretTokenSource({ arn: tokenArn, client: deps?.secretsClient, credentials: deps?.credentials ?? oidcCredentials(roleArn) }),
+        fetch: deps?.fetch ?? fetch,
+      });
+    } else console.warn("[senders] SLACK_BOT_TOKEN_SECRET_ARN is not an ARN: Find in Slack stays NOT_CONFIGURED"); // the value is never printed
+  }
+  if (!deps) gd.__aoSlackDir = { key, dir };
+  return dir;
 }

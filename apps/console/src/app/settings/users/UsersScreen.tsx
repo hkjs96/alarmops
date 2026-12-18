@@ -104,7 +104,7 @@ export function UsersScreen({ users: loaded, customers, staff = [], staffError =
     if (!r.ok) { const e = createContactErrorText(r); setCreateErr({ ...e, field: r.details?.fields !== undefined }); return; }
     setAsk(null);
     say(`${user.name} is now on People as a staff member and this sign-in acts as them. ${r.data.emailVerified
-      ? "E-mail verified by Google sign-in. It applies from their next page load."
+      ? "E-mail verified by Google sign-in. It applies from their next page load. Because the e-mail is verified, one Slack DM may be sent to them to link their Slack by itself (this can take a few seconds)."
       : "E-mail not verified yet. Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies."}`, !r.data.emailVerified);
     router.refresh();
   }

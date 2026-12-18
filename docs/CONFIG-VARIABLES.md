@@ -2,7 +2,7 @@
 
 D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/<환경>.json`)에 두고 PR로 바꾸게 한다. 이 문서는 어떤 변수가 그 파일에 들어가고 어떤 변수는 들어가지 않는지, 파일 형식, 파일에 절대 넣지 않는 것을 정한다.
 
-> **지금 상태 (1부, #333):** 설정 파일과 검사기(`.github/scripts/check-config.mjs`)만 있다. **2부(#391) 전까지 이 파일은 배포에 쓰이지 않는다.** 배포는 지금처럼 GitHub `central` 환경 변수와 Vercel 변수를 읽는다. 변수를 넣는 사람 절차(GO-LIVE 4-2·4-5·5-2, SETUP-VERCEL 8-3)는 그대로다.
+> **지금 상태 (2부, #391):** `deploy-central`은 설정 파일을 읽는다(`.github/scripts/central-params.mjs`, 아래 "중앙 배포의 값 결정"). `deploy-console`은 아직 읽지 않는다(#412). 콘솔(Vercel) 변수를 넣는 사람 절차(GO-LIVE 5-2, SETUP-VERCEL 8-3)는 #412 전까지 그대로다. 부트스트랩(d) 변수는 계속 GitHub `central` 환경 변수다.
 
 ## 분류
 
@@ -41,7 +41,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `TRUSTED_PROXY` | Vercel | c | 필수 | 항상 `1` |
 | `DATABASE_POOLER` | Vercel | c | 선택 | `transaction` 또는 `direct` |
 | `GOOGLE_CLIENT_ID` | Vercel | c | 필수 | 공개값이다(로그인 주소에 보인다, `SETUP-GOOGLE-SSO.md`) |
-| `SSO_ALLOWED_DOMAINS` | GitHub, Vercel | c | 필수 | 두 곳에 같은 값을 넣던 이중 입력 |
+| `SSO_ALLOWED_DOMAINS` | GitHub, Vercel | c | 필수 | 두 곳에 같은 값을 넣던 이중 입력. **값은 설정 파일에 넣지 않는다**(회사 도메인, D-69 보충): 항상 `pending`이고 central은 GitHub 환경 변수만 읽는다. #412도 이 키를 `values`로 옮기지 않는다 |
 | `SES_IDENTITY_ARN` | GitHub, Vercel | c | 선택 | 같음. 둘 다 있어야 이메일이 켜진다 |
 | `SES_FROM_ADDRESS` | GitHub, Vercel | c | 선택 | 같음 |
 | `ALARM_TOPIC_ARN` | GitHub | c | 선택 | 중앙 스택 파라미터 |
@@ -54,6 +54,33 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 개수: GitHub 12 = c 7 · d 5, Vercel 22 = a 6 · b 7 · c 9. 겹치는 3개를 빼면 이름은 31개이고 c는 13개다.
 
 설정 파일에 나오면 실패하는 **금지 키**는 `MOCK_API`, `E2E_ALLOW_MOCK` 두 개다(SETUP-VERCEL 8-3 마지막 행).
+
+## 중앙 배포의 값 결정 (2부, #391)
+
+`deploy-central`의 `plan` 작업이 AWS 자격 증명보다 먼저 `check-config.mjs`와 `central-params.mjs`를 실행한다. 스택 파라미터 10개(`VercelOidcProviderArn`, `VercelTeamSlug`, `VercelProjectName`과 아래 c 키 7개)는 항상 고정 순서로 모두 `$RUNNER_TEMP/central-params.txt`에 한 줄씩 쓰이고, 변경 세트 단계는 그 파일만 읽는다. 값은 출력하지 않고 키별 `source=config|variable|default`만 낸다.
+
+| 키 상태 | 쓰는 값 |
+|---|---|
+| `values`에 있음 | 설정 파일 값. 같은 이름의 환경 변수(`VAR_<KEY>`)도 비어 있지 않으면 `::warning::central-params <KEY> config-overrides-variable`을 내고 파일 값을 쓴다 |
+| `pending` | 환경 변수 값. 비어 있으면 템플릿 기본값을 명시해서 넘긴다(`CentralBusName=alarmops-central`, `RemediationExecution=false`, 나머지 `""`) |
+| `off` | 닫히는 기본값(`REMEDIATION_EXECUTION=false`, 나머지 `""`, `CENTRAL_BUS_NAME`은 템플릿 기본값). 환경 변수는 무시한다 |
+
+- **변수 전용 키:** `SSO_ALLOWED_DOMAINS`는 `values`에 있으면 `config-var-only-key`로 실패한다. 값은 언제나 환경 변수에서만 읽는다.
+- **환경 변수 값 검사:** 공통 거부 문자(공백, `"`, `'`, `\`, `=`, 제어문자)가 있으면 `unsafe-char`(다른 코드보다 먼저 검사). 그다음 키별 형식(`bad-format`)을 검사하는데, 환경 변수 값은 파일용 형식이 아니라 `infra/aws/central.yaml`의 `AllowedPattern`(템플릿이 받는 값)으로 검사한다. 그래서 이메일 신원 ARN, 임의 From 주소, 다른 계정의 SNS 주제, 대문자 도메인처럼 템플릿이 허용하는 기존 값은 그대로 동작한다. `ALARM_TOPIC_ARN`은 템플릿에 패턴이 없어 SNS 주제 ARN 형식만 요구한다. 파일 값은 더 엄격한 파일용 형식(역할 주소·도메인 신원·`{CENTRAL_ACCOUNT_ID}`)이다. 이미 환경 변수에 들어 있는 실제 계정 ID의 ARN과 `VERCEL_OIDC_PROVIDER_ARN`이 막히지 않도록, 계정 ID·고엔트로피 금지 규칙은 환경 변수 값에 적용하지 않는다(그 규칙은 저장소 파일용이다). 파일 값은 `check-config`의 모든 규칙을 그대로 받는다.
+- **계정 ID:** `CENTRAL_DEPLOY_ROLE_ARN`에서 `^arn:aws[a-z-]*:iam::([0-9]{12}):role/`로 뽑는다. 자격 증명을 받은 뒤 `aws sts get-caller-identity` 계정과 같지 않으면 `account-mismatch`로 실패한다.
+- **실패하면** `::error::central-params <KEY> <이유 코드>`를 내고 종료 코드 1이며 출력 파일을 만들지 않는다. 변경 세트는 만들어지지 않고 스택은 바뀌지 않는다.
+
+| 이유 코드 | 뜻 |
+|---|---|
+| `unsafe-char` | 값에 공백·따옴표·역슬래시·`=`·제어문자가 있다 |
+| `bad-format` | 키별 형식에 맞지 않거나 512자를 넘는다 |
+| `config-var-only-key` | `SSO_ALLOWED_DOMAINS`가 설정 파일 `values`에 있다 |
+| `deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 IAM 역할 ARN이 아니다 |
+| `config-unreadable` | 설정 파일을 읽지 못했다 |
+| `schema-invalid` | `check-config` 규칙 위반(위치만 출력) |
+| `account-mismatch` | 자격 증명의 계정이 `CENTRAL_DEPLOY_ROLE_ARN`의 계정과 다르다 |
+
+`DLQ_OPS_ROLE_ARN`을 (c)에 두는 이유: IAM 역할 ARN이지만 `config/**` 변경은 `pr_risk` ALWAYS_HUMAN과 CODEOWNERS 때문에 사람 승인 없이 바뀌지 않는다. `REMEDIATION_EXECUTION`을 `true`로 바꾸는 변경은 security 검토가 필요하다.
 
 ## 파일 형식
 
@@ -75,7 +102,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 - `TRUSTED_PROXY`: `1`
 - `DATABASE_POOLER`: `transaction` 또는 `direct`
 - `GOOGLE_CLIENT_ID`: `12자리 숫자-영소문자숫자 32자.apps.googleusercontent.com`
-- `SSO_ALLOWED_DOMAINS`: 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
+- `SSO_ALLOWED_DOMAINS`: (파일에 넣지 않음, 환경 변수 전용. `values`에 넣으면 CI는 통과하지만 deploy-central plan이 `config-var-only-key`로 실패한다) 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
 - `SES_IDENTITY_ARN`: `arn:<파티션>:ses:<리전>:{CENTRAL_ACCOUNT_ID}:identity/<도메인>`. 도메인 identity만 받는다(이메일 identity 불가)
 - `SES_FROM_ADDRESS`: 역할 주소(`noreply`, `no-reply`, `alarmops`, `alerts`, `notifications`, `ops`)만. 도메인은 identity 도메인과 같거나 그 하위 도메인
 - `ALARM_TOPIC_ARN`: SNS 주제 ARN. `DLQ_OPS_ROLE_ARN`: IAM 역할 ARN
@@ -95,11 +122,11 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | 이유 코드 | 막는 것 |
 |---|---|
 | `aws-access-key`, `github-token`, `slack-token`, `google-secret`, `pem-block`, `jwt`, `url-credentials` | 비밀 모양 |
-| `high-entropy` | 영숫자·`+/=` 32자 이상 연속이면서 문자와 숫자가 섞인 것 |
+| `high-entropy` | 영숫자·`+/=` 32자 이상 연속이면서 문자와 숫자가 섞인 것, 또는 13자리 이상 연속한 숫자열(영숫자가 아닌 문자를 뺀 뒤 13자리 이상 숫자가 되는 것도 포함, `GOOGLE_CLIENT_ID`의 정확한 형식은 면제) |
 | `email` | `SES_FROM_ADDRESS`의 역할 주소 외 이메일 모양 |
 | `sso-address` | `awsapps.com`, `portal.sso.*`, `identitycenter` 주소 |
 | `externalid`, `uuid` | ExternalId(키·값에 `externalid`, `external_id`, `external-id`) 또는 UUID 모양 |
-| `account-id` | 다른 숫자에 붙지 않은 12자리 숫자 |
+| `account-id` | 다른 숫자에 붙지 않은 12자리 숫자, 또는 영숫자가 아닌 문자(`-` `_` `.` `,` `+` `=` 공백 등)로 나뉜 12자리 숫자(구분자를 빼면 12자리가 되는 것) |
 
 예외는 `GOOGLE_CLIENT_ID` 하나다. 값이 위 전용 형식에 **완전히** 맞을 때만 `account-id`와 `high-entropy`를 면제하고, 다른 규칙은 그대로 적용한다.
 

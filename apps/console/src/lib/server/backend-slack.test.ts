@@ -8,11 +8,12 @@ const m = vi.hoisted(() => ({
   createApi: vi.fn(() => ({})),
   testSlackSender: vi.fn<(...a: unknown[]) => unknown>(() => ({})),
   pgClient: vi.fn(() => ({ close: () => Promise.resolve() })),
+  slackDirectoryFromEnv: vi.fn<(...a: unknown[]) => unknown>(() => undefined),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@alarmops/store-sql", () => ({ pgClient: m.pgClient, SqlApiStore: class { constructor(public sql: unknown) {} } }));
 vi.mock("@alarmops/api", async (orig) => ({ ...(await orig<typeof import("@alarmops/api")>()), createApi: m.createApi }));
-vi.mock("./senders", () => ({ testSlackSender: (...a: unknown[]) => m.testSlackSender(...a) }));
+vi.mock("./senders", () => ({ testSlackSender: (...a: unknown[]) => m.testSlackSender(...a), slackDirectoryFromEnv: (...a: unknown[]) => m.slackDirectoryFromEnv(...a) })); // #398: the directory is a second export of ./senders; the assertions below are unchanged
 
 import { backend } from "./backend";
 

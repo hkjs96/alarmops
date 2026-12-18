@@ -9,12 +9,18 @@ const signInUserByEmail = vi.fn();
 const bindGoogleAccount = vi.fn();
 const enrolByLoginDomain = vi.fn();
 const touchLastLogin = vi.fn();
+const autoLinkStaffSlackAfterBind = vi.fn();
+const afterHook = vi.fn();
 vi.mock("@/lib/server/backend", () => ({
+  autoLinkStaffSlackAfterBind: (u: string) => autoLinkStaffSlackAfterBind(u),
   signInUserByEmail: (e: string) => signInUserByEmail(e),
   bindGoogleAccount: (u: string, s: string) => bindGoogleAccount(u, s),
   enrolByLoginDomain: (e: string) => enrolByLoginDomain(e),
   touchLastLogin: (u: string) => touchLastLogin(u),
 }));
+
+// #398: next's after() only works inside a real request; the test gives it a hook it controls (only `after` is replaced, the rest of next/server is real)
+vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), after: (task: unknown) => afterHook(task) }));
 
 import { SESSION_COOKIE, sessionSecret, verifySession } from "@/lib/auth/session";
 import { FLOW_COOKIE, resetJwksCache } from "@/lib/auth/google-oidc";
@@ -49,6 +55,8 @@ beforeEach(() => {
   bindGoogleAccount.mockReset().mockResolvedValue("bound");
   enrolByLoginDomain.mockReset().mockResolvedValue({ refused: "DOMAIN_UNKNOWN" });
   touchLastLogin.mockReset().mockResolvedValue(undefined);
+  autoLinkStaffSlackAfterBind.mockReset().mockResolvedValue(undefined);
+  afterHook.mockReset(); // by default after() only records the task: nothing runs after the response in these tests
   resetRateLimits();
   resetJwksCache();
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -398,6 +406,104 @@ describe("GET /auth/google/callback", () => {
     it("a refused sign-in never stamps lastLoginAt", async () => {
       signInUserByEmail.mockResolvedValue(null);
       await refusedCleanly();
+    });
+  });
+
+  describe("the automatic Slack link after the first Google sign-in (#398, API-CONTRACT 직원 Slack 자동 연결)", () => {
+    const logged = () => vi.mocked(console.warn).mock.calls.flat().map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" | ");
+    const noLeak = () => expect(logged()).not.toMatch(/mz\.co\.kr|g-1|s3cret|eyJ|boom/);
+    /** what after() was given, run the way next runs it after the response: a function is called, a promise is already running */
+    const runTask = (task: unknown) => (typeof task === "function" ? (task as () => unknown)() : task);
+    const signIn = async () => { const f = await begin(); return cb({ code: "c", state: f.state }, f.cookie); };
+    const shape = async (res: Response) => {
+      const c = (res as unknown as { cookies: { get(n: string): { value: string; httpOnly?: boolean; sameSite?: string; secure?: boolean; path?: string; maxAge?: number } | undefined } }).cookies.get(SESSION_COOKIE)!;
+      const { value, httpOnly, sameSite, secure, path, maxAge } = c; // not `expires` (a millisecond clock)
+      const attrs = { httpOnly, sameSite, secure, path, maxAge };
+      const session = await verifySession(value, sessionSecret(process.env, false)); // the expiry second may differ between two runs: sub and name are compared
+      return { status: res.status, location: where(res), attrs, session: { sub: session?.sub, name: session?.name } };
+    };
+
+    it("bind result 'bound': after() is given the link task once, and running it asks for the user's attempt (once, with the user id only)", async () => {
+      signInUserByEmail.mockResolvedValue(staff);
+      bindGoogleAccount.mockResolvedValue("bound");
+      expect(res_ok(await signIn())).toBe(true);
+      expect(afterHook).toHaveBeenCalledTimes(1);
+      await runTask(afterHook.mock.calls[0]![0]);
+      expect(autoLinkStaffSlackAfterBind).toHaveBeenCalledTimes(1);
+      expect(autoLinkStaffSlackAfterBind).toHaveBeenCalledWith("usr_staff");
+    });
+    it.each(["ok", "mismatch", "NOT_FOUND"])("bind result %s: nothing is scheduled", async (r) => {
+      signInUserByEmail.mockResolvedValue(staff);
+      bindGoogleAccount.mockResolvedValue(r);
+      await signIn();
+      expect(afterHook).not.toHaveBeenCalled();
+      expect(autoLinkStaffSlackAfterBind).not.toHaveBeenCalled();
+    });
+    it("refused (outside the fence, no user row, unverified e-mail) and failed (state, token, store down) sign-ins schedule nothing", async () => {
+      // outside the fence
+      tokenBody = (n) => idToken(n, { email: "outsider@evil.com" });
+      signInUserByEmail.mockResolvedValue(staff);
+      await signIn();
+      // no user row
+      tokenBody = (n) => idToken(n);
+      signInUserByEmail.mockResolvedValue(null);
+      resetRateLimits(); await signIn();
+      // e-mail not verified by Google
+      tokenBody = (n) => idToken(n, { email_verified: false });
+      resetRateLimits(); await signIn();
+      // state mismatch
+      tokenBody = (n) => idToken(n);
+      const f = await begin();
+      await cb({ code: "c", state: "wrong" }, f.cookie);
+      // the user store down at bind
+      signInUserByEmail.mockResolvedValue(staff);
+      bindGoogleAccount.mockRejectedValue(new Error("db down"));
+      resetRateLimits(); await signIn();
+      expect(afterHook).not.toHaveBeenCalled();
+      expect(autoLinkStaffSlackAfterBind).not.toHaveBeenCalled();
+    });
+    it("the answer does not wait for the attempt: the task never finishes, the GET still answers 303 with the session cookie", async () => {
+      signInUserByEmail.mockResolvedValue(staff);
+      bindGoogleAccount.mockResolvedValue("bound");
+      autoLinkStaffSlackAfterBind.mockImplementation(() => new Promise<void>(() => {})); // forever
+      afterHook.mockImplementation((task: unknown) => { void runTask(task); }); // started, never awaited
+      const f = await begin();
+      const res = await Promise.race([cb({ code: "c", state: f.state }, f.cookie), new Promise<"hung">((r) => setTimeout(() => r("hung"), 3000))]);
+      expect(res).not.toBe("hung");
+      expect(res_ok(res as Response)).toBe(true);
+      expect(autoLinkStaffSlackAfterBind).toHaveBeenCalledWith("usr_staff");
+    });
+    it("after() throwing at once: status, Location and the session cookie are what they are without a link attempt; the log has no address, sub or token", async () => {
+      signInUserByEmail.mockResolvedValue(staff);
+      bindGoogleAccount.mockResolvedValue("bound");
+      const plain = await shape(await signIn()); // after() only records
+      afterHook.mockReset().mockImplementation(() => { throw new Error("after was called outside a request scope ops@mz.co.kr g-1 boom"); });
+      resetRateLimits();
+      const broken = await shape(await signIn());
+      expect(broken).toEqual(plain);
+      expect(broken.session).toEqual({ sub: "usr_staff", name: "Ops" });
+      expect(broken.status).toBe(303);
+      expect(broken.location).toBe("/incidents");
+      expect(broken.attrs).toMatchObject({ httpOnly: true, sameSite: "lax", secure: true, path: "/", maxAge: 8 * 60 * 60 });
+      expect(touchLastLogin).toHaveBeenCalledWith("usr_staff");
+      noLeak();
+    });
+    it("the task rejecting, or throwing, never reaches the runtime: the task itself ends fulfilled, the answer is the same, the log is clean", async () => {
+      signInUserByEmail.mockResolvedValue(staff);
+      bindGoogleAccount.mockResolvedValue("bound");
+      const plain = await shape(await signIn());
+      const outcomes: Promise<string>[] = [];
+      afterHook.mockReset().mockImplementation((task: unknown) => {
+        outcomes.push(Promise.resolve().then(() => runTask(task)).then(() => "fulfilled", () => "rejected"));
+      });
+      for (const boom of [() => Promise.reject(new Error("boom ops@mz.co.kr g-1")), () => { throw new Error("boom ops@mz.co.kr g-1"); }]) {
+        autoLinkStaffSlackAfterBind.mockReset().mockImplementation(boom as never);
+        resetRateLimits();
+        const res = await shape(await signIn());
+        expect(res).toEqual(plain);
+      }
+      expect(await Promise.all(outcomes)).toEqual(["fulfilled", "fulfilled"]);
+      noLeak();
     });
   });
   it("no SSO config: unavailable, Google is never called", async () => {

@@ -1,11 +1,11 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import { mockMode } from "@/lib/mode";
 import { consoleOrigin } from "@/lib/auth/origin";
 import { SESSION_COOKIE, SESSION_TTL_S, sessionSecret, signSession } from "@/lib/auth/session";
 import { ssoConfig } from "@/lib/auth/sso-config";
 import { decideSignIn } from "@/lib/auth/sso-signin";
 import { FLOW_COOKIE, SsoError, exchangeCode, openFlow, stateMatches, verifyIdToken } from "@/lib/auth/google-oidc";
-import { bindGoogleAccount, enrolByLoginDomain, signInUserByEmail, touchLastLogin } from "@/lib/server/backend";
+import { autoLinkStaffSlackAfterBind, bindGoogleAccount, enrolByLoginDomain, signInUserByEmail, touchLastLogin } from "@/lib/server/backend";
 import { safeNextPath } from "@/lib/safe-next";
 import { clientIp, hit } from "@/lib/server/rate-limit";
 
@@ -97,6 +97,15 @@ export async function GET(req: NextRequest) {
   if (!decision.ok) return fail(enrolRefusal ? `${decision.reason} (enrol ${enrolRefusal})` : bound === "NOT_FOUND" ? "sub_mismatch (user not found)" : decision.reason, "refused");
   // last sign-in is informational: a failure must not block the sign-in
   try { await touchLastLogin(decision.user.id); } catch { console.warn("[sso] touchLastLogin failed (sign-in continues)"); }
+
+  // First sign-in only (#398): the automatic Slack link attempt runs AFTER the response (never awaited; it can take seconds). after() throwing (outside a
+  // request scope) or the task failing changes nothing about the redirect or the session. Nothing about the person is logged.
+  if (bound === "bound") {
+    const userId = decision.user.id;
+    try {
+      after(async () => { try { await autoLinkStaffSlackAfterBind(userId); } catch { console.warn("[sso] slack autolink failed"); } });
+    } catch { console.warn("[sso] slack autolink not scheduled"); }
+  }
 
   const token = await signSession({ sub: decision.user.id, email: "", name: decision.user.name, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_S }, secret);
   return done(safeNextPath(flow.next), token); // re-checked here: the cookie is signed, but the check costs nothing

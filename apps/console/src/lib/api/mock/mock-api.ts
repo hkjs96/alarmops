@@ -269,6 +269,7 @@ export function createMockApi(store: Store = createStore(), clock: () => number 
       const extra = peopleApi.fixtureCustomerContacts(q.customerId).filter((c) => !seen.has(c.id) && (!q.needsAction || c.needsAction));
       return { ...r, items: [...r.items, ...extra].sort((a, b) => a.name.localeCompare(b.name)) };
     },
+    slackLookupStaff: (id) => peopleApi.slackLookupStaff(id),
     // a manual check of an MSP staff contact is the people store's; every other contact and method is the onboarding store's
     async verifyContact(id, b) {
       if (b.method === "manual" && (b.channel === "EMAIL" || b.channel === "SMS" || b.channel === "SLACK") && peopleApi.verifyStaffManual(id, b.channel)) return { verified: true, channel: b.channel, method: "manual" };

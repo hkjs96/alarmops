@@ -35,7 +35,7 @@ const PH = '\\{CENTRAL_ACCOUNT_ID\\}';
 // Exactly 12 digits (the project number): check-config.test.mjs requires an 11-digit variant to be refused, not exempted.
 export const GOOGLE_CLIENT_ID_RE = /^[0-9]{12}-[a-z0-9]{32}\.apps\.googleusercontent\.com$/;
 const ROLE = ROLE_LOCAL_PARTS.join('|');
-const FORMATS = {
+export const FORMATS = {
   CONSOLE_ORIGIN: new RegExp(`^https://${DOMAIN}$`),
   TRUSTED_PROXY: /^1$/,
   DATABASE_POOLER: /^(transaction|direct)$/,
@@ -67,7 +67,8 @@ const RULES = [
 ];
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
 const ACCOUNT_ID_RE = /(?<![0-9])[0-9]{12}(?![0-9])/;
-const DIGITS_LONG_RE = /[0-9]{32,}/;
+// 13 or more digits in a row is no project number and no account id: refused (reason high-entropy). GOOGLE_CLIENT_ID's exact format is exempt below.
+const DIGITS_LONG_RE = /[0-9]{13,}/;
 
 function highEntropy(s) {
   for (const m of s.matchAll(/[A-Za-z0-9+/=]{32,}/g)) if (/[A-Za-z]/.test(m[0]) && /[0-9]/.test(m[0])) return true;
@@ -85,8 +86,9 @@ function contentCodes(s, key) {
     if (!roleAddress) codes.push('email');
   }
   if (!exempt && ACCOUNT_ID_RE.test(s)) codes.push('account-id');
-  // Split-up digits (1234-5678-9012, 123456.789012): run the number rules once more on the string without - _ . and white space.
-  const flat = s.replace(/[-_.\s]/g, '');
+  // Split-up digits (1234-5678-9012, 1234+5678=9012, 1234;5678;9012): run the number rules once more on the string with every
+  // character that is not a letter or digit removed.
+  const flat = s.replace(/[^A-Za-z0-9]/g, '');
   if (!exempt && flat !== s) {
     if (ACCOUNT_ID_RE.test(flat) && !codes.includes('account-id')) codes.push('account-id');
     if (DIGITS_LONG_RE.test(flat) && !codes.includes('high-entropy')) codes.push('high-entropy');

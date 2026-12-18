@@ -417,7 +417,7 @@ http://localhost:3107/auth/dev-login?as=admin
 2. Supabase Vault에 `tick_secret`을 저장한다. (Vercel이 아니라 **Supabase** 대시보드다. 왼쪽 **Integrations** → **Vault** → **Secrets** 탭 → **Add new secret**. 11/19 실제 화면 확인)
    - 이름: 정확히 `tick_secret`
    - 값: 3-3에서 만든 `TICK_SECRET`과 **같은 값**
-3. **dev**: 2번 뒤 GitHub **Settings > Environments > dev > Variables**에 `CONSOLE_ORIGIN`=`https://<프로젝트>.vercel.app`(Vercel의 `CONSOLE_ORIGIN`과 같은 값. 끝에 `/`를 붙이지 않는다. 예: `https://alarmops.vercel.app`)을 넣고, `dev-db`를 Run workflow(`confirm`에 `migrate`)로 실행한다(`docs/SETUP-SUPABASE.md` 6단계, 승인 없음). 요약에 `tick registered`가 나온다. 이 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다(경고). PR 병합으로 `dev-db`가 먼저 돌았으면 변수를 넣은 뒤 Run workflow로 한 번 더 실행한다. **운영·수동**: 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 아래 명령을 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
+3. **dev**: 2번 뒤 GitHub **Settings > Environments > dev > Variables**에 `CONSOLE_ORIGIN`=`https://<프로젝트>.vercel.app`(Vercel의 `CONSOLE_ORIGIN`과 같은 값. 끝에 `/`를 붙이지 않는다. 예: `https://alarmops.vercel.app`)을 넣고, `dev-db`를 Run workflow(`confirm`에 `migrate`)로 실행한다(`docs/SETUP-SUPABASE.md` 6단계). **CONSOLE_ORIGIN 변경 확인(#325)**: 이 값은 틱 비밀을 매분 받는 호스트다. `dev`에는 필수 승인자가 없다(D-59 12/15 개정). 이 변수는 변수 수정 권한자(저장소 관리자)만 바꿀 수 있고, 바꾸면 다음 `dev-db` 실행에 바로 반영된다. 바꾼 사람이 그 실행 뒤 Supabase **Integrations** → **Cron**의 `alarmops-tick` 명령에서 등록된 호스트가 우리 콘솔 주소인지 직접 확인한다(요약은 호스트를 출력하지 않는다). `prod-db`는 틱을 등록하지 않는다(운영은 아래 psql). 워크플로는 소문자 `https://<호스트>`(점 포함, 253자 이하, 끝 `/`·경로·쿼리·포트·`@`·IP 주소·공백 없음)만 받고, 어긋나면 등록하지 않고 요약에 `reason=<코드>`(값은 출력하지 않음)를 남긴다. 값이 비었거나 거부돼도 이전 등록은 남는다. 멈추려면 `select cron.unschedule('alarmops-tick')`를 실행한다. 형식이 맞는 다른 도메인은 통과하며, 이 위험은 수용했다(#325 사용자 결정 12/17). 요약에 `tick registered`가 나온다. 이 변수가 없으면 `dev-db`는 틱 등록만 건너뛴다(경고). PR 병합으로 `dev-db`가 먼저 돌았으면 변수를 넣은 뒤 Run workflow로 한 번 더 실행한다. **운영·수동**: 이 저장소 폴더(2단계에서 받은 곳)에서 `git pull` 뒤 아래 명령을 실행한다. 접속 주소는 `docs/SETUP-PROD-DB.md` 6-4와 같다(비밀번호 제외, DB는 `postgres`). 호스트는 `<프로젝트>.vercel.app`처럼 `https://`·`/` 없이 넣는다.
    ```bash
    psql "<접속 주소>" -v console_host=<프로젝트>.vercel.app -f db/sql/tick-cron.sql
    ```
@@ -480,7 +480,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | 실행 요약에 "restored deployment ALSO fails" | 이전 배포도 고장이다(환경변수·`TICK_SECRET` 등 Vercel 설정). 설정을 고치고 `deploy-console`을 Run workflow로 다시 실행한다 |
 | `TickHeartbeat`가 안 바뀜. SQL Editor에서 `select status_code, left(coalesce(error_msg, content::text), 120), created from net._http_response order by created desc limit 5;`로 본다 | `401`: Vault의 `tick_secret`과 Vercel의 `TICK_SECRET`이 다르다. 두 값을 맞춘다(스크립트는 다시 안 해도 된다). `404`이거나 `error_msg`가 `Could not resolve host` 류: 호스트 오타다(스크립트는 형식만 본다). 호스트를 고친다. dev는 GitHub dev 환경 변수 `CONSOLE_ORIGIN`을 고치고 `dev-db`를 다시 실행하고, 운영·수동은 3번 명령을 다시 실행한다(다시 해도 1개만 남는다). `alarmops-tick`이 다른 소유자 것이라는 메시지면 그 사용자로 `cron.unschedule`한 뒤 다시 실행한다. 먼저 `preflight`(4-7)를 실행하면 cron 작업·최근 응답(401 포함)·Vault 이름·TickHeartbeat를 한 번에 본다 |
 | `schema "cron" does not exist`, `extension "pg_cron" is not available` | 확장이 없다. 3번 스크립트는 확장을 먼저 만들므로, SQL Editor에서 예전 SQL을 붙였거나 `-v skip_extensions=1`(테스트 전용)를 넣었거나 확장 생성 권한이 없는 사용자·다른 DB로 접속한 것이다. 접속 주소가 `postgres.<프로젝트ID>`·DB `postgres`인지 보고 3번을 그대로 다시 실행한다. not available이면 허브에 알린다 |
-| `console_host … not a bare host`, `Vault secret "tick_secret" not found`, `vault.secrets does not exist`, `vault.decrypted_secrets does not exist`, `permission denied on vault.secrets`, `permission denied on vault.decrypted_secrets`, 또는 `dev-db` 요약의 `GitHub variable CONSOLE_ORIGIN (environment dev) is not set` / `is not https://<host>` / `migrations were applied, tick was not registered` / `secret DEV_DIRECT_URL is missing or is not a valid connection string` / `the sslmode of secret DEV_DIRECT_URL is disable, allow or prefer` / `psql was not found on the runner` | `not a bare host`: `-v console_host=호스트`를 빠뜨렸거나 `<console-host>`·`https://`를 넣었다. 호스트만 넣어 다시 실행한다. `tick_secret` not found: 3-5의 2번(Vault `tick_secret`)을 하고 다시 실행한다. `vault.… does not exist` 또는 `permission denied on vault.…`: 접속 사용자·DB가 틀렸거나(`postgres.<프로젝트ID>`, DB `postgres`) Supabase Vault가 꺼져 있다. 접속 주소를 고치거나 Integrations > Vault를 켠 뒤 다시 실행한다. `dev-db` 요약의 `GitHub variable CONSOLE_ORIGIN (environment dev)` 문구: GitHub dev 환경 변수를 넣거나 `https://<호스트>` 모양(경로·포트·끝 `/` 없음)으로 고친 뒤 `dev-db`를 Run workflow로 다시 실행한다. Vercel 변수가 아니다. `migrations were applied, tick was not registered`: 마이그레이션은 이미 적용됐다. 단계 로그의 psql 오류를 보고 이 표의 해당 행을 따른다. `DEV_DIRECT_URL` 문구: `docs/SETUP-SUPABASE.md` 4단계대로 시크릿을 다시 넣는다. `sslmode` 문구: 시크릿 주소 끝을 `?sslmode=require`로 바꿔 다시 저장하고 다시 실행한다. `psql was not found`: 허브에 알린다(러너 문제). 어느 경우든 틱 작업(cron)은 바뀌지 않았다(마이그레이션은 이미 적용됐을 수 있다) |
+| `console_host … not a bare host`, `Vault secret "tick_secret" not found`, `vault.secrets does not exist`, `vault.decrypted_secrets does not exist`, `permission denied on vault.secrets`, `permission denied on vault.decrypted_secrets`, 또는 `dev-db` 요약의 `GitHub variable CONSOLE_ORIGIN (environment dev) is not set` / `is not https://<host>` / `migrations were applied, tick was not registered` / `secret DEV_DIRECT_URL is missing or is not a valid connection string` / `the sslmode of secret DEV_DIRECT_URL is disable, allow or prefer` / `psql was not found on the runner` | `not a bare host`: `-v console_host=호스트`를 빠뜨렸거나 `<console-host>`·`https://`를 넣었다. 호스트만 넣어 다시 실행한다. `tick_secret` not found: 3-5의 2번(Vault `tick_secret`)을 하고 다시 실행한다. `vault.… does not exist` 또는 `permission denied on vault.…`: 접속 사용자·DB가 틀렸거나(`postgres.<프로젝트ID>`, DB `postgres`) Supabase Vault가 꺼져 있다. 접속 주소를 고치거나 Integrations > Vault를 켠 뒤 다시 실행한다. `dev-db` 요약의 `GitHub variable CONSOLE_ORIGIN (environment dev)` 문구: GitHub dev 환경 변수를 넣거나, 요약의 `reason=` 코드를 보고 3-5의 3번 형식(소문자, 점 포함, 끝 `/`·경로·포트·`@`·IP·공백 없음)으로 고친 뒤 `dev-db`를 Run workflow로 다시 실행한다. Vercel 변수가 아니다. `migrations were applied, tick was not registered`: 마이그레이션은 이미 적용됐다. 단계 로그의 psql 오류를 보고 이 표의 해당 행을 따른다. `DEV_DIRECT_URL` 문구: `docs/SETUP-SUPABASE.md` 4단계대로 시크릿을 다시 넣는다. `sslmode` 문구: 시크릿 주소 끝을 `?sslmode=require`로 바꿔 다시 저장하고 다시 실행한다. `psql was not found`: 허브에 알린다(러너 문제). 어느 경우든 틱 작업(cron)은 바뀌지 않았다(마이그레이션은 이미 적용됐을 수 있다) |
 | `lastStatus`가 `ERROR` | 허브에 그 행의 `name`과 시각을 알린다. 값(비밀)은 보내지 않는다 |
 
 ### 배경 (읽지 않아도 된다)
@@ -639,7 +639,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 ### 4-2. [사람] GitHub 환경과 변수 (스크립트 한 번, 10분)
 
-> 설정 파일(`config/`, D-69) 연결(#391) 전까지는 아래 변수 입력 절차를 그대로 따른다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
+> 설정 파일(`config/`, D-69): central은 연결됐다(#391, 4-5의 4번). 아래 표의 키 중 `config/dev.json`의 `pending`에 있는 것과 Vercel·부트스트랩 변수는 계속 이 절차로 넣는다. console 쪽은 #412 전까지 이 절차 그대로다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
 
 어디서: 본인 터미널(저장소 관리자 권한으로 `gh` 로그인, 본인이 연 SSO 세션). 환경은 CloudFormation으로 만들 수 없어서 스크립트로 한다.
 
@@ -681,7 +681,7 @@ http://localhost:3107/auth/dev-login?as=admin
    | `ALARM_TOPIC_ARN` | 선택(5단계부터 사실상 필수) | DLQ가 비어 있지 않을 때, 감시자 오류·DB 연결 실패 때 알릴 SNS 주제 ARN(`--var`) |
    | `CENTRAL_BUS_NAME` | 선택 | 기본 `alarmops-central`. 버스 이름을 바꾸지 않았으면 넣지 않는다 |
    | `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` | 5단계부터 필수 | 1-2에서 적어 둔 값(D-52). 둘을 같이 넣는다. 없으면 감시자가 매분 오류로 끝나고 Slack 알림도 나가지 않는다 |
-   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). 스크립트로는 `--var central:SSO_ALLOWED_DOMAINS=<도메인,도메인>`으로 넣는다. 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 한 번 넣은 뒤 변수를 지워도 스택 값이 남을 수 있다(배포 도구가 넘기지 않은 파라미터에 이전 값을 쓸 수 있고, 이 환경에서는 확인하지 못했다). 끄려면 변수를 지우지 말고 어느 직원 주소와도 겹치지 않는 값(예: `none.invalid`)으로 바꾸고 `deploy-central`을 다시 실행한다. |
+   | `SSO_ALLOWED_DOMAINS` | 선택(이메일 사본을 쓰려면 필수) | 요약 이메일 사본을 받을 수 있는 회사 도메인. 콘솔 Vercel의 `SSO_ALLOWED_DOMAINS`와 **같은 값**을 쉼표로만 구분해 넣는다(공백·`@`·`*` 불가, 템플릿 파라미터 `SsoAllowedDomains`). 스크립트로는 `--var central:SSO_ALLOWED_DOMAINS=<도메인,도메인>`으로 넣는다. 처음 배포할 때 비워 두면 이메일 사본이 나가지 않는다(Slack은 영향 없음). 이 값은 설정 파일에 넣지 않고 이 환경 변수로만 넣는다(D-69 보충). 끄려면 변수를 지우고 `deploy-central`을 다시 실행한다. 빈 값이 명시돼 넘어가 스택 값도 비워진다(#391). |
 
 5. 확인: `central` 환경의 Variables에 필수 다섯 개가 보이고 `central-bus`에 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 보인다. 하나라도 없으면 `plan`이 `Environment variable for … is not set in the central environment`로 멈춘다.
 
@@ -695,7 +695,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 - [ ] **실행**
 
-1. `main`에 병합하고 `ci`가 성공하면 `deploy-central`이 자동으로 시작한다(`infra/aws/`, `services/`, `packages/core/`, `packages/api/`, `packages/store-sql/`, `package*.json`, 워크플로 파일, `bundle_manifest.py`, `check_trust_principals.py`가 바뀐 커밋만). 직접 하려면 Actions → `deploy-central` 실행, 브랜치는 `main`을 고른다. 바뀐 것이 없으면 변경 세트가 비어 `apply` 없이 성공으로 끝난다.
+1. `main`에 병합하고 `ci`가 성공하면 `deploy-central`이 자동으로 시작한다(`infra/aws/`, `services/`, `packages/core/`, `packages/api/`, `packages/store-sql/`, `package*.json`, 워크플로 파일, `bundle_manifest.py`, `check_trust_principals.py`, `config/`, `.github/scripts/`의 `central-params.mjs`·`config-schema.mjs`·`check-config.mjs`가 바뀐 커밋만). 직접 하려면 Actions → `deploy-central` 실행, 브랜치는 `main`을 고른다. 바뀐 것이 없으면 변경 세트가 비어 `apply` 없이 성공으로 끝난다.
 2. `build`와 `checks`가 끝나면 `plan` 작업 승인을 누른다(`central` 환경의 필수 승인자를 제거했으면 승인 없이 진행한다).
 3. `plan`이 끝나면 요약의 **IAM 변경 표**를 읽는다.
    - 표 제목은 `IAM changes (read these first)`다.
@@ -756,6 +756,12 @@ http://localhost:3107/auth/dev-login?as=admin
    - (Remediator를 켜는 고객만) `RemediatorCallerRoleArn` = 출력 `RemediatorCallerRoleArn`
 
    웹훅 주소는 출력 `WebhookUrl`이다.
+
+4. [중앙 설정 값, #391] `deploy-central`은 이제 중앙 스택의 선택 값 7개(`SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`, `ALARM_TOPIC_ARN`, `CENTRAL_BUS_NAME`, `DLQ_OPS_ROLE_ARN`, `REMEDIATION_EXECUTION`)를 `config/dev.json`에서 읽는다(`docs/CONFIG-VARIABLES.md`).
+   - 값을 정하면 PR로 `config/dev.json`의 `pending`에서 `values`로 옮긴다. ARN의 계정 ID 자리는 `{CENTRAL_ACCOUNT_ID}`로 쓴다. 다른 계정의 ARN(예: 다른 계정의 SNS 주제)이나 이메일 신원처럼 이 형식에 맞지 않는 값은 `pending`에 남기고 환경 변수로 넣는다. 파일은 2칸 들여쓰기 JSON 뒤 줄바꿈 하나(canonical) 형식이어야 한다(아니면 `not-canonical`). PR 전에 저장소 루트에서 Git Bash로 `node .github/scripts/check-config.mjs`를 돌려 `config-check ok`를 확인한다. 병합하면 `deploy-central`이 반영한다. `REMEDIATION_EXECUTION`을 `true`로 켜는 것은 파일 PR이든 환경 변수든 security 검토가 필요하다.
+   - `SSO_ALLOWED_DOMAINS`(회사 도메인)는 파일에 넣지 않는다. 4-2 표대로 GitHub `central` 환경 변수에 넣는다. `pending`으로 둔 키는 같은 이름의 환경 변수를 읽는다(기존 환경 변수가 그대로 동작한다). 바뀐 점: 이제 비어 있는 선택 키도 `""`(빈 값)로 명시해 넘기므로, 환경 변수를 지우면 스택 파라미터도 실제로 비워진다(예전에는 이전 값을 유지했다). 첫 실행의 변경 세트 요약에서 의도한 파라미터만 바뀌는지 확인한다. `ALARM_TOPIC_ARN`은 다른 계정 주제도 받으므로 알람이 그 계정으로 나간다. 이 변수 변경은 사람이 승인한다.
+   - Vercel·부트스트랩 변수(`CENTRAL_DEPLOY_ROLE_ARN`, `VERCEL_OIDC_PROVIDER_ARN`, `VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`, `SAM_ARTIFACT_BUCKET`)는 지금처럼 환경 변수다.
+   - 같은 키가 파일과 환경 변수에 둘 다 있으면 파일 값을 쓰고 로그에 `config-overrides-variable` 경고가 나온다. 환경 변수를 지운다(GitHub 저장소 Settings → Environments → `central` → Variables).
 
 ### 4-6. [사람] 권한 실측 (반나절, #38)
 
@@ -899,6 +905,12 @@ http://localhost:3107/auth/dev-login?as=admin
 | `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
 | `plan`: AWS 자격 증명 단계에서 실패 | 배포 역할의 신뢰 조건이 다르다. `sub`가 정확히 `repo:<GITHUB_REPO_SUBJECT>:environment:central`(불변 ID 형식)인지, 공급자의 대상이 `sts.amazonaws.com`인지 본다 |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | CloudTrail의 `AssumeRoleWithWebIdentity` 이벤트에서 `userIdentity.userName`의 실제 sub를 확인하고, 스택 `alarmops-central-bootstrap`의 파라미터 `GitHubRepo`를 그 값(`owner@ID/repo@ID`)으로 업데이트한다 |
+| `plan`: `::error::central-params <키> unsafe-char` | 그 값(설정 파일 또는 같은 이름의 환경 변수)에 공백·따옴표·역슬래시·`=`·줄바꿈이 있다. 값을 고친다. 값은 로그에 나오지 않는다 |
+| `plan`: `central-params <키> bad-format` | 그 키의 형식이 다르다(`docs/CONFIG-VARIABLES.md` 키별 형식). 설정 파일 값은 그 표의 엄격한 형식(ARN 계정 자리는 `{CENTRAL_ACCOUNT_ID}`), 환경 변수 값은 `infra/aws/central.yaml`의 AllowedPattern에 맞아야 한다 |
+| `plan`: `central-params SSO_ALLOWED_DOMAINS config-var-only-key` | `config/dev.json`의 `values`에 회사 도메인을 넣었다. `pending`으로 되돌리고 GitHub 환경 변수로 넣는다 |
+| `plan`: `central-params CENTRAL_DEPLOY_ROLE_ARN deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 `arn:aws:iam::<계정 12자리>:role/<이름>` 모양이 아니다 |
+| `plan`: `central-params … config-unreadable` 또는 `schema-invalid` | 설정 파일이 깨졌다. 로컬에서 `node .github/scripts/check-config.mjs`로 위치를 본다 |
+| `plan`: `account-mismatch` | 자격 증명의 계정이 `CENTRAL_DEPLOY_ROLE_ARN`의 계정과 다르다. 변수 값을 확인한다. 변경 세트는 만들어지지 않았다 |
 | `plan`: `Check the central bus stack exists`에서 실패 | 버스 스택이 없거나 이름이 `alarmops-central-bus`가 아니다. 4-1의 1~2번 |
 | `plan`: 파라미터 `VercelOidcProviderArn` 형식 오류 | ARN이 `…:oidc-provider/oidc.vercel.com` 또는 `…:oidc-provider/oidc.vercel.com/<팀 슬러그>`로 끝나야 한다. 4-1의 4번 |
 | `plan`: `the Team provider path in VERCEL_OIDC_PROVIDER_ARN does not equal VERCEL_TEAM_SLUG` | Team 모드 공급자 ARN 끝의 슬러그와 `VERCEL_TEAM_SLUG`가 다르다. 둘 중 틀린 쪽을 고친다(4-1의 3번). 신뢰 정책은 바뀌지 않았다 |
@@ -1039,7 +1051,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
       - Slack id를 다른 값으로 바꾸면 확인이 풀린다(같은 값이면 유지). 되돌려도 확인은 돌아오지 않으니 다시 확인 표시한다.
    - 확인: **Settings › Users** 목록의 Staff·Active 행에 "No staff member linked"·"Linked staff member is deactivated" 경고가 없다. 가의 첫 조회에서 그 사람 행이 `email_verified = t`, `status = ACTIVE`이고(Slack DM을 받을 사람은 `slack = t`), 대체 수신을 받을 사람은 `role = ADMIN`이다. 8번의 sandbox가 풀리기 전이면 그 주소를 SES에도 인증해야 메일이 간다(8번).
 
-1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다.
+1. **경보 주제 구독(먼저).** 감시자 오류와 DB 연결 실패 경보는 SNS 주제(`AlarmTopicArn`)로 간다. 중앙 계정 서울에 SNS 주제를 만들고(DLQ 경보에 이미 쓰는 주제가 있으면 그것) 본인 메일로 **이메일 구독**한다(Slack·SES 구독은 안 된다: 감시자 자신이 그 경로를 보내기 때문). 받은 메일에서 구독을 확인한다. 수집 거절 경보 `alarmops-ingest-account-unmapped`(D-71)도 같은 `AlarmTopicArn`으로 간다.
    - 확인: SNS 구독 상태가 Confirmed. 주제 ARN이 `central` 환경의 `ALARM_TOPIC_ARN`에 있다(4-2 표). 없으면 넣고 `deploy-central`을 다시 실행한다.
    - preflight 스택의 `AlarmTopicName`에는 이 주제의 이름(ARN 맨 끝)을 넣는다(4-7).
 2. **Slack 앱 만들기·설치.** 1-3에서 정한, 그 워크스페이스에 앱을 설치할 수 있는 사람이 한다. Slack 화면이 바뀌어도 결과가 같도록 manifest로 만든다(12/10 화면 기준).
@@ -1376,6 +1388,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 연결 확인에서 EventForwarder가 계속 `WAITING FOR THE FIRST EVENT` | ① 아직 전달 대상 이벤트가 없었다: 7-4의 5번(`Monitoring=off` 태그). `Team=…` 같은 다른 키는 고객 쪽 규칙이 거른다. ② 그래도 안 되면 계정이 버스 허용 목록에 있는지, 스택의 `CentralEventBusArn`이 맞는지 본다 |
 | 알람은 울렸는데 인시던트가 안 열림 | ① 허용 목록에 들어가기 전의 이벤트다(설치~연결 확인 성공 사이): 허용 전 이벤트는 버려진다. 7-4의 5번으로 `acct-<12자리>`를 확인하고 알람 상태를 한 번 더 바꾼다. ② 틱이 멈췄다: 3-5의 4번으로 확인한다. ③ 수집이 거절했다(#338): 콘솔에 계정이 없거나(등록 직후 5분 안 포함) 비활성·연결 삭제 상태다. CloudWatch 지표 `AlarmOps/Ingest` `IngestAccountRejected`(reason별)와 수집 λ 로그 `ingest.account_rejected`를 본다. 7-1로 등록을 확인하고 5분 뒤 알람 상태를 한 번 더 바꾼다 |
 | 인시던트가 고객 이름 없이(미매핑) 열림 | #338 이전에 들어온 과거 행이다. 지금은 미등록 계정 이벤트가 인시던트를 열지 않는다(위 ③). 계정은 7-1로 등록한다 |
+| 경보 `alarmops-ingest-account-unmapped`가 울림(경보 주제 메일) | 등록되지 않은 계정의 알람이 수집에서 거절되고 있다(D-71, 원문은 남지 않아 되살릴 수 없다). 콘솔에서 IngestRejection(`account_unmapped`)의 계정 ID를 확인한다. 그 계정이 고객 계정이면 7-1로 등록하거나 계정 ID 오타·상태(비활성·연결 삭제)를 고친다. 7-1에서 등록한 계정이 아니라 예상하지 못한 계정이면 `bus-allowlist` `action=remove`(7-4의 5번)로 허용 목록에서 뺀다. 새로 등록한 계정은 "계정 없음" 캐시 때문에 최대 5분 거절되지만, 이 경보는 5분 합계 4개 중 3개(감지까지 약 15분 이상)라 그것만으로는 울리지 않는다. 등록을 고친 뒤 5분이 지나면 거절이 멈추고 경보는 OK로 돌아온다. 경보 주제 `AlarmTopicArn`이 비어 있으면 경보는 있어도 알림이 가지 않는다(5-2의 1번) |
 | 인시던트는 열렸는데 호출이 안 옴 | 5단계가 안 끝났거나, 그 고객의 호출 순서에 사람이 없다. 7-5 |
 | 태그를 붙였는데 알람이 안 생김 | 고객 스택의 `EnableAlarmWriter`가 `false`다. 고객이 `true`로 스택을 갱신한다. 그래도 안 되면 4-6 결과를 허브와 본다 |
 
