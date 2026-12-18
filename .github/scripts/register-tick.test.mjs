@@ -186,6 +186,92 @@ test('CONSOLE_ORIGIN that is not https://<host>: exit != 0, psql not run, summar
   }
 });
 
+test('CONSOLE_ORIGIN allowed forms (#325): lowercase https://<dotted host> reaches psql with the bare host', () => {
+  for (const [origin, host] of [
+    ['https://alarmops.example.com', 'alarmops.example.com'],
+    ['https://x-y.vercel.app', 'x-y.vercel.app'],
+    ['https://a1.b2.example.org', 'a1.b2.example.org'],
+  ]) {
+    const r = run(fresh(), good({ CONSOLE_ORIGIN: origin }));
+    assert.equal(r.status, 0, `${origin}: ${r.summary}`);
+    assert.equal(r.calls.length, 1, origin);
+    assert.ok(r.calls[0].args.includes(`console_host=${host}`), `${origin}: ${JSON.stringify(r.calls[0].args)}`);
+  }
+});
+
+test('CONSOLE_ORIGIN rejected forms (#325): exit != 0, psql not run, reason code printed, the value never printed', () => {
+  const bad = [
+    ['https://Alarmops.example.com', 'uppercase'],
+    ['https://alarmops.EXAMPLE.com', 'uppercase'],
+    ['https://alarmops.example.com/', 'path'],
+    ['https://alarmops.example.com/a/b', 'path'],
+    ['https://alarmops.example.com:443', 'port'],
+    ['https://alarmops.example.com:8443', 'port'],
+    ['https://alarmops.example.com?x=1', 'query'],
+    ['https://alarmops.example.com#frag', 'fragment'],
+    ['https://user@alarmops.example.com', 'userinfo'],
+    ['https://user:pw@alarmops.example.com', 'userinfo'],
+    ['https://alarmops.example.com@evil.example.net', 'userinfo'],
+    ['https://127.0.0.1', 'ip'],
+    ['https://10.1.2.3', 'ip'],
+    ['https://169.254.169.254', 'ip'],
+    ['https://[::1]', 'ip'],
+    ['https://[2001:db8::1]', 'ip'],
+    ['https://localhost', 'no_dot'],
+    ['https://intranet', 'no_dot'],
+    ['https://alarmops.example.com ', 'whitespace'],
+    [' https://alarmops.example.com', 'whitespace'],
+    ['https://alarmops .example.com', 'whitespace'],
+    ['https://alarmops.example.com\n', 'whitespace'],
+    ['https://alarmops.example.com\t', 'whitespace'],
+    ['https://alarmops.exa\u0007mple.com', 'whitespace'],
+    ['http://alarmops.example.com', 'scheme'],
+    ['ftp://alarmops.example.com', 'scheme'],
+    ['alarmops.example.com', 'scheme'],
+    ['https://.example.com', 'format'],
+    ['https://example..com', 'format'],
+    ['https://-a.example.com', 'format'],
+    ['https://example.com.', 'format'],
+  ];
+  for (const [value, code] of bad) {
+    const r = run(fresh(), good({ CONSOLE_ORIGIN: value }));
+    const label = JSON.stringify(value);
+    assert.notEqual(r.status, 0, label);
+    assert.equal(r.calls.length, 0, `psql was run for ${label}`);
+    assert.ok(r.summary.includes(`reason=${code}`), `${label}: expected reason=${code}: ${r.summary}`);
+    assert.ok(r.rest.some((l) => l.includes(`reason=${code}`)), `${label}: reason missing in the log`);
+    for (const out of [r.summary, ...r.rest]) {
+      assert.ok(!out.includes('alarmops.example.com') && !out.includes('evil.example.net') && !out.includes('127.0.0.1') && !out.includes('user:pw'), `${label}: value in output`);
+    }
+  }
+});
+
+test('CONSOLE_ORIGIN host longer than 253 characters: reason=too_long (#325)', () => {
+  const label = 'a'.repeat(63);
+  const value = `https://${label}.${label}.${label}.${label}.com`;
+  assert.ok(value.length - 'https://'.length > 253);
+  const r = run(fresh(), good({ CONSOLE_ORIGIN: value }));
+  assert.notEqual(r.status, 0);
+  assert.equal(r.calls.length, 0);
+  assert.ok(r.summary.includes('reason=too_long'), r.summary);
+  assert.ok(r.rest.some((l) => l.includes('reason=too_long')));
+  assert.ok(!r.summary.includes(label) && !r.stdout.includes(label), 'value in output');
+});
+
+test('CONSOLE_ORIGIN unset, blank or rejected: summary and log say the earlier registration stays and how to stop it (#325)', () => {
+  const stop = "select cron.unschedule('alarmops-tick')";
+  for (const value of [undefined, '', '   ', 'https://Bad.example.com', 'http://x.example.com', 'https://127.0.0.1']) {
+    const env = { DIRECT_URL: URL_WITH_PORT };
+    if (value !== undefined) env.CONSOLE_ORIGIN = value;
+    const r = run(fresh(), env);
+    const label = JSON.stringify(value);
+    assert.equal(r.calls.length, 0, label);
+    assert.ok(r.summary.includes(stop), `${label}: summary: ${r.summary}`);
+    assert.ok(r.summary.includes('earlier registration'), `${label}: summary: ${r.summary}`);
+    assert.ok(r.rest.some((l) => l.includes('earlier registration')), `${label}: log`);
+  }
+});
+
 test('psql exits 3 and prints the DB host and user on stderr: exit != 0, summary says migrations were applied and the tick was not registered, no psql sentence', () => {
   const sb = fresh();
   const r = run(sb, good({ FAKE_PSQL_EXIT: '3', FAKE_PSQL_STDERR: PSQL_STDERR }));
