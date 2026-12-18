@@ -76,11 +76,11 @@ test('workflow, lockfile, tsconfig changes run everything', () => {
   }
 });
 
-test('register-tick.mjs runs infra and db; tick-cron-guards.test.mjs runs db; docs/API-CONTRACT.md runs engine, test and db', () => {
+test('register-tick.mjs runs infra and db; tick-cron-guards.test.mjs runs db; docs/API-CONTRACT.md runs db, engine, infra and test', () => {
   assert.deepEqual(on(run(['.github/scripts/register-tick.mjs'])), ['db', 'infra']);
   assert.deepEqual(on(run(['.github/scripts/register-tick.test.mjs'])), ['db', 'infra']);
   assert.ok(on(run(['db/scripts/tick-cron-guards.test.mjs'])).includes('db'));
-  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['db', 'engine', 'test']);
+  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['db', 'engine', 'infra', 'test']); // + infra: test_identity_secrets_422.py (#422)
 });
 
 test('empty diff runs everything (fail-safe)', () => {
@@ -263,7 +263,7 @@ test('docs and root files read by tests turn on the jobs that run those tests', 
   assert.deepEqual(on(run(['docs/SETUP-SUPABASE.md'])), ['test']);          // db/scripts/demo-data.test.mjs (npm test)
   assert.deepEqual(on(run(['docs/GO-LIVE.md'])), ['infra', 'test']);        // infra tests + demo-data.test.mjs
   assert.deepEqual(on(run(['docs/decisions/DECISIONS.md'])), ['infra']);    // test_replica_check.py, test_pr_risk.py
-  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['db', 'engine', 'test']); // test_periodic_sync_repo_checks.py, db/scripts/test-tick-cron.mjs (test:db)
+  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['db', 'engine', 'infra', 'test']); // test_periodic_sync_repo_checks.py, db/scripts/test-tick-cron.mjs (test:db), infra/test/test_identity_secrets_422.py
   assert.deepEqual(on(run(['CLAUDE.md'])), ['infra']);                      // test_pr_risk.py
   assert.deepEqual(on(run(['.gitignore'])), ['infra']);                     // test_rehearsal_harness.py
 });
@@ -307,6 +307,15 @@ test('tools/claude-next turns on infra only (the infra job runs the hook tests)'
 
 test('.claude/hooks and .claude/tools changes include infra (they run everything: unmapped)', () => {
   for (const f of ['.claude/hooks/guard.mjs', '.claude/hooks/readonly-bash.mjs', '.claude/tools/mutate.mjs']) {
+    assert.ok(on(run([f])).includes('infra'), f);
+  }
+});
+
+// #422: infra/test/test_identity_secrets_422.py reads these docs, so a change to any of them must run the infra job.
+test('docs read by test_identity_secrets_422.py run the infra job', () => {
+  assert.deepEqual(on(run(['docs/SETUP-GOOGLE-SSO.md'])), ['infra']);
+  assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['db', 'engine', 'infra', 'test']);
+  for (const f of ['docs/GO-LIVE.md', 'docs/CONFIG-VARIABLES.md', 'docs/SETUP-VERCEL.md', 'docs/qa/rehearsal-e2e.md']) {
     assert.ok(on(run([f])).includes('infra'), f);
   }
 });
