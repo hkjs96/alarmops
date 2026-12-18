@@ -1428,7 +1428,7 @@ infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <�
 - 이 스택 자체에는 Deny를 더하지 않았다. 이미 허용이 없는 것에 Deny를 더하면 문서 JSON과 템플릿이 따로 노는 지점이 하나 늘 뿐이다. 예외는 이 스택이 만드는 버스 허용 목록 함수 묶음(역할 `AlarmOpsBusAllowlist`, 관리형 정책, 함수, 로그 그룹)이다. 함수 이름과 로그 그룹은 `LambdaFunctions`·`LogGroups`의 `alarmops-*` 허용에 걸리므로 `DenyBusAllowlistAnchor`가 정확한 ARN 6개를 조건 없이 거부한다(3-2, 3-3). 고객이 신뢰하는 중앙 역할 3개도 `DenyTrustAnchorRoles`가 정확한 ARN 3개를 거부한다(3-2, #135). 다만 `CentralStackName`·`BusStackName`이 서로 같거나 이 스택 이름(`alarmops-central-bootstrap`)이면 허용이 걸리므로 템플릿 Rules가 생성을 막는다.
 - 이 스택의 변경 세트 이름은 `samcli-deploy`로 시작하지 않게 한다(콘솔이 붙이는 기본 이름을 쓰면 된다). 배포 역할의 변경 세트 권한(`changeSet/samcli-deploy*/*`)에 걸리지 않게 하려는 것이다.
 - 스택을 올린 뒤(갱신 뒤에도) 두 역할의 신뢰 정책에서 `sub`가 `repo:<소유자>/<저장소>:environment:central`과 `…:central-bus` 정확히 하나씩이고 `*`가 없는지 IAM 콘솔에서 확인한다.
-- 이 스택은 사람이 같은 콘솔 절차로 갱신한다(변경 세트를 읽고 실행). 정책을 바꾸면 문서 JSON도 같이 고친다. **#135 PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번·7번).
+- 이 스택은 사람이 같은 콘솔 절차로 갱신한다(변경 세트를 읽고 실행). 정책을 바꾸면 문서 JSON도 같이 고친다. **#135 PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번·9번).
 - **H0: `DenyTrustAnchorRoles` 반영 갱신(이미 올린 스택, 1회).** 이 Deny는 템플릿에 들어간 것만으로는 계정에 없다. 사람이 갱신해야 적용된다.
   1. 어디서: 중앙 계정, CloudFormation 콘솔, 서울, SSO. 에이전트는 하지 않는다.
   2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 전부 이전 값. 이 H0는 PR-2b(#414) 병합 전에만 성립한다(병합 뒤에는 필수 파라미터 `VercelProjectName`이 생겨 "전부 이전 값"이 불가능하고 일반 업데이트가 실패한다).

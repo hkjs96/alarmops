@@ -644,6 +644,10 @@ http://localhost:3107/auth/dev-login?as=admin
         - H1 통과: 역할마다 `get-role` 파일과 `-trust.json`(신뢰 정책만)이 생겼고, 인라인 정책 이름마다 `get-role-policy` 파일이 있다(엔진 `engine`, RemediatorCaller `assume-customer-remediator`, Vercel `console`).
         - H1b 통과: **세 역할 모두 `DeletionPolicy: Retain`과 `UpdateReplacePolicy: Retain` 두 줄이 나온다(모두 6줄)**. 하나라도 빠졌거나 파일이 비어 있으면 **PR-3을 병합하지 않는다**(템플릿이 JSON으로 저장돼 `grep`이 못 찾는 경우는 `--output json`으로 다시 받아 눈으로 확인한다). 변경 세트로는 보이지 않고 central 적용이 자동이라 이 확인이 유일한 사전 관문이다. 결과를 PR-3 본문 체크리스트에 적는다.
      8. **PR-3 병합 뒤 deploy-central plan 승인 시점.** PR-3을 병합하면 deploy-central이 `alarmops-central`에 변경 세트를 만들고 `plan` 요약에서 멈춰 승인을 기다린다. **변경 세트가 `alarmops-central`의 `Remove` 3건(`CentralRole`, `RemediatorCallerRole`, `VercelConsoleRole`)뿐이어야 승인한다.** 다른 줄(`Modify`·`Replacement` 포함)이 하나라도 있으면 **승인하지 말고 멈추고 알린다**. 승인·성공 뒤에 아래 9번(IMPORT H2)으로 간다.
+        - H1을 이 판 이전 명령으로 했다면(`-trust.json`이 없다면) 아래 한 줄만 다시 실행한다(조회만, `P`·`D`는 위 H1과 같다).
+          ```bash
+          for n in AlarmOpsCentral-Engine AlarmOpsCentral-RemediatorCaller AlarmOpsCentral-VercelConsole; do aws iam get-role --role-name $n --query Role.AssumeRolePolicyDocument --profile $P > "$D/h1-$n-trust.json"; done
+          ```
      9. **IMPORT H2 절차(#135 PR-3 병합 → 위 8번 승인·deploy-central 성공 뒤, 한 번).** 목적: 역할 3개를 `alarmops-central-bootstrap` 스택으로 가져온다. 역할 이름·ARN·신뢰 정책이 그대로라 고객 스택과 Vercel 변수는 바뀌지 않는다.
         - **PR-3 배포 뒤 IMPORT 전 구간(고아 구간).** PR-3 배포가 끝나면 세 역할은 **어느 스택에도 속하지 않는다**(`alarmops-central`에서 빠졌고 `Retain`이라 역할은 남으며, bootstrap에는 아직 안 들어왔다). 역할은 그대로 동작하므로 엔진·콘솔·고객 신뢰는 영향이 없다. 이 구간에서 배포 역할은 H0의 `DenyTrustAnchorRoles` 때문에 역할을 바꾸거나 지울 수 없다. 이 구간에는 bootstrap 일반 업데이트도, `central.yaml`에서 이 역할을 다시 정의하는 변경도 하지 않는다. 실고객 연결 전에 IMPORT H2를 끝낸다.
         - 사전 확인(조회만).
@@ -681,7 +685,12 @@ http://localhost:3107/auth/dev-login?as=admin
           ```bash
           A=$(aws sts get-caller-identity --query Account --output text --profile $P | tr -d '\r')
           VP=$(aws cloudformation describe-stacks --stack-name alarmops-central --query "Stacks[0].Parameters[?ParameterKey=='VercelOidcProviderArn'].ParameterValue | [0]" --output text --profile $P --region $R | tr -d '\r')
-          python3 -I .github/scripts/check_trust_principals.py "$A" "$VP" AlarmOpsCentral-Engine="$D/h1-AlarmOpsCentral-Engine-trust.json" AlarmOpsCentral-RemediatorCaller="$D/h1-AlarmOpsCentral-RemediatorCaller-trust.json" AlarmOpsCentral-VercelConsole="$D/h1-AlarmOpsCentral-VercelConsole-trust.json"
+          # Windows Git Bash에는 python3가 없거나 Store 스텁일 수 있어 python도 찾는다. 인자는 상대 경로로 넘긴다(MSYS 경로 변환 회피).
+          PY=$(command -v python3 || command -v python)
+          REPO=$(pwd)
+          cd "$D"
+          "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=h1-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=h1-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=h1-AlarmOpsCentral-VercelConsole-trust.json
+          cd "$REPO"
           for pair in AlarmOpsCentral-Engine:engine AlarmOpsCentral-RemediatorCaller:assume-customer-remediator AlarmOpsCentral-VercelConsole:console; do
             aws iam get-role-policy --role-name ${pair%%:*} --policy-name ${pair##*:} --query 'PolicyDocument.Statement[].Sid' --output text --profile $P
           done
@@ -712,6 +721,8 @@ http://localhost:3107/auth/dev-login?as=admin
         - (a) 결과가 맞지 않을 때만: 변경 세트를 지우고 멈춘다.
           ```bash
           aws cloudformation delete-change-set --stack-name alarmops-central-bootstrap --change-set-name import-trust-roles --profile $P --region $R
+          aws s3 rm "s3://$B/h2-import/central-bootstrap.yaml" --profile $P --region $R
+          rm import-h2.json
           ```
         - (b) 결과가 맞을 때만: 실행하고 올린 템플릿과 목록 파일을 지운다.
           ```bash
