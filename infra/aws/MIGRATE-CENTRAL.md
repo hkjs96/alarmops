@@ -5,7 +5,7 @@
 - 고객은 스택을 **다시 설치하지 않는다.** 스택을 **업데이트**하고 파라미터만 바꾼다.
 - ExternalId는 그대로 쓴다. 고객 쪽 역할 ARN도 바뀌지 않는다.
 - 사람이 한다. AWS 콘솔과 본인 터미널 작업은 SSO·MFA로 한다. 에이전트에게 시키지 않는다.
-- 콘솔·`packages/api`·고객 스택에는 고정된 리전·파티션이 없다(#97). 다만 중앙 배포 워크플로(`deploy-central.yml`·`bus-allowlist.yml`의 `AWS_REGION`)와 `infra/scripts`(trust-change, rehearsal)는 서울 고정이라, 서울 밖으로 옮기려면 이것부터 바꾼다(#195). 새 중앙이 다른 리전·파티션이면 콘솔의 `ALARM_COMMANDS_QUEUE_URL`과 `AWS_PARTITION`을 함께 맞춘다(둘이 어긋나면 콘솔이 시작하지 않는다). 이 문서의 예시는 서울·`aws` 기준이다.
+- 콘솔·`packages/api`·고객 스택에는 고정된 리전·파티션이 없다(#97). 다만 중앙 배포 워크플로(`deploy-central.yml`·`bus-allowlist.yml`의 `AWS_REGION`)와 `infra/scripts`(rehearsal)는 서울 고정이라, 서울 밖으로 옮기려면 이것부터 바꾼다(#195). 새 중앙이 다른 리전·파티션이면 콘솔의 `ALARM_COMMANDS_QUEUE_URL`과 `AWS_PARTITION`을 함께 맞춘다(둘이 어긋나면 콘솔이 시작하지 않는다). 이 문서의 예시는 서울·`aws` 기준이다.
 - 참조: `docs/GO-LIVE.md` 4단계, `infra/aws/deploy-role-policy.md`, `infra/aws/README.md`, `infra/customer-stack/README.md`
 
 ## 한눈에 보기
@@ -280,7 +280,7 @@
 3. 해결됨(#97): `ROLE_RE`·`BUS_RE`가 세 파티션만 받는다(`BUS_RE`는 리전과 파티션도 맞춘다). 고객 스택의 역할 ARN 패턴은 #191에서 다룬다.
 4. (infra) `bus-allowlist`는 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 가리키는 한 계정의 버스만 바꾼다. 옛 버스에서 제거하려면 변수를 되돌려야 한다(2-5). 필요하면 대상을 고르는 입력을 만든다.
 5. (허브) D-58은 파라미터를 둘만 적었다. Remediator를 켠 고객은 `RemediatorCallerRoleArn`까지 셋이다(3-1). D-58 문구 보강 여부를 정한다.
-6. (infra) 중앙 배포 워크플로(`deploy-central.yml` 64행, `bus-allowlist.yml` 50행의 `AWS_REGION`)와 스크립트(`infra/scripts/trust-change.sh` 14행 `TC_REGION`, `rehearsal/common.sh` 7행, `rehearsal/install.sh`·`preflight.sh`의 버스 정규식, `setup-github-environments.sh` 37행 기본값), `deploy-role-policy.md`가 서울을 가정한다. 서울 밖으로 옮기기 전에 푼다(#195).
+6. (infra) 중앙 배포 워크플로(`deploy-central.yml` 64행, `bus-allowlist.yml` 50행의 `AWS_REGION`)와 스크립트(`rehearsal/common.sh` 7행, `rehearsal/install.sh`·`preflight.sh`의 버스 정규식, `setup-github-environments.sh` 37행 기본값), `deploy-role-policy.md`가 서울을 가정한다. 서울 밖으로 옮기기 전에 푼다(#195).
 
 ## 6. 되돌리기
 

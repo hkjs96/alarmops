@@ -71,7 +71,7 @@
 
 > **참고** Vercel 화면의 **Type**은 이제 **Config**(예전 Plain)/**Secret**(예전 Sensitive)이다. 배포 점검(`check-console-deploy-env.mjs`)은 Vercel이 내려 주는 값을 읽는다. Sensitive 값은 내려오지 않으므로, 점검해야 하는 `GOOGLE_CLIENT_ID`와 `SSO_ALLOWED_DOMAINS`는 Plain으로 둔다. 비밀 값(`GOOGLE_CLIENT_SECRET`)과 개인 주소는 Sensitive로 둔다. 비밀은 어느 경우에도 빌드에 전달되지 않는다.
 
-> **주의** 도메인에는 `*`, `*.mz.co.kr`, `@mz.co.kr`, 공백 섞인 값을 쓰지 않는다. 그런 항목은 무시되고(경고 로그), 유효한 항목이 하나도 없으면 로그인이 꺼진다. "모두 허용"은 없다.
+> **주의** 도메인에는 `*`, `*.example.test`, `@example.test`, 공백 섞인 값을 쓰지 않는다. 그런 항목은 무시되고(경고 로그), 유효한 항목이 하나도 없으면 로그인이 꺼진다. "모두 허용"은 없다.
 
 3. 값을 바꿨으면 다시 배포한다(GitHub Actions의 배포 워크플로).
    - 확인: 배포 점검 단계가 통과한다. `GOOGLE_CLIENT_ID is not set` 또는 `SSO_ALLOWED_DOMAINS is not set`이 나오면 1~2번을 다시 본다.
@@ -87,7 +87,7 @@
 
 ```sql
 INSERT INTO "User" ("id", "email", "name", "role", "status", "updatedAt")
-VALUES ('usr_' || substr(md5(random()::text), 1, 12), 'you@mz.co.kr', 'Your Name', 'ADMIN', 'ACTIVE', now());
+VALUES ('usr_' || substr(md5(random()::text), 1, 12), 'you@example.test', 'Your Name', 'ADMIN', 'ACTIVE', now());
 ```
 
    - 값: `email`은 Google 로그인에 쓰는 주소(대소문자 구분 없음), `customerId`는 **넣지 않는다**(비워 두면 MSP 직원).
@@ -151,4 +151,4 @@ VALUES ('usr_' || substr(md5(random()::text), 1, 12), 'you@mz.co.kr', 'Your Name
 | "Sign-in didn't complete. Try again." | 로그인 중간에 10분이 지났거나 쿠키가 막혔다 | 처음부터 다시 한다. 다른 사이트에서 열었다면 콘솔 주소로 직접 들어간다 |
 | 배포 점검 실패: `SSO_ALLOWED_DOMAINS …` | 값이 비었거나 `*`, 공백, `@` 항목이 있다 | 2단계 주의를 본다 |
 | 로그인 직후 `/login?ended=1` | 세션은 만들어졌지만 사용자가 비활성이 되었다 | 사용자 행 `status`를 확인한다 |
-| "This Google account can't sign in"인데 사용자 행과 허용 도메인이 있다 | 회사 별칭 도메인이다. 예: 메일은 `@megazone.com`이지만 Google 계정 주소는 `@mz.co.kr`이다. 콘솔은 Google이 돌려주는 주소로 찾는다 | Google 계정 화면에 보이는 주소로 `User.email`을 고친다: `UPDATE "User" SET "email"='<그 주소>' WHERE "email"='<넣었던 주소>';` (11/26 실제) |
+| "This Google account can't sign in"인데 사용자 행과 허용 도메인이 있다 | 회사 별칭 도메인이다. 예: 메일은 `@corp.example.test`이지만 Google 계정 주소는 `@example.test`이다. 콘솔은 Google이 돌려주는 주소로 찾는다 | Google 계정 화면에 보이는 주소로 `User.email`을 고친다: `UPDATE "User" SET "email"='<그 주소>' WHERE "email"='<넣었던 주소>';` (11/26 실제) |
