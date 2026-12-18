@@ -18,6 +18,16 @@ function run(files, env = { EVENT_NAME: 'pull_request' }) {
   assert.equal(r.status, 0, r.stderr);
   return Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split('=')));
 }
+function runRaw(files, env = { EVENT_NAME: 'pull_request' }) {
+  const r = spawnSync('bash', [script, '--stdin'], {
+    input: files.map((f) => `${f}\0`).join(''),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, ...env },
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  return { out: Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split('='))), err: r.stderr };
+}
 const on = (o) => Object.keys(o).filter((k) => o[k] === 'true' && k !== 'all' && k !== 'docs_only').sort();
 const ALL = ['db', 'e2e', 'e2e_live', 'engine', 'infra', 'test'];
 
@@ -87,8 +97,10 @@ test('empty diff runs everything (fail-safe)', () => {
   assert.deepEqual(on(run([])), ALL);
 });
 
+// [기존 기대 변경 #434] tools/docs-site/build.mjs used to be the unmapped example; it is now mapped to infra, so the
+// fail-safe is shown with a path that is mapped nowhere.
 test('unmapped path runs everything (fail-safe)', () => {
-  assert.deepEqual(on(run(['tools/docs-site/build.mjs'])), ALL);
+  assert.deepEqual(on(run(['newtopdir/x.txt'])), ALL);
 });
 
 test('workflow_dispatch and unknown events run everything', () => {
@@ -116,9 +128,13 @@ test('git diff failure runs everything', () => {
   assert.match(r.stdout, /^all=true$/m);
 });
 
-test('.claude outside worktrees is unmapped: runs everything', () => {
-  assert.deepEqual(on(run(['.claude/hooks/guard.mjs'])), ALL);
-  assert.deepEqual(on(run(['.claude/settings.json'])), ALL);
+// [기존 기대 변경 #434] the harness files below are now mapped to infra only; new .claude paths stay unmapped (next test).
+test('known .claude harness files turn on infra only', () => {
+  for (const f of ['.claude/agents/backend.md', '.claude/hooks/guard.mjs', '.claude/settings.json', '.claude/skills/spec-check/SKILL.md', '.claude/tools/mutate.mjs', '.claude/workflows/dev-process.js']) {
+    const o = run([f]);
+    assert.deepEqual(on(o), ['infra'], f);
+    assert.equal(o.all, 'false', f);
+  }
 });
 
 test('markdown inside an area follows the area rule', () => {
@@ -318,4 +334,84 @@ test('docs read by test_identity_secrets_422.py run the infra job', () => {
   for (const f of ['docs/GO-LIVE.md', 'docs/CONFIG-VARIABLES.md', 'docs/SETUP-VERCEL.md', 'docs/qa/rehearsal-e2e.md']) {
     assert.ok(on(run([f])).includes('infra'), f);
   }
+});
+
+// #434: paths that used to fall into the unmapped fail-safe but have a known owner.
+test('services/monitor files turn on db, infra and test', () => {
+  for (const f of ['services/monitor/src/repo.ts', 'services/monitor/test/pg/monitor.pg.test.ts', 'services/monitor/README.md', 'services/monitor/package.json']) {
+    const o = run([f]);
+    assert.deepEqual(on(o), ['db', 'infra', 'test'], f);
+    assert.equal(o.all, 'false', f);
+  }
+});
+
+test('services/monitor/tsconfig.json is a shared file: everything runs (shared rule wins)', () => {
+  const { out, err } = runRaw(['services/monitor/tsconfig.json']);
+  assert.match(err, /shared file changed/);
+  assert.equal(out.all, 'true');
+});
+
+test('tools/docs-site files turn on infra only', () => {
+  for (const f of ['tools/docs-site/build.mjs', 'tools/docs-site/package-lock.json']) {
+    assert.deepEqual(on(run([f])), ['infra'], f);
+  }
+});
+
+test('.github CODEOWNERS, dependabot and PR template turn on infra only', () => {
+  for (const f of ['.github/CODEOWNERS', '.github/dependabot.yml', '.github/pull_request_template.md']) {
+    assert.deepEqual(on(run([f])), ['infra'], f);
+  }
+});
+
+test('.claude/worktrees stays ignored: nothing runs, docs_only', () => {
+  const o = run(['.claude/worktrees/x/README.md']);
+  assert.deepEqual(on(o), []);
+  assert.equal(o.docs_only, 'true');
+});
+
+test('new .claude paths stay unmapped: everything runs', () => {
+  for (const f of ['.claude/newdir/x.md', '.claude/settings.local.json']) {
+    const o = run([f]);
+    assert.equal(o.all, 'true', f);
+    assert.deepEqual(on(o), ALL, f);
+  }
+});
+
+test('a new top-level directory reports exactly one unmapped line and runs everything', () => {
+  const { out, err } = runRaw(['newtopdir/x.txt']);
+  assert.equal(err, 'ci-changes: unmapped path: newtopdir/x.txt -> running everything\n');
+  assert.equal(out.all, 'true');
+  assert.deepEqual(on(out), ALL);
+});
+
+test('a new root file is unmapped: everything runs', () => {
+  const { out, err } = runRaw(['newrootfile.txt']);
+  assert.match(err, /unmapped path: newrootfile\.txt/);
+  assert.equal(out.all, 'true');
+});
+
+// Every tracked path must be judged: either a shared file (runs everything on purpose) or mapped. Shared files are found
+// by peeling them off one at a time from the stderr message, so the test does not copy the rule list.
+test('every tracked path is either shared or mapped (no unmapped fail-safe)', () => {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const ls = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  assert.equal(ls.status, 0, ls.stderr);
+  let rest = ls.stdout.split('\0').filter(Boolean);
+  const shared = [];
+  const unmapped = [];
+  const limit = rest.length;
+  for (let i = 0; i < limit; i++) {
+    const { err } = runRaw(rest);
+    const m = err.match(/shared file changed: (.+) -> running everything\n/) || err.match(/unmapped path: (.+) -> running everything\n/);
+    if (!m) break;
+    (err.includes('shared file changed') ? shared : unmapped).push(m[1]);
+    rest = rest.filter((f) => f !== m[1]);
+  }
+  assert.deepEqual(unmapped, [], 'tracked paths that match no rule');
+  assert.ok(rest.length > 0);
+  assert.ok(shared.includes('.github/workflows/ci.yml'), 'ci.yml is shared');
+  assert.ok(shared.includes('package.json'), 'package.json is shared');
+  const { out, err } = runRaw(rest);
+  assert.equal(out.all, 'false');
+  assert.ok(!err.includes('running everything'), err);
 });

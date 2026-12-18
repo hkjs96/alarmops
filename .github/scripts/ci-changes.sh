@@ -120,6 +120,12 @@ while IFS= read -r -d '' f; do
     infra/aws/*|infra/customer-stack/*) set_flags engine infra ;;
     infra/*) set_flags infra ;;
     .github/scripts/*) set_flags infra db ;;
+    # Paths that tests read but no area rule covers (#434). Sub-folders of .claude are named, so .claude/worktrees (ignored above),
+    # new .claude folders and .claude/settings.local.json stay unmapped (everything runs).
+    .claude/agents/*|.claude/hooks/*|.claude/skills/*|.claude/tools/*|.claude/workflows/*|.claude/settings.json) set_flags infra ;;  # test_pr_risk.py, ci-changes.test.mjs, harness-ci.test.mjs, tools/claude-next/test/hooks.test.mjs, mutate.test.mjs
+    services/monitor/*) set_flags test db infra ;;                        # npm test (vitest), test:sql (db job), store-sql staff-contact-auto.sql.test.ts imports src/repo.js, infra/test/test_central_monitor_watcher.py, test_identity_secrets_422.py
+    tools/docs-site/*) set_flags infra ;;                                 # ci-changes.test.mjs uses this path; CI has no docs-site build, so the wide side is chosen
+    .github/CODEOWNERS|.github/dependabot.yml|.github/pull_request_template.md) set_flags infra ;;  # infra/test/test_config_check_wiring.py (CODEOWNERS), test_ci_base.py (dependabot.yml); the template is read by no test
     */*) fail_safe "unmapped path: $f" ;;
     *.md) ;;  # root-level markdown (README.md, CLAUDE.md)
     *) fail_safe "unmapped path: $f" ;;
