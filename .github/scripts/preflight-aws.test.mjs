@@ -10,11 +10,9 @@
 //   The topic ARN is built from the sts account, ap-northeast-2 and TOPIC_NAME.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createHash } from 'node:crypto';
 import * as pf from './preflight-aws.mjs';
 
 const IDENT = 'sender@leak-corp.example';
-const IDENT_SHA = createHash('sha256').update(IDENT).digest('hex');
 const ACCOUNT = '123456789012';
 const TOPIC = 'my-custom-alarms';
 const LEAKS = ['db.leakhost-7f3a.supabase.co', 'leak_db_user_9x', 'LeakPassw0rd!zz', 'leak.person@leak-corp.example', '987654321098'];
@@ -45,7 +43,7 @@ async function run(env = {}, opts = {}) {
   const orig = process.stdout.write;
   process.stdout.write = (c) => { writes.push(String(c)); return true; };
   let res;
-  try { res = await pf.runAwsPreflight({ env: { CREDS_OUTCOME: 'success', TOPIC_NAME: TOPIC, SES_IDENTITY_SHA256: IDENT_SHA, ...env }, runner: f.runner }); } finally { process.stdout.write = orig; }
+  try { res = await pf.runAwsPreflight({ env: { CREDS_OUTCOME: 'success', TOPIC_NAME: TOPIC, SES_IDENTITY_SET: 'true', ...env }, runner: f.runner }); } finally { process.stdout.write = orig; }
   return { ...res, calls: f.calls, stdout: writes.join(''), item: (id) => res.items.find((i) => i.id === id) };
 }
 
@@ -143,15 +141,25 @@ test('sns: zero subscriptions, only pending, non-email are NG; one confirmed ema
   await ok('sns', { [k]: { Subscriptions: [{ Protocol: 'email', SubscriptionArn: 'PendingConfirmation' }, { Protocol: 'email', SubscriptionArn: 'arn:aws:sns:x:1:t:a' }] } });
 });
 
-test('ses: matching hash verified and enabled is OK; mismatch, unverified, disabled, no hash, bad hash are NG', async () => {
+// #424 security: the vars job no longer hands over a hash of the identity name (a public, unsalted hash of a company domain can be
+// guessed). The aws job (environment preflight, no access to the central secrets) only learns THAT an identity is configured and
+// checks that the account has a verified, sending-enabled identity in Seoul.
+test('ses: a configured identity and one verified, sending-enabled identity in the account is OK; the others are NG', async () => {
   const k = 'sesv2 list-email-identities';
   const id = (o) => ({ [k]: { EmailIdentities: [{ IdentityName: IDENT, VerificationStatus: 'SUCCESS', SendingEnabled: true, ...o }] } });
   await ok('ses', id({}));
-  await ng('ses', id({ IdentityName: 'other@leak-corp.example' }));
+  await ok('ses', id({ IdentityName: 'other@leak-corp.example' }));
+  await ok('ses', { [k]: { EmailIdentities: [{ IdentityName: 'a', VerificationStatus: 'PENDING', SendingEnabled: false }, { IdentityName: 'b', VerificationStatus: 'SUCCESS', SendingEnabled: true }] } });
   await ng('ses', { [k]: { EmailIdentities: [] } });
   await ng('ses', id({ VerificationStatus: 'PENDING' }));
   await ng('ses', id({ SendingEnabled: false }));
-  await ng('ses', id({}), { SES_IDENTITY_SHA256: '' });
-  await ng('ses', id({}), { SES_IDENTITY_SHA256: 'xyz' });
-  await ng('ses', id({}), { SES_IDENTITY_SHA256: createHash('sha256').update('different').digest('hex') });
+  await ng('ses', id({}), { SES_IDENTITY_SET: 'false' });
+  await ng('ses', id({}), { SES_IDENTITY_SET: '' });
+  await ng('ses', id({}), { SES_IDENTITY_SET: undefined });
+});
+
+test('ses: no identity name or hash reaches the summary', async () => {
+  const r = await run({ SES_IDENTITY_SHA256: 'a'.repeat(64) });
+  assert.ok(!r.summary.includes('leak-corp') && !r.summary.includes('a'.repeat(64)));
+  assert.ok(!r.stdout.includes('leak-corp'));
 });

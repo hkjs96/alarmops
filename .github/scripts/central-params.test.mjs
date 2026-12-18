@@ -62,14 +62,14 @@ const VERCEL_VALUES = {
   VERCEL_PROJECT_NAME: 'alarmops-console',
 };
 const CFG = { // config `values` entries and what the resolver must write for them
-  SES_IDENTITY_ARN: [`arn:aws:ses:ap-northeast-2:${PH}:identity/example.com`, `arn:aws:ses:ap-northeast-2:${ACCOUNT}:identity/example.com`],
-  SES_FROM_ADDRESS: ['noreply@example.com', 'noreply@example.com'],
   ALARM_TOPIC_ARN: [`arn:aws:sns:ap-northeast-2:${PH}:alarmops-alerts`, `arn:aws:sns:ap-northeast-2:${ACCOUNT}:alarmops-alerts`],
   CENTRAL_BUS_NAME: ['cfg-bus', 'cfg-bus'],
   DLQ_OPS_ROLE_ARN: [`arn:aws:iam::${PH}:role/alarmops-dlq-ops`, `arn:aws:iam::${ACCOUNT}:role/alarmops-dlq-ops`],
   REMEDIATION_EXECUTION: ['true', 'true'],
 };
 const SSO_VAR = 'example.com,example.org';
+// #424: SES keys come from secrets too, never from the file
+const SES_SECRETS = { SES_IDENTITY_ARN: `arn:aws:ses:ap-northeast-2:${ACCOUNT}:identity/example.com`, SES_FROM_ADDRESS: 'noreply@example.com' };
 
 // ---- samcli CfnParameterOverridesType, pattern 2 (`Key=value`), written out from its rules -----------------------------
 const PAIR = /(?:([A-Za-z0-9"]+)=("(?:\\.|[^"\\]+)*"|(?:\\.|[^ "\\]+)+))/g;
@@ -130,8 +130,8 @@ function expectFail(r, key, reason, leaks = []) {
 // ---- tests ---------------------------------------------------------------------------------------------------------
 test('every central parameter appears exactly once with the expected value (config values, placeholders replaced, SSO from the variable)', () => {
   const values = Object.fromEntries(Object.entries(CFG).map(([k, [v]]) => [k, v]));
-  const got = expectOk(resolve({ cfg: config({ values }), vars: { SSO_ALLOWED_DOMAINS: SSO_VAR } }));
-  const want = { ...VERCEL_VALUES, SSO_ALLOWED_DOMAINS: SSO_VAR, ...Object.fromEntries(Object.entries(CFG).map(([k, [, v]]) => [k, v])) };
+  const got = expectOk(resolve({ cfg: config({ values }), vars: { SSO_ALLOWED_DOMAINS: SSO_VAR, ...SES_SECRETS } }));
+  const want = { ...VERCEL_VALUES, SSO_ALLOWED_DOMAINS: SSO_VAR, ...SES_SECRETS, ...Object.fromEntries(Object.entries(CFG).map(([k, [, v]]) => [k, v])) };
   for (const k of KEYS) assert.equal(got.get(PARAM[k]), want[k], PARAM[k]);
 });
 
@@ -158,16 +158,16 @@ test('an off key becomes the closed value: REMEDIATION_EXECUTION=false (also whe
 
 test('config value and a non-empty VAR_ for the same key: the config value is used and a warning without values is printed', () => {
   const r = resolve({
-    cfg: config({ values: { CENTRAL_BUS_NAME: 'cfg-bus', SES_IDENTITY_ARN: CFG.SES_IDENTITY_ARN[0], SES_FROM_ADDRESS: 'noreply@example.com' } }),
-    vars: { CENTRAL_BUS_NAME: 'var-bus', SES_FROM_ADDRESS: 'alerts@example.com' },
+    cfg: config({ values: { CENTRAL_BUS_NAME: 'cfg-bus', REMEDIATION_EXECUTION: 'true' } }),
+    vars: { CENTRAL_BUS_NAME: 'var-bus', REMEDIATION_EXECUTION: 'false' },
   });
   const got = expectOk(r);
   assert.equal(got.get('CentralBusName'), 'cfg-bus');
-  assert.equal(got.get('SesFromAddress'), 'noreply@example.com');
+  assert.equal(got.get('RemediationExecution'), 'true');
   const lines = r.out.split('\n');
   assert.ok(lines.includes('::warning::central-params CENTRAL_BUS_NAME config-overrides-variable'), r.out);
-  assert.ok(lines.includes('::warning::central-params SES_FROM_ADDRESS config-overrides-secret'), r.out);
-  for (const s of ['cfg-bus', 'var-bus', 'alerts@example.com']) assert.ok(!r.out.includes(s), `${s} printed\n${r.out}`);
+  assert.ok(lines.includes('::warning::central-params REMEDIATION_EXECUTION config-overrides-variable'), r.out);
+  for (const s of ['cfg-bus', 'var-bus']) assert.ok(!r.out.includes(s), `${s} printed\n${r.out}`);
 });
 
 test('no warning when the variable is empty; a pending key takes the VAR_ value', () => {
@@ -234,5 +234,14 @@ test('a wrong CENTRAL_DEPLOY_ROLE_ARN fails with deploy-role-arn-format and prin
   const bad = ['', 'garbage-r1', 'arn:aws:iam::12345:role/x-r2', `arn:aws:iam::${ACCOUNT}:user/x-r3`, `arn:aws:sts::${ACCOUNT}:assumed-role/x-r4`];
   for (const role of bad) {
     expectFail(resolve({ cfg: config({ values }), role }), 'CENTRAL_DEPLOY_ROLE_ARN', 'deploy-role-arn-format', ['r1', 'r2', 'r3', 'r4', '12345']);
+  }
+});
+
+// #424 security: the repository is public, so none of the three company-domain keys may sit in config/*.json `values`.
+test('SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN and SES_FROM_ADDRESS in config values are refused (config-var-only-key), value not printed', () => {
+  const vals = { SSO_ALLOWED_DOMAINS: 'example.com', SES_IDENTITY_ARN: `arn:aws:ses:ap-northeast-2:${PH}:identity/example.com`, SES_FROM_ADDRESS: 'noreply@example.com' };
+  for (const [k, v] of Object.entries(vals)) {
+    const r = resolve({ cfg: config({ values: { [k]: v } }) });
+    expectFail(r, k, 'config-var-only-key', ['example.com']);
   }
 });

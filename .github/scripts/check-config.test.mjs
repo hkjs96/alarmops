@@ -639,3 +639,14 @@ test('--dir: a directory named x.json is an unexpected entry (exit 1, reason cod
   assert.ok(errorLines(r).some((l) => hasCode(l, 'unexpected-file')), `no unexpected-file line\n${r.out}`);
   assertFormat(r);
 });
+
+// ---- #424 security: the three company-domain keys never sit in the public config file (reason secret-only-key) --------------------------
+for (const [k, v] of [['SSO_ALLOWED_DOMAINS', 'example.com'], ['SES_IDENTITY_ARN', SES_ARN], ['SES_FROM_ADDRESS', 'noreply@example.com']]) {
+  test(`secret-only-key: ${k} in values is refused at its position, the value is not printed; pending is fine`, () => {
+    const r = check(cfg({ values: { [k]: v } }));
+    fail(r, k);
+    assert.ok(errorLines(r).some((l) => l.includes(`values.${k}`) && hasCode(l, 'secret-only-key')), r.out);
+    assert.ok(!r.out.includes(v), 'value printed');
+    ok(check(cfg()), 'all pending');
+  });
+}

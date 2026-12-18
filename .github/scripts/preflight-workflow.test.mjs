@@ -82,3 +82,31 @@ test('preflight.yml: secrets.* names are exactly the three company-domain keys p
   const names = [...new Set([...preflight.join('\n').matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]))].sort();
   assert.deepEqual(names, ['DEV_DATABASE_URL', 'DEV_DIRECT_URL', 'SES_FROM_ADDRESS', 'SES_IDENTITY_ARN', 'SSO_ALLOWED_DOMAINS']);
 });
+
+// ---- #424 security review: no hash of the SES identity in any output, and secrets.* only where intended ---------------------
+const stepOf = (lines, i) => { for (let j = i; j >= 0; j--) { const m = lines[j].match(/^\s*-\s+name:\s*(.*)$/); if (m) return m[1].trim(); } return null; };
+const secretsByStep = (lines) => {
+  const out = {};
+  lines.forEach((l, i) => { for (const m of l.matchAll(/secrets\.([A-Za-z0-9_]+)/g)) (out[stepOf(lines, i)] ??= []).push(m[1]); });
+  return out;
+};
+
+test('preflight.yml: no job output or env carries a hash or any value derived from the SES identity (ses_identity_set is a boolean)', () => {
+  const text = preflight.join('\n');
+  assert.ok(!/ses_identity_sha256|SES_IDENTITY_SHA256/i.test(text), 'the hash output is gone');
+  assert.ok(text.includes('ses_identity_set: ${{ steps.check.outputs.ses_identity_set }}'));
+  assert.ok(text.includes('SES_IDENTITY_SET: ${{ needs.vars.outputs.ses_identity_set }}'));
+});
+
+test('preflight.yml: secrets.* appear only in the central-variables check step (the three keys) and the two db steps', () => {
+  assert.deepEqual(secretsByStep(preflight), {
+    'Check the central variables': ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS'],
+    'Check the connection strings and hide them in the log': ['DEV_DATABASE_URL', 'DEV_DIRECT_URL'],
+    'Check the database (read only)': ['DEV_DATABASE_URL', 'DEV_DIRECT_URL'],
+  });
+});
+
+test('deploy-central.yml: secrets.* appear only in the plan step "Resolve central parameters" env', () => {
+  const lines = readFileSync(`${root}.github/workflows/deploy-central.yml`, 'utf8').split('\n');
+  assert.deepEqual(secretsByStep(lines), { 'Resolve central parameters': ['SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'SSO_ALLOWED_DOMAINS'] });
+});

@@ -3,7 +3,7 @@
 // Contract of .github/scripts/preflight-vars.mjs that these tests fix:
 //   export function checkVars(env)
 //        env: SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN, SES_FROM_ADDRESS, ALARM_TOPIC_ARN
-//        returns { exitCode, items: [{ id, ok, detail }], outputs: { topic_name, ses_identity_sha256 }, summary }
+//        returns { exitCode, items: [{ id, ok, detail }], outputs: { topic_name, ses_identity_set }, summary }
 //        item ids: the variable names
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -53,13 +53,16 @@ test('a malformed ALARM_TOPIC_ARN is NG', () => {
   }
 });
 
-test('outputs are exactly topic_name and a 64-hex ses_identity_sha256, with no account, region or address', () => {
+test('outputs are exactly topic_name and the boolean ses_identity_set: no hash, no value derived from the SES identity (#424 security)', () => {
   const r = pf.checkVars(GOOD);
-  assert.deepEqual(Object.keys(r.outputs).sort(), ['ses_identity_sha256', 'topic_name']);
+  assert.deepEqual(Object.keys(r.outputs).sort(), ['ses_identity_set', 'topic_name']);
   assert.equal(r.outputs.topic_name, 'alarmops-alarms');
-  assert.match(r.outputs.ses_identity_sha256, /^[0-9a-f]{64}$/);
+  assert.equal(r.outputs.ses_identity_set, 'true');
   const out = JSON.stringify(r.outputs);
   for (const s of [ACCOUNT, 'ap-northeast-2', 'example.test', 'arn:', '@']) assert.ok(!out.includes(s), s);
+  assert.ok(!/[0-9a-f]{32}/.test(out), 'no hash-like output');
+  assert.equal(pf.checkVars({ ...GOOD, SES_IDENTITY_ARN: '' }).outputs.ses_identity_set, 'false');
+  assert.equal(pf.checkVars({ ...GOOD, SES_IDENTITY_ARN: 'not-an-arn' }).outputs.ses_identity_set, 'false');
 });
 
 test('the summary does not print the values (account, address, domain)', () => {
@@ -109,9 +112,7 @@ test('no output holds a value: summary, details and outputs, with every flag and
   const r = pf.checkVars(env);
   const all = r.summary + JSON.stringify(r.items) + JSON.stringify(r.outputs);
   for (const v of ['example.test', 'alerts.example.test', 'alarms@', ACCOUNT, 'identity/']) assert.ok(!all.includes(v), v);
-  // ses_identity_sha256 is a hash, not the identity name (the name is the company domain)
-  assert.match(r.outputs.ses_identity_sha256, /^[0-9a-f]{64}$/);
-  assert.notEqual(r.outputs.ses_identity_sha256, 'alerts.example.test');
+  assert.ok(!('ses_identity_sha256' in r.outputs));
   const bad = pf.checkVars({ ...GOOD, SES_IDENTITY_ARN: 'zqarn-not-an-arn', SSO_ALLOWED_DOMAINS: 'zq sso', SES_FROM_ADDRESS: 'zqfrom' });
   assert.ok(!(bad.summary + JSON.stringify(bad.items)).includes('zq'));
 });
