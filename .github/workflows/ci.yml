@@ -23,7 +23,10 @@ name: ci
 #                                                  tools/vercel-cli/** -> infra, the offboard-account.command.json
 #                                                  fixtures (packages/api, alarm-engine) -> test + engine.
 #   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> engine, infra)
-#   .claude/** (not worktrees)                     everything (unmapped; includes infra, which runs the tools/claude-next hook tests)
+#   .claude/{agents,hooks,skills,tools,workflows}/**, .claude/settings.json   infra (#434; a new .claude folder or settings.local.json is unmapped -> everything)
+#   services/monitor/**                            test, db, infra
+#   tools/docs-site/**                             infra
+#   .github/CODEOWNERS, dependabot.yml, pull_request_template.md   infra
 #
 # Push to main uses the same table on the range since the last SUCCESSFUL ci run on main (ci_base.py), so a cancelled run's changes are
 # judged again by the next one; no successful run found -> everything.
