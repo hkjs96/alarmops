@@ -399,9 +399,10 @@ test('every tracked path is either shared or mapped (no unmapped fail-safe)', ()
   let rest = ls.stdout.split('\0').filter(Boolean);
   const shared = [];
   const unmapped = [];
-  for (let i = 0; i < 5000; i++) {
+  const limit = rest.length;
+  for (let i = 0; i < limit; i++) {
     const { err } = runRaw(rest);
-    const m = err.match(/shared file changed: (.+)\n/) || err.match(/unmapped path: (.+) -> running everything\n/);
+    const m = err.match(/shared file changed: (.+) -> running everything\n/) || err.match(/unmapped path: (.+) -> running everything\n/);
     if (!m) break;
     (err.includes('shared file changed') ? shared : unmapped).push(m[1]);
     rest = rest.filter((f) => f !== m[1]);
