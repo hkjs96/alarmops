@@ -870,7 +870,7 @@ SEV 등급 매핑과 점검 창 동작.
 
 - **결정**
   - **확정(사용자 결정, 11/18).**
-  - 콘솔 로그인(Google SSO)은 **허용 도메인**의 Google 계정만 받는다. 처음 값은 `mz.co.kr`, `megazone.com`.
+  - 콘솔 로그인(Google SSO)은 **허용 도메인**의 Google 계정만 받는다. 처음 값은 회사 도메인 두 개다(값은 저장소에 쓰지 않고 `central` 환경 비밀 `SSO_ALLOWED_DOMAINS`와 Vercel 설정에 둔다. D-69 보충(#422)·#426).
   - 허용 도메인은 코드에 박지 않고 설정으로 둔다. 사용자가 원할 때 재배포 없이(또는 설정 변경만으로) 추가·삭제할 수 있어야 한다.
   - 도메인과 별개로 **예외 주소 목록**을 둔다. 개발용 특이 케이스로 개발자 개인 Gmail 주소 하나를 허용한다. 주소 값은 저장소에 적지 않고 설정에만 둔다.
   - 위 울타리는 **MSP 직원**에게 적용한다. **고객사 사람(포털)** 은 울타리와 상관없이 아래 둘 중 하나로 들어온다.
@@ -1249,13 +1249,14 @@ D-60에서 쓰는 방식:
   - 인프라 출력은 중앙 스택 출력에서 콘솔 배포가 자동으로 받는다(#330 내용).
   - 비밀은 지금처럼 사람이 Secrets Manager나 Vercel Secret에 넣는다. 설정 파일에 비밀·개인 이메일·SSO 포털 주소를 넣지 않는다.
 - **분류표 요약** (#333 1부, 자세한 표는 `docs/CONFIG-VARIABLES.md`; 위 결정 내용은 바뀌지 않는다)
-  - GitHub 변수 12개 = 업무·환경 설정 7 + 부트스트랩 5. Vercel 변수 22개 = 비밀 6 + 인프라 출력 7 + 업무·환경 설정 9.
+  - GitHub 값 12개 = 업무·환경 설정 7 + 부트스트랩 5. #422부터 이 중 식별 값 5개는 `central` 환경 비밀이고 나머지 7개가 환경 변수다. Vercel 변수 22개 = 비밀 6 + 인프라 출력 7 + 업무·환경 설정 9.
   - 이름 기준으로 겹침(`SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`)을 빼면 31개, 이 중 설정 파일에 들어가는 업무·환경 설정은 13개.
   - Vercel OIDC 신뢰 정책 입력(`VERCEL_TEAM_SLUG`, `VERCEL_PROJECT_NAME`)은 부트스트랩으로 두고 설정 파일에 넣지 않는다(신뢰 정책 변경은 사람 단계).
   - 계정 ID는 설정 파일에 넣지 않고 `{CENTRAL_ACCOUNT_ID}` 자리표시자를 쓴다.
   - 1부(#333): 설정 파일·스키마 검사·CI. 2부(#391): 배포 연결. 2부 전까지 설정 파일은 배포에 쓰이지 않는다.
-  - 보충(#391): 회사 도메인(`SSO_ALLOWED_DOMAINS`)은 설정 파일에 넣지 않고 `pending`으로 둔다. central 배포는 이 값을 GitHub 환경 변수에서만 읽고, #412의 콘솔 연결도 `values`로 옮기지 않는다(사용자 결정 12/17).
+  - 보충(#391): 회사 도메인(`SSO_ALLOWED_DOMAINS`)은 설정 파일에 넣지 않고 `pending`으로 둔다. central 배포는 이 값을 GitHub `central` 환경에서만 읽고(#422부터 환경 비밀), #412의 콘솔 연결도 `values`로 옮기지 않는다(사용자 결정 12/17).
   - 보충(#422): 계정·도메인이 드러나는 다섯 식별 값(`VERCEL_TEAM_SLUG`, `VERCEL_OIDC_PROVIDER_ARN`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`, `SSO_ALLOWED_DOMAINS`)은 GitHub `central` 환경 변수가 아니라 환경 비밀에 둔다(변수는 Actions 로그에 마스킹되지 않고 찍힌다). 설정 파일 규칙은 그대로다(`SSO_ALLOWED_DOMAINS`는 여전히 설정 파일 금지).
+  - 보충(#426): preflight `aws` 작업은 `SES_IDENTITY_ARN`을 자기 `preflight` 환경 비밀(같은 값 사본)로 읽어 신원을 직접 비교한다. 식별 값에서 나온 해시 등 파생값은 작업 사이로 넘기지 않는다. `preflight` 환경은 Deployment branches를 `main`만 둔다(사용자 결정 12/18).
 - **바뀌는 것**: 배포 워크플로, `docs/SETUP-VERCEL.md`, GO-LIVE 4-2·4-5·5-2, D-09 개발 원칙 4번(개정 표시).
 - **확정일**: 12/14 (사용자 결정: "중앙 계정에서 콘솔을 위한 것 말고 나머지는 코드로 처리하는 방향". 이슈 #333)
 

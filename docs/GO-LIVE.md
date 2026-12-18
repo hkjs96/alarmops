@@ -77,7 +77,7 @@
    - 누가 답하나: 그 메일함을 열어 인증 메일을 누를 수 있는 사람.
 2. AWS 콘솔에서 중앙 계정, **서울(ap-northeast-2)** 리전의 SES를 열고 그 주소를 신원(identity)으로 등록해 인증한다.
    - 확인: SES의 신원 목록에서 그 주소가 인증됨으로 보인다.
-3. 그 신원의 ARN과 보내는 주소를 적어 둔다. 비밀이 아니다. 4-2에서 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`에 넣는다.
+3. 그 신원의 ARN과 보내는 주소를 적어 둔다. 계정·도메인이 드러나므로 비밀로 다룬다. 4-2에서 `central` 환경 비밀 `SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`에 넣는다.
    - ARN 모양: `arn:aws:ses:ap-northeast-2:<중앙 계정 ID>:identity/<주소 또는 도메인>`
    - 허브에 말할 것: "SES 주소 인증했다".
 
@@ -116,7 +116,7 @@
 배포된 콘솔에 로그인하는 방법은 Google SSO 하나뿐이다(개발용 로그인은 회사 PC의 `next dev`에서만 된다). 그래서 파일럿 전에 꼭 필요하다.
 
 1. 정해진 것(D-55)
-   - MSP 직원: 허용 도메인(`mz.co.kr`, `megazone.com`)이나 예외 주소이고, DB에 등록된 사용자.
+   - MSP 직원: 허용 도메인(`SSO_ALLOWED_DOMAINS`에 넣은 회사 도메인)이나 예외 주소이고, DB에 등록된 사용자.
    - 고객사 사람: ADMIN이 등록한 포털 사용자(기본), 또는 고객사에 등록한 로그인 도메인.
 2. 사람이 할 일: Google OAuth 클라이언트를 만들고 Vercel에 값을 넣는다. 순서는 `docs/SETUP-GOOGLE-SSO.md`에 있다(3-3, 3-4에서 한다).
 3. 허브에 말하지 않을 것: 클라이언트 비밀값.
