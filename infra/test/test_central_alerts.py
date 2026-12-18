@@ -60,6 +60,9 @@ def _intrinsic(n):
     return isinstance(n, dict) and len(n) == 1 and (next(iter(n)) in ("Ref", "Condition") or next(iter(n)).startswith("Fn::"))
 
 
+_NOVALUE = object()
+
+
 class Render:
     """Resolves Ref, Fn::Sub, Fn::If, Fn::Equals/Not/And/Or, Condition with parameter defaults (or overrides) for one region.
     References to resources and GetAtt become '<name>' placeholders."""
@@ -77,6 +80,8 @@ class Render:
         return self._cond[name]
 
     def ref(self, name: str) -> str:
+        if name == "AWS::NoValue":
+            return _NOVALUE  # [기존 기대 변경 아님: 렌더러 확장] #135 PR-2b: the trust-anchor roles use !If ... AWS::NoValue in statement lists
         if name in self.pseudo:
             return self.pseudo[name]
         if name in self.p:
@@ -100,6 +105,10 @@ class Render:
                 return any(self.x(i) for i in v)
             if k == "Fn::If":
                 return self.x(v[1] if self.cond(v[0]) else v[2])
+            if k == "Fn::Select":
+                return self.x(v[1])[int(self.x(v[0]))]
+            if k == "Fn::Split":
+                return self.x(v[1]).split(v[0])
             if k == "Fn::GetAtt":
                 return "<" + (v if isinstance(v, str) else ".".join(v)) + ">"
             if k == "Fn::Join":
@@ -109,9 +118,9 @@ class Render:
                 return re.sub(r"\$\{([^}]+)\}", lambda m: str(local[m.group(1)]) if m.group(1) in local else self.ref(m.group(1)), tmpl)
             raise ValueError(f"unsupported intrinsic {k}")
         if isinstance(n, dict):
-            return {k: self.x(v) for k, v in n.items()}
+            return {k: w for k, w in ((k, self.x(v)) for k, v in n.items()) if w is not _NOVALUE}
         if isinstance(n, list):
-            return [self.x(v) for v in n]
+            return [w for w in (self.x(v) for v in n) if w is not _NOVALUE]
         return n
 
     def resources(self, rtype: str | None = None) -> dict:

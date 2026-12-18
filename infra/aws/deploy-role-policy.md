@@ -1355,16 +1355,18 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
 ### 5-2. 콘솔 클릭 순서
 
 1. CloudFormation → 스택 → **스택 생성** → 새 리소스 사용(표준).
-2. 템플릿 지정: **템플릿 파일 업로드** → 저장소의 `infra/aws/central-bootstrap.yaml`(약 43KB).
+2. 템플릿 지정: **템플릿 파일 업로드** → 저장소의 `infra/aws/central-bootstrap.yaml`(약 54KB). **#135 PR-2b 병합 뒤**: 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. 이미 운영 중인 계정의 다음 적용은 IMPORT H2뿐이다(`docs/GO-LIVE.md` 4-1 H0 6번).
 3. 스택 이름: 정확히 `alarmops-central-bootstrap`.
 4. 파라미터. 대부분 기본값 그대로 둔다.
    - `GitHubOidcProviderArn`: 이 계정에 `token.actions.githubusercontent.com` 공급자가 **이미 있으면** IAM → 자격 증명 공급자에서 ARN을 복사해 붙인다. 없으면 비워 둔다(스택이 만든다). 공급자는 계정에 하나뿐이라 있는데 비워 두면 생성이 실패하고 스택이 롤백된다(피해는 없다).
-   - `VercelOidcProviderArn`: `oidc.vercel.com` 공급자가 이미 있으면 ARN을, 없으면 비운다. 비우면 `VercelTeamSlug`가 필수다(Rules가 막는다).
-   - `VercelTeamSlug`: Vercel 팀 슬러그(소문자·숫자·하이픈, 1~63자). 새 공급자의 대상(aud)이 `https://vercel.com/<슬러그>`가 된다.
+   - `VercelOidcProviderArn`: `oidc.vercel.com` 공급자가 이미 있으면 ARN을, 없으면 비운다.
+   - `VercelTeamSlug`: **항상 필수**(Rules가 막는다). Vercel 팀 슬러그(소문자·숫자·하이픈, 1~63자). 공급자의 대상(aud)과 Vercel 역할 신뢰의 `aud`가 `https://vercel.com/<슬러그>`가 된다.
+   - `VercelProjectName`: **필수, 기본값 없음**(#135 PR-2b). Vercel 프로젝트 이름. Vercel 역할 신뢰의 `sub`에 들어가며 `alarmops-central`의 같은 파라미터와 같은 값이다.
+   - `SesIdentityArn`·`SesFromAddress`: 함께 넣거나 함께 비운다(Rules). `EngineDbSecretName`·`RemediationExecution`: 기본값, `alarmops-central`과 같은 값이어야 한다.
    - `SamArtifactBucketName`: 버킷이 이미 있으면 그 이름을, 없으면 비운다(스택이 `alarmops-central-artifacts-<계정 ID>`를 만든다).
    - `GitHubRepo`: 기본 `hkjs96@75015048/alarmops@1451138684`(GitHub가 보내는 sub 형식 그대로, 불변 ID 포함).
    - `BusAllowlistDenyAccountIds`(D-68): 비워 둔다. 중앙 계정은 항상 버스 허용 목록 추가·제거가 거부되고(`DENIED_ACCOUNT`), 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다. 거부 목록 계정을 빼려면 수동 `bus-allowlist` `action=remove`를 쓴다.
-   - `CentralStackName`·`BusStackName`·`BusName`·`ResourcePrefix`·`PermissionsBoundaryName`: 기본값. `central.yaml`·`central-bus.yaml`에서 이름을 바꾼 경우에만 같이 바꾼다.
+   - `CentralStackName`·`BusStackName`·`BusName`·`ResourcePrefix`·`PermissionsBoundaryName`: 기본값(`ResourcePrefix`·`PermissionsBoundaryName`은 `alarmops-central`과 같아야 한다). `central.yaml`·`central-bus.yaml`에서 이름을 바꾼 경우에만 같이 바꾼다.
 5. 스택 옵션: **종료 방지(Termination protection)를 켠다.** 실수로 지우는 것을 막는다.
 6. 검토 화면 맨 아래 **IAM 승인 체크**(위 `CAPABILITY_NAMED_IAM`)를 켜고 **스택 생성**.
 7. 상태가 `CREATE_COMPLETE`가 되면 **출력** 탭을 연다.
@@ -1426,10 +1428,10 @@ infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <�
 - 이 스택 자체에는 Deny를 더하지 않았다. 이미 허용이 없는 것에 Deny를 더하면 문서 JSON과 템플릿이 따로 노는 지점이 하나 늘 뿐이다. 예외는 이 스택이 만드는 버스 허용 목록 함수 묶음(역할 `AlarmOpsBusAllowlist`, 관리형 정책, 함수, 로그 그룹)이다. 함수 이름과 로그 그룹은 `LambdaFunctions`·`LogGroups`의 `alarmops-*` 허용에 걸리므로 `DenyBusAllowlistAnchor`가 정확한 ARN 6개를 조건 없이 거부한다(3-2, 3-3). 고객이 신뢰하는 중앙 역할 3개도 `DenyTrustAnchorRoles`가 정확한 ARN 3개를 거부한다(3-2, #135). 다만 `CentralStackName`·`BusStackName`이 서로 같거나 이 스택 이름(`alarmops-central-bootstrap`)이면 허용이 걸리므로 템플릿 Rules가 생성을 막는다.
 - 이 스택의 변경 세트 이름은 `samcli-deploy`로 시작하지 않게 한다(콘솔이 붙이는 기본 이름을 쓰면 된다). 배포 역할의 변경 세트 권한(`changeSet/samcli-deploy*/*`)에 걸리지 않게 하려는 것이다.
 - 스택을 올린 뒤(갱신 뒤에도) 두 역할의 신뢰 정책에서 `sub`가 `repo:<소유자>/<저장소>:environment:central`과 `…:central-bus` 정확히 하나씩이고 `*`가 없는지 IAM 콘솔에서 확인한다.
-- 이 스택은 사람이 같은 콘솔 절차로 갱신한다(변경 세트를 읽고 실행). 정책을 바꾸면 문서 JSON도 같이 고친다.
+- 이 스택은 사람이 같은 콘솔 절차로 갱신한다(변경 세트를 읽고 실행). 정책을 바꾸면 문서 JSON도 같이 고친다. **#135 PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번·7번).
 - **H0: `DenyTrustAnchorRoles` 반영 갱신(이미 올린 스택, 1회).** 이 Deny는 템플릿에 들어간 것만으로는 계정에 없다. 사람이 갱신해야 적용된다.
   1. 어디서: 중앙 계정, CloudFormation 콘솔, 서울, SSO. 에이전트는 하지 않는다.
-  2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 전부 이전 값.
+  2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 전부 이전 값. 이 H0는 PR-2b(#414) 병합 전에만 성립한다(병합 뒤에는 필수 파라미터 `VercelProjectName`이 생겨 "전부 이전 값"이 불가능하고 일반 업데이트가 실패한다).
   3. 변경 세트에 `AlarmOpsDeployCentral-Iam` 관리형 정책의 `Modify` 한 건만 있고 `Replacement`가 `False`인지 읽는다. 다른 줄이 있거나 `Replacement`가 `True`이면 실행하지 말고 변경 세트를 삭제한다.
   4. 실행 뒤 증거(조회만, 사람이 SSO 세션에서):
      ```bash
