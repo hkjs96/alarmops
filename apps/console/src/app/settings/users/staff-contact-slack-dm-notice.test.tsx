@@ -45,7 +45,7 @@ describe("Create and link: the notice after a success", () => {
   it("e-mail not verified: the old words unchanged, and no Slack DM sentence (no attempt is made)", async () => {
     h.create.mockResolvedValue({ ok: true, data: { contactId: "ct_new", emailVerified: false } });
     mount(); createFromRobin();
-    await waitFor(() => expect(screen.getByTestId("us-result")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("us-result").textContent).toContain("E-mail not verified yet"));
     const t = screen.getByTestId("us-result").textContent!;
     expect(t).toContain("Robin Operator is now on People as a staff member and this sign-in acts as them. E-mail not verified yet. Next: confirm the e-mail on People (Mark e-mail verified…) so they receive summary copies.");
     expect(t).not.toMatch(/\bDM\b/);
