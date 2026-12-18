@@ -207,9 +207,8 @@ Conditions:
   # D-58: the three ARN parameters must belong to THIS account (field 4 of the ARN), whatever the account type.
   # The ":::::" padding keeps index 4 present when a parameter is empty: CloudFormation evaluates every Fn::Select
   # (no short-circuit in !And), and Select on a missing index fails the whole change set.
-  # No Organizations feature is involved. A foreign SES identity or DLQ role is ignored (grants nothing); a foreign
-  # Vercel OIDC provider leaves the trust statement without a Principal, so the role cannot be created.
-  VercelProviderInThisAccount: !Equals [!Select [4, !Split [":", !Join ["", [!Ref VercelOidcProviderArn, ":::::"]]]], !Ref "AWS::AccountId"]
+  # No Organizations feature is involved. A foreign SES identity or DLQ role is ignored (grants nothing).
+  # (The Vercel OIDC provider check moved with the trust-anchor roles to central-bootstrap.yaml, #135.)
   HasSes: !And
     - !Not [!Equals [!Ref SesIdentityArn, ""]]
     - !Equals [!Select [4, !Split [":", !Join ["", [!Ref SesIdentityArn, ":::::"]]]], !Ref "AWS::AccountId"]
@@ -267,7 +266,6 @@ Resources:
 
   CommandsDlqPolicy:
     Type: AWS::SQS::QueuePolicy
-    DependsOn: [CentralRole]
     Properties:
       Queues: [!Ref CommandsDlq]
       PolicyDocument:
@@ -389,11 +387,10 @@ Resources:
   #  - the only Allow for events.amazonaws.com is bound to exactly 3 rule ARNs (ArnEquals aws:SourceArn): the tag-event
   #    rule on the central bus and the two periodic-sync schedule rules on the default bus. No Principal "*" in any
   #    Allow, no aws:SourceAccount-only condition.
-  #  - DenySendFromOthers: both ArnNotEquals must hold (AND) for the Deny to apply, so the console role, CentralRole
-  #    (the engine sends fan-out children and deferred copies back) and those three rules are the only senders.
+  #  - DenySendFromOthers: both ArnNotEquals must hold (AND) for the Deny to apply, so the console role, CentralRole (AlarmOpsCentral-Engine,
+  #    defined in central-bootstrap.yaml since #135; the engine sends fan-out children and deferred copies back) and those three rules are the only senders.
   CommandsQueuePolicy:
     Type: AWS::SQS::QueuePolicy
-    DependsOn: [CentralRole, VercelConsoleRole]
     Properties:
       Queues: [!Ref CommandsQueue]
       PolicyDocument:
@@ -621,153 +618,10 @@ Resources:
             MaximumEventAgeInSeconds: 3600
 
   # ================================================================ roles
-  # CentralRole: the ONE role customer stacks trust (their CentralRoleArn parameter). It is also the alarm-engine
-  # Lambda's execution role, so the identity that assumes customer roles is the code that holds the DB secret and
-  # the queue (decision: single role; see infra/aws/README.md).
-  #  - sts:AssumeRole only on AlarmOps-* roles in any account; the customer side requires sts:ExternalId.
-  #  - Explicit Deny on AlarmOps-Remediator: stopping/deleting goes only through RemediatorCallerRole (D-15).
-  CentralRole:
-    Type: AWS::IAM::Role
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
-      RoleName: AlarmOpsCentral-Engine
-      Description: Alarm engine; the role customers trust. Assumes customer AlarmOps-* roles with ExternalId.
-      MaxSessionDuration: 3600
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: { Service: lambda.amazonaws.com }
-            Action: sts:AssumeRole
-            Condition:
-              StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" }
-      Policies:
-        - PolicyName: engine
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: AssumeCustomerRoles
-                Effect: Allow
-                Action: sts:AssumeRole
-                Resource: !Sub "arn:${AWS::Partition}:iam::*:role/AlarmOps-*"
-                # Never assume without an ExternalId (D-07); the customer side additionally checks its value.
-                Condition:
-                  "Null": { "sts:ExternalId": "false" }
-              - Sid: NeverAssumeCustomerRemediator
-                Effect: Deny
-                Action: sts:AssumeRole
-                Resource: !Sub "arn:${AWS::Partition}:iam::*:role/AlarmOps-Remediator"
-              # D-15: only exists while RemediationExecution is "true", so the default (false) is enforced by IAM.
-              # The Deny above is a guardrail; the Slack approval itself is enforced in the backend code.
-              - !If
-                - RemediationEnabled
-                - Sid: AssumeRemediatorCaller
-                  Effect: Allow
-                  Action: sts:AssumeRole
-                  Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-RemediatorCaller"
-                - !Ref AWS::NoValue
-              - Sid: ConsumeAlarmCommands
-                Effect: Allow
-                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
-                Resource: !GetAtt CommandsQueue.Arn
-              # #123: fan-out children and deferred copies go back to the same queue (the only send right added).
-              - Sid: SendSyncCommands
-                Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !GetAtt CommandsQueue.Arn
-              - Sid: ReadEngineDbSecret
-                Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !Ref EngineDbSecret
-              - Sid: Logs
-                Effect: Allow
-                Action: [logs:CreateLogStream, logs:PutLogEvents]
-                Resource: !Sub "${EngineLogGroup.Arn}:*"
-              # D-68: the one right to the bus allow list. The function itself (central-bootstrap.yaml) edits the bus policy;
-              # this role gets no events: right and cannot assume the function's role (AlarmOpsBusAllowlist is not AlarmOps-*).
-              - Sid: InvokeBusAllowlist
-                Effect: Allow
-                Action: lambda:InvokeFunction
-                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-bus-allowlist"
-
-  # Second central identity, only for approved remediations (customer RemediatorCallerRoleArn). Reachable only from
-  # CentralRole; carries no queue, secret or discovery rights. Customers' AlarmOps-Remediator still requires ExternalId.
-  RemediatorCallerRole:
-    Type: AWS::IAM::Role
-    # The trust statement names CentralRole by literal ARN (no implicit dependency), so the order is stated here.
-    DependsOn: [CentralRole]
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
-      RoleName: AlarmOpsCentral-RemediatorCaller
-      Description: Assumed by the engine only to run a Slack-approved remediation in a customer account.
-      MaxSessionDuration: 3600
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine" }
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: assume-customer-remediator
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: sts:AssumeRole
-                Resource: !Sub "arn:${AWS::Partition}:iam::*:role/AlarmOps-Remediator"
-                Condition:
-                  "Null": { "sts:ExternalId": "false" }
-
-  # Vercel console (D-49): web identity from the Vercel OIDC provider, pinned to this team's aud and to the
-  # production environment of this one project. Permission: sqs:SendMessage on alarm-commands, GetSecretValue on the Slack bot token secret only (D-66), + optional SES (D-52).
-  VercelConsoleRole:
-    Type: AWS::IAM::Role
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${PermissionsBoundaryName}"
-      RoleName: AlarmOpsCentral-VercelConsole
-      Description: Vercel console (production) sends alarm commands + GetSecretValue on the Slack bot token secret (D-66). Nothing else.
-      MaxSessionDuration: 3600
-      # Condition keys are "<provider path>:aud|sub": oidc.vercel.com (Global) or oidc.vercel.com/<team> (Team issuer).
-      # CloudFormation cannot compute map keys, so the document is a JSON string (Sub) with the prefix taken from the provider ARN.
-      # Without a provider in this account the Principal is empty, which IAM rejects: nobody can assume the role.
-      AssumeRolePolicyDocument: !If
-        - VercelProviderInThisAccount
-        - !Sub
-          - |
-            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"${VercelOidcProviderArn}"},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"${OidcKeyPrefix}:aud":"https://vercel.com/${VercelTeamSlug}","${OidcKeyPrefix}:sub":"owner:${VercelTeamSlug}:project:${VercelProjectName}:environment:production"}}}]}
-          - OidcKeyPrefix: !Select [1, !Split ["oidc-provider/", !Ref VercelOidcProviderArn]]
-        - !Sub
-          - |
-            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"${OidcKeyPrefix}:aud":"https://vercel.com/${VercelTeamSlug}","${OidcKeyPrefix}:sub":"owner:${VercelTeamSlug}:project:${VercelProjectName}:environment:production"}}}]}
-          - OidcKeyPrefix: !Select [1, !Split ["oidc-provider/", !Ref VercelOidcProviderArn]]
-      Policies:
-        - PolicyName: console
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: SendAlarmCommands
-                Effect: Allow
-                Action: sqs:SendMessage
-                Resource: !GetAtt CommandsQueue.Arn
-              - Sid: ReadSlackBotToken
-                Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !Ref SlackBotTokenSecret
-              - !If
-                - HasSes
-                - Sid: SendEmailFromVerifiedIdentity
-                  Effect: Allow
-                  Action: ses:SendEmail
-                  Resource: !Ref SesIdentityArn
-                  Condition:
-                    StringEquals: { "ses:FromAddress": !Ref SesFromAddress }
-                - !Ref AWS::NoValue
+  # The three trust-anchor roles (AlarmOpsCentral-Engine, -RemediatorCaller, -VercelConsole) are NOT in this template
+  # (#135): they belong to the alarmops-central-bootstrap stack, which the deploy role cannot edit (DenyTrustAnchorRoles).
+  # This template only names them by literal ARN (AlarmEngineFunction.Role, the queue policies, the outputs below),
+  # so bootstrap must exist first (D-58 order) and the role names here must equal the ones there (tested).
 
   # ================================================================ log groups
   EngineLogGroup:
@@ -803,7 +657,6 @@ Resources:
   # ================================================================ alarm engine
   AlarmEngineFunction:
     Type: AWS::Serverless::Function
-    DependsOn: [CentralRole]
     Properties:
       FunctionName: !Sub "${ResourcePrefix}-alarm-engine"
       CodeUri: ../../services/alarm-engine/build/

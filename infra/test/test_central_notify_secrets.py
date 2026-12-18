@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 CENTRAL = Path(__file__).resolve().parents[1] / "aws" / "central.yaml"
+BOOTSTRAP = Path(__file__).resolve().parents[1] / "aws" / "central-bootstrap.yaml"
 
 
 def _load(path: Path) -> dict:
@@ -33,11 +34,13 @@ def _load(path: Path) -> dict:
 
 T = _load(CENTRAL)
 RES = T["Resources"]
+# [기존 기대 변경] #135 PR-3: VercelConsoleRole left central.yaml; the role is read from central-bootstrap.yaml now.
+BRES = _load(BOOTSTRAP)["Resources"]
 
 
 def vercel_statements() -> list[dict]:
     out = []
-    for p in RES["VercelConsoleRole"]["Properties"]["Policies"]:
+    for p in BRES["VercelConsoleRole"]["Properties"]["Policies"]:
         for s in p["PolicyDocument"]["Statement"]:
             if isinstance(s, dict) and "Fn::If" in s:
                 s = s["Fn::If"][1]
@@ -76,7 +79,7 @@ class Secrets(unittest.TestCase):
             self.assertIsNone(re.fullmatch(pat, bad), bad)
 
     def test_vercel_role_description_names_the_read(self):
-        d = RES["VercelConsoleRole"]["Properties"]["Description"]
+        d = BRES["VercelConsoleRole"]["Properties"]["Description"]
         self.assertIn("Slack bot token secret", d)
         self.assertIn("D-66", d)
 
@@ -99,7 +102,8 @@ class VercelRole(unittest.TestCase):
         s = reads[0]
         self.assertEqual(s["Effect"], "Allow")
         self.assertEqual(as_list(s["Action"]), ["secretsmanager:GetSecretValue"])
-        self.assertEqual(s["Resource"], {"Ref": "SlackBotTokenSecret"})
+        # bootstrap cannot Ref a central secret: ARN assembled from the secret's fixed name (suffix is 6 random chars)
+        self.assertEqual(s["Resource"], {"Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:" + RES["SlackBotTokenSecret"]["Properties"]["Name"] + "-??????"})
         self.assertNotIn("Condition", s)
 
     def test_no_wildcards(self):

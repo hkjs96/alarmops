@@ -263,11 +263,16 @@ class ReaderCollectorAdditions(unittest.TestCase):
 C = _load(ROOT / "aws" / "central.yaml")
 CR = C["Resources"]
 BOOT = _load(ROOT / "aws" / "central-bootstrap.yaml")
+# [기존 기대 변경] #135 PR-3: CentralRole, RemediatorCallerRole and VercelConsoleRole left central.yaml. They are read from
+# central-bootstrap.yaml (same logical IDs) by the tests below; the references that pointed into central resources are
+# ARNs assembled from the stack-independent names there. Equality with the roles as they were live: see
+# test_central_bootstrap_import_roles.py (stored fixture of central.yaml 64b6ea1).
+BR = BOOT["Resources"]
 
 
 def c_statements(role: str) -> list[dict]:
     out = []
-    for p in CR[role]["Properties"]["Policies"]:
+    for p in BR[role]["Properties"]["Policies"]:
         out.extend(x for x in p["PolicyDocument"]["Statement"] if isinstance(x, dict) and "Effect" in x)
     return out
 
@@ -275,7 +280,7 @@ def c_statements(role: str) -> list[dict]:
 def c_all_statements(role: str) -> list[dict]:
     """Like c_statements but also returns the branches of Fn::If entries."""
     out = []
-    for p in CR[role]["Properties"]["Policies"]:
+    for p in BR[role]["Properties"]["Policies"]:
         for x in p["PolicyDocument"]["Statement"]:
             if "Fn::If" in x:
                 out.extend(b for b in x["Fn::If"][1:] if isinstance(b, dict) and "Effect" in b)
@@ -320,8 +325,8 @@ class CentralTemplate(unittest.TestCase):
 
     def test_central_role_trust_is_lambda_service_and_session_one_hour(self):
         for role in ("CentralRole", "RemediatorCallerRole", "VercelConsoleRole"):
-            self.assertLessEqual(CR[role]["Properties"]["MaxSessionDuration"], 3600)
-        (st,) = CR["CentralRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+            self.assertLessEqual(BR[role]["Properties"]["MaxSessionDuration"], 3600)
+        (st,) = BR["CentralRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
         self.assertEqual(st["Principal"], {"Service": "lambda.amazonaws.com"})
         self.assertIn("aws:SourceAccount", st["Condition"]["StringEquals"])
 
@@ -335,7 +340,7 @@ class CentralTemplate(unittest.TestCase):
     def test_engine_secret_and_queue_rights(self):
         sts = {s["Sid"]: s for s in c_statements("CentralRole")}
         self.assertEqual(sts["ReadEngineDbSecret"]["Action"], "secretsmanager:GetSecretValue")
-        self.assertEqual(sts["ReadEngineDbSecret"]["Resource"], {"Ref": "EngineDbSecret"})
+        self.assertEqual(sts["ReadEngineDbSecret"]["Resource"], {"Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${EngineDbSecretName}-??????"})
         self.assertEqual(sorted(sts["ConsumeAlarmCommands"]["Action"]),
                          ["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage"])
         # Every statement (Fn::If branches too) whose Action or NotAction pattern could match sqs:SendMessage.
@@ -348,11 +353,11 @@ class CentralTemplate(unittest.TestCase):
         self.assertEqual(senders[0]["Sid"], "SendSyncCommands")
         self.assertEqual(senders[0]["Effect"], "Allow")
         self.assertEqual(senders[0]["Action"], "sqs:SendMessage")
-        self.assertEqual(senders[0]["Resource"], {"Fn::GetAtt": "CommandsQueue.Arn"})
+        self.assertEqual(senders[0]["Resource"], {"Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ResourcePrefix}-alarm-commands"})
         self.assertNotIn("Condition", senders[0])
 
     def test_remediator_caller_reachable_only_from_central_role(self):
-        (st,) = CR["RemediatorCallerRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+        (st,) = BR["RemediatorCallerRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
         self.assertEqual(st["Principal"], {"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AlarmOpsCentral-Engine"}})
         (p,) = c_statements("RemediatorCallerRole")
         self.assertEqual(as_list(p["Action"]), ["sts:AssumeRole"])
@@ -371,6 +376,8 @@ class CentralTemplate(unittest.TestCase):
             if k == "Ref":
                 return env[v]
             if k == "Fn::If":
+                if v[0] == "CreateVercelOidcProvider":
+                    return ev(v[2], local)   # a provider ARN is given in these tests, bootstrap creates none
                 assert v[0] == "VercelProviderInThisAccount"
                 return ev(v[1] if in_account else v[2], local)
             if k == "Fn::Split":
@@ -383,7 +390,7 @@ class CentralTemplate(unittest.TestCase):
                 return re.sub(r"\$\{([A-Za-z0-9]+)\}", lambda m: scope[m.group(1)], tmpl)
             raise AssertionError(f"unsupported intrinsic {k}")
 
-        doc = CR["VercelConsoleRole"]["Properties"]["AssumeRolePolicyDocument"]
+        doc = BR["VercelConsoleRole"]["Properties"]["AssumeRolePolicyDocument"]
         return json.loads(ev(doc, {}))
 
     def test_vercel_provider_arn_pattern_accepts_global_and_team_only(self):
@@ -470,12 +477,12 @@ class CentralTemplate(unittest.TestCase):
         send = [s for s in sts if s.get("Sid") == "SendAlarmCommands"]
         self.assertEqual(len(send), 1)
         self.assertEqual(send[0]["Action"], "sqs:SendMessage")
-        self.assertEqual(send[0]["Resource"], {"Fn::GetAtt": "CommandsQueue.Arn"})
+        self.assertEqual(send[0]["Resource"], {"Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ResourcePrefix}-alarm-commands"})
         slack = [s for s in sts if s.get("Sid") == "ReadSlackBotToken"]
         self.assertEqual(len(slack), 1)
         self.assertEqual(slack[0]["Effect"], "Allow")
         self.assertEqual(slack[0]["Action"], "secretsmanager:GetSecretValue")
-        self.assertEqual(slack[0]["Resource"], {"Ref": "SlackBotTokenSecret"})
+        self.assertEqual(slack[0]["Resource"], {"Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:" + CR["SlackBotTokenSecret"]["Properties"]["Name"] + "-??????"})
         self.assertNotIn("Condition", slack[0])
         others = [s for s in sts if s is not send[0] and s is not slack[0]]
         self.assertEqual(len(others), 1)            # SES, only under the HasSes condition
@@ -483,12 +490,12 @@ class CentralTemplate(unittest.TestCase):
         self.assertEqual(ses["Action"], "ses:SendEmail")
         self.assertEqual(ses["Resource"], {"Ref": "SesIdentityArn"})
         self.assertIn("ses:FromAddress", ses["Condition"]["StringEquals"])
-        (stmt_if,) = [x for p in CR["VercelConsoleRole"]["Properties"]["Policies"]
+        (stmt_if,) = [x for p in BR["VercelConsoleRole"]["Properties"]["Policies"]
                       for x in p["PolicyDocument"]["Statement"] if "Fn::If" in x]
         self.assertEqual(stmt_if["Fn::If"][0], "HasSes")
         self.assertEqual(stmt_if["Fn::If"][2], {"Ref": "AWS::NoValue"})
-        self.assertEqual(C["Parameters"]["SesIdentityArn"]["Default"], "")
-        self.assertIn("SesNeedsFromAddress", C["Rules"])
+        self.assertEqual(BOOT["Parameters"]["SesIdentityArn"]["Default"], "")
+        self.assertIn("SesNeedsFromAddress", BOOT["Rules"])
 
     # ---- queue policy (security review, hkjs96/alarmops#47)
     def test_commands_queue_policy_shape(self):
@@ -594,9 +601,10 @@ class CentralTemplate(unittest.TestCase):
         self.assertEqual(r["Condition"], want)
 
     def test_remediation_switch_is_enforced_by_iam_and_env(self):
-        self.assertEqual(C["Parameters"]["RemediationExecution"]["Default"], "false")
-        self.assertEqual(C["Conditions"]["RemediationEnabled"], {"Fn::Equals": [{"Ref": "RemediationExecution"}, "true"]})
-        conds = [x["Fn::If"] for p in CR["CentralRole"]["Properties"]["Policies"]
+        for tpl in (C, BOOT):   # both stacks carry the switch and must agree (env in central, IAM statement in bootstrap)
+            self.assertEqual(tpl["Parameters"]["RemediationExecution"]["Default"], "false")
+            self.assertEqual(tpl["Conditions"]["RemediationEnabled"], {"Fn::Equals": [{"Ref": "RemediationExecution"}, "true"]})
+        conds = [x["Fn::If"] for p in BR["CentralRole"]["Properties"]["Policies"]
                  for x in p["PolicyDocument"]["Statement"] if "Fn::If" in x]
         (cond,) = conds
         self.assertEqual(cond[0], "RemediationEnabled")
@@ -891,9 +899,9 @@ class DeployWorkflow(unittest.TestCase):
         block = block[:block.index("Sid:", 20)]
         self.assertIn('"iam:GetRole"', block)
         self.assertIn("role/AlarmOpsCentral-*", block)
-        central = (ROOT / "aws" / "central.yaml").read_text(encoding="utf-8")
+        # [기존 기대 변경] #135 PR-3: the three roles are defined in central-bootstrap.yaml now (was central.yaml).
         for role in ("AlarmOpsCentral-RemediatorCaller", "AlarmOpsCentral-VercelConsole", "AlarmOpsCentral-Engine"):
-            self.assertIn(f"RoleName: {role}", central)
+            self.assertIn(f"RoleName: {role}", boot)
 
 
 class DeployConsoleWorkflow(unittest.TestCase):
