@@ -994,7 +994,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 1. CloudFormation 콘솔(서울)에서 `infra/preflight/preflight-role.yaml`을 올려 스택 `alarmops-preflight`를 만든다(4-1과 같은 방식, `CAPABILITY_NAMED_IAM`). 파라미터는 `GitHubOidcProviderArn`(4-1의 공급자 ARN), `GitHubRepo`(4-1과 같은 값), `AlarmTopicName`이다. `AlarmTopicName`에는 `ALARM_TOPIC_ARN` 맨 끝 이름(`arn:…:계정:` 뒤)을 넣는다(5-2의 1에서 정한 주제 이름과 같아야 한다). `MonitorDbSecretName`은 기본값(`alarmops/central/monitor-database-url`)을 그대로 둔다. 4-3에서 감시자 DB 비밀 이름을 바꿨을 때만 같은 이름을 넣는다(다르면 `secret` 행이 NG).
 2. 출력 `PreflightRoleArn`을 복사한다.
-3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 빠뜨리지 않는다(확인: Environments → `preflight`에 `main`만 보인다). 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다. 같은 환경의 Secrets에 `SES_IDENTITY_ARN`을 `central` 환경과 같은 값으로 넣는다(`gh secret set SES_IDENTITY_ARN --repo hkjs96/alarmops --env preflight`). `aws` 작업이 SES 신원을 이 비밀로 직접 비교한다. 비어 있으면 `ses` 행이 NG다.
+3. GitHub → Settings → Environments → New environment `preflight`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 빠뜨리지 않는다(확인: Environments → `preflight`에 `main`만 보인다). 이 환경의 Variables에 `PREFLIGHT_ROLE_ARN`을 넣는다. 같은 환경의 Secrets에 `SES_IDENTITY_ARN`을 `central` 환경과 같은 값으로 넣는다(Environments → `preflight` → Environment secrets → Add secret). `aws` 작업이 SES 신원을 이 비밀로 직접 비교한다. 비어 있으면 `ses` 행이 NG다.
 
 이 역할은 읽기 4개(경보 조회, 비밀 존재 조회, SNS 구독 조회, SES 신원 목록)만 있고, 비밀 값 읽기와 쓰기는 없다. 배포 역할과 별개이고, 배포 역할은 이 역할을 바꿀 수 없다.
 
