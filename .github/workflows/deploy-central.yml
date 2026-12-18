@@ -302,7 +302,7 @@ jobs:
           VAR_DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}
           VAR_REMEDIATION_EXECUTION: ${{ vars.REMEDIATION_EXECUTION }}
         run: node .github/scripts/central-params.mjs --config config/dev.json --out "$RUNNER_TEMP/central-params.txt"
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -421,7 +421,7 @@ jobs:
           [ -n "$EXPECTED" ] || { echo "::error::build did not output a manifest checksum"; exit 1; }
           [ "$(sha256sum "$m/MANIFEST.sha256" | cut -d' ' -f1)" = "$EXPECTED" ] || { echo "::error::manifest artifact does not match the build job output"; exit 1; }
           (cd "$m" && sha256sum -c MANIFEST.sha256 >/dev/null)
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
