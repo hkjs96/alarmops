@@ -184,9 +184,11 @@ class NothingElseChanged(unittest.TestCase):
         self.assertEqual(h(e), INVOKE_ENGINE_BEFORE)
 
     def test_no_resource_is_added_to_the_template(self):
-        # PR-2a does not add the roles to bootstrap (that is PR-2b).
+        # [기존 기대 변경] #135 PR-2b: PR-2a expected no trust-anchor role in bootstrap; PR-2b adds exactly these three (import template,
+        # compared with central.yaml by test_central_bootstrap_import_roles.py). Any other IAM role still fails.
         names = [n for n, r in tcb.RES.items() if r["Type"] == "AWS::IAM::Role"]
-        self.assertEqual(sorted(names), ["BusAllowlistRole", "DeployBusRole", "DeployCentralRole"])
+        self.assertEqual(sorted(names), ["BusAllowlistRole", "CentralRole", "DeployBusRole", "DeployCentralRole",
+                                         "RemediatorCallerRole", "VercelConsoleRole"])
 
 
 if __name__ == "__main__":

@@ -571,12 +571,12 @@ http://localhost:3107/auth/dev-login?as=admin
 - [ ] **부트스트랩 스택 `alarmops-central-bootstrap`**(OIDC 공급자 두 개, SAM 아티팩트 버킷, 경계 정책, 배포 역할 두 개와 그 관리형 정책 5개, 버스 허용 목록 함수와 전용 역할을 한 번에)
 
 3. 어디서: CloudFormation 콘솔(중앙 계정, 서울). 손으로 IAM 리소스를 만들지 않는다. 클릭 순서와 파라미터는 `infra/aws/deploy-role-policy.md` 5절이 정본이다. 요약은 다음과 같다.
-   1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`
+   1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`. 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 그 역할을 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. 새 계정도 #135 PR-3 병합 전까지 이 템플릿을 올리면 central 배포가 `AlreadyExists`로 실패한다. **PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번)
    2. 스택 이름: 정확히 `alarmops-central-bootstrap`
    3. 파라미터
       - `GitHubOidcProviderArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`: 이 계정에 이미 있으면(예: PoC 계정에서 손으로 만들어 둔 것) ARN이나 이름을 넣는다. 비워 두면 스택이 새로 만든다. 새 계정은 비워 둔다.
-      - `VercelTeamSlug`: Vercel 공급자를 새로 만들 때 필수
-      - 나머지는 기본값. `BusAllowlistDenyAccountIds`(D-68)도 비워 둔다: 중앙 계정은 항상 허용 목록 추가·제거가 거부되고(`DENIED_ACCOUNT`), 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다. 거부 목록 계정을 빼려면 수동 `bus-allowlist` `action=remove`를 쓴다
+      - `VercelTeamSlug`(항상 필수, 공급자를 넘겨도 비우지 않는다)와 `VercelProjectName`(기본값 없음, 필수): `alarmops-central`의 같은 이름 파라미터와 같은 값
+      - 나머지는 기본값(`SesIdentityArn`·`SesFromAddress`는 함께 넣거나 함께 비운다, `EngineDbSecretName`·`RemediationExecution`은 `alarmops-central`과 같은 값). `BusAllowlistDenyAccountIds`(D-68)도 비워 둔다: 중앙 계정은 항상 허용 목록 추가·제거가 거부되고(`DENIED_ACCOUNT`), 이 값은 추가로 거부할 계정(12자리, 쉼표 구분)이다. 거부 목록 계정을 빼려면 수동 `bus-allowlist` `action=remove`를 쓴다
    4. 마지막 화면의 **IAM 승인 체크**(`CAPABILITY_NAMED_IAM`)를 켜고 생성. 종료 방지를 켠다.
    5. 출력에서 `DeployCentralRoleArn`, `DeployBusRoleArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`을 확인한다(4-2의 스크립트가 읽어 변수로 넣는다).
    - 확인: 상태 `CREATE_COMPLETE`.
@@ -599,7 +599,7 @@ http://localhost:3107/auth/dev-login?as=admin
    - 정책 JSON(신뢰, 권한, 경계)의 정본은 `deploy-role-policy.md`이고, 템플릿이 같은 내용을 만든다(`infra/test/test_central_bootstrap.py`가 비교한다).
    - **H0: `DenyTrustAnchorRoles`를 반영하는 부트스트랩 갱신(이미 올린 스택, 1회, #135 PR-2a 병합 뒤).** 사람이 실행한다. 배포 역할 정책(`-Iam`)에 중앙 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)를 거부하는 문장이 더해진다. 이 갱신 전에는 그 Deny가 계정에 없다.
      1. 어디서: **중앙 계정**, CloudFormation 콘솔, **서울**, SSO 로그인(별도 터미널·브라우저). 에이전트는 하지 않는다.
-     2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 **전부 이전 값**으로 둔다(바꾸지 않는다).
+     2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 **전부 이전 값**으로 둔다(바꾸지 않는다). 이 H0는 **PR-2b(#414) 병합 전**에만 성립한다. PR-2b가 필수 파라미터 `VercelProjectName`을 더하므로, 병합 뒤에는 "전부 이전 값"이 불가능하고 일반 업데이트가 실패한다.
      3. 변경 세트를 만들고 실행 전에 읽는다. **`AlarmOpsDeployCentral-Iam` 관리형 정책(`AWS::IAM::ManagedPolicy`) 한 건의 `Modify`만** 있어야 하고 `Replacement`가 `False`여야 한다. 그 밖의 줄이 하나라도 있거나 `Replacement`가 `True`이면 **실행하지 말고 변경 세트를 삭제한다**(스택 갱신 조건이 다르니 멈추고 알린다).
      4. 실행 뒤 `UPDATE_COMPLETE`를 확인하고 증거를 PR에 붙인다(조회만 한다).
         ```bash
@@ -616,6 +616,8 @@ http://localhost:3107/auth/dev-login?as=admin
           --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output table --profile <중앙 프로필>
         ```
      5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. PR-3(역할을 부트스트랩으로 옮김) 전에는 `central.yaml`에서 이 세 역할을 바꾸지 않는다.
+     6. **#135 PR-2b 병합 뒤 경고: 부트스트랩을 "일반 업데이트"하지 않는다.** 이 PR이 `central-bootstrap.yaml`에 역할 3개를 import용으로 더했다. 이 역할은 지금 `alarmops-central` 스택이 갖고 있으므로 일반 업데이트는 `AlreadyExists`로 실패하고 변경 세트가 롤백된다. 병합 뒤 부트스트랩의 **다음 적용은 IMPORT H2(IMPORT 변경 세트, #135 PR-3 병합·배포 뒤)뿐**이다(MIGRATE-CENTRAL의 D-68 갱신 H2와 다른 단계다). H0 완료를 먼저 확인한다: 위 4번의 `explicitDeny` 증거가 PR-2a 본문에 있어야 한다.
+     7. **IMPORT H2에 필요한 값(절차 본문은 #135 PR-3에서 추가한다).** 새 파라미터 `VercelProjectName`은 기본값이 없어 직접 넣는다. 아래 값은 `alarmops-central`의 현재 값과 같아야 한다: `VercelProjectName`, `VercelTeamSlug`, `VercelOidcProviderArn`, `EngineDbSecretName`, `RemediationExecution`, `SesIdentityArn`, `SesFromAddress`, `ResourcePrefix`, `PermissionsBoundaryName`. 출처는 `aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0].Parameters' --profile <중앙 프로필>`(사람이 SSO로)이다. 값이 다르면 import한 역할이 라이브와 달라진다. import 직후 **드리프트 감지**로 세 역할이 `IN_SYNC`인지 본다(비밀 ARN 두 줄의 `-??????` 차이는 예상된 차이다).
 
 - [ ] **Vercel 쪽 설정(D-49)**
 
@@ -769,7 +771,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 스크립트는 `infra/scripts/rehearsal/`에 있다. 사람이 시험 계정(B·C)에서만 실행한다(중앙 계정은 제외). 에이전트는 실행하지 않는다. 자세한 순서는 그 폴더의 `README.md`를 본다.
 
-1. **먼저** 중앙 부트스트랩이 D-68 템플릿으로 갱신돼 있어야 한다(`infra/aws/MIGRATE-CENTRAL.md` 7절 H2). 아니면 install이 `Invalid principal`로 실패한다(Reader 신뢰가 중앙 전용 역할 `AlarmOpsBusAllowlist`를 가리킨다). 시험 계정을 콘솔에 등록한다(7-1, AlarmWriter 켬). 허용 목록은 설치 전에 넣지 않는다(D-68: 연결 확인이 통과하면 들어간다). 그리고 `accounts.local.json`을 만든다(저장소에 올리지 않는다).
+1. **먼저** 중앙 부트스트랩이 D-68 템플릿으로 갱신돼 있어야 한다(`infra/aws/MIGRATE-CENTRAL.md` 7절 D-68 갱신 H2. IMPORT H2와 다르다). 아니면 install이 `Invalid principal`로 실패한다(Reader 신뢰가 중앙 전용 역할 `AlarmOpsBusAllowlist`를 가리킨다). 시험 계정을 콘솔에 등록한다(7-1, AlarmWriter 켬). 허용 목록은 설치 전에 넣지 않는다(D-68: 연결 확인이 통과하면 들어간다). 그리고 `accounts.local.json`을 만든다(저장소에 올리지 않는다).
 2. `bash infra/scripts/rehearsal/preflight.sh --profile rehearsal-b` (읽기만 한다)
 3. `REHEARSAL_EXTERNAL_ID=... bash infra/scripts/rehearsal/install.sh --profile rehearsal-b --confirm-account 12자리` (스택 `alarmops-customer`, `EnableAlarmWriter=true`). 끝나면 아직 콘솔 연결 확인을 누르지 않는다(허용 목록에 없는 상태를 먼저 본다).
 4. `bash infra/scripts/rehearsal/verify.sh --profile rehearsal-b --confirm-account 12자리 --run-id 이름`. 스크립트가 멈추면 안내대로 사람이 한다.

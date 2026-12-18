@@ -61,6 +61,7 @@
   - 어디서: 새 계정 AWS 콘솔(서울) → CloudFormation, 스택 `alarmops-central-bootstrap`(SSO, `CAPABILITY_NAMED_IAM`)
   - 누를 것: `infra/aws/central-bootstrap.yaml`로 올린다. 역할 `AlarmOpsBusAllowlist`, 함수 `<ResourcePrefix>-bus-allowlist`가 이 스택에 들어 있다. 배포 역할 정책과 권한 경계도 같은 스택이다(`deploy-role-policy.md` 5절).
   - 확인: 출력에 `BusAllowlistFunctionName`, `BusAllowlistRoleArn`이 있다.
+  - 주의(#135 PR-2b 이후): 템플릿에 신뢰 앵커 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)가 import용으로 들어 있다. `alarmops-central`(PR-3 전 버전)이 같은 이름 역할을 이미 만들므로, **PR-3 병합 전에는 새 계정에서도 이 템플릿을 올리지 않는다**(`central.yaml` 배포가 `AlreadyExists`로 실패한다). 이미 운영 중인 계정은 일반 업데이트가 아니라 GO-LIVE 4-1의 IMPORT H2(변경 세트, 절차는 #135 PR-3에서 추가)만 쓴다. 새 파라미터 `VercelProjectName`은 기본값이 없어 직접 넣는다. 같아야 하는 값: `VercelProjectName`·`VercelTeamSlug`·`VercelOidcProviderArn`·`EngineDbSecretName`·`RemediationExecution`·`SesIdentityArn`·`SesFromAddress`·`ResourcePrefix`·`PermissionsBoundaryName`(출처: `aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0].Parameters'`). import 직후 드리프트 감지로 확인한다.
   - 순서: **고객의 `CentralRoleArn` 갱신(2-3)보다 먼저** 한다. 고객 Reader 신뢰가 이 역할 ARN을 이름으로 가리키므로 역할이 없으면 IAM이 고객 스택 갱신을 거부한다(`Invalid principal`).
 - [ ] **GitHub 환경 변수**
   - 어디서: GitHub → Settings → Environments. 환경 `central`, `central-bus`는 이미 있다. 새로 만들지 않는다.
@@ -302,7 +303,7 @@
 | 단계 | 하는 일 | 확인 |
 |---|---|---|
 | H1 | 서울 `alarmops-central-alerts`를 main 템플릿으로 갱신 | 구독이 Confirmed, 새 규칙 `AlarmOpsGuard-bus-policy`·`AlarmOpsGuard-bus-function`이 보인다. H2 전에 한다 |
-| H2 | `alarmops-central-bootstrap`을 main 템플릿으로 갱신(`CAPABILITY_NAMED_IAM`) | 출력 `BusAllowlistFunctionName`. `bus-function` 알림 메일(CreateFunction)이 온다 |
+| H2 (D-68 갱신. GO-LIVE의 IMPORT H2와 다름) | `alarmops-central-bootstrap`을 main 템플릿으로 갱신(`CAPABILITY_NAMED_IAM`). **#135 PR-2b 병합 뒤에는 일반 업데이트로 하지 않는다**(중앙 역할 3개가 import용으로 들어 있어 `AlreadyExists`로 실패한다. 다음 적용은 IMPORT H2뿐, GO-LIVE 4-1 H0 6번) | 출력 `BusAllowlistFunctionName`. `bus-function` 알림 메일(CreateFunction)이 온다 |
 | H3 | Actions `bus-allowlist` `action=migrate`(`account_id`·`confirm` 비움) | 요약 `legacy N / migrated N / missing 0`, `bus-policy` 알림 메일 |
 | H4 | 사람이 SSO로 CloudFormation 콘솔에서(GO-LIVE 4-1과 같은 경로) `alarmops-central-bus`를 새 `central-bus.yaml`로 갱신(`Replace existing template`, 파라미터 `AllowedAccountIds`는 사라진다)한 뒤 `migrate`를 다시 실행 | `legacy 0`, `acct-*` 개수가 H3과 같다 |
 | H5 | 이미 설치한 계정의 고객 스택을 1회 갱신(Reader 신뢰에 `AlarmOpsBusAllowlist`가 들어간다) | 콘솔 연결 확인 성공. 그 전에는 수동 `bus-allowlist add`를 쓴다 |
