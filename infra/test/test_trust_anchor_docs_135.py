@@ -25,8 +25,18 @@ CENTRAL = REPO / "infra" / "aws" / "central.yaml"
 THIS = Path(__file__).resolve()
 # files that may still name the old procedure: the decision log (PR-5 rewrites it), this test, and the ignore file
 # (a human PC can still hold the old log folder, so the ignore line stays with a comment)
-ALLOWED = {"docs/decisions/DECISIONS.md", ".gitignore", "infra/test/test_trust_anchor_docs_135.py"}
+ALLOWED = {"docs/decisions/DECISIONS.md", "infra/test/test_trust_anchor_docs_135.py"}
 OLD_NAME = re.compile(r"trust-change|TrustChange|trust_change", re.I)
+# the one exact old policy name a human must look for once (deploy-role-policy.md section 4, GO-LIVE table): only LINES that
+# hold it are exempt, not whole files. The .gitignore line for the old log folder is exempt the same way.
+OLD_POLICY = "AlarmOpsDeployCentral-TrustChange"
+
+
+def names_old_procedure(line: str) -> bool:
+    rest = line.replace(OLD_POLICY, "")
+    if rest.strip() == "trust-change-logs/":
+        return False
+    return bool(OLD_NAME.search(rest))
 
 
 def as_list(x) -> list:
@@ -76,6 +86,35 @@ class NoStandingOrTemporaryUpdateAssumeRolePolicy(unittest.TestCase):
                         found.append((name, st.get("Sid")))
         self.assertEqual(found, [])
 
+    def test_no_allow_in_the_other_templates_grants_it_either(self):
+        # central.yaml (SAM function `Policies:` and every resource policy), central-alerts.yaml, central-bus.yaml.
+        # SAM policy templates (`- SQSSendMessagePolicy: {QueueName: ...}`) are dicts without a `Statement` key: policy_documents
+        # walks into them and finds nothing, so only statement-shaped content is checked and the template NAMES are ignored on
+        # purpose: a SAM policy template is a fixed AWS-owned document and none of them grants iam:UpdateAssumeRolePolicy
+        # (and a new IAM role in central.yaml is stopped by test_central_has_no_iam_role_...).
+        found = []
+        for path in (CENTRAL, CENTRAL.with_name("central-alerts.yaml"), CENTRAL.with_name("central-bus.yaml")):
+            res = tcb._load(path)["Resources"]
+            seen = 0
+            for name, r in res.items():
+                for doc in policy_documents(r.get("Properties", {})):
+                    for st in as_list(doc["Statement"]):
+                        seen += 1
+                        if allows_update_assume_role_policy(st):
+                            found.append((path.name, name, st.get("Sid")))
+            if path.name == "central-bus.yaml":  # holds no policy statements at all: pin that instead of a count
+                self.assertEqual((seen, "AWS::IAM::" in path.read_text(encoding="utf-8")), (0, False))
+            else:
+                self.assertGreater(seen, 0, f"{path.name}: the scan must find statements (else it checks nothing)")
+        self.assertEqual(found, [])
+
+    def test_the_scan_meets_sam_policy_shapes(self):
+        res = {"Properties": {"Policies": [{"SQSSendMessagePolicy": {"QueueName": "q"}},
+                                           {"Statement": [{"Effect": "Allow", "Action": ["iam:*"], "Resource": "*"}]}]}}
+        docs = list(policy_documents(res["Properties"]))
+        self.assertEqual(len(docs), 1)
+        self.assertTrue(allows_update_assume_role_policy(docs[0]["Statement"][0]))
+
     def test_the_matcher_catches_wildcards(self):
         for action in ("iam:UpdateAssumeRolePolicy", "iam:*", "iam:Update*", "*", "IAM:updateassumerolepolicy"):
             self.assertTrue(allows_update_assume_role_policy({"Effect": "Allow", "Action": [action], "Resource": "*"}), action)
@@ -119,7 +158,7 @@ class TheOldProcedureIsGone(unittest.TestCase):
             except (UnicodeDecodeError, OSError):
                 continue
             for n, line in enumerate(text.splitlines(), 1):
-                if OLD_NAME.search(line):
+                if names_old_procedure(line):
                     hits.append(f"{f}:{n}")
         self.assertEqual(hits, [])
 
@@ -150,6 +189,21 @@ class Section4IsBootstrapOnly(unittest.TestCase):
         self.assertIn("delete-role-policy", self.s4)
         self.assertIn("tr -d '\\r'", self.s4)
         self.assertNotRegex(self.s4, r"--profile <")
+        self.assertIn(f"--policy-name {OLD_POLICY}", self.s4)
+        self.assertNotIn("위에서_본_정책_이름", self.s4)
+        self.assertIn("그 밖의 이름", self.s4)
+        self.assertIn("중앙 계정이 따로", self.s4)
+
+    def test_the_command_details_are_complete(self):
+        self.assertIn("--output json", self.s4)
+        self.assertIn("describe-stack-drift-detection-status", self.s4)
+        self.assertIn("값은 보지 않는다", self.s4)
+        self.assertIn("CloudFormation 드리프트", self.s4)
+
+    def test_no_text_still_calls_the_old_permission_temporary(self):
+        text = DOC.read_text(encoding="utf-8")
+        self.assertNotIn("임시로 받는", text)
+        self.assertNotIn("4장의 임시 권한 절차", text)
 
     def test_the_section_numbers_other_documents_cite_still_exist(self):
         text = DOC.read_text(encoding="utf-8")
@@ -162,6 +216,8 @@ class Section4IsBootstrapOnly(unittest.TestCase):
         self.assertTrue(m)
         self.assertIn("임시 권한 폐지", m.group(0))
         self.assertIn("UpdateAssumeRolePolicy", m.group(0))
+        self.assertIn("`DeleteRole`", m.group(0))
+        self.assertIn("권한 경계", m.group(0))
         self.assertNotIn("TrustChange", m.group(0))
 
 
@@ -176,15 +232,27 @@ class GoLiveD57Line(unittest.TestCase):
         self.assertIn("CloudTrail 알림", l)
         self.assertIn("plan 승인 전", l)
         self.assertIn("bootstrap", l)
-        self.assertNotRegex(l, OLD_NAME)
+        self.assertFalse(names_old_procedure(l))
+        self.assertIn("`DeleteRole`", l)
+        self.assertIn("권한 경계", l)
+        self.assertEqual(len(lines[595].splitlines()), 1)
+
+    def test_h0_evidence_line_says_how_to_remove_a_leftover(self):
+        l = GOLIVE.read_text(encoding="utf-8").splitlines()[609]
+        self.assertIn("(a)", l)
+        self.assertIn("deploy-role-policy.md` 4장", l)
 
     def test_troubleshooting_row_has_the_one_time_human_check(self):
         row = next(l for l in GOLIVE.read_text(encoding="utf-8").splitlines() if "iam-denied" in l and "UpdateAssumeRolePolicy" in l)
         self.assertIn("aws iam list-role-policies --role-name AlarmOpsDeployCentral --profile $P", row)
         self.assertIn("delete-role-policy", row)
         self.assertIn("continue-update-rollback", row)
-        self.assertNotRegex(row, OLD_NAME)
+        self.assertFalse(names_old_procedure(row))
         self.assertNotIn("임시 권한을 붙이고", row)
+        self.assertIn(f"--policy-name {OLD_POLICY}", row)
+        self.assertIn("그 밖의 이름", row)
+        self.assertIn("중앙 계정이 따로", row)
+        self.assertNotIn("남은_정책_이름", row)
 
 
 if __name__ == "__main__":
