@@ -15,7 +15,7 @@ color: cyan
 | 바뀐 것 | 맞춰야 할 문서(예) |
 |---|---|
 | `infra/aws/*.yaml`의 Parameters(이름·AllowedPattern·Default)·Outputs | `docs/GO-LIVE.md` 4장, `infra/aws/README.md`, `infra/aws/MIGRATE-CENTRAL.md` |
-| `AWS::IAM::Role`의 `AssumeRolePolicyDocument` | `infra/aws/deploy-role-policy.md` 4장 임시 권한 절차가 필요한지. 필요하면 PR에 `gate:needs-human-step` 제안 |
+| `AWS::IAM::Role`의 `AssumeRolePolicyDocument` | 배포 역할에는 신뢰 정책 변경 권한이 없다(`infra/aws/deploy-role-policy.md` 4장). `central.yaml`에 역할이 생기면 절차가 다시 필요한지, bootstrap 역할이면 bootstrap 사람 갱신이므로 PR에 `gate:needs-human-step` 제안 |
 | 배포 역할 정책(`central-bootstrap.yaml`)·알림 규칙 | `infra/aws/deploy-role-policy.md` 해당 표, bootstrap 갱신이 사람 작업이면 `gate:needs-human-step` |
 | `.github/workflows/*.yml`의 `inputs`·`vars.*`·`secrets.*`·environment | GO-LIVE의 실행 절차와 변수 표, `docs/SETUP-*.md` |
 | 콘솔·서비스가 읽는 환경변수(`process.env.X`, `os.environ`) 추가·이름 변경 | GO-LIVE 4-5 변수 표, `docs/SETUP-VERCEL.md` |
