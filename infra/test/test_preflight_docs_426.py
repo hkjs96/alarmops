@@ -41,7 +41,7 @@ class PreflightSecretDocs(unittest.TestCase):
         self.assertGreaterEqual(len(hits), 4, hits)
 
     def test_migrate_central_env_table_has_the_preflight_row(self):
-        row = next((l for l in MIGRATE.split("\n") if l.startswith("| `preflight`(비밀)")), None)
+        row = next((l for l in MIGRATE.split("\n") if l.lstrip().startswith("| `preflight`(비밀)")), None)
         self.assertIsNotNone(row)
         self.assertIn("SES_IDENTITY_ARN", row)
         self.assertIn("--env preflight", row)

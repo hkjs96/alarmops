@@ -107,12 +107,14 @@ def check_document(doc, exp):
 PROVIDER_LABEL = "<vercel-oidc-provider>"
 # Any Vercel OIDC provider ARN (any partition, account and team path, any letter case): always replaced by the label, whether or not
 # it equals the expected value (#426). A wrong or other-team provider is as identifying as the right one.
-VERCEL_ARN_RE = re.compile(r"arn:[a-z0-9-]+:iam::\d{12}:oidc-provider/oidc\.vercel\.com[A-Za-z0-9._/-]*", re.IGNORECASE)
+VERCEL_ARN_RE = re.compile(r"arn:[^:\s]*:iam::[^:\s]*:oidc-provider/oidc\.vercel\.com[A-Za-z0-9._/-]*", re.IGNORECASE)
+# a bare host/path outside an ARN (or after "https://") is just as identifying
+VERCEL_BARE_RE = re.compile(r"(?:https?://)?oidc\.vercel\.com(?:/[A-Za-z0-9._/-]*)?", re.IGNORECASE)
 
 
 def _hide(text, provider):
     """Replace every Vercel provider ARN, the expected provider and its path (case-insensitive) with the label."""
-    text = VERCEL_ARN_RE.sub(PROVIDER_LABEL, text)
+    text = VERCEL_BARE_RE.sub(PROVIDER_LABEL, VERCEL_ARN_RE.sub(PROVIDER_LABEL, text))
     if provider:
         text = re.sub(re.escape(provider), PROVIDER_LABEL, text, flags=re.IGNORECASE)
         m = PROVIDER_RE.fullmatch(provider)
@@ -125,6 +127,7 @@ def run(account, provider, items, out=sys.stdout):
     if not re.fullmatch(r"\d{12}", account):
         print("::error::account id is not 12 digits", file=out)
         return 1
+    provider = provider.strip()
     exps = expectations(account, provider)
     got = dict(items)
     table = ["## Trust policies after apply", "", "| Role | Stmt | Type | Principal | Result |", "|---|---|---|---|---|"]

@@ -73,6 +73,7 @@
     | `central`(비밀) | `VERCEL_OIDC_PROVIDER_ARN` | 새 Vercel 공급자 ARN. `gh secret set VERCEL_OIDC_PROVIDER_ARN --repo hkjs96/alarmops --env central` |
     | `central` | `SAM_ARTIFACT_BUCKET` | 새 버킷 이름 |
     | `central`(비밀) | `SES_IDENTITY_ARN` | 새 계정 값(쓸 때만). `gh secret set SES_IDENTITY_ARN --repo hkjs96/alarmops --env central` |
+    | `preflight`(비밀) | `SES_IDENTITY_ARN` | 위와 같은 값(preflight의 `aws` 작업이 직접 비교한다). `gh secret set SES_IDENTITY_ARN --repo hkjs96/alarmops --env preflight` |
     | `central` | `ALARM_TOPIC_ARN` | 새 계정 값(쓸 때만) |
     | `central-bus` | `CENTRAL_BUS_DEPLOY_ROLE_ARN` | 새 `AlarmOpsDeployBus` ARN |
 
