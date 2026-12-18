@@ -655,7 +655,7 @@ http://localhost:3107/auth/dev-login?as=admin
           P=dev
           R=ap-northeast-2
           # 세 역할이 central 스택 리소스에 더는 없다(출력이 비어 있어야 한다. SAM이 만든 *FunctionRole은 이 조건에 안 걸린다)
-          aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R
+          L1=$(aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); [ -z "$L1" ] || echo "STOP: central still lists a trust-anchor role"
           # 역할은 살아 있다
           aws iam get-role --role-name AlarmOpsCentral-Engine --query Role.Arn --output text --profile $P
           aws cloudformation describe-stacks --stack-name alarmops-central-bootstrap --query 'Stacks[0].StackStatus' --output text --profile $P --region $R
@@ -750,10 +750,10 @@ http://localhost:3107/auth/dev-login?as=admin
           REPO=$(pwd)
           PY=$(command -v python3 || command -v python)
           ```
-        - 1단계 사전 확인(조회만). 첫 목록은 비어 있어야 하고 둘째 목록에는 세 역할이 나와야 한다. H1 파일은 JSON으로 읽혀야 하고(`--output json`이 기본이 아닌 프로필이면 7번의 저장본이 JSON이 아니라 여기서 멈춘다) 지금 신뢰 정책과 같아야 하며, `check_trust_principals.py`가 H1 파일 세 개에 PASS해야 한다(변경 세트를 만들기 전에 H1이 믿을 만한지 먼저 본다). `STOP:` 줄이 하나라도 나오거나 FAIL이면 **멈추고 알린다**.
+        - 1단계 사전 확인(조회만). 첫 목록은 비어 있어야 하고 둘째 목록에는 세 역할이 나와야 한다. H1 파일은 JSON으로 읽혀야 하고(`--output json`이 기본이 아닌 프로필이면 7번의 저장본이 JSON이 아니라 여기서 멈춘다) 지금 신뢰 정책과 같아야 하며, `check_trust_principals.py`가 H1 파일 세 개에 PASS해야 한다(변경 세트를 만들기 전에 H1이 믿을 만한지 먼저 본다). `STOP:` 줄이 하나라도 나오거나 FAIL이면 **멈추고 알린다**. **STOP: 줄이 하나라도 나오면 아래로 가지 않는다**
           ```bash
-          aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R
-          aws cloudformation list-stack-resources --stack-name alarmops-central-bootstrap --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R
+          L1=$(aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); [ -z "$L1" ] || echo "STOP: central still lists a trust-anchor role"
+          L2=$(aws cloudformation list-stack-resources --stack-name alarmops-central-bootstrap --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); for r in CentralRole RemediatorCallerRole VercelConsoleRole; do case " $L2 " in *[[:space:]]"$r"[[:space:]]*) ;; *) echo "STOP: bootstrap does not list $r";; esac; done
           A=$(aws sts get-caller-identity --query Account --output text --profile $P | tr -d '\r')
           VP=$(aws cloudformation describe-stacks --stack-name alarmops-central --query "Stacks[0].Parameters[?ParameterKey=='VercelOidcProviderArn'].ParameterValue | [0]" --output text --profile $P --region $R | tr -d '\r')
           cd "$D"
@@ -833,22 +833,23 @@ http://localhost:3107/auth/dev-login?as=admin
           done
           "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=after-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=after-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=after-AlarmOpsCentral-VercelConsole-trust.json
           cd "$REPO"
-          aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R
-          aws cloudformation list-stack-resources --stack-name alarmops-central-bootstrap --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R
+          L1=$(aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); [ -z "$L1" ] || echo "STOP: central still lists a trust-anchor role"
+          L2=$(aws cloudformation list-stack-resources --stack-name alarmops-central-bootstrap --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); for r in CentralRole RemediatorCallerRole VercelConsoleRole; do case " $L2 " in *[[:space:]]"$r"[[:space:]]*) ;; *) echo "STOP: bootstrap does not list $r";; esac; done
           aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0]' --output json --profile $P --region $R > "$D/central-stack.json"
           aws cloudformation describe-stacks --stack-name alarmops-central-bootstrap --query 'Stacks[0]' --output json --profile $P --region $R > "$D/bootstrap-stack.json"
           cd "$D"
           "$PY" -I "$REPO/.github/scripts/bootstrap_update_check.py" params --template central-bootstrap.yaml --bootstrap bootstrap-stack.json --central central-stack.json --write-args after-args.json --all-previous
           cd "$REPO"
           ```
-        - 13단계: 결과(각 명령의 PASS/FAIL 줄)를 #135 댓글에 남긴다. 계정 ID·팀 슬러그·ARN은 가린다. diff·echo 출력(계정 ID, 버킷 이름, 신뢰 JSON)은 댓글에 올리지 않는다.
+        - 13단계: 결과(각 명령의 PASS/FAIL 줄)를 #135 댓글에 남긴다. 계정 ID·팀 슬러그·ARN은 가린다. diff·echo 출력(계정 ID, 버킷 이름, 신뢰 JSON)은 댓글에 올리지 않는다(검사 도구의 표 출력도 마찬가지다).
         - **실행이 실패해 `UPDATE_ROLLBACK_COMPLETE`가 되었을 때.** 롤백이 VercelConsole 신뢰를 이전 템플릿 값(Global)으로 되돌렸을 수 있다. 바로 위 12단계의 `get-role`과 `diff`로 H1과 비교한다. 다르면 Vercel 로그인이 깨져 있으니 사람이 SSO 세션에서 H1을 되살리고 알린다. 그 뒤 10번을 처음부터 다시 한다. 이 복구는 VercelConsole만 다룬다. 앵커 3개 전체 복구는 범위 밖이다(Engine·RemediatorCaller가 H1과 다르면 되살리지 말고 멈추고 알린다). 복구 전에 H1 파일 세 개가 신뢰 검사를 통과해야 한다(`STOP:`이 나오면 복구하지 않는다).
           ```bash
           A=$(aws sts get-caller-identity --query Account --output text --profile $P | tr -d '\r')
           VP=$(aws cloudformation describe-stacks --stack-name alarmops-central --query "Stacks[0].Parameters[?ParameterKey=='VercelOidcProviderArn'].ParameterValue | [0]" --output text --profile $P --region $R | tr -d '\r')
           cd "$D"
-          "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=h1-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=h1-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=h1-AlarmOpsCentral-VercelConsole-trust.json || echo "STOP: the H1 files do not pass the trust check"
-          aws iam update-assume-role-policy --role-name AlarmOpsCentral-VercelConsole --policy-document file://h1-AlarmOpsCentral-VercelConsole-trust.json --profile $P
+          "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=h1-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=h1-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=h1-AlarmOpsCentral-VercelConsole-trust.json \
+            && aws iam update-assume-role-policy --role-name AlarmOpsCentral-VercelConsole --policy-document file://h1-AlarmOpsCentral-VercelConsole-trust.json --profile $P \
+            || echo "STOP: the H1 check failed or the write failed, check before retrying"
           ```
           위 명령은 `cd "$D"` 한 상태에서만 한다. `UPDATE_ROLLBACK_FAILED`는 아래 '막혔을 때' 표의 `UPDATE_ROLLBACK_FAILED` 행(업데이트 롤백 계속)을 따른다.
         - **PR을 되돌렸을 때(revert).** revert는 스택을 바꾸지 않는다. 출력을 빼려면 revert된 템플릿으로 10번을 `--all-previous`로 한다(변경 세트 Changes 0건이고 기대 목록은 없다). 파라미터는 Team 값 그대로 둔다. 이전 값(Global)으로 되돌리면 Vercel 로그인이 깨진다.

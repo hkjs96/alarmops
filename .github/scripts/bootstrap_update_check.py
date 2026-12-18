@@ -275,6 +275,17 @@ def drift(a):
     items = doc.get("StackResourceDrifts") if isinstance(doc, dict) else None
     if not isinstance(items, list):
         raise Fail("no StackResourceDrifts list")
+    # The list and the status file must describe the same stack, and the status must agree with whether the list is empty.
+    # DriftedStackResourceCount is not compared with len(items): the list is filtered to MODIFIED/DELETED and the AWS docs do
+    # not say whether the count includes other drift states, so a count check could give a false FAIL (or a false PASS).
+    for d in items:
+        if not isinstance(d, dict) or d.get("StackId") != sid:
+            raise Fail("a drift item is not of the stack in the detection status file")
+    drift_status = st.get("StackDriftStatus")
+    if not items and drift_status != "IN_SYNC":
+        raise Fail("the drift list is empty but the stack is not IN_SYNC in the detection status file")
+    if items and drift_status != "DRIFTED":
+        raise Fail("the drift list has items but the stack is not DRIFTED in the detection status file")
     for d in items:
         logical, status = d.get("LogicalResourceId"), d.get("StackResourceDriftStatus")
         if status not in ("MODIFIED", "DELETED"):
