@@ -571,7 +571,7 @@ http://localhost:3107/auth/dev-login?as=admin
 - [ ] **부트스트랩 스택 `alarmops-central-bootstrap`**(OIDC 공급자 두 개, SAM 아티팩트 버킷, 경계 정책, 배포 역할 두 개와 그 관리형 정책 5개, 버스 허용 목록 함수와 전용 역할을 한 번에)
 
 3. 어디서: CloudFormation 콘솔(중앙 계정, 서울). 손으로 IAM 리소스를 만들지 않는다. 클릭 순서와 파라미터는 `infra/aws/deploy-role-policy.md` 5절이 정본이다. 요약은 다음과 같다.
-   1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`. 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 그 역할을 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. **PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번)
+   1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`. 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 그 역할을 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. 새 계정도 #135 PR-3 병합 전까지 이 템플릿을 올리면 central 배포가 `AlreadyExists`로 실패한다. **PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번)
    2. 스택 이름: 정확히 `alarmops-central-bootstrap`
    3. 파라미터
       - `GitHubOidcProviderArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`: 이 계정에 이미 있으면(예: PoC 계정에서 손으로 만들어 둔 것) ARN이나 이름을 넣는다. 비워 두면 스택이 새로 만든다. 새 계정은 비워 둔다.

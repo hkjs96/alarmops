@@ -18,7 +18,7 @@
 
 ## 순서
 
-먼저 중앙 부트스트랩이 D-68 템플릿으로 갱신돼 있어야 한다(`infra/aws/MIGRATE-CENTRAL.md` 7절 H2). 아니면 install이 `Invalid principal`로 실패한다(Reader 신뢰가 중앙 전용 역할 `AlarmOpsBusAllowlist`를 가리킨다).
+먼저 중앙 부트스트랩이 D-68 템플릿으로 갱신돼 있어야 한다(`infra/aws/MIGRATE-CENTRAL.md` 7절 D-68 갱신 H2, IMPORT H2와 다름). 아니면 install이 `Invalid principal`로 실패한다(Reader 신뢰가 중앙 전용 역할 `AlarmOpsBusAllowlist`를 가리킨다).
 
 ```
 bash infra/scripts/rehearsal/preflight.sh --profile rehearsal-b
