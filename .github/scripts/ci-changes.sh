@@ -94,6 +94,7 @@ while IFS= read -r -d '' f; do
     docs/GO-LIVE.md) set_flags infra test ;;                              # infra/test/test_rehearsal_harness.py (and others), db/scripts/demo-data.test.mjs (npm test)
     docs/SETUP-SUPABASE.md) set_flags test ;;                             # db/scripts/demo-data.test.mjs (npm test)
     docs/decisions/DECISIONS.md) set_flags infra ;;                       # infra/test/test_replica_check.py, test_pr_risk.py
+    docs/qa/rehearsal-e2e.md) set_flags infra ;;                          # infra/test/test_central_ingest_rejected_alarm.py (R2-9 row)
     docs/API-CONTRACT.md) set_flags engine test db ;;                     # services/alarm-engine/tests/test_periodic_sync_repo_checks.py, db/scripts/test-tick-cron.mjs (test:db in the db job)
     CLAUDE.md|.gitignore) set_flags infra ;;                              # infra/test/test_pr_risk.py (CLAUDE.md), test_rehearsal_harness.py (.gitignore)
     packages/api/test/fixtures/offboard-account.command.json) set_flags test e2e e2e_live engine ;;   # alarm-engine test_command_contract.py
