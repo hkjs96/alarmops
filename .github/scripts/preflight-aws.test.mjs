@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import * as pf from './preflight-aws.mjs';
 
 const IDENT = 'sender@leak-corp.example';
-const IDENT_ARN = `arn:aws:ses:ap-northeast-2:123456789604:identity/${IDENT}`; // #426: the secret itself, read inside this job
+const IDENT_ARN = `arn:aws:ses:ap-northeast-2:123456789012:identity/${IDENT}`; // #426: the secret itself, read inside this job
 const ACCOUNT = '123456789012';
 const TOPIC = 'my-custom-alarms';
 const LEAKS = ['db.leakhost-7f3a.supabase.co', 'leak_db_user_9x', 'LeakPassw0rd!zz', 'leak.person@leak-corp.example', '987654321098'];
@@ -155,8 +155,8 @@ test('ses: matching identity verified and enabled is OK; mismatch, unverified, d
   await ng('ses', id({}), { SES_IDENTITY_ARN: '' });
   await ng('ses', id({}), { SES_IDENTITY_ARN: undefined });
   await ng('ses', id({}), { SES_IDENTITY_ARN: 'xyz' });
-  await ng('ses', id({}), { SES_IDENTITY_ARN: 'arn:aws:ses:us-east-1:123456789604:identity/sender@leak-corp.example' });
-  await ng('ses', id({}), { SES_IDENTITY_ARN: 'arn:aws:ses:ap-northeast-2:123456789604:identity/different@leak-corp.example' });
+  await ng('ses', id({}), { SES_IDENTITY_ARN: 'arn:aws:ses:us-east-1:123456789012:identity/sender@leak-corp.example' });
+  await ng('ses', id({}), { SES_IDENTITY_ARN: 'arn:aws:ses:ap-northeast-2:123456789012:identity/different@leak-corp.example' });
 });
 
 test('#426: the old hash input is ignored and the identity ARN/name never reaches stdout or the summary', async () => {
@@ -164,5 +164,16 @@ test('#426: the old hash input is ignored and the identity ARN/name never reache
   const r = await run({ SES_IDENTITY_ARN: '', SES_IDENTITY_SHA256: sha });
   assert.equal(r.item('ses').ok, false, 'a hash alone must not satisfy the ses row');
   const good = await run();
-  for (const frag of [IDENT, '123456789604', 'leak-corp']) assert.ok(!good.stdout.includes(frag) && !good.summary.includes(frag), frag);
+  for (const frag of [IDENT, '123456789012', 'leak-corp']) assert.ok(!good.stdout.includes(frag) && !good.summary.includes(frag), frag);
+});
+
+test('#426 S2: an ARN of another account with the same identity name is NG (fixed text, no value printed); the caller account is OK', async () => {
+  const other = 'arn:aws:ses:ap-northeast-2:987654321098:identity/sender@leak-corp.example';
+  const r = await run({ SES_IDENTITY_ARN: other });
+  assert.equal(r.item('ses').ok, false, JSON.stringify(r.item('ses')));
+  for (const frag of ['987654321098', ACCOUNT, IDENT, 'leak-corp']) assert.ok(!r.item('ses').detail.includes(frag) && !r.stdout.includes(frag) && !r.summary.includes(frag), frag);
+  // the sts call failed: the account is unknown, so the identity cannot be bound to it
+  const noSts = await run({}, { fail: { 'sts get-caller-identity': 'AccessDenied' } });
+  assert.equal(noSts.item('ses').ok, false);
+  assert.equal((await run()).item('ses').ok, true);
 });

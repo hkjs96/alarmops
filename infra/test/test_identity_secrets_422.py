@@ -540,7 +540,9 @@ class RepoWideSecretSet(unittest.TestCase):
                 for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").split("\n"), 1):
                     if pat.search(line):
                         hits += 1
-                        self.assertIn("--env central", line, f"{p.relative_to(ROOT)}:{n}")
+                        # #431: preflight's aws job also holds SES_IDENTITY_ARN, in the `preflight` environment (central or preflight, never other)
+                        ok = "--env central" in line or ("SES_IDENTITY_ARN" in line and "--env preflight" in line)
+                        self.assertTrue(ok, f"{p.relative_to(ROOT)}:{n}")
         self.assertGreater(hits, 0, "the docs must show gh secret set for the five keys")
 
 

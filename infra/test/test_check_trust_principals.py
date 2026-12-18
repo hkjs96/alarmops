@@ -262,6 +262,40 @@ class ProviderIsNotPrinted(unittest.TestCase):
         self.assertEqual(cp.returncode, 1)
         self.assertIn("token.actions.githubusercontent.com", cp.stdout)
 
+    # ---- #431 S3: wildcard account, bare host/path outside an ARN, whitespace around the expected provider ----
+    def test_wildcard_or_odd_account_vercel_arns_are_labelled(self):
+        for fed in ("arn:aws:iam::*:oidc-provider/oidc.vercel.com/wild-team-example",
+                    "arn:aws:iam::12345:oidc-provider/oidc.vercel.com/short-team-example",
+                    "arn:*:iam::*:oidc-provider/OIDC.VERCEL.COM/wild-team-example"):
+            with self.subTest(fed=fed):
+                cp = self._federated_run(fed)
+                out = cp.stdout + cp.stderr
+                self.assertEqual(cp.returncode, 1, out)
+                self.assertIn(self.LABEL, out)
+                self.assertNotIn("team-example", out.lower())
+                self.assertNotIn("vercel.com", out.lower())
+
+    def test_bare_vercel_host_and_path_outside_an_arn_is_labelled(self):
+        for fed in ("oidc.vercel.com/bare-team-example", "OIDC.VERCEL.COM/bare-team-example", "https://oidc.vercel.com/bare-team-example"):
+            with self.subTest(fed=fed):
+                cp = self._federated_run(fed)
+                out = cp.stdout + cp.stderr
+                self.assertEqual(cp.returncode, 1, out)
+                self.assertNotIn("bare-team-example", out.lower())
+                self.assertNotIn("vercel.com", out.lower())
+                self.assertIn(self.LABEL, out)
+
+    def test_expected_provider_with_surrounding_whitespace_still_matches_and_is_labelled(self):
+        for suffix in ("\n", " ", "\r\n"):
+            with self.subTest(suffix=repr(suffix)):
+                cp = self._run_provider(self.good_console(self.FAKE), self.FAKE + suffix)
+                self.assertEqual(cp.returncode, 0, cp.stdout)
+                self.assertNotIn("team-example", cp.stdout + cp.stderr)
+                self.assertIn(f"`{self.LABEL}`", cp.stdout)
+        cp = self._run_provider(self.good_console(self.FAKE + "/x"), self.FAKE + "\n")
+        self.assertEqual(cp.returncode, 1)
+        self.assertNotIn("team-example", cp.stdout + cp.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
