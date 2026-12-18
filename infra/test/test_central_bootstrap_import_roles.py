@@ -253,7 +253,7 @@ class RolesAreEquivalent(unittest.TestCase):
                 self.assertEqual(used & central_only, set())
         # also Sub variables: ${Name.Attr} or a central logical id inside strings
         text = yaml.dump({r: BOOT["Resources"][r] for r in ROLES})
-        for n in ("CommandsQueue.", "EngineDbSecret}", "SlackBotTokenSecret}", "EngineLogGroup", "ImportValue"):
+        for n in ("CommandsQueue.", "EngineDbSecret}", "EngineDbSecret.", "SlackBotTokenSecret}", "SlackBotTokenSecret.", "EngineLogGroup", "ImportValue"):
             self.assertNotIn(n, text)
 
 
