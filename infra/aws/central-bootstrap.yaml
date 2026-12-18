@@ -59,7 +59,7 @@ Parameters:
     Default: ""
     AllowedPattern: '^$|^[a-z0-9][a-z0-9-]{0,62}$'
     ConstraintDescription: Vercel team slug, lowercase letters, digits and hyphens only (1-63 characters, starts with a letter or digit).
-    Description: Vercel team slug. Audience of the new Vercel provider is https://vercel.com/<slug>. Needed only when VercelOidcProviderArn is empty.
+    Description: Vercel team slug. Always required (audience https://vercel.com/<slug> of the VercelConsoleRole trust). Keep the same value as central.yaml; GO-LIVE 4-1 10 compares both stacks.
   VercelOidcProviderArn:
     Type: String
     Default: ""
@@ -67,6 +67,7 @@ Parameters:
     Description: >-
       Empty (default): this stack creates the provider for https://oidc.vercel.com (Vercel Global issuer mode). When the account
       already has it, paste its ARN and nothing is created. central.yaml takes the ARN from the output.
+      Keep the same value as central.yaml (the Team provider ARN included); GO-LIVE 4-1 10 (params) compares both stacks.
       If the Vercel project uses Team issuer mode, a person creates the provider https://oidc.vercel.com/<team slug> (audience
       https://vercel.com/<team slug>) and pastes its ARN here (...:oidc-provider/oidc.vercel.com/<team slug>); this stack never creates it.
   SamArtifactBucketName:
@@ -914,7 +915,8 @@ Resources:
   # CloudFormation IMPORT (docs/GO-LIVE.md, H2). Every property is written exactly as central.yaml defines it live (same names,
   # same boundary, same trust and inline policies; infra/test/test_central_bootstrap_import_roles.py compares them). Do NOT
   # apply this template as an ordinary update before the import: CloudFormation would try to CREATE roles that already exist
-  # (AlreadyExists). The next apply of this stack after this template is merged is the IMPORT change set.
+  # (AlreadyExists). The IMPORT is done (H2). Updates of this stack follow GO-LIVE 4-1 10 (docs/GO-LIVE.md; change set checked by
+  # .github/scripts/bootstrap_update_check.py, then executed by a person).
   # Differences from the live policies (same effect): the secret ARNs end in -?????? instead of the random suffix (this stack
   # cannot reference the central secrets). The queue and log group ARNs are assembled from the names central.yaml gives them.
   CentralRole:
@@ -1079,3 +1081,12 @@ Outputs:
   BusAllowlistRoleArn:
     Description: Role that every customer Reader trusts for the connection check (derived from CentralRoleArn in the customer stack).
     Value: !GetAtt BusAllowlistRole.Arn
+  CentralRoleArn:
+    Description: Customer stack parameter CentralRoleArn (same value as the output of central.yaml).
+    Value: !GetAtt CentralRole.Arn
+  RemediatorCallerRoleArn:
+    Description: Customer stack parameter RemediatorCallerRoleArn (same value as the output of central.yaml; the role exists unconditionally in this stack).
+    Value: !GetAtt RemediatorCallerRole.Arn
+  VercelConsoleRoleArn:
+    Description: Vercel env AWS_ROLE_ARN (same value as the output of central.yaml).
+    Value: !GetAtt VercelConsoleRole.Arn

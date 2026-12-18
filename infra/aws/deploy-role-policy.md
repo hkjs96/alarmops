@@ -878,14 +878,14 @@ done
 ID=$(aws cloudformation detect-stack-drift --stack-name alarmops-central-bootstrap --query StackDriftDetectionId --output text --profile $P | tr -d '\r')
 # DetectionStatus가 DETECTION_COMPLETE가 될 때까지 되풀이해서 본다
 aws cloudformation describe-stack-drift-detection-status --stack-drift-detection-id "$ID" --query DetectionStatus --output text --profile $P | tr -d '\r'
-aws cloudformation describe-stack-resource-drifts --stack-name alarmops-central-bootstrap --stack-resource-drift-status-filters MODIFIED --profile $P
+aws cloudformation describe-stack-resource-drifts --stack-name alarmops-central-bootstrap --stack-resource-drift-status-filters MODIFIED DELETED --output json --profile $P
 ```
 
-3. 콘솔에서 스택 `alarmops-central-bootstrap`을 업데이트하고 **변경 세트를 만들어 실행 전에 읽는다.** 의도한 역할의 `Modify`만 있어야 한다. 다른 줄이 있으면 실행하지 말고 변경 세트를 삭제한다.
-4. 변경 세트 세부 정보의 `AssumeRolePolicyDocument`를 `central-bootstrap.yaml`의 해당 역할과 `diff`로 비교한다. `Principal`·`Federated`·외부 계정·`sub`·`aud`가 다르면 중단하고 보안 담당과 정한다.
-5. 실행 뒤 `UPDATE_COMPLETE`를 확인하고, 같은 `get-role` 명령(`--output json`)으로 신뢰 JSON을 `after-`로 저장해 `diff`한다. 바뀐 줄이 의도한 것뿐이어야 하고, 드리프트 결과(`describe-stack-resource-drifts`)에 그 역할의 `AssumeRolePolicyDocument` 항목이 새로 생기지 않아야 한다.
+3. 갱신은 **GO-LIVE 4-1 10번**의 변경 세트 절차로 한다(`.github/scripts/bootstrap_update_check.py`의 `params`·`changeset`·`drift`가 파일로 검사한다). 의도한 역할의 `Modify`만 `--expect-change` 목록에 넣고, 그 밖의 줄이 있으면 실행하지 말고 변경 세트를 삭제한다. 앵커 역할 3개의 신뢰·인라인 정책·경계·이름·세션 시간 변경은 PR-2c 범위 밖이다. changeset이 FAIL하면 멈추고, 그 변경 PR이 기대 정책·신뢰 파일 절차를 가져온다. params가 두 스택 값 차이로 FAIL해도 같다. 범위 밖 키: `EngineDbSecretName`·`PermissionsBoundaryName`·`ResourcePrefix`·`VercelProjectName` 값 변경, `SesIdentityArn`·`SesFromAddress` 값 교체와 켜기·끄기, `RemediationExecution` 값 변경.
+4. 변경 세트의 `AfterValue`가 H1 저장본(또는 그 PR이 주는 기대 신뢰 파일)과 의미상 같은지를 `changeset`이 본다. `Principal`·`Federated`·외부 계정·`sub`·`aud`가 다르면 FAIL이다. 중단하고 보안 담당과 정한다.
+5. 실행 뒤 `UPDATE_COMPLETE`를 확인하고, 10번 12단계(H4)대로 `get-role`을 `after-`로 저장해 H1과 `diff`한다. 드리프트(`drift`)는 `CentralRole`·`VercelConsoleRole`의 비밀 ARN 접미사 각 한 줄만 허용한다. 그 밖의 항목(특히 `AssumeRolePolicyDocument`)이 새로 생기면 FAIL이다.
 6. 스택이 `UPDATE_ROLLBACK_FAILED`이면 콘솔에서 스택 → 스택 작업 → **업데이트 롤백 계속**(Continue update rollback)을 한다. 막힌 리소스를 건너뛰는 선택은 원인을 본 뒤에만 한다.
-7. **PR-2c 예정(#135 12/18 댓글).** `VercelConsole`의 Principal은 지금 Team 공급자(`oidc.vercel.com/<팀>`)이고 central은 Global 공급자(`oidc.vercel.com`)다. PR-2c 때 bootstrap 파라미터 `VercelOidcProviderArn`·`VercelTeamSlug`에 central 값을 넣는 갱신으로 맞춘다.
+7. **PR-2c에서 맞췄다(#135 12/18 댓글).** `VercelConsole`의 Principal은 Team 공급자(`oidc.vercel.com/<팀>`)이고 bootstrap에 저장된 파라미터는 Global 공급자(`oidc.vercel.com`)였다. PR-2c에서 `VercelOidcProviderArn`·`VercelTeamSlug`를 central 값으로 맞췄다(10번 첫 1회, 기대 변경 `VercelConsoleRole:Modify` 한 건, 신뢰 정책 값은 H1과 같다).
 
 ### "Check trust principals" 단계의 역할
 
@@ -1348,7 +1348,7 @@ us-east-1 (`AlarmOpsGuard-iam-denied`):
 ### 5-2. 콘솔 클릭 순서
 
 1. CloudFormation → 스택 → **스택 생성** → 새 리소스 사용(표준).
-2. 템플릿 지정: **템플릿 파일 업로드** → 저장소의 `infra/aws/central-bootstrap.yaml`(약 54KB). **#135 PR-2b 병합 뒤**: 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. 이미 운영 중인 계정의 다음 적용은 IMPORT H2뿐이다(`docs/GO-LIVE.md` 4-1 H0 6번).
+2. 템플릿 지정: **템플릿 파일 업로드** → 저장소의 `infra/aws/central-bootstrap.yaml`(약 54KB). **#135 PR-2b 병합 뒤**: 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. 이미 운영 중인 계정은 IMPORT H2(`docs/GO-LIVE.md` 4-1 H0 9번)를 먼저 하고, 그 뒤 bootstrap 갱신은 GO-LIVE 4-1 10번의 변경 세트 절차로 한다.
 3. 스택 이름: 정확히 `alarmops-central-bootstrap`.
 4. 파라미터. 대부분 기본값 그대로 둔다.
    - `GitHubOidcProviderArn`: 이 계정에 `token.actions.githubusercontent.com` 공급자가 **이미 있으면** IAM → 자격 증명 공급자에서 ARN을 복사해 붙인다. 없으면 비워 둔다(스택이 만든다). 공급자는 계정에 하나뿐이라 있는데 비워 두면 생성이 실패하고 스택이 롤백된다(피해는 없다).
@@ -1421,7 +1421,7 @@ infra/scripts/setup-github-environments.sh --repo hkjs96/alarmops --reviewer <�
 - 이 스택 자체에는 Deny를 더하지 않았다. 이미 허용이 없는 것에 Deny를 더하면 문서 JSON과 템플릿이 따로 노는 지점이 하나 늘 뿐이다. 예외는 이 스택이 만드는 버스 허용 목록 함수 묶음(역할 `AlarmOpsBusAllowlist`, 관리형 정책, 함수, 로그 그룹)이다. 함수 이름과 로그 그룹은 `LambdaFunctions`·`LogGroups`의 `alarmops-*` 허용에 걸리므로 `DenyBusAllowlistAnchor`가 정확한 ARN 6개를 조건 없이 거부한다(3-2, 3-3). 고객이 신뢰하는 중앙 역할 3개도 `DenyTrustAnchorRoles`가 정확한 ARN 3개를 거부한다(3-2, #135). 다만 `CentralStackName`·`BusStackName`이 서로 같거나 이 스택 이름(`alarmops-central-bootstrap`)이면 허용이 걸리므로 템플릿 Rules가 생성을 막는다.
 - 이 스택의 변경 세트 이름은 `samcli-deploy`로 시작하지 않게 한다(콘솔이 붙이는 기본 이름을 쓰면 된다). 배포 역할의 변경 세트 권한(`changeSet/samcli-deploy*/*`)에 걸리지 않게 하려는 것이다.
 - 스택을 올린 뒤(갱신 뒤에도) 두 역할의 신뢰 정책에서 `sub`가 `repo:<소유자>/<저장소>:environment:central`과 `…:central-bus` 정확히 하나씩이고 `*`가 없는지 IAM 콘솔에서 확인한다.
-- 이 스택은 사람이 같은 콘솔 절차로 갱신한다(변경 세트를 읽고 실행). 정책을 바꾸면 문서 JSON도 같이 고친다. **#135 PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번·9번).
+- 이 스택은 사람이 같은 콘솔 절차로 갱신한다(변경 세트를 읽고 실행). 정책을 바꾸면 문서 JSON도 같이 고친다. **IMPORT H2(GO-LIVE 4-1 H0 9번) 전 계정은 9번을 먼저 하고, 그 뒤 bootstrap 갱신은 GO-LIVE 4-1 10번의 변경 세트 절차로 한다.**
 - **H0: `DenyTrustAnchorRoles` 반영 갱신(이미 올린 스택, 1회).** 이 Deny는 템플릿에 들어간 것만으로는 계정에 없다. 사람이 갱신해야 적용된다.
   1. 어디서: 중앙 계정, CloudFormation 콘솔, 서울, SSO. 에이전트는 하지 않는다.
   2. 스택 `alarmops-central-bootstrap` → 업데이트 → Replace existing template → `infra/aws/central-bootstrap.yaml`. 파라미터는 전부 이전 값. 이 H0는 PR-2b(#414) 병합 전에만 성립한다(병합 뒤에는 필수 파라미터 `VercelProjectName`이 생겨 "전부 이전 값"이 불가능하고 일반 업데이트가 실패한다).
