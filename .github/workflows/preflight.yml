@@ -2,7 +2,9 @@ name: preflight
 
 # Read-only check of the central setup, started by a person (workflow_dispatch, no inputs). Nothing is written anywhere.
 # Guide: docs/GO-LIVE.md 4-7. Three jobs, each in its own environment, each with only the secrets or the role it needs:
-#   vars  (environment central)   the four GitHub variables are set and well-formed; passes the topic NAME and a hash of the SES identity name on
+#   vars  (environment central)   the three central environment secrets (SSO domains, SES identity and from address, #422) and the variable
+#                                 ALARM_TOPIC_ARN are set and well-formed; a leftover variable of a secret's name is an NG row (VARSET_*);
+#                                 passes the topic NAME and a hash of the SES identity name on
 #   db    (environment dev)       pg_cron job, last cron response, Vault secret name (never the value), TickHeartbeat (one READ ONLY transaction, rolled back)
 #   aws   (environment preflight) role AlarmOpsPreflight-Read (infra/preflight/preflight-role.yaml): watcher alarm, DB secret exists, SNS subscription, SES identity
 # Each job writes a table (item | OK/NG | what to do) to the job summary and fails when any row is NG. Values (hosts, accounts,
@@ -36,12 +38,15 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 20
-      - name: Check the central variables
+      - name: Check the central secrets and variables
         id: check
         env:
-          SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
-          SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
-          SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
+          SSO_ALLOWED_DOMAINS: ${{ secrets.SSO_ALLOWED_DOMAINS }}
+          SES_IDENTITY_ARN: ${{ secrets.SES_IDENTITY_ARN }}
+          SES_FROM_ADDRESS: ${{ secrets.SES_FROM_ADDRESS }}
+          VARSET_SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS != '' }}
+          VARSET_SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN != '' }}
+          VARSET_SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS != '' }}
           ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
         run: node .github/scripts/preflight-vars.mjs
 

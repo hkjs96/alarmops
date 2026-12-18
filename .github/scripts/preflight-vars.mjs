@@ -1,5 +1,6 @@
-// preflight job `vars` (environment central): are the four GitHub variables of the central setup set and well-formed?
-// Prints no value. Outputs for the aws job: topic_name (the SNS topic name only) and ses_identity_sha256 (hash of the SES identity name).
+// preflight job `vars` (environment central): are the three `central` environment SECRETS (SSO_ALLOWED_DOMAINS, SES_IDENTITY_ARN,
+// SES_FROM_ADDRESS, #422) and the variable ALARM_TOPIC_ARN set and well-formed? VARSET_<KEY>=true says a variable of the secret's name still
+// exists (an NG row: delete it, GO-LIVE 4-5). Prints no value. Outputs for the aws job: topic_name (the SNS topic name only) and ses_identity_sha256 (hash of the SES identity name).
 // Tests: node --test .github/scripts/preflight-vars.test.mjs
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
@@ -20,23 +21,23 @@ export function checkVars(env) {
   const add = (id, okFlag, detail) => items.push({ id, ok: okFlag, detail });
 
   const sso = env.SSO_ALLOWED_DOMAINS;
-  if (blank(sso)) add('SSO_ALLOWED_DOMAINS', false, '비어 있음 → GO-LIVE 4-2');
-  else if (!DOMAINS_RE.test(sso.trim())) add('SSO_ALLOWED_DOMAINS', false, '형식 오류(쉼표로 구분한 도메인) → GO-LIVE 4-2');
+  if (blank(sso)) add('SSO_ALLOWED_DOMAINS', false, '비밀이 비어 있음 → GO-LIVE 4-2');
+  else if (!DOMAINS_RE.test(sso.trim())) add('SSO_ALLOWED_DOMAINS', false, '비밀 형식 오류(쉼표로 구분한 도메인) → GO-LIVE 4-2');
   else add('SSO_ALLOWED_DOMAINS', true, '설정됨');
 
   const arn = env.SES_IDENTITY_ARN;
   const m = blank(arn) ? null : SES_RE.exec(arn.trim());
-  if (blank(arn)) add('SES_IDENTITY_ARN', false, '비어 있음 → GO-LIVE 4-2, 5-2의 8');
-  else if (!m) add('SES_IDENTITY_ARN', false, '형식 오류(arn:aws:ses:…:identity/…) → GO-LIVE 4-2, 5-2의 8');
-  else if (m[1] !== REGION) add('SES_IDENTITY_ARN', false, '리전이 서울(ap-northeast-2)이 아님 → GO-LIVE 1-2');
+  if (blank(arn)) add('SES_IDENTITY_ARN', false, '비밀이 비어 있음 → GO-LIVE 4-2, 5-2의 8');
+  else if (!m) add('SES_IDENTITY_ARN', false, '비밀 형식 오류(arn:aws:ses:…:identity/…) → GO-LIVE 4-2, 5-2의 8');
+  else if (m[1] !== REGION) add('SES_IDENTITY_ARN', false, '비밀의 리전이 서울(ap-northeast-2)이 아님 → GO-LIVE 1-2');
   else {
     add('SES_IDENTITY_ARN', true, '설정됨');
     outputs.ses_identity_sha256 = createHash('sha256').update(m[2]).digest('hex');
   }
 
   const from = env.SES_FROM_ADDRESS;
-  if (blank(from)) add('SES_FROM_ADDRESS', false, '비어 있음 → GO-LIVE 4-2, 5-2의 8');
-  else if (!FROM_RE.test(from.trim())) add('SES_FROM_ADDRESS', false, '형식 오류(메일 주소) → GO-LIVE 4-2');
+  if (blank(from)) add('SES_FROM_ADDRESS', false, '비밀이 비어 있음 → GO-LIVE 4-2, 5-2의 8');
+  else if (!FROM_RE.test(from.trim())) add('SES_FROM_ADDRESS', false, '비밀 형식 오류(메일 주소) → GO-LIVE 4-2');
   else add('SES_FROM_ADDRESS', true, '설정됨');
 
   const topic = env.ALARM_TOPIC_ARN;
@@ -47,6 +48,11 @@ export function checkVars(env) {
   else {
     add('ALARM_TOPIC_ARN', true, '설정됨');
     outputs.topic_name = t[2];
+  }
+
+  // #422: the old variable of the same name must be gone (a variable is not masked in logs). Only the name is printed.
+  for (const key of ['SSO_ALLOWED_DOMAINS', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS']) {
+    if (env[`VARSET_${key}`] === 'true') add(`${key} (옛 변수)`, false, `변수 남음: GitHub 변수 ${key}가 남아 있음 → 지운다(GO-LIVE 4-5)`);
   }
 
   const lines = ['## preflight: 변수(central)', '', '| 항목 | 결과 | 조치·상세 |', '| --- | --- | --- |'];

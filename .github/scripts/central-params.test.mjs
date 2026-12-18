@@ -44,6 +44,9 @@ const PARAM = {
   REMEDIATION_EXECUTION: 'RemediationExecution',
 };
 const KEYS = Object.keys(PARAM);
+// #422: these five keys reach the resolver as SECRET_<KEY> (GitHub `central` environment secrets), the other five as VAR_<KEY>.
+const SECRET_KEYS = ['VERCEL_OIDC_PROVIDER_ARN', 'VERCEL_TEAM_SLUG', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'SSO_ALLOWED_DOMAINS'];
+const envName = (k) => `${SECRET_KEYS.includes(k) ? 'SECRET' : 'VAR'}_${k}`;
 assert.equal(KEYS.length, 10);
 const VERCEL = ['VERCEL_OIDC_PROVIDER_ARN', 'VERCEL_TEAM_SLUG', 'VERCEL_PROJECT_NAME'];
 const OPTIONAL = KEYS.filter((k) => !VERCEL.includes(k));
@@ -104,7 +107,7 @@ function resolve({ cfg = config(), vars = {}, role = ROLE, raw } = {}) {
   const outPath = join(dir, 'central-params.txt');
   writeFileSync(configPath, raw ?? JSON.stringify(cfg, null, 2) + '\n');
   const env = { PATH: process.env.PATH, CENTRAL_DEPLOY_ROLE_ARN: role };
-  for (const k of KEYS) env[`VAR_${k}`] = vars[k] ?? (VERCEL.includes(k) ? VERCEL_VALUES[k] : '');
+  for (const k of KEYS) env[envName(k)] = vars[k] ?? (VERCEL.includes(k) ? VERCEL_VALUES[k] : '');
   const r = spawnSync(process.execPath, [SCRIPT, '--config', configPath, '--out', outPath], { cwd: ROOT, encoding: 'utf8', env });
   const out = (r.stdout ?? '') + (r.stderr ?? '');
   const written = existsSync(outPath) ? readFileSync(outPath, 'utf8') : null;
@@ -164,7 +167,7 @@ test('config value and a non-empty VAR_ for the same key: the config value is us
   assert.equal(got.get('SesFromAddress'), 'noreply@example.com');
   const lines = r.out.split('\n');
   assert.ok(lines.includes('::warning::central-params CENTRAL_BUS_NAME config-overrides-variable'), r.out);
-  assert.ok(lines.includes('::warning::central-params SES_FROM_ADDRESS config-overrides-variable'), r.out);
+  assert.ok(lines.includes('::warning::central-params SES_FROM_ADDRESS config-overrides-secret'), r.out);
   for (const s of ['cfg-bus', 'var-bus', 'alerts@example.com']) assert.ok(!r.out.includes(s), `${s} printed\n${r.out}`);
 });
 
@@ -180,7 +183,7 @@ test('no warning when the variable is empty; a pending key takes the VAR_ value'
   assert.ok(!r.out.includes('::warning::'), r.out);
 });
 
-test('SSO_ALLOWED_DOMAINS in config values is refused (config-var-only-key); pending takes VAR_SSO_ALLOWED_DOMAINS', () => {
+test('SSO_ALLOWED_DOMAINS in config values is refused (config-var-only-key); pending takes SECRET_SSO_ALLOWED_DOMAINS', () => {
   const r = resolve({ cfg: config({ values: { SSO_ALLOWED_DOMAINS: 'example.com' } }), vars: { SSO_ALLOWED_DOMAINS: SSO_VAR } });
   expectFail(r, 'SSO_ALLOWED_DOMAINS', 'config-var-only-key', ['example.com']);
   const ok = expectOk(resolve({ vars: { SSO_ALLOWED_DOMAINS: SSO_VAR } }));

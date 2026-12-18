@@ -17,6 +17,7 @@ const OTHER = '234567890123';
 const ROLE = `arn:aws:iam::${ACCOUNT}:role/AlarmOpsCentral-Deploy`;
 const C = ['CONSOLE_ORIGIN', 'TRUSTED_PROXY', 'DATABASE_POOLER', 'GOOGLE_CLIENT_ID', 'SSO_ALLOWED_DOMAINS', 'BUS_ALLOWLIST_GUARD',
   'AWS_PARTITION', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'ALARM_TOPIC_ARN', 'CENTRAL_BUS_NAME', 'DLQ_OPS_ROLE_ARN', 'REMEDIATION_EXECUTION'];
+const SECRET_KEYS = ['VERCEL_OIDC_PROVIDER_ARN', 'VERCEL_TEAM_SLUG', 'SES_IDENTITY_ARN', 'SES_FROM_ADDRESS', 'SSO_ALLOWED_DOMAINS']; // #422: GitHub secrets
 const VERCEL = {
   VERCEL_OIDC_PROVIDER_ARN: `arn:aws:iam::${ACCOUNT}:oidc-provider/oidc.vercel.com`,
   VERCEL_TEAM_SLUG: 'acme-team',
@@ -35,7 +36,7 @@ function run({ cfgText, vars = {}, role = ROLE, githubOutput = false } = {}) {
   const gh = join(dir, 'github-output.txt');
   if (cfgText !== null) writeFileSync(cfg, cfgText ?? canon({ values: {}, pending: C }));
   const env = { PATH: process.env.PATH, CENTRAL_DEPLOY_ROLE_ARN: role };
-  for (const [k, v] of Object.entries({ ...VERCEL, ...vars })) env[`VAR_${k}`] = v;
+  for (const [k, v] of Object.entries({ ...VERCEL, ...vars })) env[`${SECRET_KEYS.includes(k) ? 'SECRET' : 'VAR'}_${k}`] = v;
   if (githubOutput) { writeFileSync(gh, ''); env.GITHUB_OUTPUT = gh; }
   const r = spawnSync(process.execPath, [SCRIPT, '--config', cfg, '--out', out], { cwd: ROOT, encoding: 'utf8', env });
   return {
@@ -63,7 +64,7 @@ for (const [key, value, name] of ACCEPTED) {
     assert.equal(r.status, 0, r.out);
     assert.equal(line(r, name), `${name}=${value}`);
     assert.ok(!r.out.includes(value), 'value printed');
-    assert.ok(r.out.includes(`${name} source=variable`), r.out);
+    assert.ok(r.out.includes(`${name} source=${SECRET_KEYS.includes(key) ? 'secret' : 'variable'}`), r.out);
   });
 }
 

@@ -104,6 +104,9 @@ def check_document(doc, exp):
     return rows
 
 
+PROVIDER_LABEL = "<vercel-oidc-provider>"
+
+
 def run(account, provider, items, out=sys.stdout):
     if not re.fullmatch(r"\d{12}", account):
         print("::error::account id is not 12 digits", file=out)
@@ -122,6 +125,12 @@ def run(account, provider, items, out=sys.stdout):
             except (OSError, ValueError) as e:
                 rows = [(0, "-", "-", False, f"cannot read trust policy ({type(e).__name__})")]
         for idx, ptype, val, ok, why in rows:
+            # the provider ARN is a secret and the step summary is not reliably masked: print a fixed label instead
+            if provider:
+                val = val.replace(provider, PROVIDER_LABEL)
+                m = PROVIDER_RE.fullmatch(provider)
+                if m and m.group(2):  # condition keys are named after the provider path, which holds the team slug
+                    val, why = (t.replace(m.group(2), PROVIDER_LABEL) for t in (val, why))
             table.append(f"| {role} | {idx} | {ptype} | `{val}` | {'ok' if ok else 'FAIL'}: {why} |")
             if not ok:
                 failed += 1

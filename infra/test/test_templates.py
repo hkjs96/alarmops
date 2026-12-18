@@ -766,7 +766,10 @@ class DeployWorkflow(unittest.TestCase):
         self.assertEqual(on["workflow_run"], {"workflows": ["ci"], "types": ["completed"], "branches": ["main"]})
         self.assertEqual(wf["permissions"], {"contents": "read"})
         self.assertIn("vars.CENTRAL_DEPLOY_ROLE_ARN", self.text)
-        self.assertNotIn("secrets.", self.text)
+        # #422: the only secrets this workflow reads are the five identifying values (secrets.<name> names are a subset of them)
+        self.assertLessEqual(
+            set(re.findall(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)", self.text)),
+            {"VERCEL_TEAM_SLUG", "VERCEL_OIDC_PROVIDER_ARN", "SES_IDENTITY_ARN", "SES_FROM_ADDRESS", "SSO_ALLOWED_DOMAINS"})
         self.assertNotIn("AWS_ACCESS_KEY_ID", self.text)
         for name, job in self.jobs.items():
             self.assertIn("github.ref == 'refs/heads/main'", job["if"], name)
@@ -870,7 +873,7 @@ class DeployWorkflow(unittest.TestCase):
             self.assertIn(role, run)
         self.assertIn("iam get-role", run)
         self.assertNotIn("update-assume-role-policy", run)
-        self.assertEqual(steps[i_chk]["env"], {"PROVIDER": "${{ vars.VERCEL_OIDC_PROVIDER_ARN }}"})
+        self.assertEqual(steps[i_chk]["env"], {"PROVIDER": "${{ secrets.VERCEL_OIDC_PROVIDER_ARN }}"})
         # runs after a failed apply too (rollback may have touched trust policies), but never when execute was skipped
         self.assertEqual(steps[i_exec].get("id"), "execute")
         self.assertEqual(steps[i_chk]["if"], "always() && steps.execute.conclusion != 'skipped'")

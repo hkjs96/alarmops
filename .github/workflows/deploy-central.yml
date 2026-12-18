@@ -41,11 +41,13 @@ run-name: deploy-central ${{ github.event.workflow_run.head_sha || github.sha }}
 #   token.actions.githubusercontent.com:sub = repo:<GITHUB_REPO_SUBJECT>:environment:central
 # (<GITHUB_REPO_SUBJECT> = owner@ownerId/repo@repoId as GitHub sends it, see infra/aws/deploy-role-policy.md section 1; the `sub` of a job that uses `environment: central`; no wildcard). Its permissions and boundary: infra/aws/README.md.
 # Variables are `central` ENVIRONMENT variables (Settings -> Environments -> central -> Variables), not repository
-# variables: only jobs that passed the environment's rules can read them. None of them is a secret. The DB connection
+# variables: only jobs that passed the environment's rules can read them. #422: five identifying values (Vercel team slug and OIDC
+# provider ARN, SES identity ARN and from address, SSO domains) are `central` ENVIRONMENT SECRETS instead (a variable is printed in
+# the Actions log unmasked); only the `plan` and `apply` jobs (environment: central) read them. The DB connection
 # strings are never passed here; a person puts them into the Secrets Manager secrets this stack creates.
 # Stack parameters (D-69, #391): `plan` runs .github/scripts/check-config.mjs and central-params.mjs before the credentials. Seven
-# keys come from config/dev.json (`values`), else from the variables above (`pending`), else the template default; SSO_ALLOWED_DOMAINS
-# is variable-only. The change-set step reads $RUNNER_TEMP/central-params.txt. Rules: docs/CONFIG-VARIABLES.md.
+# keys come from config/dev.json (`values`), else from the variables or secrets above (`pending`), else the template default;
+# SSO_ALLOWED_DOMAINS is secret-only. A leftover variable of a secret's name is only seen as a true/false flag (VARSET_*). The change-set step reads $RUNNER_TEMP/central-params.txt. Rules: docs/CONFIG-VARIABLES.md.
 # Commit: only `gate` reads the event; it validates a 40-hex sha and every later job checks out that sha (build re-exports it for plan/apply).
 # Actions are pinned to full commit SHAs (tag in the comment). Dependabot (.github/dependabot.yml) proposes updates.
 
@@ -269,14 +271,27 @@ jobs:
       - name: Check the required variables are set
         env:
           ROLE: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
-          PROVIDER: ${{ vars.VERCEL_OIDC_PROVIDER_ARN }}
-          TEAM: ${{ vars.VERCEL_TEAM_SLUG }}
+          PROVIDER: ${{ secrets.VERCEL_OIDC_PROVIDER_ARN }}
+          TEAM: ${{ secrets.VERCEL_TEAM_SLUG }}
           PROJECT: ${{ vars.VERCEL_PROJECT_NAME }}
           SAM_ARTIFACT_BUCKET: ${{ vars.SAM_ARTIFACT_BUCKET }}
         run: |
-          for v in ROLE PROVIDER TEAM PROJECT SAM_ARTIFACT_BUCKET; do
-            if [ -z "${!v}" ]; then echo "::error::Environment variable for $v is not set in the central environment"; exit 1; fi
-          done
+          # Only names are printed. The secret values are never expanded on an echo line.
+          if [ -z "$ROLE" ]; then
+            echo "::error::Environment variable for ROLE is not set in the central environment"; exit 1
+          fi
+          if [ -z "$PROVIDER" ]; then
+            echo "::error::Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment"; exit 1
+          fi
+          if [ -z "$TEAM" ]; then
+            echo "::error::Environment secret VERCEL_TEAM_SLUG is not set in the central environment"; exit 1
+          fi
+          if [ -z "$PROJECT" ]; then
+            echo "::error::Environment variable for PROJECT is not set in the central environment"; exit 1
+          fi
+          if [ -z "$SAM_ARTIFACT_BUCKET" ]; then
+            echo "::error::Environment variable for SAM_ARTIFACT_BUCKET is not set in the central environment"; exit 1
+          fi
           if ! [[ "$SAM_ARTIFACT_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]; then
             echo "::error::SAM_ARTIFACT_BUCKET is not a valid S3 bucket name"; exit 1
           fi
@@ -291,12 +306,18 @@ jobs:
         id: params
         env:
           CENTRAL_DEPLOY_ROLE_ARN: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
-          VAR_VERCEL_OIDC_PROVIDER_ARN: ${{ vars.VERCEL_OIDC_PROVIDER_ARN }}
-          VAR_VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
+          SECRET_VERCEL_OIDC_PROVIDER_ARN: ${{ secrets.VERCEL_OIDC_PROVIDER_ARN }}
+          SECRET_VERCEL_TEAM_SLUG: ${{ secrets.VERCEL_TEAM_SLUG }}
           VAR_VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
-          VAR_SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
-          VAR_SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
-          VAR_SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
+          SECRET_SES_IDENTITY_ARN: ${{ secrets.SES_IDENTITY_ARN }}
+          SECRET_SES_FROM_ADDRESS: ${{ secrets.SES_FROM_ADDRESS }}
+          SECRET_SSO_ALLOWED_DOMAINS: ${{ secrets.SSO_ALLOWED_DOMAINS }}
+          # #422: only true/false, tells the resolver that an old variable of the same name still exists.
+          VARSET_VERCEL_OIDC_PROVIDER_ARN: ${{ vars.VERCEL_OIDC_PROVIDER_ARN != '' }}
+          VARSET_VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG != '' }}
+          VARSET_SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN != '' }}
+          VARSET_SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS != '' }}
+          VARSET_SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS != '' }}
           VAR_ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
           VAR_CENTRAL_BUS_NAME: ${{ vars.CENTRAL_BUS_NAME }}
           VAR_DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}
@@ -470,7 +491,7 @@ jobs:
       - name: Check trust principals
         if: always() && steps.execute.conclusion != 'skipped'
         env:
-          PROVIDER: ${{ vars.VERCEL_OIDC_PROVIDER_ARN }}
+          PROVIDER: ${{ secrets.VERCEL_OIDC_PROVIDER_ARN }}
         run: |
           set -uo pipefail
           account=$(aws sts get-caller-identity --query Account --output text)
