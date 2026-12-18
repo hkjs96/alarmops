@@ -854,7 +854,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 ### 4-7. [사람] preflight 점검
 
-막히면 먼저 preflight를 돌린다. 읽기만 하는 점검이라 아무것도 바꾸지 않는다. 변수(central), 개발 DB(pg_cron 작업·응답·Vault 이름·TickHeartbeat), AWS(감시자 경보·DB 비밀·SNS 구독·SES 신원)를 표 하나로 보여 준다. 값(주소·계정·호스트·비밀번호)은 표에 나오지 않는다.
+막히면 먼저 preflight를 돌린다. 읽기만 하는 점검이라 아무것도 바꾸지 않는다. 중앙 값(central 환경: `SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`는 Secrets, `ALARM_TOPIC_ARN`은 Variables), 개발 DB(pg_cron 작업·응답·Vault 이름·TickHeartbeat), AWS(감시자 경보·DB 비밀·SNS 구독·SES 신원)를 표 하나로 보여 준다. 값(주소·계정·호스트·비밀번호)은 표에 나오지 않는다.
 
 **한 번만 준비**
 
@@ -908,7 +908,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | `plan`: `::error::central-params <키> unsafe-char` | 그 값(설정 파일 또는 같은 이름의 환경 변수)에 공백·따옴표·역슬래시·`=`·줄바꿈이 있다. 값을 고친다. 값은 로그에 나오지 않는다 |
 | `plan`: `central-params <키> bad-format` | 그 키의 형식이 다르다(`docs/CONFIG-VARIABLES.md` 키별 형식). 설정 파일 값은 그 표의 엄격한 형식(ARN 계정 자리는 `{CENTRAL_ACCOUNT_ID}`), 환경 변수 값은 `infra/aws/central.yaml`의 AllowedPattern에 맞아야 한다 |
 | `plan`: `central-params SSO_ALLOWED_DOMAINS config-var-only-key` | `config/dev.json`의 `values`에 회사 도메인을 넣었다. `pending`으로 되돌리고 GitHub `central` 환경 Secrets로 넣는다 |
-| `plan`: `central-params <SSO_ALLOWED_DOMAINS·SES_IDENTITY_ARN·SES_FROM_ADDRESS> variable-must-move-to-secret` | 그 값이 Variables에만 있고 Secrets에는 없다. 저장소 Settings → Environments → `central` → Secrets에 같은 이름으로 넣고(`gh secret set <이름> --repo <owner/repo> --env central`), Variables의 같은 이름은 지운 뒤 다시 실행한다. 로그에 값은 나오지 않는다 |
+| `plan`: `central-params <SSO_ALLOWED_DOMAINS·SES_IDENTITY_ARN·SES_FROM_ADDRESS> variable-must-move-to-secret` | 그 값이 Variables에만 있고 Secrets에는 없다. 저장소 Settings → Environments → `central` → Secrets에 같은 이름으로 넣고(`gh secret set <이름> --repo <owner/repo> --env central`), Variables의 같은 이름은 지운 뒤 다시 실행한다. preflight의 `vars` 표도 같은 이름을 `variable-must-move-to-secret`로 NG 처리한다. 로그에 값은 나오지 않는다 |
 | `plan`: 경고 `central-params <키> variable-still-set` | Secrets 값을 썼다. 같은 이름의 Variables가 남아 있으니 지운다 |
 | `plan`: `central-params CENTRAL_DEPLOY_ROLE_ARN deploy-role-arn-format` | `CENTRAL_DEPLOY_ROLE_ARN`이 `arn:aws:iam::<계정 12자리>:role/<이름>` 모양이 아니다 |
 | `plan`: `central-params … config-unreadable` 또는 `schema-invalid` | 설정 파일이 깨졌다. 로컬에서 `node .github/scripts/check-config.mjs`로 위치를 본다 |
