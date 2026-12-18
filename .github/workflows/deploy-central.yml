@@ -43,6 +43,10 @@ run-name: deploy-central ${{ github.event.workflow_run.head_sha || github.sha }}
 # Variables are `central` ENVIRONMENT variables (Settings -> Environments -> central -> Variables), not repository
 # variables: only jobs that passed the environment's rules can read them. None of them is a secret. The DB connection
 # strings are never passed here; a person puts them into the Secrets Manager secrets this stack creates.
+# Stack parameters (D-69, #391): `plan` runs .github/scripts/check-config.mjs and central-params.mjs before the credentials. Seven
+# keys come from config/dev.json (`values`), else from the variables above (`pending`), else the template default; SSO_ALLOWED_DOMAINS
+# is variable-only. The change-set step reads $RUNNER_TEMP/central-params.txt. Rules: docs/CONFIG-VARIABLES.md.
+# Commit: only `gate` reads the event; it validates a 40-hex sha and every later job checks out that sha (build re-exports it for plan/apply).
 # Actions are pinned to full commit SHAs (tag in the comment). Dependabot (.github/dependabot.yml) proposes updates.
 
 on:
@@ -79,19 +83,36 @@ jobs:
       actions: read
     outputs:
       deploy: ${{ steps.paths.outputs.deploy }}
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # The one commit every later job checks out: the value must be a full lowercase sha (an empty ref would check out the default
+      # branch). The EVENT/HEAD_SHA/GH_TOKEN env is repeated on purpose: the first gate step with an env must stay shaped like the
+      # paths step (test_templates.assert_gate_since_last_deploy).
+      - name: Validate the commit to deploy
+        id: sha
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if ! [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the commit to deploy is not a 40-character lowercase hex sha"
+            exit 1
+          fi
+          echo "sha=$DEPLOY_SHA" >> "$GITHUB_OUTPUT"
       - name: Decide from the files changed since the last successful deploy
         id: paths
         env:
           EVENT: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/scripts/deploy_gate.py deploy-central.yml apply '^(infra/aws/|services/|packages/(core|api|store-sql)/|package[^/]*\.json$|\.github/workflows/deploy-central\.yml$|\.github/scripts/(bundle_manifest|check_trust_principals)\.py$)' plan
+        run: python3 -I .github/scripts/deploy_gate.py deploy-central.yml apply '^(infra/aws/|services/|packages/(core|api|store-sql)/|config/|package[^/]*\.json$|\.github/workflows/deploy-central\.yml$|\.github/scripts/(bundle_manifest|check_trust_principals)\.py$|\.github/scripts/(central-params|config-schema|check-config)\.mjs$)' plan
 
   build:
     needs: gate
@@ -102,10 +123,19 @@ jobs:
       contents: read
     outputs:
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
+      sha: ${{ needs.gate.outputs.sha }}
     steps:
+      - name: Validate the commit to deploy
+        env:
+          DEPLOY_SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          if ! [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the gate did not output a 40-character lowercase hex sha"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -169,7 +199,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -195,9 +225,18 @@ jobs:
       changeset: ${{ steps.cs.outputs.changeset }}
       mode: ${{ steps.cs.outputs.mode }}
     steps:
+      - name: Validate the commit to deploy
+        env:
+          DEPLOY_SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          if ! [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::build did not output a 40-character lowercase hex sha"
+            exit 1
+          fi
+      # build passes the gate's validated sha on (plan has no direct need on gate).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
       # Download and verify BEFORE any AWS credential exists in this job. No npm, no pip anywhere in this job.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -243,11 +282,40 @@ jobs:
           fi
           # Team issuer: the provider path must equal the team slug (CloudFormation Rules cannot split strings).
           python3 -I .github/scripts/check_vercel_oidc_params.py "$PROVIDER" "$TEAM" "$PROJECT"
+      # D-69 (#391): the stack parameters come from config/<env>.json and the variables through one resolver, before any AWS
+      # credential exists. Node built-ins only (no npm in this job). A bad value fails here and no change set is made. Values are
+      # passed by env only and are never interpolated into a run string.
+      - name: Check config files
+        run: node .github/scripts/check-config.mjs
+      - name: Resolve central parameters
+        id: params
+        env:
+          CENTRAL_DEPLOY_ROLE_ARN: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
+          VAR_VERCEL_OIDC_PROVIDER_ARN: ${{ vars.VERCEL_OIDC_PROVIDER_ARN }}
+          VAR_VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
+          VAR_VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
+          VAR_SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
+          VAR_SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
+          VAR_SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
+          VAR_ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
+          VAR_CENTRAL_BUS_NAME: ${{ vars.CENTRAL_BUS_NAME }}
+          VAR_DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}
+          VAR_REMEDIATION_EXECUTION: ${{ vars.REMEDIATION_EXECUTION }}
+        run: node .github/scripts/central-params.mjs --config config/dev.json --out "$RUNNER_TEMP/central-params.txt"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: deploy-central-plan
+      - name: Check the credentials belong to the account in CENTRAL_DEPLOY_ROLE_ARN
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.params.outputs.account }}
+        run: |
+          actual=$(aws sts get-caller-identity --query Account --output text)
+          if ! [[ "$EXPECTED_ACCOUNT" =~ ^[0-9]{12}$ ]] || [ "$actual" != "$EXPECTED_ACCOUNT" ]; then
+            echo "::error::central-params CENTRAL_DEPLOY_ROLE_ARN account-mismatch"
+            exit 1
+          fi
       - name: Check the central bus stack exists
         run: aws cloudformation describe-stacks --stack-name "$BUS_STACK_NAME" --query 'Stacks[0].StackStatus' --output text
       - name: sam validate
@@ -260,32 +328,12 @@ jobs:
             | tr '\t' '\n' | sort > "$RUNNER_TEMP/cs-before.txt" || true
       - name: Create the change set (not executed)
         env:
-          VERCEL_OIDC_PROVIDER_ARN: ${{ vars.VERCEL_OIDC_PROVIDER_ARN }}
-          VERCEL_TEAM_SLUG: ${{ vars.VERCEL_TEAM_SLUG }}
-          VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
-          SES_IDENTITY_ARN: ${{ vars.SES_IDENTITY_ARN }}
-          SES_FROM_ADDRESS: ${{ vars.SES_FROM_ADDRESS }}
-          SSO_ALLOWED_DOMAINS: ${{ vars.SSO_ALLOWED_DOMAINS }}
-          ALARM_TOPIC_ARN: ${{ vars.ALARM_TOPIC_ARN }}
-          CENTRAL_BUS_NAME: ${{ vars.CENTRAL_BUS_NAME }}
-          DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}
-          REMEDIATION_EXECUTION: ${{ vars.REMEDIATION_EXECUTION }}
           SAM_ARTIFACT_BUCKET: ${{ vars.SAM_ARTIFACT_BUCKET }}
         run: |
-          params=(
-            "VercelOidcProviderArn=${VERCEL_OIDC_PROVIDER_ARN}"
-            "VercelTeamSlug=${VERCEL_TEAM_SLUG}"
-            "VercelProjectName=${VERCEL_PROJECT_NAME}"
-          )
-          # Optional variables: only passed when set. On a first run the template defaults apply; on an update the tool may keep the
-          # stack's previous value of a parameter that is not passed, so clearing a variable does not necessarily clear the parameter.
-          [ -n "$SES_IDENTITY_ARN" ] && params+=("SesIdentityArn=${SES_IDENTITY_ARN}")
-          [ -n "$SES_FROM_ADDRESS" ] && params+=("SesFromAddress=${SES_FROM_ADDRESS}")
-          [ -n "$SSO_ALLOWED_DOMAINS" ] && params+=("SsoAllowedDomains=${SSO_ALLOWED_DOMAINS}")
-          [ -n "$ALARM_TOPIC_ARN" ] && params+=("AlarmTopicArn=${ALARM_TOPIC_ARN}")
-          [ -n "$CENTRAL_BUS_NAME" ] && params+=("CentralBusName=${CENTRAL_BUS_NAME}")
-          [ -n "$DLQ_OPS_ROLE_ARN" ] && params+=("DlqOpsRoleArn=${DLQ_OPS_ROLE_ARN}")
-          [ -n "$REMEDIATION_EXECUTION" ] && params+=("RemediationExecution=${REMEDIATION_EXECUTION}")
+          # One `Name=value` per line from the resolver (all ten parameters, an empty value as Name=""). A missing or short file stops here.
+          [ -f "$RUNNER_TEMP/central-params.txt" ] || { echo "::error::central-params.txt is missing"; exit 1; }
+          mapfile -t params < "$RUNNER_TEMP/central-params.txt"
+          [ "${#params[@]}" -eq 10 ] || { echo "::error::central-params.txt must have exactly 10 lines"; exit 1; }
           sam deploy \
             --template-file infra/aws/central.yaml \
             --stack-name "$STACK_NAME" \
@@ -347,9 +395,17 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - name: Validate the commit to deploy
+        env:
+          DEPLOY_SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          if ! [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::build did not output a 40-character lowercase hex sha"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
       # Download and check the manifest BEFORE any AWS credential exists in this job. No npm, no pip in this job.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

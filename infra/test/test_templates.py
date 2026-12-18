@@ -709,12 +709,21 @@ def assert_auto_conditions(tc, cond):
         tc.assertIn(needle, cond)
 
 
-def assert_head_sha_checkouts(tc, wf):
+HEAD_SHA_REF = "${{ github.event.workflow_run.head_sha || github.sha }}"
+
+
+def assert_head_sha_checkouts(tc, wf, refs=None):
+    """Every checkout is pinned to the commit the run deploys.
+
+    바뀜, 완화 아님 (#391): without `refs` every checkout uses the head_sha expression (deploy-console, unchanged). With `refs`
+    (job name -> expected ref, deploy-central) each checkout must use exactly the ref of its own job, and a job missing from `refs`
+    fails: only the gate reads the event, every later job reads the validated commit from the job outputs.
+    """
     n = 0
     for name, st in all_steps(wf):
         if str(st.get("uses", "")).startswith("actions/checkout"):
             n += 1
-            tc.assertEqual(st["with"]["ref"], "${{ github.event.workflow_run.head_sha || github.sha }}", name)
+            tc.assertEqual(st["with"]["ref"], HEAD_SHA_REF if refs is None else refs[name], name)
     tc.assertGreater(n, 0)
 
 
@@ -767,7 +776,15 @@ class DeployWorkflow(unittest.TestCase):
             self.assertIn("needs.gate.outputs.deploy == 'true'", self.jobs[name]["if"], name)
 
     def test_gate_paths_and_head_sha_checkout(self):
-        assert_head_sha_checkouts(self, self.wf)
+        # 바뀜, 완화 아님 (#391): gate reads the event; build/checks read the gate's validated sha; plan/apply read build's output
+        assert_head_sha_checkouts(self, self.wf, {
+            "gate": HEAD_SHA_REF,
+            "build": "${{ needs.gate.outputs.sha }}",
+            "checks": "${{ needs.gate.outputs.sha }}",
+            "plan": "${{ needs.build.outputs.sha }}",
+            "apply": "${{ needs.build.outputs.sha }}",
+        })
+        self.assertEqual(self.jobs["build"]["outputs"]["sha"], "${{ needs.gate.outputs.sha }}")
         r = " ".join(st.get("run", "") for st in self.jobs["gate"]["steps"])
         for path in ("infra/aws/", "services/", "packages/(core|api|store-sql)/", "deploy-central", "bundle_manifest"):
             self.assertIn(path, r)
