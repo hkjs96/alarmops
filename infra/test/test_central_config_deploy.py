@@ -9,7 +9,8 @@ Fixed by these tests (the implementation must follow):
           ^[0-9a-f]{40}$ and writes `sha=<value>` to GITHUB_OUTPUT; job output `sha` = that step's `sha`. Empty or malformed -> exit 1.
   build   outputs.sha = needs.gate.outputs.sha; a step with env `<NAME>: ${{ needs.gate.outputs.sha }}` whose run checks ^[0-9a-f]{40}$.
   plan    before configure-aws-credentials: `node .github/scripts/check-config.mjs` and `node .github/scripts/central-params.mjs`
-          (one step, env VAR_<KEY>: ${{ vars.<KEY> }} for the ten keys and CENTRAL_DEPLOY_ROLE_ARN). After the credentials a step
+          (one step, env VAR_<KEY>: ${{ vars.<KEY> }} for the five keys that stay variables, SECRET_<KEY>: ${{ secrets.<KEY> }} and
+          VARSET_<KEY>: ${{ vars.<KEY> != '' }} for the five identifying keys (#422), and CENTRAL_DEPLOY_ROLE_ARN). After the credentials a step
           compares `aws sts get-caller-identity` with the account the resolver took from CENTRAL_DEPLOY_ROLE_ARN and exits 1 on a difference.
           The change-set step has no vars.* env except SAM_ARTIFACT_BUCKET, no `[ -n` lines, and passes central-params.txt to
           --parameter-overrides.
@@ -41,6 +42,7 @@ VAR_KEYS = [
     "VERCEL_OIDC_PROVIDER_ARN", "VERCEL_TEAM_SLUG", "VERCEL_PROJECT_NAME", "SES_IDENTITY_ARN", "SES_FROM_ADDRESS",
     "SSO_ALLOWED_DOMAINS", "ALARM_TOPIC_ARN", "CENTRAL_BUS_NAME", "DLQ_OPS_ROLE_ARN", "REMEDIATION_EXECUTION",
 ]
+SECRET_KEYS = ["VERCEL_OIDC_PROVIDER_ARN", "VERCEL_TEAM_SLUG", "SES_IDENTITY_ARN", "SES_FROM_ADDRESS", "SSO_ALLOWED_DOMAINS"]
 INTERPOLATION = re.compile(r"\$\{\{\s*(vars|steps|needs|secrets|inputs|github\.event)\b")
 
 
@@ -165,9 +167,16 @@ class PlanJob(unittest.TestCase):
         res = next(s for s in self.steps if "central-params.mjs" in run_of(s))
         env = res["env"]
         for k in VAR_KEYS:
-            self.assertEqual(env.get(f"VAR_{k}"), "${{ vars.%s }}" % k, k)
+            if k in SECRET_KEYS:
+                self.assertEqual(env.get(f"SECRET_{k}"), "${{ secrets.%s }}" % k, k)
+                self.assertEqual(env.get(f"VARSET_{k}"), "${{ vars.%s != '' }}" % k, k)
+                self.assertNotIn(f"VAR_{k}", env, k)
+            else:
+                self.assertEqual(env.get(f"VAR_{k}"), "${{ vars.%s }}" % k, k)
         self.assertEqual(env.get("CENTRAL_DEPLOY_ROLE_ARN"), "${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}")
-        self.assertEqual(len([k for k in env if k.startswith("VAR_")]), 10)
+        self.assertEqual(len([k for k in env if k.startswith("VAR_")]), 5)
+        self.assertEqual(len([k for k in env if k.startswith("SECRET_")]), 5)
+        self.assertEqual(len([k for k in env if k.startswith("VARSET_")]), 5)
 
     def test_no_run_string_interpolates_config_values(self):
         for job, body in JOBS.items():
