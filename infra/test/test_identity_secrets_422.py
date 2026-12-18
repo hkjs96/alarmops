@@ -534,8 +534,8 @@ class GoLive(unittest.TestCase):
     TEXT = DOC_GO_LIVE.read_text(encoding="utf-8")
     LINES = lines_of(TEXT)
     TAIL = "\n".join(LINES[596:])  # line 597 on; lines 1..596 are fixed (below)
-    # sha256 of lines 1..596 of docs/GO-LIVE.md on main before #422 (head -596 | sha256sum)
-    HEAD_SHA = "1b3bbab3581f018436acf5795a2525969b7a5f5cbe15b2f30e8de5338751507e"
+    # sha256 of lines 1..596 of docs/GO-LIVE.md on main before #422 (head -596 | sha256sum); re-pinned to main 64b6ea1 after #414 changed lines 574-579
+    HEAD_SHA = "68aad9b3fb4bea7dc4a3d674985c0fb3433028330d6031e7ecca17eb38537616"
 
     def sec(self, a: str, b: str) -> str:
         return between(self.TEXT, a, b)
