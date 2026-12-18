@@ -32,8 +32,11 @@ ACCOUNT, PARTITION = "123456789012", "aws"
 GOLIVE_CHECKBOX_COUNT = 40  # checklist items of docs/GO-LIVE.md before #115: the existing item is edited, none is added
 GOLIVE_D57_LINE_NO = 596
 GOLIVE_D57_LINE = (
-    "   - **신뢰 정책 변경의 우회 위험은 수용했다(D-57).** 보완책(CloudTrail 알림, plan 승인 전 본문 확인, `TrustChange` 정책 1시간 "
-    "자동 만료)은 `deploy-role-policy.md` 3-2·4·4-1·4-2절에 있다. **CloudTrail 알림 규칙은 실고객 연결 전 필수다**(구현은 파일럿 전 이슈)."
+    "   - **신뢰 정책 변경의 우회 위험은 수용했다(D-57).** 기존 역할의 신뢰 정책을 바꾸는 권한(`iam:UpdateAssumeRolePolicy`)이 없고"
+    "(임시 권한 절차도 없앴다, #135), 새 역할 생성(`CreateRole`)으로 임의 신뢰를 만드는 경로와 비앵커 `AlarmOpsCentral-*`·`alarmops-central-*` 역할을 "
+    "`DeleteRole`로 지우고 다시 만드는 경로는 D-57 수용 위험으로 남는다(새 역할의 권한 상한은 권한 경계다). "
+    "보완책(CloudTrail 알림, plan 승인 전 본문 확인)은 `deploy-role-policy.md` 3-2·4·4-1·4-2절에 있고, 고객이 신뢰하는 역할 3개는 "
+    "bootstrap 갱신으로만 바꾼다. **CloudTrail 알림 규칙은 실고객 연결 전 필수다**(구현은 파일럿 전 이슈)."
 )
 
 
