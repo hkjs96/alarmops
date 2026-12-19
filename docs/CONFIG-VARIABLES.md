@@ -22,7 +22,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `CENTRAL_DEPLOY_ROLE_ARN` | GitHub | d | 필수 | central-bootstrap이 만든다. 배포가 돌기 전에 있어야 하고 계정 ID가 들어 있다 |
 | `VERCEL_OIDC_PROVIDER_ARN` | GitHub 비밀(central 환경) | d | 필수 | 같음 |
 | `SAM_ARTIFACT_BUCKET` | GitHub | d | 필수 | 같음 |
-| `VERCEL_TEAM_SLUG` | GitHub 비밀(central 환경) | d | 필수 | `central.yaml`의 Vercel OIDC 신뢰 정책 조건(aud/sub)에 들어간다. PR 병합으로 자동 반영하면 신뢰 정책 변경에 사람 단계(`gate:needs-human-step`)를 두는 관문을 우회한다 |
+| `VERCEL_TEAM_SLUG` | GitHub 비밀(central 환경) | d | 필수 | `central-bootstrap.yaml`의 VercelConsoleRole 신뢰 정책 조건(aud/sub)에 들어간다(`central.yaml`에는 파라미터만 남아 있다). 값은 두 스택에 같게 두고 GO-LIVE 4-1 10번 `params`가 비교한다. PR 병합으로 자동 반영하면 신뢰 정책 변경에 사람 단계(`gate:needs-human-step`)를 두는 관문을 우회한다 |
 | `VERCEL_PROJECT_NAME` | GitHub | d | 필수 | 같음 |
 | `DATABASE_URL` | Vercel | a | 필수 | 비밀 |
 | `SESSION_SECRET` | Vercel | a | 필수 | 비밀 |

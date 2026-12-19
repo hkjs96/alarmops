@@ -1,0 +1,90 @@
+{
+ "_meta": {
+  "source": "origin/main 2a9bcfd infra/aws/central-bootstrap.yaml Parameters (Default, AllowedPattern, AllowedValues only)"
+ },
+ "parameters": {
+  "GitHubOidcProviderArn": {
+   "Default": "",
+   "AllowedPattern": "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/token\\.actions\\.githubusercontent\\.com$",
+   "AllowedValues": null
+  },
+  "GitHubRepo": {
+   "Default": "hkjs96@75015048/alarmops@1451138684",
+   "AllowedPattern": "^[A-Za-z0-9._-]+(@[0-9]+)?/[A-Za-z0-9._-]+(@[0-9]+)?$",
+   "AllowedValues": null
+  },
+  "VercelTeamSlug": {
+   "Default": "",
+   "AllowedPattern": "^$|^[a-z0-9][a-z0-9-]{0,62}$",
+   "AllowedValues": null
+  },
+  "VercelOidcProviderArn": {
+   "Default": "",
+   "AllowedPattern": "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/oidc\\.vercel\\.com(/[a-z0-9][a-z0-9-]{0,62})?$",
+   "AllowedValues": null
+  },
+  "SamArtifactBucketName": {
+   "Default": "",
+   "AllowedPattern": "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+   "AllowedValues": null
+  },
+  "CentralStackName": {
+   "Default": "alarmops-central",
+   "AllowedPattern": "^[a-z][a-z0-9-]{4,40}$",
+   "AllowedValues": null
+  },
+  "BusStackName": {
+   "Default": "alarmops-central-bus",
+   "AllowedPattern": "^[A-Za-z][A-Za-z0-9-]{1,127}$",
+   "AllowedValues": null
+  },
+  "BusName": {
+   "Default": "alarmops-central",
+   "AllowedPattern": "^[A-Za-z0-9._-]{1,64}$",
+   "AllowedValues": null
+  },
+  "ResourcePrefix": {
+   "Default": "alarmops",
+   "AllowedPattern": "^[a-z][a-z0-9-]{4,20}$",
+   "AllowedValues": null
+  },
+  "PermissionsBoundaryName": {
+   "Default": "AlarmOpsCentral-RoleBoundary",
+   "AllowedPattern": "^[A-Za-z0-9+=,.@_-]{1,128}$",
+   "AllowedValues": null
+  },
+  "BusAllowlistDenyAccountIds": {
+   "Default": "",
+   "AllowedPattern": "^$|^[0-9]{12}(,[0-9]{12})*$",
+   "AllowedValues": null
+  },
+  "EngineDbSecretName": {
+   "Default": "alarmops/central/engine-database-url",
+   "AllowedPattern": "^[A-Za-z0-9/_+=.@-]{1,200}$",
+   "AllowedValues": null
+  },
+  "RemediationExecution": {
+   "Default": "false",
+   "AllowedPattern": null,
+   "AllowedValues": [
+    "true",
+    "false"
+   ]
+  },
+  "VercelProjectName": {
+   "Default": null,
+   "AllowedPattern": "^[A-Za-z0-9._-]{1,100}$",
+   "AllowedValues": null
+  },
+  "SesIdentityArn": {
+   "Default": "",
+   "AllowedPattern": "^$|^arn:aws[a-z-]*:ses:[a-z0-9-]+:[0-9]{12}:identity/[A-Za-z0-9.@_-]+$",
+   "AllowedValues": null
+  },
+  "SesFromAddress": {
+   "Default": "",
+   "AllowedPattern": "^$|^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$",
+   "AllowedValues": null
+  }
+ }
+}

@@ -36,8 +36,11 @@ class PreflightSecretDocs(unittest.TestCase):
     def test_go_live_52_and_stuck_rows_say_to_change_the_preflight_secret_too(self):
         hits = [l for l in TAIL.split("\n") if "SES_IDENTITY_ARN" in l and "preflight" in l]
         where = [n for n, l in enumerate(GO_LIVE, 1) if "SES_IDENTITY_ARN" in l and "preflight" in l]
-        self.assertTrue(any(1230 < n < 1300 for n in where), where)   # 5-2 item 8 / table
-        self.assertTrue(any(n >= 1300 for n in where), where)           # stuck table
+        # anchored on headings, not line numbers: the 4-1 procedure grows and moves the 5th stage down
+        stage5 = next(n for n, l in enumerate(GO_LIVE, 1) if l.startswith("## 5단계"))
+        stuck5 = next(n for n, l in enumerate(GO_LIVE, 1) if l.startswith("### 막혔을 때 (5단계)"))
+        self.assertTrue(any(stage5 < n < stuck5 for n in where), where)   # 5-2 item 8 / table
+        self.assertTrue(any(n > stuck5 for n in where), where)              # stuck table
         self.assertGreaterEqual(len(hits), 4, hits)
 
     def test_migrate_central_env_table_has_the_preflight_row(self):

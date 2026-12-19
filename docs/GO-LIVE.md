@@ -571,7 +571,7 @@ http://localhost:3107/auth/dev-login?as=admin
 - [ ] **부트스트랩 스택 `alarmops-central-bootstrap`**(OIDC 공급자 두 개, SAM 아티팩트 버킷, 경계 정책, 배포 역할 두 개와 그 관리형 정책 5개, 버스 허용 목록 함수와 전용 역할을 한 번에)
 
 3. 어디서: CloudFormation 콘솔(중앙 계정, 서울). 손으로 IAM 리소스를 만들지 않는다. 클릭 순서와 파라미터는 `infra/aws/deploy-role-policy.md` 5절이 정본이다. 요약은 다음과 같다.
-   1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`. 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 그 역할을 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. 새 계정도 #135 PR-3 병합 전까지 이 템플릿을 올리면 central 배포가 `AlreadyExists`로 실패한다. **PR-2b 병합 뒤에는 일반 업데이트 금지, 다음 적용은 IMPORT H2뿐**(GO-LIVE 4-1 H0 6번)
+   1. 스택 생성 → 템플릿 파일 업로드: `infra/aws/central-bootstrap.yaml`. 이 템플릿은 중앙 역할 3개를 import용으로 갖고 있어, `alarmops-central`이 그 역할을 이미 만든 계정에서는 생성·일반 업데이트가 `AlreadyExists`로 실패한다. 새 계정도 #135 PR-3 병합 전까지 이 템플릿을 올리면 central 배포가 `AlreadyExists`로 실패한다. **IMPORT H2(4-1 H0 9번)를 아직 안 한 계정은 9번을 먼저 하고, 그 뒤 bootstrap 갱신은 4-1 10번으로 한다**
    2. 스택 이름: 정확히 `alarmops-central-bootstrap`
    3. 파라미터
       - `GitHubOidcProviderArn`, `VercelOidcProviderArn`, `SamArtifactBucketName`: 이 계정에 이미 있으면(예: PoC 계정에서 손으로 만들어 둔 것) ARN이나 이름을 넣는다. 비워 두면 스택이 새로 만든다. 새 계정은 비워 둔다.
@@ -618,7 +618,7 @@ http://localhost:3107/auth/dev-login?as=admin
           --query 'EvaluationResults[].ResourceSpecificResults[].[EvalResourceName,EvalResourceDecision]' --output table --profile $P
         ```
      5. H0 뒤부터 deploy-central은 이 세 역할을 바꿀 수 없다. 이 역할을 바꾸는 `central.yaml` 변경(예: `VercelConsole` 인라인 정책)을 올리면 `apply`가 `AccessDenied`로 실패하고 `UPDATE_ROLLBACK_FAILED`가 될 수 있다. 알아보는 법과 복구는 아래 "막혔을 때" 표 `UPDATE_ROLLBACK_FAILED` 행. #135 PR-3 병합 뒤에는 `central.yaml`에 이 세 역할이 없다(아래 9번, 역할 변경은 부트스트랩 갱신으로만).
-     6. **#135 PR-2b 병합 뒤 경고: 부트스트랩을 "일반 업데이트"하지 않는다.** 이 PR이 `central-bootstrap.yaml`에 역할 3개를 import용으로 더했다. 이 역할은 지금 `alarmops-central` 스택이 갖고 있으므로 일반 업데이트는 `AlreadyExists`로 실패하고 변경 세트가 롤백된다. 병합 뒤 부트스트랩의 **다음 적용은 IMPORT H2(IMPORT 변경 세트, #135 PR-3 병합·배포 뒤)뿐**이다(MIGRATE-CENTRAL의 D-68 갱신 H2와 다른 단계다). H0 완료를 먼저 확인한다: 위 4번의 `explicitDeny` 증거가 PR-2a 본문에 있어야 한다. **#135 PR-3 병합 뒤 정정(위 4-1의 1번 줄은 PR-3 이전 서술이다):** 새 계정은 이 템플릿이 역할 3개를 만들고(central보다 먼저 올린다) `central.yaml`은 이름으로만 가리키므로 `AlreadyExists`는 나지 않는다. 이미 운영 중인 계정은 그대로 일반 업데이트 금지이고 IMPORT H2(9번)만 쓴다.
+     6. **#135 PR-2b 병합 뒤 경고: IMPORT 전 계정은 부트스트랩을 갱신하지 않는다.** 이 PR이 `central-bootstrap.yaml`에 역할 3개를 import용으로 더했다. 이 역할은 지금 `alarmops-central` 스택이 갖고 있으므로 갱신하면 `AlreadyExists`로 실패하고 변경 세트가 롤백된다. IMPORT H2(9번) 전 계정은 9번을 먼저 한다. IMPORT H2 뒤 bootstrap 갱신은 10번이다. H0 완료를 먼저 확인한다: 위 4번의 `explicitDeny` 증거가 PR-2a 본문에 있어야 한다. 새 계정은 이 템플릿이 역할 3개를 만들고(central보다 먼저 올린다) `central.yaml`은 이름으로만 가리키므로 `AlreadyExists`는 나지 않는다.
      7. **PR-3 병합 전 사람 작업(기준 저장 H1, Retain 확인 H1b).** #135 PR-3 병합 직전에 한다. 둘 다 조회만 한다. 명령은 Git Bash이고, `P`는 중앙 계정 프로필 이름이다(PoC는 `dev`). 결과 파일은 **저장소 밖**에 두고 올리지 않는다.
         ```bash
         P=dev
@@ -655,7 +655,7 @@ http://localhost:3107/auth/dev-login?as=admin
           P=dev
           R=ap-northeast-2
           # 세 역할이 central 스택 리소스에 더는 없다(출력이 비어 있어야 한다. SAM이 만든 *FunctionRole은 이 조건에 안 걸린다)
-          aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R
+          L1=$(aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); [ -z "$L1" ] || echo "STOP: central still lists a trust-anchor role"
           # 역할은 살아 있다
           aws iam get-role --role-name AlarmOpsCentral-Engine --query Role.Arn --output text --profile $P
           aws cloudformation describe-stacks --stack-name alarmops-central-bootstrap --query 'Stacks[0].StackStatus' --output text --profile $P --region $R
@@ -739,7 +739,121 @@ http://localhost:3107/auth/dev-login?as=admin
           ```
           첫 명령이 `DETECTION_COMPLETE`가 될 때까지 몇 번 다시 한다. 둘째 명령 결과는 **`CentralRole`(엔진 비밀 `Resource` 한 줄)과 `VercelConsoleRole`(Slack 토큰 비밀 `Resource` 한 줄)의 `MODIFIED`, 곧 비밀 ARN 두 줄(`-??????` 대 실제 접미사)뿐**이어야 하고 나머지는 모두 `IN_SYNC`다. 그 밖의 차이(신뢰 정책, 세션 시간, 경계, 다른 리소스)가 있으면 **중단하고 알린다**(역할 자체는 그대로라 급하지 않다). `ExpectedValue`가 `-??????`로 끝나고 `ActualValue`가 같은 이름에 6자 접미사가 붙은 모양인지 본다. 이어서 H1 저장본과 `get-role`의 신뢰 정책이 같은지 `diff`로 본다(`aws iam get-role --role-name 이름 --query Role.AssumeRolePolicyDocument`와 `h1-…-trust.json`).
         - 실패하면: IMPORT 변경 세트가 실패해도 역할은 그대로 있다. 변경 세트를 삭제하고 원인을 고친 뒤 처음부터 다시 한다. `IMPORT_COMPLETE` 뒤 되돌리는 일(역방향 import)은 사람이 알리고 정한다. 역할은 `Retain`이라 스택에서 빠져도 남는다.
-        - 이후(PR-2c): 출력 이동·파라미터 정리는 import 뒤 일반 업데이트로 한다. 그때까지 `CentralRoleArn` 등 세 출력은 `alarmops-central` 출력에서 읽는다(값은 이름으로 만든 문자열 ARN이라 그대로 맞다. 4-5).
+        - 이후: 출력 3개와 파라미터 교정은 10번(PR-2c)에서 한다. 그 전까지 `CentralRoleArn` 등 세 출력은 `alarmops-central` 출력에서 읽는다(값은 이름으로 만든 문자열 ARN이라 그대로 맞다. 4-5). 10번 뒤에도 central 출력은 그대로 있고 bootstrap에 같은 값의 출력이 더해진다.
+    10. **IMPORT 뒤 bootstrap 갱신 절차(#135 PR-2c 첫 1회, 이후 모든 갱신).** 목적: 처음에는 `VercelOidcProviderArn`·`VercelTeamSlug`를 `alarmops-central`과 같은 값(Team 공급자)으로 맞추고 역할 출력 3개(`CentralRoleArn`·`RemediatorCallerRoleArn`·`VercelConsoleRoleArn`)를 bootstrap에 더한다. 이후 갱신도 같은 순서를 쓴다. 사람이 실행하고 에이전트는 하지 않는다. 변경 세트를 직접 만들고 실행하며(SAM CLI 배포는 쓰지 않는다), 실행 전에 `.github/scripts/bootstrap_update_check.py`가 파일을 읽어 PASS/FAIL을 낸다. 이 도구는 AWS를 부르지 않고 값은 찍지 않는다. 앞의 9번(IMPORT H2)이 끝나 스택 상태가 `IMPORT_COMPLETE`나 `UPDATE_COMPLETE`일 때만 한다.
+        - 어디서: **중앙 계정**, Git Bash, SSO 로그인 세션, 저장소 루트. 변수는 아래와 같다. `D`는 7번 H1 저장본이 있는 폴더(저장소 밖)이고 검사 파일도 여기에 둔다(올리지 않는다). 변경 세트 이름 `CS`는 첫 1회에 `bootstrap-update-135-2c`이고, 다음 갱신은 `bootstrap-update-` 뒤에 날짜를 붙인다(`samcli-deploy`로 시작하는 이름은 도구가 거부한다).
+          ```bash
+          P=dev
+          R=ap-northeast-2
+          D=$HOME/alarmops-h1
+          CS=bootstrap-update-135-2c
+          REPO=$(pwd)
+          PY=$(command -v python3 || command -v python)
+          ```
+        - 1단계 사전 확인(조회만). 첫 목록은 비어 있어야 하고 둘째 목록에는 세 역할이 나와야 한다. H1 파일은 JSON으로 읽혀야 하고(`--output json`이 기본이 아닌 프로필이면 7번의 저장본이 JSON이 아니라 여기서 멈춘다) 지금 신뢰 정책과 같아야 하며, `check_trust_principals.py`가 H1 파일 세 개에 PASS해야 한다(변경 세트를 만들기 전에 H1이 믿을 만한지 먼저 본다). `STOP:` 줄이 하나라도 나오거나 FAIL이면 **멈추고 알린다**. **STOP: 줄이 하나라도 나오면 아래로 가지 않는다**
+          ```bash
+          L1=$(aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); [ -z "$L1" ] || echo "STOP: central still lists a trust-anchor role"
+          L2=$(aws cloudformation list-stack-resources --stack-name alarmops-central-bootstrap --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); for r in CentralRole RemediatorCallerRole VercelConsoleRole; do case " $L2 " in *[[:space:]]"$r"[[:space:]]*) ;; *) echo "STOP: bootstrap does not list $r";; esac; done
+          A=$(aws sts get-caller-identity --query Account --output text --profile $P | tr -d '\r')
+          VP=$(aws cloudformation describe-stacks --stack-name alarmops-central --query "Stacks[0].Parameters[?ParameterKey=='VercelOidcProviderArn'].ParameterValue | [0]" --output text --profile $P --region $R | tr -d '\r')
+          cd "$D"
+          "$PY" -I -c "import json,sys; [json.load(open(f, encoding='utf-8')) for f in sys.argv[1:]]" h1-AlarmOpsCentral-Engine-trust.json h1-AlarmOpsCentral-RemediatorCaller-trust.json h1-AlarmOpsCentral-VercelConsole-trust.json || echo "STOP: an H1 file is not JSON"
+          for n in AlarmOpsCentral-Engine AlarmOpsCentral-RemediatorCaller AlarmOpsCentral-VercelConsole; do
+            aws iam get-role --role-name $n --query Role.AssumeRolePolicyDocument --output json --profile $P > "now-$n-trust.json"
+            diff --strip-trailing-cr "h1-$n-trust.json" "now-$n-trust.json" && echo "same $n" || echo "STOP: $n differs from H1"
+          done
+          "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=h1-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=h1-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=h1-AlarmOpsCentral-VercelConsole-trust.json || echo "STOP: the H1 files do not pass the trust check"
+          cd "$REPO"
+          ```
+        - 2~3단계 검사할 템플릿 복사와 두 스택 조회. 올리는 파일과 검사하는 파일을 같게 하려고 복사본 하나만 쓴다. 이어서 `params`를 돌린다. 값은 찍히지 않는다. 이 명령은 `bootstrap-args.json`을 PASS일 때만 만든다. **첫 1회(PR-2c)는 아래 `params`**(두 Vercel 키는 central 값, 나머지는 이전 값).
+          ```bash
+          cp infra/aws/central-bootstrap.yaml "$D/central-bootstrap.yaml"
+          aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0]' --output json --profile $P --region $R > "$D/central-stack.json"
+          aws cloudformation describe-stacks --stack-name alarmops-central-bootstrap --query 'Stacks[0]' --output json --profile $P --region $R > "$D/bootstrap-stack.json"
+          cd "$D"
+          "$PY" -I "$REPO/.github/scripts/bootstrap_update_check.py" params --template central-bootstrap.yaml --bootstrap bootstrap-stack.json --central central-stack.json --write-args bootstrap-args.json
+          cd "$REPO"
+          ```
+          **다음 갱신부터는 위 `params` 대신 아래 `--all-previous`를 쓴다**(모든 키가 이전 값이고 두 스택의 Vercel 두 키와 역할 출력이 같아야 PASS).
+          ```bash
+          cd "$D"
+          "$PY" -I "$REPO/.github/scripts/bootstrap_update_check.py" params --template central-bootstrap.yaml --bootstrap bootstrap-stack.json --central central-stack.json --write-args bootstrap-args.json --all-previous
+          cd "$REPO"
+          ```
+        - 4~7단계 템플릿 업로드, 변경 세트 생성, 대기, 내용 저장. 업로드는 아티팩트 버킷의 `bootstrap-update/`만 쓰고 끝나면 지운다. `--include-property-values`는 `describe-change-set`에만 쓴다(AWS CLI가 오래되면 신뢰 정책 값이 안 나와 아래 8단계가 FAIL한다).
+          ```bash
+          B=$(aws cloudformation describe-stacks --stack-name alarmops-central-bootstrap --query "Stacks[0].Outputs[?OutputKey=='SamArtifactBucketName'].OutputValue | [0]" --output text --profile $P --region $R | tr -d '\r')
+          echo "$B"
+          aws s3 cp "$D/central-bootstrap.yaml" "s3://$B/bootstrap-update/central-bootstrap.yaml" --profile $P --region $R
+          cd "$D"
+          aws cloudformation create-change-set --stack-name alarmops-central-bootstrap --change-set-name $CS --change-set-type UPDATE --template-url "https://s3.$R.amazonaws.com/$B/bootstrap-update/central-bootstrap.yaml" --parameters file://bootstrap-args.json --capabilities CAPABILITY_NAMED_IAM --profile $P --region $R
+          aws cloudformation wait change-set-create-complete --stack-name alarmops-central-bootstrap --change-set-name $CS --profile $P --region $R
+          aws cloudformation describe-change-set --stack-name alarmops-central-bootstrap --change-set-name $CS --include-property-values --output json --profile $P --region $R > changeset.json
+          cd "$REPO"
+          ```
+          `echo`가 버킷 이름을 보여야 한다(`None`이면 멈춘다).
+        - 8단계 `changeset` 검사. **첫 1회(PR-2c)의 기대 변경은 `VercelConsoleRole:Modify` 한 건뿐이다**(저장된 템플릿이 Global 신뢰로 그려져 있어, 파라미터를 Team 값으로 고치면 신뢰 정책이 지금 라이브(H1)와 같은 값으로 다시 쓰이는 Modify 한 건이 나온다). 도구는 변경 세트 이름, `Replacement`, 앵커 역할 3개(`CentralRole`·`RemediatorCallerRole`·`VercelConsoleRole`)의 속성이 신뢰 정책 말고는 그대로인지, 신뢰 정책이 H1과 의미상 같은지 본다. 다음 갱신은 그 PR 본문이 `--expect-change` 목록을 준다(변경이 없으면 목록 없음).
+          ```bash
+          cd "$D"
+          "$PY" -I "$REPO/.github/scripts/bootstrap_update_check.py" changeset --change-set changeset.json --trust CentralRole=h1-AlarmOpsCentral-Engine-trust.json --trust RemediatorCallerRole=h1-AlarmOpsCentral-RemediatorCaller-trust.json --trust VercelConsoleRole=h1-AlarmOpsCentral-VercelConsole-trust.json --expect-change VercelConsoleRole:Modify
+          cd "$REPO"
+          ```
+        - 9단계 (a) `changeset`이 FAIL일 때만: 실행하지 않고 지운 뒤 멈추고 알린다. 출력의 FAIL 줄(키 이름뿐)을 #135 댓글에 적는다.
+          ```bash
+          aws cloudformation delete-change-set --stack-name alarmops-central-bootstrap --change-set-name $CS --profile $P --region $R
+          aws s3 rm "s3://$B/bootstrap-update/central-bootstrap.yaml" --profile $P --region $R
+          ```
+        - 10단계 (b) `changeset`이 PASS일 때만: 실행하고 올린 템플릿을 지운다.
+          ```bash
+          aws cloudformation execute-change-set --stack-name alarmops-central-bootstrap --change-set-name $CS --profile $P --region $R
+          aws cloudformation wait stack-update-complete --stack-name alarmops-central-bootstrap --profile $P --region $R
+          aws s3 rm "s3://$B/bootstrap-update/central-bootstrap.yaml" --profile $P --region $R
+          ```
+        - 11단계 드리프트. 허용하는 차이는 `CentralRole`·`VercelConsoleRole`의 비밀 ARN 접미사 각 한 줄뿐이다. 이 밖의 `MODIFIED`·`DELETED`는 FAIL이다.
+          ```bash
+          id=$(aws cloudformation detect-stack-drift --stack-name alarmops-central-bootstrap --query StackDriftDetectionId --output text --profile $P --region $R | tr -d '\r')
+          aws cloudformation describe-stack-drift-detection-status --stack-drift-detection-id $id --query '[DetectionStatus,StackDriftStatus]' --output text --profile $P --region $R
+          ```
+          둘째 줄이 `DETECTION_COMPLETE`가 될 때까지 위 두 줄 가운데 `describe-stack-drift-detection-status`를 몇 번 다시 한다. 완료된 뒤에만 아래를 한다. `drift` 검사는 상태 파일(`drift-status.json`)이 `DETECTION_COMPLETE`이고 `alarmops-central-bootstrap`의 것이어야 PASS한다(목록이 비어 있어도 같다. 감지가 안 끝났거나 오래된 파일이면 FAIL).
+          ```bash
+          cd "$D"
+          aws cloudformation describe-stack-drift-detection-status --stack-drift-detection-id $id --output json --profile $P --region $R > drift-status.json
+          aws cloudformation describe-stack-resource-drifts --stack-name alarmops-central-bootstrap --stack-resource-drift-status-filters MODIFIED DELETED --output json --profile $P --region $R > drift.json
+          "$PY" -I "$REPO/.github/scripts/bootstrap_update_check.py" drift --drifts drift.json --status drift-status.json
+          cd "$REPO"
+          ```
+        - 12단계 H4(실행 뒤 확인, 조회만). 세 역할의 신뢰 정책을 H1과 `diff`하고, 신뢰 검사를 H1과 같은 방식으로 돌리고, 역할이 bootstrap에만 있는지 보고, 마지막으로 `params --all-previous`를 다시 돌려 두 스택 값과 출력 3개가 같음을 본다. 모두 통과해야 끝이다. 마지막 `params`가 PASS여도 `NOTE: bootstrap has no output …` 줄이 나오면 출력이 아직 없다는 뜻이니 멈추고 알린다.
+          ```bash
+          A=$(aws sts get-caller-identity --query Account --output text --profile $P | tr -d '\r')
+          VP=$(aws cloudformation describe-stacks --stack-name alarmops-central --query "Stacks[0].Parameters[?ParameterKey=='VercelOidcProviderArn'].ParameterValue | [0]" --output text --profile $P --region $R | tr -d '\r')
+          cd "$D"
+          for n in AlarmOpsCentral-Engine AlarmOpsCentral-RemediatorCaller AlarmOpsCentral-VercelConsole; do
+            aws iam get-role --role-name $n --query Role.AssumeRolePolicyDocument --output json --profile $P > "after-$n-trust.json"
+            diff --strip-trailing-cr "h1-$n-trust.json" "after-$n-trust.json" && echo "same $n" || echo "STOP: $n differs from H1"
+          done
+          "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=after-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=after-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=after-AlarmOpsCentral-VercelConsole-trust.json
+          cd "$REPO"
+          L1=$(aws cloudformation list-stack-resources --stack-name alarmops-central --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); [ -z "$L1" ] || echo "STOP: central still lists a trust-anchor role"
+          L2=$(aws cloudformation list-stack-resources --stack-name alarmops-central-bootstrap --query "StackResourceSummaries[?LogicalResourceId=='CentralRole' || LogicalResourceId=='RemediatorCallerRole' || LogicalResourceId=='VercelConsoleRole'].LogicalResourceId" --output text --profile $P --region $R | tr -d '\r'); for r in CentralRole RemediatorCallerRole VercelConsoleRole; do case " $L2 " in *[[:space:]]"$r"[[:space:]]*) ;; *) echo "STOP: bootstrap does not list $r";; esac; done
+          aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0]' --output json --profile $P --region $R > "$D/central-stack.json"
+          aws cloudformation describe-stacks --stack-name alarmops-central-bootstrap --query 'Stacks[0]' --output json --profile $P --region $R > "$D/bootstrap-stack.json"
+          cd "$D"
+          "$PY" -I "$REPO/.github/scripts/bootstrap_update_check.py" params --template central-bootstrap.yaml --bootstrap bootstrap-stack.json --central central-stack.json --write-args after-args.json --all-previous
+          cd "$REPO"
+          ```
+        - 13단계: 결과(각 명령의 PASS/FAIL 줄)를 #135 댓글에 남긴다. 계정 ID·팀 슬러그·ARN은 가린다. diff·echo 출력(계정 ID, 버킷 이름, 신뢰 JSON)은 댓글에 올리지 않는다(검사 도구의 표 출력도 마찬가지다).
+        - **실행이 실패해 `UPDATE_ROLLBACK_COMPLETE`가 되었을 때.** 롤백이 VercelConsole 신뢰를 이전 템플릿 값(Global)으로 되돌렸을 수 있다. 바로 위 12단계의 `get-role`과 `diff`로 H1과 비교한다. 다르면 Vercel 로그인이 깨져 있으니 사람이 SSO 세션에서 H1을 되살리고 알린다. 그 뒤 10번을 처음부터 다시 한다. 이 복구는 VercelConsole만 다룬다. 앵커 3개 전체 복구는 범위 밖이다(Engine·RemediatorCaller가 H1과 다르면 되살리지 말고 멈추고 알린다). 복구 전에 H1 파일 세 개가 신뢰 검사를 통과해야 한다(`STOP:`이 나오면 복구하지 않는다).
+          ```bash
+          A=$(aws sts get-caller-identity --query Account --output text --profile $P | tr -d '\r')
+          VP=$(aws cloudformation describe-stacks --stack-name alarmops-central --query "Stacks[0].Parameters[?ParameterKey=='VercelOidcProviderArn'].ParameterValue | [0]" --output text --profile $P --region $R | tr -d '\r')
+          cd "$D"
+          "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=h1-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=h1-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=h1-AlarmOpsCentral-VercelConsole-trust.json \
+            && aws iam update-assume-role-policy --role-name AlarmOpsCentral-VercelConsole --policy-document file://h1-AlarmOpsCentral-VercelConsole-trust.json --profile $P \
+            || echo "STOP: the H1 check failed or the write failed, check before retrying"
+          ```
+          위 명령은 `cd "$D"` 한 상태에서만 한다. `UPDATE_ROLLBACK_FAILED`는 아래 '막혔을 때' 표의 `UPDATE_ROLLBACK_FAILED` 행(업데이트 롤백 계속)을 따른다.
+        - **PR을 되돌렸을 때(revert).** revert는 스택을 바꾸지 않는다. 출력을 빼려면 revert된 템플릿으로 10번을 `--all-previous`로 한다(변경 세트 Changes 0건이고 기대 목록은 없다). 파라미터는 Team 값 그대로 둔다. 이전 값(Global)으로 되돌리면 Vercel 로그인이 깨진다.
+        - **범위 밖(이 절차는 기능을 더하지 않는다).** `EngineDbSecretName`·`PermissionsBoundaryName`·`ResourcePrefix`·`VercelProjectName` 값 변경, `SesIdentityArn`·`SesFromAddress` 값 교체와 켜기·끄기, `RemediationExecution` 값 변경, 앵커 역할 3개의 신뢰·인라인 정책·경계·이름·세션 시간 변경은 PR-2c 범위 밖이다. changeset이 FAIL하면 멈추고, 그 변경 PR이 기대 정책·신뢰 파일 절차를 가져온다. params가 두 스택 값 차이로 FAIL해도 같다. 새 파라미터 추가, `Replacement`, 앵커 역할의 `Add`·`Remove`·`Import`, bootstrap이 공급자를 만든 계정, 이번 교정 뒤 Vercel 발급자 모드 변경도 범위 밖이다.
 
 - [ ] **Vercel 쪽 설정(D-49)**
 
@@ -1071,6 +1185,10 @@ http://localhost:3107/auth/dev-login?as=admin
 | 설치: `오류: 계정 식별 결과가 이상하다` 또는 `REHEARSAL_EXTERNAL_ID 에 12자리 숫자(계정 ID로 보인다)가 들어갔다` | `REHEARSAL_EXTERNAL_ID`에 계정 ID를 넣었다. 콘솔(7-1)이 발급한 ExternalId(16자 이상)를 작은따옴표로 감싸 넣고 다시 실행한다. ExternalId는 채팅·이슈에 붙이지 않는다(12/14 리허설) |
 | 실측·정리: `Error parsing parameter '--alarm-names': Invalid JSON` | AWS CLI 는 리스트형 인자 값이 `[`로 시작하면 JSON 으로 읽는다. 스크립트는 이름을 JSON 배열(`rh_json_array`)로 넘기므로 최신 `main`을 받은 스크립트인지 확인한다. 직접 지울 때도 `--alarm-names '["[이름] ..."]'` 처럼 JSON 배열로 넘긴다 |
 | 실측 `replica-check.sh`: `환경변수 AWS_CA_BUNDLE 가 설정되어 있다`(또는 `AWS_ENDPOINT_URL*`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`)로 거부, 종료 코드 2 | 임시 자격증명이 엉뚱한 곳으로 가지 않게 막은 것이다. 그 터미널에서만 `unset AWS_CA_BUNDLE`(해당 변수)을 하고 다시 실행한다. 회사 TLS 검사 때문에 unset 하면 AWS 호출이 실패하면 허브에 문의한다 |
+| bootstrap 갱신 (a) `params`가 FAIL: Vercel 키가 비었거나 키 집합이 다르다 | 10번 2~3단계. `central-stack.json`의 `VercelTeamSlug`·`VercelOidcProviderArn`이 비었거나 템플릿 파라미터 이름과 bootstrap 스택 키가 다르다(H2 때 `VercelTeamSlug`가 빈 값으로 들어갔다. 눈으로 두 스택 파라미터를 비교한다). 파라미터를 더하는 변경은 이 절차의 범위 밖이다. 값은 도구가 찍지 않으니 `describe-stacks`로 본다 |
+| bootstrap 갱신 (b) 범위 밖 변경으로 `changeset`이나 `params`가 FAIL | `EngineDbSecretName`·`PermissionsBoundaryName`·`ResourcePrefix`·`VercelProjectName` 값 변경, `SesIdentityArn`·`SesFromAddress` 값 교체와 켜기·끄기, `RemediationExecution` 값 변경, 앵커 역할 3개의 신뢰·인라인 정책·경계·이름·세션 시간 변경은 PR-2c 범위 밖이다. changeset이 FAIL하면 멈추고, 그 변경 PR이 기대 정책·신뢰 파일 절차를 가져온다. params가 두 스택 값 차이로 FAIL해도 같다. 변경 세트는 10번 9단계(a)로 지운다 |
+| bootstrap 갱신 (c) `changeset`이 FAIL: 신뢰 정책 값(BeforeContext·AfterContext·AfterValue)이 없다 | AWS CLI가 오래돼 `--include-property-values`가 값을 주지 않는다. AWS CLI를 갱신하고 변경 세트를 지운 뒤 10번 4단계부터 다시 한다 |
+| bootstrap 갱신 (d) 실행 뒤 롤백이 있었거나 `drift`가 FAIL | `UPDATE_ROLLBACK_COMPLETE`이면 롤백이 VercelConsole 신뢰를 Global로 되돌렸을 수 있다. 10번 12단계의 `get-role`을 H1과 `diff`한다. 다르면 사람이 SSO 세션에서 H1 세 파일을 `check_trust_principals.py`로 검사해 PASS인지 본 뒤 `aws iam update-assume-role-policy`로 `h1-AlarmOpsCentral-VercelConsole-trust.json`(VercelConsole만)을 되살리고 알린 뒤 10번을 처음부터 다시 한다. `drift`가 FAIL이면 허용 차이(두 역할의 비밀 ARN 접미사 각 한 줄) 밖의 변경이다. 멈추고 알린다 |
 
 ### 배경 (읽지 않아도 된다)
 

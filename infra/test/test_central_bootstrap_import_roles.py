@@ -294,11 +294,13 @@ class SharedParametersMatchCentral(unittest.TestCase):
 class ImportOnlyScope(unittest.TestCase):
     def test_central_template_no_longer_has_the_roles(self):
         # [기존 기대 변경] #135 PR-3: the roles left central.yaml (they stay live, Retain); only the outputs remain there.
+        # [기존 기대 변경] #135 PR-2c: the three outputs now exist in the bootstrap template too (they moved in PR-2c; the value
+        # and name checks are in test_bootstrap_update_docs_135.py). Reason: the old line asserted "not yet", which PR-2c ends.
         for r in ROLES:
             self.assertNotIn(r, CENTRAL["Resources"])
         for o in ("CentralRoleArn", "RemediatorCallerRoleArn", "VercelConsoleRoleArn"):
             self.assertIn(o, CENTRAL["Outputs"])
-            self.assertNotIn(o, BOOT["Outputs"])  # outputs move in PR-2c
+            self.assertIn(o, BOOT["Outputs"])
 
     def test_bootstrap_trust_has_no_wildcards(self):
         pc, pb = both({})
