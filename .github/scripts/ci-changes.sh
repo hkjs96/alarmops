@@ -88,36 +88,48 @@ while IFS= read -r -d '' f; do
     .github/workflows/*|.github/scripts/ci-changes.*|.github/scripts/ci_base.py|.github/scripts/deploy_gate.py|package.json|package-lock.json|tsconfig*|*/tsconfig*|.npmrc|.nvmrc|.node-version|.python-version)
       fail_safe "shared file changed: $f" ;;
     # Not code, but a test reads it (found by grepping the tests for paths outside their own area).
-    # ci-changes.test.mjs checks that every docs/ path the tests read is listed here.
-    docs/specs/alarm-rules.md) set_flags engine ;;                        # services/alarm-engine/tests/test_golden_alarm_rules.py
+    # ci-changes.test.mjs checks that every path the tests read (and every directory scan) is covered by a job that runs that test (#455).
+    docs/specs/alarm-rules.md) set_flags engine infra ;;                  # services/alarm-engine/tests/test_golden_alarm_rules.py, infra repo-wide scans
     docs/SETUP-PROD-DB.md) set_flags infra ;;                             # infra/test/test_templates.py
     docs/GO-LIVE.md) set_flags infra test ;;                              # infra/test/test_rehearsal_harness.py (and others), db/scripts/demo-data.test.mjs (npm test)
-    docs/SETUP-SUPABASE.md) set_flags test ;;                             # db/scripts/demo-data.test.mjs (npm test)
+    docs/SETUP-SUPABASE.md) set_flags test infra ;;                             # db/scripts/demo-data.test.mjs (npm test)
     docs/decisions/DECISIONS.md) set_flags infra ;;                       # infra/test/test_replica_check.py, test_pr_risk.py
     docs/qa/rehearsal-e2e.md) set_flags infra ;;                          # infra/test/test_central_ingest_rejected_alarm.py (R2-9 row)
     docs/API-CONTRACT.md) set_flags engine test db infra ;;               # services/alarm-engine/tests/test_periodic_sync_repo_checks.py, db/scripts/test-tick-cron.mjs (test:db in the db job), infra/test/test_identity_secrets_422.py
     docs/SETUP-GOOGLE-SSO.md) set_flags infra ;;                          # infra/test/test_identity_secrets_422.py (#422)
     harness/*) set_flags infra ;;  # tools/claude-next/test loads the root harness suite
     CLAUDE.md|.gitignore) set_flags infra ;;                              # infra/test/test_pr_risk.py (CLAUDE.md), test_rehearsal_harness.py (.gitignore)
-    packages/api/test/fixtures/offboard-account.command.json) set_flags test e2e e2e_live engine ;;   # alarm-engine test_command_contract.py
-    services/alarm-engine/tests/fixtures/offboard-account.command.json) set_flags test engine infra ;; # packages/api sqs-command-publisher test
+    # Command fixtures are read by both sides, by name or by template path (sqs-command-publisher.test.ts:123-125, test_command_contract.py:39-55).
+    # These cover offboard-account, stop-monitoring, set-monitoring-tag and any new fixture; they sit above the area rules.
+    packages/api/test/fixtures/*.command.json) set_flags test e2e e2e_live engine db infra ;;
+    services/alarm-engine/tests/fixtures/*.command.json) set_flags test engine infra ;;
     tools/vercel-cli/*) set_flags infra ;;                                # infra/test/test_templates.py
     docs/SETUP-VERCEL.md) set_flags infra ;;                              # check-config.test.mjs (name table)
     docs/CONFIG-VARIABLES.md) set_flags infra ;;                          # check-config.test.mjs (name table)
     config/*) set_flags infra ;;                                          # check-config.mjs (D-69 config files)
     tools/poc/*|tools/claude-next/*) set_flags infra ;;                   # local PoC diagnostics and harness tests
-    # Docs folder and root-level markdown/dotfiles: no job checks them. (*.md inside an area follows the area rule.)
-    docs/*|.claude/worktrees/*|.env.example) ;;
+    # Known gap (trust_anchor_docs_135 lists these but only looks for old names): .env.example and .claude/worktrees stay docs_only.
+    .claude/worktrees/*|.env.example) ;;
+    # #455: infra tests scan the docs folder (bus_allowlist_docs, identity_secrets_422, trust_anchor_135), whatever the extension.
+    docs/*) set_flags infra ;;
+    # test_identity_secrets_422 walks the whole repo for .md/.sh/.yml/.yaml/.txt, so those files in an area also run infra.
+    # Every alternative carries its prefix: a bare *.sh would match every path.
+    apps/*.md|apps/*.txt|apps/*.sh|apps/*.yml|apps/*.yaml) set_flags test e2e e2e_live infra ;;
     apps/*) set_flags test e2e e2e_live ;;
-    packages/store-sql/*) set_flags test e2e e2e_live db ;;
-    # preflight-db.test.mjs reads these two sources as text (drift check), so a change must run the infra job too.
-    packages/core/src/tick.ts|packages/core/src/dbTls.ts) set_flags test e2e e2e_live infra ;;
+    packages/store-sql/*) set_flags test e2e e2e_live db infra ;;
+    # store-sql contract/sql tests and monitor digest tests read core and api sources; rehearsal/lib.test.mjs reads businessHours and koreanHolidays;
+    # preflight-db.test.mjs reads tick.ts and dbTls.ts; the central deploy gate matches packages/(core|api|store-sql)/ and runs infra/test.
+    packages/core/*|packages/api/*) set_flags test e2e e2e_live db infra ;;
+    packages/*.md|packages/*.txt|packages/*.sh|packages/*.yml|packages/*.yaml) set_flags test e2e e2e_live infra ;;
     packages/*) set_flags test e2e e2e_live ;;
-    services/ingest/*) set_flags test ;;
+    # test_central_ingest_rejected_alarm.py reads the sources, store-sql tests run in db, and the central deploy gate matches services/.
+    services/ingest/*) set_flags test db infra ;;
     services/alarm-engine/*) set_flags engine infra ;;
     db/sql/*) set_flags test e2e_live engine db infra ;;
+    db/*.md|db/*.txt|db/*.sh|db/*.yml|db/*.yaml) set_flags test e2e_live engine db infra ;;
     db/*) set_flags test e2e_live engine db ;;
     # Engine tests read these templates (test_periodic_sync_repo_checks.py, test_alarm_writer_policy.py), so engine runs too.
+    infra/test/test_central_alerts.py) set_flags infra test ;;            # db/scripts/demo-data.test.mjs reads GOLIVE_D57_LINE_NO from it
     infra/aws/*|infra/customer-stack/*) set_flags engine infra ;;
     infra/*) set_flags infra ;;
     # #450: workflow scripts. Exact names only (no prefix globs), so a new file falls through to the wide rule below.
@@ -141,7 +153,7 @@ while IFS= read -r -d '' f; do
     tools/docs-site/*) set_flags infra ;;                                 # ci-changes.test.mjs uses this path; CI has no docs-site build, so the wide side is chosen
     .github/CODEOWNERS|.github/dependabot.yml|.github/pull_request_template.md) set_flags infra ;;  # infra/test/test_config_check_wiring.py (CODEOWNERS), test_ci_base.py (dependabot.yml), warn-self-check.test.mjs (the template)
     */*) fail_safe "unmapped path: $f" ;;
-    *.md) ;;  # root-level markdown (README.md, CLAUDE.md)
+    *.md) set_flags infra ;;  # root-level markdown: README.md is read by infra tests (#455)
     *) fail_safe "unmapped path: $f" ;;
   esac
 done < "$list"
