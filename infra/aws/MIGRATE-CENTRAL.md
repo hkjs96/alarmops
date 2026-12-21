@@ -61,7 +61,7 @@
   - 어디서: 새 계정 AWS 콘솔(서울) → CloudFormation, 스택 `alarmops-central-bootstrap`(SSO, `CAPABILITY_NAMED_IAM`)
   - 누를 것: `infra/aws/central-bootstrap.yaml`로 올린다. 역할 `AlarmOpsBusAllowlist`, 함수 `<ResourcePrefix>-bus-allowlist`가 이 스택에 들어 있다. 배포 역할 정책과 권한 경계도 같은 스택이다(`deploy-role-policy.md` 5절).
   - 확인: 출력에 `BusAllowlistFunctionName`, `BusAllowlistRoleArn`이 있다.
-  - 주의(#135 PR-2b 이후): 템플릿에 신뢰 앵커 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)가 import용으로 들어 있다. #135 PR-3 병합 뒤 `central.yaml`에는 이 역할이 없고 이름(ARN)으로만 가리킨다. **새 계정은 이 템플릿을 central보다 먼저 올린다**(이 스택이 역할 3개를 만든다. 순서를 어기면 central의 엔진 함수·큐 정책이 없는 역할을 가리켜 실패한다). 옛 `alarmops-central`(PR-3 전 버전)이 같은 이름 역할을 이미 만든 계정은 일반 업데이트가 아니라 GO-LIVE 4-1 H0 9번의 **IMPORT H2**(변경 세트, 절차 본문 있음)만 쓴다. 그 계정에서 PR-3 배포 뒤 IMPORT 전에는 세 역할이 어느 스택에도 없는 구간이고, 배포 역할은 `DenyTrustAnchorRoles` 때문에 바꿀 수 없다. IMPORT 뒤 bootstrap 갱신은 GO-LIVE 4-1 10번. 옮기기(D-58)로 새 계정을 만들 때는 이 점 때문에 **bootstrap → central** 순서가 된다. 새 파라미터 `VercelProjectName`은 기본값이 없어 직접 넣는다. 같아야 하는 값: `VercelProjectName`·`VercelTeamSlug`·`VercelOidcProviderArn`·`EngineDbSecretName`·`RemediationExecution`·`SesIdentityArn`·`SesFromAddress`·`ResourcePrefix`·`PermissionsBoundaryName`(출처: `aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0].Parameters'`). import 직후 드리프트 감지로 확인한다.
+  - 주의(#135 PR-2b 이후): 템플릿에 신뢰 앵커 역할 3개(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)가 import용으로 들어 있다. #135 PR-3 병합 뒤 `central.yaml`에는 이 역할이 없고 이름(ARN)으로만 가리킨다. **새 계정은 이 템플릿을 central보다 먼저 올린다**(이 스택이 역할 3개를 만든다. 순서를 어기면 central의 엔진 함수·큐 정책이 없는 역할을 가리켜 실패한다). 옛 `alarmops-central`(PR-3 전 버전)이 같은 이름 역할을 이미 만든 계정은 일반 업데이트가 아니라 GO-LIVE 4-1 H0 9번의 **IMPORT H2**(변경 세트, 절차 본문 있음)만 쓴다. 그 계정의 IMPORT H2는 12/18에 끝났다. 세 역할은 bootstrap 스택 소속이고 배포 역할은 `DenyTrustAnchorRoles` 때문에 바꿀 수 없다. 이후 bootstrap 갱신은 GO-LIVE 4-1 10번. 옮기기(D-58)로 새 계정을 만들 때는 이 점 때문에 **bootstrap → central** 순서가 된다. 새 파라미터 `VercelProjectName`은 기본값이 없어 직접 넣는다. 같아야 하는 값: `VercelProjectName`·`VercelTeamSlug`·`VercelOidcProviderArn`·`EngineDbSecretName`·`RemediationExecution`·`SesIdentityArn`·`SesFromAddress`·`ResourcePrefix`·`PermissionsBoundaryName`(출처: `aws cloudformation describe-stacks --stack-name alarmops-central --query 'Stacks[0].Parameters'`). import 직후 드리프트 감지로 확인한다.
   - 순서: **고객의 `CentralRoleArn` 갱신(2-3)보다 먼저** 한다. 고객 Reader 신뢰가 이 역할 ARN을 이름으로 가리키므로 역할이 없으면 IAM이 고객 스택 갱신을 거부한다(`Invalid principal`).
 - [ ] **GitHub 환경 변수**
   - 어디서: GitHub → Settings → Environments. 환경 `central`, `central-bus`는 이미 있다. 새로 만들지 않는다.
@@ -156,9 +156,9 @@
 
 | 파라미터 | 바꾸는가 | 새 값 |
 |---|---|---|
-| `CentralRoleArn` | **바꾼다** | 새 중앙 출력 `CentralRoleArn` |
+| `CentralRoleArn` | **바꾼다** | 새 중앙 출력 `CentralRoleArn`(`alarmops-central`·`alarmops-central-bootstrap` 어느 쪽이든 같은 값) |
 | `CentralEventBusArn` | **바꾼다** | 새 중앙 출력 `CentralBusArn` |
-| `RemediatorCallerRoleArn` | `EnableRemediator=true`인 고객만 바꾼다 | 새 중앙 출력 `RemediatorCallerRoleArn` |
+| `RemediatorCallerRoleArn` | `EnableRemediator=true`인 고객만 바꾼다 | 새 중앙 출력 `RemediatorCallerRoleArn`(두 스택에 같은 값) |
 | `ExternalId` | **유지** | 바꾸지 않는다 |
 | `EnableAlarmWriter`, `EnableTagWriter`, `EnableRemediator`, `AlarmScope`, `PermissionsBoundaryArn` | 유지 | 그대로 |
 

@@ -1,4 +1,4 @@
-"""#135 PR-5: the decision log no longer cites the removed temporary trust-change control as a live one."""
+"""#135 PR-5: the decision log no longer cites the removed temporary trust control as a live one."""
 import re
 import unittest
 from pathlib import Path
@@ -14,7 +14,7 @@ def d67() -> str:
     return m.group(0)
 
 
-class DecisionsAfterTrustChangeRemoval(unittest.TestCase):
+class DecisionsAfterTemporaryTrustRemoval(unittest.TestCase):
     def test_d57_has_a_dated_correction_line(self):
         i = next(n for n, l in enumerate(LINES) if "임시 신뢰 변경 정책 1시간 자동 만료" in l)
         nxt = LINES[i + 1]
