@@ -4,15 +4,18 @@ name: ci
 # The mapping is .github/scripts/ci-changes.sh; keep this table in sync with it.
 #
 #   changed path                                   jobs that run
-#   apps/**                                        test, e2e, e2e-live
-#   packages/** (not store-sql)                    test, e2e, e2e-live
-#   packages/core/src/tick.ts, dbTls.ts            test, e2e, e2e-live, infra (preflight drift tests)
-#   packages/store-sql/**                          test, e2e, e2e-live, db
-#   services/ingest/**                             test
+#   apps/** (not *.md/*.txt/*.sh/*.yml/*.yaml)     test, e2e, e2e-live
+#   apps/*.md, .txt, .sh, .yml, .yaml              test, e2e, e2e-live, infra (infra repo-wide scans, #455)
+#   packages/core/**, packages/api/**              test, e2e, e2e-live, db, infra (store-sql tests, rehearsal and preflight tests read them; central deploy gate)
+#   packages/store-sql/**                          test, e2e, e2e-live, db, infra
+#   packages/** (rest)                             test, e2e, e2e-live (+ infra for .md/.txt/.sh/.yml/.yaml)
+#   services/ingest/**                             test, db, infra (central deploy gate; infra tests read its sources)
 #   services/alarm-engine/**                       engine, infra (infra tests read its sources)
 #   db/** (not db/sql)                             test, e2e-live, engine, db (engine's Postgres tests use the migrations)
+#   db/*.md, .txt, .sh, .yml, .yaml                the line above + infra (repo-wide scans)
 #   db/sql/**                                      the line above + infra (infra tests read roles.sql)
 #   infra/aws/**, infra/customer-stack/**         engine, infra (engine tests read central*.yaml and the customer template)
+#   infra/test/test_central_alerts.py              infra, test (demo-data.test.mjs reads it)
 #   infra/** (rest)                                infra
 #   tools/poc/**                                   infra (offline diagnostics tests)
 #   .github/scripts/** (see the exception rows below)   unclassified or not listed files: infra, db
@@ -20,13 +23,15 @@ name: ci
 #       check-config, central-params, warn-*, rehearsal/{aws,lib,summary}, the .py and .sh helpers, ...
 #     infra, db: dev-roles, register-tick, check-migration-drift (also test), preflight-db, mask-db-urls, pg-guard, entry-guard, rehearsal/db
 #     Each script test runs in a single job only: the infra line, except check-migration-drift, mask-db-urls and dev-roles in the db line.
-#   docs/**, root *.md, .env.example,              nothing (docs_only). Exceptions that tests read:
-#     .claude/worktrees/**                         docs/specs/alarm-rules.md -> engine, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra + test,
-#                                                  docs/SETUP-SUPABASE.md -> test, docs/decisions/DECISIONS.md -> infra, docs/API-CONTRACT.md -> engine, test, db,
+#   docs/**, root *.md                             infra (#455: infra tests scan the docs folder and README.md). Exceptions that tests read:
+#                                                  docs/specs/alarm-rules.md -> engine, infra, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra + test,
+#                                                  docs/SETUP-SUPABASE.md -> test, infra, docs/decisions/DECISIONS.md -> infra,
+#                                                  docs/API-CONTRACT.md -> engine, test, db, infra,
 #                                                  CLAUDE.md -> infra, .gitignore -> infra,
 #                                                  docs/SETUP-VERCEL.md, docs/CONFIG-VARIABLES.md, config/** -> infra,
-#                                                  tools/vercel-cli/** -> infra, the offboard-account.command.json
-#                                                  fixtures (packages/api, alarm-engine) -> test + engine.
+#                                                  tools/vercel-cli/** -> infra, the *.command.json fixtures: packages/api -> test, e2e, e2e-live,
+#                                                  engine, db, infra; alarm-engine -> test, engine, infra.
+#   .env.example, .claude/worktrees/**             nothing (docs_only; known gap: trust_anchor_docs_135 only looks for old names)
 #   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> engine, infra)
 #   .claude/{agents,hooks,skills,tools,workflows}/**, .claude/settings.json   infra (#434; a new .claude folder or settings.local.json is unmapped -> everything)
 #   services/monitor/**                            test, db, infra
