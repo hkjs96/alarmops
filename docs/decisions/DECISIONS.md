@@ -925,6 +925,7 @@ SEV 등급 매핑과 점검 창 동작.
   - 수용한 위험(PoC 한정, 11/20 보안·인프라·시니어 검토):
     - 배포 자격 증명이 탈취되면 Lambda 코드 교체·큐 정책 변경으로 엔진 권한에 닿을 수 있다. 배포 역할의 본래 기능이라 정책으로 없앨 수 없다. main 보호·CODEOWNERS로 막고(`central` 환경 승인은 D-59로 뺌), 실고객 연결 전에 CloudTrail 알림을 붙인다.
     - 배포 역할은 역할을 만들 수 있고, IAM은 새 역할의 신뢰 대상을 조건으로 제한하지 못한다. 그래서 배포 자격 증명이 탈취되면 외부(공격자 저장소·계정)가 맡는 역할을 만들어 경계 안 권한(비밀 읽기·고객 역할 맡기)을 쓸 수 있다(11/20 security [차단], 사용자 수용 결정). 보완: 실고객 연결 전 CloudTrail 알림(배포 역할의 CreateRole·UpdateAssumeRolePolicy·PutRolePolicy), plan 승인 전 신뢰 정책 본문 확인 의무, 임시 신뢰 변경 정책 1시간 자동 만료.
+      - **보정 (12/21, D-67 이행)**: 위 "임시 신뢰 변경 정책 1시간 자동 만료"는 없는 통제다. 12/18 #432부터 배포 역할에 `UpdateAssumeRolePolicy` 허용이 없다(상시도 임시도). 신뢰 앵커 3역할(`AlarmOpsCentral-Engine`·`-RemediatorCaller`·`-VercelConsole`)은 D-67에 따라 bootstrap에서만, 사람이 바꾼다(GO-LIVE 4-1 10번). `CreateRole` 시점의 신뢰 위험은 비앵커 역할에 그대로 남는다(이 항목의 수용).
     - 승인자가 사용자 1명이라 Prevent self-review를 켜지 않는다(켜면 배포가 멈춘다). 파일럿 직전에 두 번째 승인자 지정을 다시 검토한다.
   - 파일럿 전에 회사 Vercel **Pro** 팀으로 새 프로젝트를 만들어 옮긴다. 토큰·Team ID·Project ID·GitHub `production` 시크릿·환경변수를 새 팀 기준으로 다시 넣는다(`docs/SETUP-VERCEL.md` 5~8단계).
 - **이유**
@@ -1029,7 +1030,7 @@ D-60에서 쓰는 방식:
   | `gate:in-progress` | 검수·수정 중 | 없음 |
   | `gate:needs-ci` | 현재 커밋의 CI가 돌고 있음 | 없음 |
   | `gate:blocked` | [차단] 남음·CI 실패·감사 BLOCKED | 없음(허브가 처리) |
-  | `gate:needs-human-step` | 병합 전에 사람 작업 필요(bootstrap 업데이트, **IAM 역할 신뢰 정책(`AssumeRolePolicyDocument`) 변경 → deploy-role-policy.md 4장 임시 권한** 등) | 안내대로 작업. 신뢰 정책 변경은 임시 권한을 붙인 뒤 병합한다(11/25 #129 배포가 이것 없이 `UPDATE_ROLLBACK_FAILED`) |
+  | `gate:needs-human-step` | 병합 전에 사람 작업 필요(bootstrap 업데이트, **IAM 역할 신뢰 정책(`AssumeRolePolicyDocument`) 변경 → 신뢰 앵커 3역할이면 bootstrap 사람 갱신(GO-LIVE 4-1 10번), 그 밖의 central 역할은 배포 역할이 바꿀 수 없으므로 bootstrap으로 옮기거나 사람 작업**(12/18 #432부터 배포 역할에 신뢰 정책 변경 허용 없음) 등) | 안내대로 작업. 신뢰 정책 변경은 사람 작업을 끝낸 뒤 병합한다(이력: 11/25 #129 배포가 이 작업 없이 `UPDATE_ROLLBACK_FAILED`) |
   | `gate:ready` | **현재 커밋** 기준 CI 통과 + 보안 [차단] 0 + 감사 READY | 병합 승인 |
   - `gate:ready` 뒤에 새 커밋이 올라오면 허브가 `gate:needs-ci`로 되돌린다(현재 커밋 기준).
   - 감사가 끝나면 PR에 **판정 근거 댓글 1개**를 남긴다: 기준별 연결 표, CI 실행 링크, 변형 검사 결과, 남은 위험, "AI 판정이며 사람 검토가 아님" 표시.
@@ -1218,6 +1219,9 @@ D-60에서 쓰는 방식:
   - 큐 정책과 SAM 함수 역할을 옮기는 일은 후속 이슈로 둔다. 실고객 연결 전에 할지는 따로 정한다.
 - **바뀌는 것**: `infra/aws/central.yaml`, `central-bootstrap.yaml`, `deploy-role-policy.md`, `trust-change.sh`(삭제), GO-LIVE·MIGRATE-CENTRAL, D-57·D-59의 해당 문장.
 - **확정일**: 12/3 (사용자 결정: "A만 (권한 유지)". 11/25 B안을 이행한다)
+- **이행 상태**: PR-3(#428) 12/18 병합, IMPORT H2 12/18, PR-3b(#432) 12/18 병합(`trust-change.sh`와 임시 권한 절차 삭제, 배포 역할에 `UpdateAssumeRolePolicy` 허용 없음), PR-2c(#437) 12/19 병합, bootstrap 갱신은 12/21 사람 실행(GO-LIVE 4-1 10번).
+- **12/18 결정**: `VercelOidcProviderArn` 교정은 PR-2c와 함께 한다(#135 코멘트).
+- **12/19 해석**: 완료 기준 2는 "실효 신뢰 불변"으로 읽는다(문서 표기가 아니라 역할이 실제로 신뢰하는 대상이 그대로이면 충족).
 
 <a id="d-68"></a>
 
