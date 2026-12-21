@@ -129,7 +129,7 @@ const ALARM_LABEL = { OK: 'OK', NONE: '없음', NOT_OK: 'ALARM 남음' };
 const DELETION_LABEL = { CONFIRMED: '확인', PENDING: '대기' };
 const UNKNOWN = '확인 못 함';
 
-function mergeStep(id, entries, jobResults) {
+function mergeStep(id, entries, jobResults, failReported = new Set()) {
   // A job of this step that left no result for it: failed or cancelled → FAIL 'job', success → FAIL 'missing', even when the
   // other job of the step reported PASS (#443 security R1). A job that did report this step is trusted for it: db-read reports
   // steps 2-4 and fails when any of them fails, which must not turn its own PASS/SKIP of the other steps into FAIL (re-review 3b).
@@ -137,7 +137,11 @@ function mergeStep(id, entries, jobResults) {
   const jobs = STEP_JOBS[id];
   if (entries.length > 0 && !entries.some((e) => e.status === 'FAIL')) {
     const silent = jobs.filter((j) => !entries.some((e) => e.job === j));
-    if (silent.some((j) => jobResults?.[j] === 'failure' || jobResults?.[j] === 'cancelled')) {
+    const broken = (j) => jobResults?.[j] === 'failure' || jobResults?.[j] === 'cancelled';
+    // A job that failed or was cancelled without reporting any FAIL anywhere (e.g. cancelled right after writing PASS) does not
+    // pass the steps it reported (final recheck 1). One that reported a FAIL failed because of that step, so its other steps stand.
+    const reported = jobs.filter((j) => entries.some((e) => e.job === j));
+    if (silent.some(broken) || reported.some((j) => broken(j) && !failReported.has(j))) {
       return { status: 'FAIL', sec: Math.max(...entries.map((e) => e.sec)), code: 'job' };
     }
     if (silent.some((j) => jobResults?.[j] === 'success')) {
@@ -196,10 +200,13 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
   const cleanupSkipped = (jobResults?.['cleanup-db'] ?? 'skipped') === 'skipped';
   const neverPaused = jobResults?.['db-tick'] === 'skipped' || (jobResults?.['db-tick'] === 'success' && tickPaused === false);
   if (tick === undefined && cleanupSkipped && neverPaused) tick = 'UNTOUCHED';
+  const failReported = new Set([...byStep.values()].flat().filter((e) => e.status === 'FAIL' && e.job).map((e) => e.job));
+  let tickWasOff = false;
   const rows = [];
   const count = { PASS: 0, SKIP: 0, FAIL: 0 };
   for (const id of [0, 1, 2, 3, 4, 5]) {
-    const m = mergeStep(id, byStep.get(id), jobResults);
+    const m = mergeStep(id, byStep.get(id), jobResults, failReported);
+    if (id === 5 && m.status === 'SKIP' && m.code === 'tick_off') tickWasOff = true;
     count[m.status]++;
     const ch = m.channels ? Object.entries(m.channels).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k} ${v}`).join(', ') : '';
     const status = ch ? `${m.status} (${ch})` : m.status;
@@ -209,13 +216,17 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
   }
   const tickOk = tick === 'ON' || tick === 'UNTOUCHED';
   const cleanOk = tickOk && (alarm === 'OK' || alarm === 'NONE') && queue === 'CLEARED';
-  const failed = count.FAIL > 0 || !cleanOk;
+  // Step 5 SKIP because the tick was already off: the run did not touch it, but the dev tick is off, so it needs a check.
+  const failed = count.FAIL > 0 || !cleanOk || tickWasOff;
   const lines = [`결론: PASS ${count.PASS} · SKIP ${count.SKIP} · FAIL ${count.FAIL} · ${failed ? '확인 필요' : '전체 PASS'}`];
   if (!tickOk) {
     lines.push(tick === 'OFF'
       ? '경고: 틱이 정지된 채입니다. Actions에서 rehearsal-resume-tick을 실행해 켭니다(GO-LIVE 4-8).'
       : '경고: 틱 상태를 확인하지 못했습니다. Actions에서 rehearsal-resume-tick을 실행해 켭니다(GO-LIVE 4-8).');
+  } else if (tickWasOff) {
+    lines.push('경고: 단계 5 시작 때 틱이 이미 꺼져 있었습니다. Actions에서 rehearsal-resume-tick을 실행해 켭니다(GO-LIVE 4-8).');
   }
+
   lines.push('', '## 리허설 자동 실행', '', '| 단계 | 상태 | 걸린 시간 | 다음 할 일 |', '| --- | --- | --- | --- |', ...rows, '');
   if (isSafeId(incidentId)) lines.push(`인시던트: ${incidentId} (콘솔 Incidents에서 이 번호의 인시던트를 연다)`, '');
   lines.push(`정리: 틱: ${TICK_LABEL[tick] ?? UNKNOWN} · 알람: ${ALARM_LABEL[alarm] ?? UNKNOWN} · 큐: ${queue === 'CLEARED' ? '비움' : UNKNOWN} · 알람 삭제: ${DELETION_LABEL[deletion] ?? UNKNOWN}`);
