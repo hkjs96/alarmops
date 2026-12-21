@@ -193,6 +193,19 @@ class AddFlow(unittest.TestCase, Shape):
         self.assertEqual((resp["ok"], resp["result"]), (True, "already"))
         self.assertEqual(fake.writes(), [])
 
+    def test_eventbridge_singleton_source_after_put_and_on_repeat(self):
+        def scalar(fake):
+            fake.statements()[-1]["Condition"]["StringLike"]["events:source"] = "aws.*"
+
+        fake = FakeAws()
+        fake.after_put = scalar
+        fake, resp, _ = run(fake, valid_add())
+        self.assertEqual((resp["ok"], resp["result"]), (True, "added"))
+        fresh = FakeAws(fake.policy)
+        fresh, resp, _ = run(fresh, valid_add())
+        self.assertEqual((resp["ok"], resp["result"]), (True, "already"))
+        self.assertEqual(fresh.writes(), [])
+
     def test_a_different_statement_with_the_same_sid_is_rewritten_to_the_canonical_one(self):
         widened = copy.deepcopy(canonical())
         widened["Principal"] = {"AWS": "*"}
