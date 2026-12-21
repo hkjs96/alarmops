@@ -76,9 +76,18 @@ globalThis.fetch = async (input, init = {}) => {
   const m = /^\\/v\\d+\\/projects\\/([^/]+)\\/env(?:\\/([^/]+))?$/.exec(url.pathname);
   if (url.host !== 'api.vercel.com' || !m || m[1] !== cfg.projectId) return json(404, { error: { code: 'not_found' } });
   const id = m[2];
+  // a team token only works with ?teamId=<team>; without it Vercel answers 403 (cfg.requireTeam = the expected team id)
+  if (cfg.requireTeam && url.searchParams.get('teamId') !== cfg.requireTeam) return json(403, { error: { code: 'forbidden' } });
   if (method === 'GET' && !id) {
     if (cfg.failList) return json(500, { error: { code: 'internal_server_error' } });
-    return json(200, { envs: envs.map((e) => ({ ...e, value: 'ciphertext-' + e.id })) });
+    const all = envs.map((e) => ({ ...e, value: 'ciphertext-' + e.id }));
+    if (cfg.pageSize) {
+      // pages of pageSize entries; pagination.next is the start index of the next page (sent back as ?until=); endlessPages never ends
+      const from = Number(url.searchParams.get('until') || 0);
+      const next = from + cfg.pageSize < all.length || cfg.endlessPages ? from + cfg.pageSize : null;
+      return json(200, { envs: all.slice(from, from + cfg.pageSize), pagination: { count: cfg.pageSize, next } });
+    }
+    return json(200, { envs: all });
   }
   if (method === 'GET') {
     const e = envs.find((x) => x.id === id);
@@ -87,7 +96,7 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
     writes += 1;
-    if (cfg.failWriteN === writes) return json(500, { error: { code: 'internal_server_error' } });
+    if (cfg.failWriteN === writes) return json(cfg.failWriteStatus || 500, { error: { code: 'write_failed' } });
     if (method === 'POST') {
       const e = { id: 'env_new_' + (++created), key: body.key, value: body.value, type: body.type, target: body.target };
       envs.push(e);
@@ -95,6 +104,7 @@ globalThis.fetch = async (input, init = {}) => {
     }
     const e = envs.find((x) => x.id === id);
     if (!e) return json(404, { error: { code: 'not_found' } });
+    if (method === 'DELETE' && cfg.ignoreDelete) return json(200, { id }); // says OK but keeps the entry
     if (method === 'DELETE') { envs = envs.filter((x) => x.id !== id); return json(200, { id }); }
     for (const k of ['value', 'type', 'target']) if (body && k in body) e[k] = body[k];
     return json(200, { ...e, value: 'ciphertext-' + e.id });
@@ -401,4 +411,93 @@ test('docs/CONFIG-VARIABLES.md names every ERROR_CODES code of console-config', 
   for (const c of named) assert.ok(codes.includes(c), `ERROR_CODES lacks ${c}`);
   const doc = read('docs/CONFIG-VARIABLES.md');
   for (const c of codes) assert.ok(doc.includes(c), `docs/CONFIG-VARIABLES.md does not name ${c}`);
+});
+
+// ---- team id, HTTP 4xx, off read-back, entry ids, pagination (added after the code review of #412) ---------------------------
+test('a team org id (team_...) is sent as teamId on EVERY request; the fake answers 403 without it', () => {
+  const r = run({ values: VALUES, fake: { requireTeam: ORG } });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.reqs.length > 0);
+  for (const q of r.reqs) assert.equal(new URLSearchParams(q.query).get('teamId'), ORG, `${q.method} ${q.path} without teamId`);
+  assert.equal(r.reqs.filter((q) => q.method === 'PATCH').length, 5);
+});
+
+test('team id is url-encoded in the query and the token never appears in a URL', () => {
+  const r = run({ values: VALUES });
+  for (const q of r.reqs) assert.ok(!q.query.includes(TOKEN) && !q.path.includes(TOKEN));
+});
+
+test('an org id that does not start with team_ adds no teamId query', () => {
+  const r = run({ values: VALUES, env: { VERCEL_ORG_ID: 'user_sentinel7QzK2mP9' } });
+  assert.equal(r.status, 0, r.out);
+  for (const q of r.reqs) assert.equal(new URLSearchParams(q.query).has('teamId'), false);
+});
+
+test('missing teamId would fail in the fake (guards the fake itself): a personal org id against a team-only project is api-error with zero writes', () => {
+  const r = run({ values: VALUES, env: { VERCEL_ORG_ID: 'user_sentinel7QzK2mP9' }, fake: { requireTeam: ORG } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /::error::console-config \S+ api-error op=list status=403/);
+  assert.equal(writesOf(r.reqs).length, 0);
+});
+
+for (const status of [400, 403, 404, 409, 429]) {
+  test(`a write answers HTTP ${status}: api-error with that status, exit 1, no request after it`, () => {
+    const r = run({ values: VALUES, fake: { failWriteN: 2, failWriteStatus: status } });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, new RegExp(`::error::console-config \\S+ api-error op=\\S+ status=${status}`));
+    assert.equal(r.reqs[r.reqs.length - 1] && isWrite(r.reqs[r.reqs.length - 1]), true, 'a request was sent after the failed write');
+    assert.equal(writesOf(r.reqs).length, 2);
+    assert.equal(readsOf(r.reqs).length, 0);
+  });
+}
+
+test('a DELETE answers HTTP 403: api-error, exit 1, the key is not reported as removed', () => {
+  const r = run({ values: { TRUSTED_PROXY: '1' }, off: ['DATABASE_POOLER'], fake: { failWriteN: 2, failWriteStatus: 403 } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /::error::console-config DATABASE_POOLER api-error op=DELETE status=403/);
+  assert.doesNotMatch(r.out, line('DATABASE_POOLER', 'source=off removed'));
+  assert.doesNotMatch(r.out, /console-config ok/);
+});
+
+test('off key whose entry is still there after the DELETE (API said OK): mismatch, exit 1', () => {
+  const r = run({ values: { TRUSTED_PROXY: '1' }, off: ['DATABASE_POOLER'], fake: { ignoreDelete: true } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /(^|\n)::error::console-config DATABASE_POOLER mismatch(\s|$)/);
+  assert.doesNotMatch(r.out, /console-config ok/);
+});
+
+test('a listed entry of one of the five keys without an id: api-error before any write', () => {
+  const r = run({ values: VALUES, envs: [...baseEnvs({ omit: ['AWS_PARTITION'] }), entry('AWS_PARTITION', { id: '' })] });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /::error::console-config AWS_PARTITION api-error/);
+  assert.equal(writesOf(r.reqs).length, 0);
+});
+
+test('the list is read page by page: entries on the second and third page are found (PATCH, not POST), pagination.next is followed', () => {
+  const filler = Array.from({ length: 7 }, (_, i) => entry(`FILLER_${i}`, { id: `env_filler_${i}`, type: 'sensitive' }));
+  const envs = [...filler, ...baseEnvs()]; // the five keys are behind the first page
+  const r = run({ values: VALUES, envs, fake: { pageSize: 5 } });
+  assert.equal(r.status, 0, r.out);
+  const lists = r.reqs.filter(isList);
+  assert.ok(lists.length >= 4, `only ${lists.length} list requests (two reads of at least two pages)`);
+  assert.ok(lists.some((q) => new URLSearchParams(q.query).has('until')), 'pagination.next was not sent back');
+  assert.equal(r.reqs.filter((q) => q.method === 'POST').length, 0, 'an existing entry on a later page was not seen');
+  assert.equal(r.reqs.filter((q) => q.method === 'PATCH').length, 5);
+});
+
+test('a duplicate that sits on a later page is still found: duplicate-entry, zero writes', () => {
+  const filler = Array.from({ length: 6 }, (_, i) => entry(`FILLER_${i}`, { id: `env_filler_${i}`, type: 'sensitive' }));
+  const envs = [...baseEnvs(), ...filler, entry('TRUSTED_PROXY', { id: 'env_dup_late' })];
+  const r = run({ values: VALUES, envs, fake: { pageSize: 5 } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /::error::console-config TRUSTED_PROXY duplicate-entry/);
+  assert.equal(writesOf(r.reqs).length, 0);
+});
+
+test('a list that never ends (pagination.next forever): api-error after at most 10 pages, zero writes', () => {
+  const r = run({ values: VALUES, fake: { pageSize: 5, endlessPages: true } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /::error::console-config \S+ api-error/);
+  assert.equal(r.reqs.filter(isList).length, 10);
+  assert.equal(writesOf(r.reqs).length, 0);
 });
