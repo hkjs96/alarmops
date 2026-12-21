@@ -18,9 +18,13 @@ run-name: deploy-console ${{ github.event.workflow_run.head_sha || github.sha }}
 #
 # Secrets: VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID are `production` ENVIRONMENT secrets (Settings ->
 # Environments -> production -> Secrets), not repository secrets: only a job that passed the environment's rules can read
-# them. The token is given ONLY to the steps that talk to Vercel (pull, inspect, deploy, promote/rollback), as the VERCEL_TOKEN environment
-# variable (never as a command-line argument). Everything that runs third-party or repository code (npm ci, the CLI
-# install, vercel build) runs without it, and `vercel build` also runs without any secret from the project's environment:
+# them. The token is given ONLY to the steps that talk to Vercel (config apply, pull, inspect, deploy, promote/rollback), as the VERCEL_TOKEN
+# environment variable (never as a command-line argument). Everything that runs third-party code (npm ci, the CLI install) or
+# builds the app (vercel build) runs without it. The one exception that runs repository code with the token is
+# .github/scripts/console-config.mjs (D-69, #412): it writes the five console settings of config/dev.json into the Vercel
+# production variables through the Vercel API. It imports only node: built-ins and two files of the same folder
+# (config-schema.mjs, entry-guard.mjs), runs after `npm ci --ignore-scripts`, and only the allow-listed five variable names are
+# written, deleted or read back (the four human-entered ones are never touched). `vercel build` also runs without any secret from the project's environment:
 # right after the env check, strip-deploy-env.mjs cuts the pulled file down to CONSOLE_ORIGIN, TRUSTED_PROXY and
 # NEXT_PUBLIC_* (the console builds without the rest: CI runs `next build` with none of them). The runtime gets its real
 # variables from the Vercel project. The file is deleted at the end of the job even on failure. Values are never printed.
@@ -78,7 +82,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/scripts/deploy_gate.py deploy-console.yml deploy '^(apps/|packages/|tools/vercel-cli/|package[^/]*\.json$|\.github/workflows/deploy-console\.yml$|\.github/scripts/(check-console-deploy-env|strip-deploy-env|smoke-console|rollback-console)\.mjs$)'
+        run: python3 -I .github/scripts/deploy_gate.py deploy-console.yml deploy '^(apps/|packages/|tools/vercel-cli/|config/|package[^/]*\.json$|\.github/workflows/deploy-console\.yml$|\.github/scripts/(check-console-deploy-env|strip-deploy-env|smoke-console|rollback-console|console-config|config-schema|check-config)\.mjs$)'
 
   deploy:
     runs-on: ubuntu-24.04
@@ -112,6 +116,17 @@ jobs:
           for v in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
             if [ -z "${!v}" ]; then echo "::error::Secret $v is not set in the production environment"; exit 1; fi
           done
+      # Config files are checked without any token, then applied to the Vercel production variables (five keys only,
+      # docs/CONFIG-VARIABLES.md). A failure here stops the job before pull, build and deploy; promote/rollback do not run.
+      - name: Check the config files
+        run: node .github/scripts/check-config.mjs
+      - name: Apply console config to Vercel
+        id: console-config
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: node .github/scripts/console-config.mjs --config config/dev.json
       - name: Pull the production environment from Vercel
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
