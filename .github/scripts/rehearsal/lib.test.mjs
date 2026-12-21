@@ -217,6 +217,31 @@ test('summary: when the run never reached the tick step (db-tick skipped) the ti
   assert.match(lines[lines.length - 1], /^정리: 틱: 건드리지 않음 /);
 });
 
+test('summary: a step-5 guard SKIP (db-tick success, paused false, cleanup-db skipped) is "not touched" and not a failure (#443 re-review 3a)', () => {
+  const r = passResults().filter((x) => x.job !== 'cleanup-db' && x.job !== 'db-tick');
+  r.push({ job: 'db-tick', steps: [step(5, 'SKIP', 2, 'other_customers')], paused: false });
+  const jobs = { ...okJobs(), 'cleanup-db': 'skipped' };
+  const { text, failed } = lib.summarize({ results: r, jobResults: jobs });
+  const lines = text.trimEnd().split('\n');
+  assert.match(lines[lines.length - 1], /^정리: 틱: 건드리지 않음 /);
+  assert.equal(failed, false, text);
+  // without the paused value in the result file it is not assumed
+  r[r.length - 1] = { job: 'db-tick', steps: [step(5, 'SKIP', 2, 'other_customers')] };
+  const again = lib.summarize({ results: r, jobResults: jobs });
+  assert.doesNotMatch(again.text.trimEnd().split('\n').pop(), /건드리지 않음/);
+  assert.equal(again.failed, true);
+});
+
+test('summary: a failed shared job keeps the steps it reported itself (step 4 FAIL does not turn steps 2 and 3 into FAIL) (#443 re-review 3b)', () => {
+  const r = passResults();
+  const dr = r.find((x) => x.job === 'db-read');
+  dr.steps = [step(2, 'PASS', 40), step(3, 'SKIP', 1, 'off_hours'), step(4, 'FAIL', 600, 'not_resolved')];
+  const { text } = lib.summarize({ results: r, jobResults: { ...okJobs(), 'db-read': 'failure' } });
+  assert.match(rowOf(text, 2), /\| PASS \|/);
+  assert.match(rowOf(text, 3), /\| SKIP \|/);
+  assert.match(rowOf(text, 4), /FAIL/);
+});
+
 test('summary: when the tick is left off, the second line warns and names rehearsal-resume-tick; the last line says so', () => {
   const r = passResults();
   r[6] = { job: 'cleanup-db', steps: [], cleanup: { tick: 'OFF' } };
