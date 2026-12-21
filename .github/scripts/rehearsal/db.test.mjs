@@ -474,3 +474,25 @@ test('nothing in any scenario wrote anything but the two statements (the fake re
   const written = new Set(h.rec.queries.filter((q) => WRITES.includes(q.name)).map((q) => q.name));
   for (const w of written) assert.ok(WRITES.includes(w));
 });
+
+// ------------------------------------------------------------------ #443 docs-auditor A1: tell the workflow whether the tick was paused
+test('tick: result.paused is false for every guard SKIP and a database error before the pause', async () => {
+  for (const over of [{ tickOff: true }, { problemsAlready: true }, { otherActive: () => 2 }]) {
+    h_state = {};
+    const r = await db.runTick(harness(tickHandlers(over)).args());
+    assert.equal(step(r, 5).status, 'SKIP');
+    assert.strictEqual(r.paused, false);
+  }
+  h_state = {};
+  const r = await db.runTick(harness({ ...tickHandlers(), customer: () => { throw leaky('08006'); } }).args());
+  assert.strictEqual(r.paused, false);
+  assert.strictEqual((await db.runTick(harness(tickHandlers()).args({ customerId: '' }))).paused, false);
+});
+
+test('tick: result.paused is true once the pause went out (PASS, no_problem, and a failed pause that may have reached the database)', async () => {
+  for (const over of [{}, { noProblem: true }, { pauseFails: true }]) {
+    h_state = {};
+    const r = await db.runTick(harness(tickHandlers(over)).args());
+    assert.strictEqual(r.paused, true, JSON.stringify(over));
+  }
+});

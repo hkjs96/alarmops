@@ -127,6 +127,16 @@ class E2eWorkflow(unittest.TestCase):
         self.assertIn("always()", cond)
         self.assertIn("needs.db-tick.result != 'skipped'", cond)
 
+    def test_cleanup_db_skips_a_tick_that_db_tick_reported_as_not_paused(self):
+        # #443 docs-auditor A1: db-tick ends 'success' on a guard SKIP; its output paused=false then keeps the cleanup away from the tick.
+        # Failure, cancel, and a missing output still resume (the safe side).
+        cond = str(self.jobs["cleanup-db"]["if"])
+        self.assertIn("!(needs.db-tick.result == 'success' && needs.db-tick.outputs.paused == 'false')", cond)
+        self.assertEqual(self.jobs["db-tick"]["outputs"], {"paused": "${{ steps.run.outputs.paused }}"})
+        step = [s for s in self.jobs["db-tick"]["steps"] if s.get("id") == "run"]
+        self.assertEqual(len(step), 1)
+        self.assertIn("db.mjs tick", step[0]["run"])
+
     def test_cleanup_runs_even_when_cancelled_and_waits_for_the_work_jobs(self):
         work = {"precheck-db", "aws-setup", "aws-hold", "db-read", "db-tick"}
         for name in ("cleanup-aws", "cleanup-db", "summary"):
@@ -193,12 +203,11 @@ class E2eWorkflow(unittest.TestCase):
             self.assertIn("vars.REHEARSAL_CUSTOMER_ID", yaml.safe_dump(self.jobs[name]), name)
         self.assertNotIn("REHEARSAL_CUSTOMER_ID", yaml.safe_dump({n: self.jobs[n] for n in AWS_JOBS}))
 
-    def test_job_outputs_are_only_the_validated_incident_id(self):
+    def test_job_outputs_are_only_validated_values(self):
+        # [기존 기대 변경] db-tick may also hand on `paused` (true|false, validated in db.mjs); still no other value crosses jobs.
+        allowed = {"db-read": {"incident_id"}, "db-tick": {"paused"}}
         for name, job in self.jobs.items():
-            outs = job.get("outputs", {})
-            self.assertTrue(set(outs) <= {"incident_id"}, name)
-            if outs:
-                self.assertEqual(name, "db-read")
+            self.assertEqual(set(job.get("outputs", {})), allowed.get(name, set()), name)
 
     def test_every_job_uploads_its_result_file_even_after_failure(self):
         for name in ALL_JOBS - {"summary"}:
