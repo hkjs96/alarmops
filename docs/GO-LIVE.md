@@ -1155,8 +1155,8 @@ http://localhost:3107/auth/dev-login?as=admin
 1. 평일 09:30~16:30 KST에 한다. 단계 3(호출 기록)은 업무 시간(D-72)에만 판정하고 밖이면 SKIP이다. 이 시간대면 사전 점검에서 막혀도 업무 시간 안에 고칠 수 있다.
 2. 시험 고객의 호출 대상과 감시자 수신자(직원)에게 미리 알린다. 리허설 중 `[SEV_1]`·`[SEV_3]` 알림과 시험 인시던트 호출이 간다. 받은 알림에는 아무것도 하지 않는다(**Ack 금지**).
 3. Actions → `rehearsal-e2e` → Run workflow → Branch `main`. 입력은 없다. 사람 승인 단계도 없다(클릭이 승인).
-4. 25~45분 걸린다. 실행 요약(Summary) 맨 위 줄이 결론이다: `결론: PASS 6 · SKIP 0 · FAIL 0 · 전체 PASS` 또는 `확인 필요`. 사유 코드(`customer`·`aws`·`leftover`·`tick_off` 등)는 요약 표의 "다음 할 일" 문구와 잡 로그의 `N단계: FAIL (코드)` 줄에 나온다. 아래 표의 "다음 할 일" 칸이 이 문서의 절을 가리킨다. 맨 아래 줄은 정리 결과다: `정리: 틱: 켜짐 · 알람: OK · 큐: 비움 · 알람 삭제: 확인`.
-5. 끝나면 확인한다. 정리 줄이 `틱: 켜짐`(또는 `틱: 건드리지 않음`)이고 개발 DB에서 `select active from cron.job where jobname = 'alarmops-tick';`가 `t`이다. `틱: 정지됨`이면 맨 위 경고를 따라 Actions → `rehearsal-resume-tick` → Run workflow(입력 없음)로 켠다. 단계 5가 틱을 멈춘 뒤(또는 멈추는 중) 실패하거나 취소되면 정리 작업이 틱을 다시 켠다. 단계 5 전에 멈췄거나 단계 5가 SKIP이면 정리는 틱을 건드리지 않고 정리 줄에 `틱: 건드리지 않음`으로 적는다(정상). 사전 점검 사유가 `tick_off`(틱이 이미 꺼져 있음)이면 `rehearsal-resume-tick`을 실행한다.
+4. 25~45분 걸린다. 실행 요약(Summary) 맨 위 줄이 결론이다: `결론: PASS 6 · SKIP 0 · FAIL 0 · 전체 PASS` 또는 `확인 필요`. 사유 코드(`customer`·`aws`·`leftover`·`tick_off` 등)는 잡 로그의 `N단계: FAIL (코드)` 줄에 나오고, 요약 표에는 그 코드에 맞는 "다음 할 일" 문장이 나온다. 아래 표의 "다음 할 일" 칸이 이 문서의 절을 가리킨다. 맨 아래 줄은 정리 결과다: `정리: 틱: 켜짐 · 알람: OK · 큐: 비움 · 알람 삭제: 확인`.
+5. 끝나면 확인한다. 정리 줄이 `틱: 켜짐`(또는 `틱: 건드리지 않음`)이고 개발 DB에서 `select active from cron.job where jobname = 'alarmops-tick';`가 `t`이다. `틱: 정지됨`이면 맨 위 경고를 따라 Actions → `rehearsal-resume-tick` → Run workflow(입력 없음)로 켠다. 단계 5가 틱을 멈춘 뒤(또는 멈추는 중) 실패하거나 취소되면 정리 작업이 틱을 다시 켠다. 단계 0이 FAIL이거나 단계 5 시작 전에 취소됐거나 단계 5가 SKIP이면 정리는 틱을 건드리지 않고 정리 줄에 `틱: 건드리지 않음`으로 적는다(정상). 단계 5가 멈추기 전에 DB 오류(`db`)로 FAIL이면 정리가 재개를 시도한다(꺼져 있던 틱도 켜질 수 있다). 사전 점검 또는 단계 5 사유가 `tick_off`(틱이 이미 꺼져 있음)이면 `rehearsal-resume-tick`을 실행한다.
 
 **단계별 확인** (무엇을 하고 무엇이 PASS인가)
 
@@ -1203,7 +1203,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | 리허설: 단계 0이 FAIL이고 `REHEARSAL_ROLE_ARN`이 비어 있다 | 환경 `rehearsal`의 Variables에 `REHEARSAL_ROLE_ARN`이 없다(4-8 준비 3). 변수 `REHEARSAL_CUSTOMER_ID`는 `dev` 환경에 있어야 한다(준비 4). 단계 0 `customer` 사유는 이 변수가 없거나 DB에 없다는 뜻이다 |
 | 리허설: 단계 1이 FAIL이고 사유가 `aws`(AccessDenied) | 역할 권한이다. 시험 큐 이름이 `alarmops-rehearsal-ci`인지, 엔진이 만든 알람 이름이 `[SQS] alarmops-rehearsal-ci …` 패턴인지 본다. 4-8 준비 5의 `explicitDeny` 확인과 스택 템플릿 버전을 본다 |
 | 리허설: `rehearsal-e2e` 잡이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다. Run workflow의 Branch를 `main`으로 한다 |
-| 리허설: 단계 N이 FAIL이고 사유가 `db`(DB 조회 실패, 요약 "DB 조회에 실패했다") | 환경 `dev`의 `DEV_DIRECT_URL`·`DEV_DATABASE_URL`이 맞는지 본다(SETUP-SUPABASE.md, 4-7 preflight의 `db` 행). 오류는 종류와 코드(`DatabaseError:28P01` 같은)만 로그에 나온다 |
+| 리허설: 단계 N이 FAIL이고 사유가 `db`(DB 조회 실패, 요약 "DB 조회에 실패했다", 단계 0은 "DB에 연결하지 못했다") | 환경 `dev`의 `DEV_DIRECT_URL`·`DEV_DATABASE_URL`이 맞는지 본다(SETUP-SUPABASE.md, 4-7 preflight의 `db` 행). 오류는 종류와 코드(`DatabaseError:28P01` 같은)만 로그에 나온다 |
 | 리허설: 단계 5가 FAIL이고 사유가 `pause_failed`(틱을 멈추지 못했다) | `cron.alter_job`에는 틱 잡 소유자(postgres) 연결이 필요하다. `DEV_DIRECT_URL`이 소유자 연결인지 본다. 실패 뒤에도 정리가 재개를 시도하니 `틱: 켜짐`인지 정리 줄을 본다 |
 | 리허설: 단계 4가 FAIL이고 사유가 `hold`(알람을 유지하거나 OK로 되돌리지 못했다) | `aws-hold` 잡 로그를 본다. 역할의 `SetAlarmState` 대상 알람 패턴과 알람 이름이 맞는지, 정리 줄의 `알람:`이 `OK`인지 본다(`ALARM 남음`이면 콘솔에서 그 알람을 OK로 되돌린다) |
 | 리허설: `db` 계열 잡(`precheck-db`·`db-read`·`db-tick`·`cleanup-db`)이 Waiting에서 멈춤 | 환경 `dev`에 필수 승인자가 남아 있다. Settings → Environments → `dev`에서 승인자를 빼거나(12/15부터 승인 없음, D-59 개정) 그 자리에서 승인한다 |

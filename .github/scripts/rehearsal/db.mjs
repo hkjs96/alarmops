@@ -280,7 +280,8 @@ export async function runTick(deps) {
   } finally {
     await end(client);
   }
-  // A failed pause may still have reached the database, so it is resumed too. A database error before the pause touched nothing.
+  // A failed pause may still have reached the database, so it is resumed here too. A database error before the pause touched
+  // nothing here; the job still ends in failure, so cleanup-db runs and resumes (GO-LIVE 4-8 says so).
   const touched = paused || result?.code === 'pause_failed';
   if (!touched) return done(result);
   const tick = await resumeTick({ connect, sleep, log });
