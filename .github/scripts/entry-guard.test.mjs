@@ -93,6 +93,7 @@ const DEPLOY = [
   ['rollback-console.mjs', 2, /usage: rollback-console\.mjs/],
   ['smoke-console.mjs', 2, /smoke: need an https origin/],
   ['strip-deploy-env.mjs', 2, /usage: strip-deploy-env\.mjs/],
+  ['console-config.mjs', 1, /console-config \S+ missing-setting/],
 ];
 for (const [name, code, msg] of DEPLOY) {
   test(`#383 ${name}, started from a symlink with an empty environment, runs (not a silent exit 0)`, () => {
