@@ -839,76 +839,81 @@ Resources:
           K={'schemaVersion','action','accountId','cloudAccountId','reason','externalId'}
           R={'add':('CHECK_CONNECTION',),'remove':('DISABLED','TERMINATED','PURGED')}
           class S(Exception):
-              def __init__(s,r,c,e=None):s.r,s.c,s.e=r,c,e
+            def __init__(s,r,c,e=None):s.r,s.c,s.e=r,c,e
           def X(c,r='refused',e=None):raise S(r,c,e)
           def arn(*a):return ':'.join(['arn',*a])
           def Z(v,n):return v if isinstance(v,str) and re.fullmatch(n,v) else None
           def cd(e):
-              r=getattr(e,'response',None) or {}
-              return re.sub('[^A-Za-z0-9_.]','',str(r.get('Error',{}).get('Code') or type(e).__name__))[:64]
+            r=getattr(e,'response',None) or {}
+            return re.sub('[^A-Za-z0-9_.]','',str(r.get('Error',{}).get('Code') or type(e).__name__))[:64]
           def get(v,b):
-              r=v.describe_event_bus(Name=b);p=json.loads(r.get('Policy') or '{}');s=p.get('Statement',[])
-              return r['Arn'],p,[s] if isinstance(s,dict) else s
+            r=v.describe_event_bus(Name=b);p=json.loads(r.get('Policy') or '{}');s=p.get('Statement',[])
+            return r['Arn'],p,[s] if isinstance(s,dict) else s
           def sel(s,i,eq=1):return[t for t in s if (t.get('Sid')==i)==eq]
+          def same(g,w):
+            if g==w or not w:return g==w
+            t=json.loads(json.dumps(w))
+            t[0]['Condition']['StringLike']['events:source']='aws.*'
+            return g==t
           def after(v,b,i,rest,want):
-              try:s=get(v,b)[2]
-              except Exception as x:X('VERIFY_FAILED','error',x)
-              if sel(s,i)!=want or sel(s,i,0)!=rest:X('VERIFY_FAILED','error')
-              return s
+            try:s=get(v,b)[2]
+            except Exception as x:X('VERIFY_FAILED','error',x)
+            if not same(sel(s,i),want) or sel(s,i,0)!=rest:X('VERIFY_FAILED','error')
+            return s
           def still(s,a):
-              for t in s:
-                  p=t.get('Principal');p=p.get('AWS') if isinstance(p,dict) else p
-                  for v in [p] if isinstance(p,str) else p or []:
-                      if t.get('Effect')=='Allow' and isinstance(v,str) and (v==a or v.split(':')[4:5]==[a]):return 1
+            for t in s:
+              p=t.get('Principal');p=p.get('AWS') if isinstance(p,dict) else p
+              for v in [p] if isinstance(p,str) else p or []:
+                if t.get('Effect')=='Allow' and isinstance(v,str) and (v==a or v.split(':')[4:5]==[a]):return 1
           def run(e,f):
-              if not(isinstance(e,dict) and type(e.get('schemaVersion')) is int and e['schemaVersion']==1 and set(e)<=K):X('INVALID_REQUEST')
-              a=e.get('action')
-              if a not in('add','remove'):X('INVALID_REQUEST')
-              f['action']=a
-              for k,n,c in(('accountId','[0-9]{12}','INVALID_ACCOUNT'),('cloudAccountId','[A-Za-z0-9_-]{1,64}','INVALID_REQUEST')):
-                  if not Z(e.get(k),n):X(c)
-                  f[k]=e[k]
-              if e.get('reason') not in R[a]:X('INVALID_REASON')
-              f['reason']=e['reason']
-              x=e.get('externalId')
-              if a=='add' and not Z(x,'[A-Za-z0-9+=,.@:/_-]{16,128}'):X('INVALID_EXTERNAL_ID')
-              if a=='remove' and 'externalId' in e:X('INVALID_REQUEST')
-              b,p,me=(os.environ.get(k) for k in('BUS_NAME','PARTITION','CENTRAL_ACCOUNT_ID'))
-              if not(b and p and me):X('CONFIG','error')
-              m=f['accountId']
-              if m==me or m in os.environ.get('DENY_ACCOUNT_IDS','').split(','):X('DENIED_ACCOUNT')
-              import boto3
-              sts,v=boto3.client('sts'),boto3.client('events');i='acct-'+m
-              if a=='add':
-                  try:u=sts.assume_role(RoleArn=arn(p,'iam','',m,'role/AlarmOps-Reader'),RoleSessionName='alarmops-bus-allowlist',ExternalId=x,DurationSeconds=900)
-                  except Exception as z:X('ASSUME_ROLE_FAILED','refused',z)
-                  try:q=u['AssumedRoleUser']['Arn'].split(':');ok=len(q)>5 and q[0]=='arn' and q[4]==m
-                  except Exception:ok=0
-                  if not ok:X('ACCOUNT_MISMATCH')
-              try:ba,pol,s=get(v,b)
-              except Exception as z:X('DESCRIBE_FAILED','error',z)
-              rest=sel(s,i,0);r='absent'
-              if a=='add':
-                  w=[{'Sid':i,'Effect':'Allow','Principal':{'AWS':arn(p,'iam','',m,'root')},'Action':'events:PutEvents','Resource':ba,'Condition':{'StringLike':{'events:source':['aws.*']},'StringEquals':{'events:detail-type':['CloudWatch Alarm State Change','AWS API Call via CloudTrail']}}}]
-                  if sel(s,i)==w:return'already'
-                  try:v.put_permission(EventBusName=b,Policy=json.dumps({'Version':'2012-10-17',**pol,'Statement':rest+w}))
-                  except Exception as z:X('PUT_FAILED','error',z)
-                  after(v,b,i,rest,w);return'added'
-              if len(rest)<len(s):
-                  try:v.remove_permission(EventBusName=b,StatementId=i);r='removed'
-                  except Exception as z:
-                      if cd(z)!='ResourceNotFoundException':X('REMOVE_FAILED','error',z)
-                  s=after(v,b,i,rest,[])
-              if still(s,m):X('STILL_ALLOWED','error')
-              return r
+            if not(isinstance(e,dict) and type(e.get('schemaVersion')) is int and e['schemaVersion']==1 and set(e)<=K):X('INVALID_REQUEST')
+            a=e.get('action')
+            if a not in('add','remove'):X('INVALID_REQUEST')
+            f['action']=a
+            for k,n,c in(('accountId','[0-9]{12}','INVALID_ACCOUNT'),('cloudAccountId','[A-Za-z0-9_-]{1,64}','INVALID_REQUEST')):
+              if not Z(e.get(k),n):X(c)
+              f[k]=e[k]
+            if e.get('reason') not in R[a]:X('INVALID_REASON')
+            f['reason']=e['reason']
+            x=e.get('externalId')
+            if a=='add' and not Z(x,'[A-Za-z0-9+=,.@:/_-]{16,128}'):X('INVALID_EXTERNAL_ID')
+            if a=='remove' and 'externalId' in e:X('INVALID_REQUEST')
+            b,p,me=(os.environ.get(k) for k in('BUS_NAME','PARTITION','CENTRAL_ACCOUNT_ID'))
+            if not(b and p and me):X('CONFIG','error')
+            m=f['accountId']
+            if m==me or m in os.environ.get('DENY_ACCOUNT_IDS','').split(','):X('DENIED_ACCOUNT')
+            import boto3
+            sts,v=boto3.client('sts'),boto3.client('events');i='acct-'+m
+            if a=='add':
+              try:u=sts.assume_role(RoleArn=arn(p,'iam','',m,'role/AlarmOps-Reader'),RoleSessionName='alarmops-bus-allowlist',ExternalId=x,DurationSeconds=900)
+              except Exception as z:X('ASSUME_ROLE_FAILED','refused',z)
+              try:q=u['AssumedRoleUser']['Arn'].split(':');ok=len(q)>5 and q[0]=='arn' and q[4]==m
+              except Exception:ok=0
+              if not ok:X('ACCOUNT_MISMATCH')
+            try:ba,pol,s=get(v,b)
+            except Exception as z:X('DESCRIBE_FAILED','error',z)
+            rest=sel(s,i,0);r='absent'
+            if a=='add':
+              w=[{'Sid':i,'Effect':'Allow','Principal':{'AWS':arn(p,'iam','',m,'root')},'Action':'events:PutEvents','Resource':ba,'Condition':{'StringLike':{'events:source':['aws.*']},'StringEquals':{'events:detail-type':['CloudWatch Alarm State Change','AWS API Call via CloudTrail']}}}]
+              if same(sel(s,i),w):return'already'
+              try:v.put_permission(EventBusName=b,Policy=json.dumps({'Version':'2012-10-17',**pol,'Statement':rest+w}))
+              except Exception as z:X('PUT_FAILED','error',z)
+              after(v,b,i,rest,w);return'added'
+            if len(rest)<len(s):
+              try:v.remove_permission(EventBusName=b,StatementId=i);r='removed'
+              except Exception as z:
+                if cd(z)!='ResourceNotFoundException':X('REMOVE_FAILED','error',z)
+              s=after(v,b,i,rest,[])
+            if still(s,m):X('STILL_ALLOWED','error')
+            return r
           def handler(event,context):
-              f={};w=None
-              try:r,c=run(event,f),'OK'
-              except S as s:r,c=s.r,s.c;w=s.e and cd(s.e)
-              except Exception as e:r,c,w='error','INTERNAL',type(e).__name__
-              try:print(json.dumps({'event':'bus.allow_added' if r in('added','already') else 'bus.allow_removed' if r in('removed','absent') else 'bus.allow_refused',**f,'result':r,'code':c,'aws':w}))
-              except Exception:pass
-              return{'ok':r in('added','already','removed','absent'),'result':r,'code':c}
+            f={};w=None
+            try:r,c=run(event,f),'OK'
+            except S as s:r,c=s.r,s.c;w=s.e and cd(s.e)
+            except Exception as e:r,c,w='error','INTERNAL',type(e).__name__
+            try:print(json.dumps({'event':'bus.allow_added' if r in('added','already') else 'bus.allow_removed' if r in('removed','absent') else 'bus.allow_refused',**f,'result':r,'code':c,'aws':w}))
+            except Exception:pass
+            return{'ok':r in('added','already','removed','absent'),'result':r,'code':c}
 
   # ================================================================ trust-anchor roles (#135 PR-2b: IMPORT TEMPLATE)
   # The three roles customer accounts and the console trust. They are created by central.yaml today and are moved here by a

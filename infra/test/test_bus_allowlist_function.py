@@ -193,6 +193,19 @@ class AddFlow(unittest.TestCase, Shape):
         self.assertEqual((resp["ok"], resp["result"]), (True, "already"))
         self.assertEqual(fake.writes(), [])
 
+    def test_eventbridge_singleton_source_after_put_and_on_repeat(self):
+        def scalar(fake):
+            fake.statements()[-1]["Condition"]["StringLike"]["events:source"] = "aws.*"
+
+        fake = FakeAws()
+        fake.after_put = scalar
+        fake, resp, _ = run(fake, valid_add())
+        self.assertEqual((resp["ok"], resp["result"]), (True, "added"))
+        fresh = FakeAws(fake.policy)
+        fresh, resp, _ = run(fresh, valid_add())
+        self.assertEqual((resp["ok"], resp["result"]), (True, "already"))
+        self.assertEqual(fresh.writes(), [])
+
     def test_a_different_statement_with_the_same_sid_is_rewritten_to_the_canonical_one(self):
         widened = copy.deepcopy(canonical())
         widened["Principal"] = {"AWS": "*"}
@@ -204,6 +217,23 @@ class AddFlow(unittest.TestCase, Shape):
         self.assertNotEqual(resp["result"], "already")
         self.assertEqual(sorted(fake.statements(), key=lambda s: s["Sid"]), sorted([canonical(), keep], key=lambda s: s["Sid"]))
         self.assertEqual(len(fake.statements()), 2)
+
+    def test_scalar_source_with_a_wider_principal_is_not_already_and_is_rewritten(self):
+        stored = copy.deepcopy(canonical())
+        stored["Condition"]["StringLike"]["events:source"] = "aws.*"
+        control, resp, _ = run(FakeAws(policy_of(stored)), valid_add())
+        self.assertEqual((resp["ok"], resp["result"]), (True, "already"), "control: the scalar form alone is accepted")
+        self.assertEqual(control.writes(), [])
+        widened = copy.deepcopy(stored)
+        widened["Principal"] = {"AWS": "*"}
+        keep = stmt_other()
+        fake, resp, _ = run(FakeAws(policy_of(widened, keep)), valid_add())
+        self.check(resp)
+        self.assertTrue(resp["ok"], resp)
+        self.assertNotEqual(resp["result"], "already")
+        self.assertNotEqual(fake.writes(), [])
+        self.assertEqual([s for s in fake.statements() if s["Sid"] == "acct-" + CUSTOMER], [canonical()])
+        self.assertIn(keep, fake.statements())
 
     def test_describe_failure(self):
         fake = FakeAws(policy_of(stmt_other()))

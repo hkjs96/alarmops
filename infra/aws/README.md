@@ -12,7 +12,7 @@
 
 - 정상 경로: 콘솔 백엔드가 "연결 확인"에서 고객 Reader 역할을 ExternalId로 맡을 수 있음을 확인한 뒤 전용 함수 `<ResourcePrefix>-bus-allowlist`(`central-bootstrap.yaml`, 전용 역할 `AlarmOpsBusAllowlist`)를 호출한다. 함수는 그 계정의 문장 하나만 쓰고 정책의 다른 문장은 바꾸지 않는다. 계약은 `docs/API-CONTRACT.md` "중앙 버스 허용 목록 함수" 절.
 - 함수가 맡을 수 있는 고객 역할은 `AlarmOps-Reader`뿐이고, 고객 스택의 Reader 신뢰에 이 전용 역할이 들어 있어야 한다(고객 스택 갱신 필요, `docs/GO-LIVE.md` 7-3).
-- 함수와 그 역할·로그 그룹은 배포 역할이 바꿀 수 없다(`DenyBusAllowlistAnchor`, `deploy-role-policy.md` 3b·3-3). 갱신은 사람이 `alarmops-central-bootstrap` 스택으로 한다. 이 스택은 신뢰 앵커 중앙 역할 3개(Engine·RemediatorCaller·VercelConsole)도 소유한다(#135, D-67). 이미 올린 계정은 IMPORT H2(12/18)로 가져왔고, 그 뒤 모든 갱신은 GO-LIVE 4-1 10번의 변경 세트 절차로 한다.
+- 함수와 그 역할·로그 그룹은 배포 역할이 바꿀 수 없다(`DenyBusAllowlistAnchor`, `deploy-role-policy.md` 3b·3-3). 갱신은 사람이 `alarmops-central-bootstrap` 스택으로 한다. 함수 코드만 바뀐 PR도 병합 뒤 `docs/GO-LIVE.md` 4-1 10번으로 이 스택을 갱신해야 반영된다(deploy-central은 bootstrap을 갱신하지 않는다, #444). 이 스택은 신뢰 앵커 중앙 역할 3개(Engine·RemediatorCaller·VercelConsole)도 소유한다(#135, D-67). 이미 올린 계정은 IMPORT H2(12/18)로 가져왔고, 그 뒤 모든 갱신은 GO-LIVE 4-1 10번의 변경 세트 절차로 한다.
 - 비상 경로: `.github/workflows/bus-allowlist.yml`을 사람이 실행한다. `add`/`remove`는 한 계정의 문장 하나를 읽기·수정·쓰기로 바꾸고(`.github/scripts/bus-policy.mjs`, 멱등), `migrate`는 옛 스택 파라미터 `AllowedAccountIds`의 계정을 `acct-*` 문장으로 한 번에 옮긴다. 끝나면 `describe-event-bus`로 확인한다. 스택 `update-stack`은 쓰지 않는다.
 - 버스 정책 크기 한도 때문에 계정이 약 25~30곳을 넘으면 `PUT_FAILED`가 날 수 있다(실측 전). 고객 20곳 전에 다시 본다.
 
