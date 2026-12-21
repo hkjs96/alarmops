@@ -194,6 +194,29 @@ test('summary: merging a step reported by two jobs: FAIL wins over SKIP wins ove
   assert.match(rowOf(text, 4), /FAIL/);
 });
 
+test('summary: a step is FAIL when one of its jobs failed or was cancelled, even if the other job reported PASS (#443 security R1)', () => {
+  for (const bad of ['cancelled', 'failure']) {
+    const r = passResults().filter((x) => x.job !== 'aws-hold');
+    const { text, failed } = lib.summarize({ results: r, jobResults: { ...okJobs(), 'aws-hold': bad } });
+    assert.match(rowOf(text, 4), /FAIL/, bad);
+    assert.equal(failed, true, bad);
+  }
+});
+
+test('summary: a job that reports success but left no result for its step makes that step FAIL', () => {
+  const r = passResults().filter((x) => x.job !== 'aws-hold');
+  const { text } = lib.summarize({ results: r, jobResults: okJobs() });
+  assert.match(rowOf(text, 4), /FAIL/);
+});
+
+test('summary: when the run never reached the tick step (db-tick skipped) the tick is shown as not touched, not as a warning (#443 security R2)', () => {
+  const r = passResults().filter((x) => x.job !== 'cleanup-db' && x.job !== 'db-tick');
+  const { text } = lib.summarize({ results: r, jobResults: { ...okJobs(), 'db-tick': 'skipped', 'cleanup-db': 'skipped' } });
+  const lines = text.trimEnd().split('\n');
+  assert.doesNotMatch(lines[1], /rehearsal-resume-tick/);
+  assert.match(lines[lines.length - 1], /^정리: 틱: 건드리지 않음 /);
+});
+
 test('summary: when the tick is left off, the second line warns and names rehearsal-resume-tick; the last line says so', () => {
   const r = passResults();
   r[6] = { job: 'cleanup-db', steps: [], cleanup: { tick: 'OFF' } };

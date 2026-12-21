@@ -120,6 +120,13 @@ class E2eWorkflow(unittest.TestCase):
         for name, frag in expect.items():
             self.assertTrue(any(f".github/scripts/rehearsal/{frag}" in r for r in runs.get(name, [])), name)
 
+    def test_cleanup_db_does_not_touch_a_tick_the_run_never_paused(self):
+        # #443 security R2: when db-tick was skipped (e.g. the pre-check found the tick already off on purpose), the
+        # cleanup must not switch it on. A failed or cancelled db-tick still resumes (it is not 'skipped').
+        cond = str(self.jobs["cleanup-db"]["if"])
+        self.assertIn("always()", cond)
+        self.assertIn("needs.db-tick.result != 'skipped'", cond)
+
     def test_cleanup_runs_even_when_cancelled_and_waits_for_the_work_jobs(self):
         work = {"precheck-db", "aws-setup", "aws-hold", "db-read", "db-tick"}
         for name in ("cleanup-aws", "cleanup-db", "summary"):
