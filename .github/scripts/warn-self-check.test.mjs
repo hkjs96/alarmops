@@ -118,6 +118,32 @@ test('a pull request that only changes .claude/ (human apply PR) is skipped; mix
   assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('::warning')).length, 1, r.stdout);
 });
 
+test('the body and author are read from the event file (GITHUB_EVENT_PATH), also when very large', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wsc-ev-'));
+  const ev = join(dir, 'event.json');
+  writeFileSync(ev, JSON.stringify({ pull_request: { body: FILLED + '\n' + '가'.repeat(60000), user: { login: 'someone' } } }));
+  let r = run({ GITHUB_EVENT_PATH: ev });
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(warnings(r), [], r.out);
+  writeFileSync(ev, JSON.stringify({ pull_request: { body: null, user: { login: 'someone' } } }));
+  r = run({ GITHUB_EVENT_PATH: ev });
+  assert.equal(warnings(r).length, 1, r.out);
+  writeFileSync(ev, JSON.stringify({ pull_request: { body: '', user: { login: 'dependabot[bot]' } } }));
+  assert.deepEqual(warnings(run({ GITHUB_EVENT_PATH: ev })), []);
+});
+
+test('moving a file into .claude/ is not a .claude-only change', () => {
+  const mv = repo({ 'src/b.ts': 'b\n'.repeat(50) });
+  const git = (...a) => spawnSync('git', ['-C', mv.dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' });
+  const base = git('rev-parse', 'HEAD').stdout.trim();
+  mkdirSync(join(mv.dir, '.claude'), { recursive: true });
+  git('mv', 'src/b.ts', '.claude/b.ts');
+  git('commit', '-q', '-m', 'move');
+  const head = git('rev-parse', 'HEAD').stdout.trim();
+  const r = spawnSync(process.execPath, [script], { cwd: mv.dir, encoding: 'utf8', env: { PATH: process.env.PATH, PR_BODY: '', PR_AUTHOR: 'someone', BASE_SHA: base, HEAD_SHA: head } });
+  assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('::warning')).length, 1, r.stdout);
+});
+
 test('never fails: an unreadable git range still exits 0 and checks the body', () => {
   const r = run({ PR_BODY: FILLED, PR_AUTHOR: 'someone', BASE_SHA: 'nope', HEAD_SHA: 'nope' });
   assert.equal(r.code, 0, r.err);
