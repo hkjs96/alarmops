@@ -881,9 +881,9 @@ aws cloudformation describe-stack-drift-detection-status --stack-drift-detection
 aws cloudformation describe-stack-resource-drifts --stack-name alarmops-central-bootstrap --stack-resource-drift-status-filters MODIFIED DELETED --output json --profile $P
 ```
 
-3. 갱신은 **GO-LIVE 4-1 10번**의 변경 세트 절차로 한다(`.github/scripts/bootstrap_update_check.py`의 `params`·`changeset`·`drift`가 파일로 검사한다). 의도한 역할의 `Modify`만 `--expect-change` 목록에 넣고, 그 밖의 줄이 있으면 실행하지 말고 변경 세트를 삭제한다. 앵커 역할 3개의 신뢰·인라인 정책·경계·이름·세션 시간 변경은 PR-2c 범위 밖이다. changeset이 FAIL하면 멈추고, 그 변경 PR이 기대 정책·신뢰 파일 절차를 가져온다. params가 두 스택 값 차이로 FAIL해도 같다. 범위 밖 키: `EngineDbSecretName`·`PermissionsBoundaryName`·`ResourcePrefix`·`VercelProjectName` 값 변경, `SesIdentityArn`·`SesFromAddress` 값 교체와 켜기·끄기, `RemediationExecution` 값 변경.
+3. 갱신은 **GO-LIVE 4-1 10번**의 변경 세트 절차로 한다(`.github/scripts/bootstrap_update_check.py`의 `params`·`changeset`·`drift`·`trust-same`이 파일로 검사한다). 의도한 역할의 `Modify`만 `--expect-change` 목록에 넣고, 그 밖의 줄이 있으면 실행하지 말고 변경 세트를 삭제한다. 앵커 역할 3개의 신뢰·인라인 정책·경계·이름·세션 시간 변경은 PR-2c 범위 밖이다. changeset이 FAIL하면 멈추고, 그 변경 PR이 기대 정책·신뢰 파일 절차를 가져온다. params가 두 스택 값 차이로 FAIL해도 같다. 범위 밖 키: `EngineDbSecretName`·`PermissionsBoundaryName`·`ResourcePrefix`·`VercelProjectName` 값 변경, `SesIdentityArn`·`SesFromAddress` 값 교체와 켜기·끄기, `RemediationExecution` 값 변경.
 4. 변경 세트의 `AfterValue`가 H1 저장본(또는 그 PR이 주는 기대 신뢰 파일)과 의미상 같은지를 `changeset`이 본다. `Principal`·`Federated`·외부 계정·`sub`·`aud`가 다르면 FAIL이다. 중단하고 보안 담당과 정한다.
-5. 실행 뒤 `UPDATE_COMPLETE`를 확인하고, 10번 12단계(H4)대로 `get-role`을 `after-`로 저장해 H1과 `diff`한다. 드리프트(`drift`)는 `CentralRole`·`VercelConsoleRole`의 비밀 ARN 접미사 각 한 줄만 허용한다. 그 밖의 항목(특히 `AssumeRolePolicyDocument`)이 새로 생기면 FAIL이다.
+5. 실행 뒤 `UPDATE_COMPLETE`를 확인하고, 10번 12단계(H4)대로 `get-role`을 `after-`로 저장해 H1과 `trust-same`으로 비교한다(키 순서·공백은 무시한다). 드리프트(`drift`)는 `CentralRole`·`VercelConsoleRole`의 비밀 ARN 접미사 각 한 줄만 허용한다. 그 밖의 항목(특히 `AssumeRolePolicyDocument`)이 새로 생기면 FAIL이다.
 6. 스택이 `UPDATE_ROLLBACK_FAILED`이면 콘솔에서 스택 → 스택 작업 → **업데이트 롤백 계속**(Continue update rollback)을 한다. 막힌 리소스를 건너뛰는 선택은 원인을 본 뒤에만 한다.
 7. **PR-2c에서 맞췄다(#135 12/18 댓글).** `VercelConsole`의 Principal은 Team 공급자(`oidc.vercel.com/<팀>`)이고 bootstrap에 저장된 파라미터는 Global 공급자(`oidc.vercel.com`)였다. PR-2c에서 `VercelOidcProviderArn`·`VercelTeamSlug`를 central 값으로 맞췄다(10번 첫 1회, 기대 변경 `VercelConsoleRole:Modify` 한 건, 신뢰 정책 값은 H1과 같다).
 

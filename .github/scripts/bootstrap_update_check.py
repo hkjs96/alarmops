@@ -41,6 +41,9 @@ DRIFT_ROLES = ("CentralRole", "VercelConsoleRole")
 BOOT_STACK = "alarmops-central-bootstrap"
 CENTRAL_STACK = "alarmops-central"
 BOOT_STACK_ID = re.compile(r"arn:aws[a-z-]*:cloudformation:[a-z0-9-]+:\d{12}:stack/" + BOOT_STACK + r"/[^/\s]+")
+# the only place a secret ARN random suffix may differ: a Statement Resource (string) or an element of a Resource list
+RESOURCE_LEAF = re.compile(r"/Statement/\d+/Resource(?:/\d+)?")
+RESOURCE_SUBPATH = re.compile(r"/Policies/0/PolicyDocument/Statement/\d+/Resource(?:/\d+)?")
 PROVIDER = re.compile(r"arn:aws[a-z-]*:iam::(\d{12}):oidc-provider/oidc\.vercel\.com(?:/(.+))?")
 
 
@@ -266,24 +269,24 @@ def secret_suffix_equal(expected, actual):
     return re.fullmatch(re.escape(exp) + r"-[A-Za-z0-9]{6}", actual) is not None
 
 
-def leaf_pairs(e, a, out):
+def leaf_pairs(e, a, out, path=()):
     """Collect the (expected, actual) leaves that differ; any difference in shape (key set, list length, type) is a Fail."""
     if isinstance(e, dict) and isinstance(a, dict):
         if set(e) != set(a):
             raise Fail("policy document: a key was added or removed")
         for k in e:
-            leaf_pairs(e[k], a[k], out)
+            leaf_pairs(e[k], a[k], out, path + (k,))
     elif isinstance(e, list) and isinstance(a, list):
         if len(e) != len(a):
             raise Fail("policy document: a list has another length")
-        for x, y in zip(e, a):
-            leaf_pairs(x, y, out)
+        for i, (x, y) in enumerate(zip(e, a)):
+            leaf_pairs(x, y, out, path + (i,))
     elif isinstance(e, (dict, list)) or isinstance(a, (dict, list)):
         raise Fail("policy document: a value has another type")
     elif type(e) is not type(a):
         raise Fail("policy document: a value has another type")
     elif e != a:
-        out.append((e, a))
+        out.append((e, a, path))
 
 
 def whole_document_secret_suffix(p):
@@ -304,6 +307,9 @@ def whole_document_secret_suffix(p):
         raise Fail("policy document: exactly one value may differ")
     if not secret_suffix_equal(out[0][0], out[0][1]):
         raise Fail("policy document: the difference is more than the secret ARN random suffix")
+    if not RESOURCE_LEAF.fullmatch("/" + "/".join(str(k) for k in out[0][2])) or \
+            any(isinstance(k, str) and k.isdigit() for k in out[0][2]):
+        raise Fail("policy document: the differing value is not a Statement Resource")
 
 
 def trust_same(a):
@@ -313,7 +319,10 @@ def trust_same(a):
     if isinstance(y, dict) and isinstance(y.get("Role"), dict):
         y = y["Role"].get("AssumeRolePolicyDocument")
     # dicts compare without key order; lists keep their order (a different order is a FAIL on purpose)
-    if not isinstance(x, dict) or not isinstance(y, dict) or x != y or not same_json(x, y):
+    for v in (x, y):
+        if not isinstance(v, dict) or "Version" not in v or not isinstance(v.get("Statement"), list) or not v["Statement"]:
+            raise Fail("an input is not a trust policy (needs Version and a non-empty Statement list)")
+    if x != y or not same_json(x, y):
         raise Fail("the two trust policies differ")
     print("same")
 
@@ -360,8 +369,10 @@ def drift(a):
                 whole_document_secret_suffix(p)
             except Fail as e:
                 raise Fail("%s: %s" % (logical, e))
-        elif not path.startswith("/Policies/0/PolicyDocument/"):
+        elif not path.startswith("/Policies/0/PolicyDocument/") or ".." in path.split("/"):
             raise Fail("%s: difference outside /Policies/0/PolicyDocument" % logical)
+        elif RESOURCE_SUBPATH.fullmatch(path) is None:
+            raise Fail("%s: the difference is not in a Statement Resource" % logical)
         elif not secret_suffix_equal(p.get("ExpectedValue"), p.get("ActualValue")):
             raise Fail("%s: difference is more than the secret ARN random suffix" % logical)
     seen = [d.get("LogicalResourceId") for d in items]

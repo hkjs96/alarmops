@@ -278,8 +278,9 @@ class GoLiveStep10ReviewRound2(unittest.TestCase):
         drift = [r for r in rows if "difference outside /Policies/0/PolicyDocument" in r]
         self.assertEqual(len(drift), 1)
         self.assertIn("최신 main", drift[0])
-        trust = [r for r in rows if "trust-same" in r]
+        trust = [r for r in rows if "STOP: … differs from H1" in r]
         self.assertEqual(len(trust), 1)
+        self.assertIn("trust-same", trust[0])
         self.assertIn("VercelConsole", trust[0])
         self.assertIn("최신 main", trust[0])
 
@@ -550,14 +551,15 @@ class NoDiffLeftForH1(unittest.TestCase):
         self.assertIn("이전 main의 도구", r)
         self.assertNotIn("이 PR 이전", r)
         self.assertIn("git pull", r)
-        t = [x for x in rows if "trust-same" in x][0]
+        t = [x for x in rows if "STOP: … differs from H1" in x][0]
         self.assertIn("git pull", t)
 
     def test_step_10_drift_line_says_the_tool_decides_the_whole_document_form(self):
-        txt = "\n".join(step10())
-        self.assertIn("정책 문서 전체", txt)
-        self.assertIn("`drift`", txt)
-        self.assertNotIn("`ExpectedValue`가 `-??????`로 끝나고", txt)
+        hit = [ln for ln in lines_of(GOLIVE) if "비밀 ARN 두 줄(`-??????` 대 실제 접미사)" in ln]
+        self.assertEqual(len(hit), 1)
+        self.assertIn("정책 문서 전체", hit[0])
+        self.assertIn("`drift`", hit[0])
+        self.assertNotIn("`ExpectedValue`가 `-??????`로 끝나고", hit[0])
 
 if __name__ == "__main__":
     unittest.main()
