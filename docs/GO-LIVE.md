@@ -1329,6 +1329,8 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 > **주의** 키·토큰·DB 비밀번호는 Slack·AWS·Supabase·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
 
+> **콘솔 변수 5개는 config PR로 바꾼다 (#412).** `config/dev.json`의 `values`에 있는 `TRUSTED_PROXY`, `DATABASE_POOLER`, `GOOGLE_CLIENT_ID`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`은 deploy-console이 Vercel에 넣고 다음 배포마다 덮어쓴다. Vercel 화면에서 바꾸지 않는다. `CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 4개는 Vercel에서 바꾼다(config `values`에 넣으면 deploy-console이 `config-var-only-key`로 실패한다). 4개를 바꾼 뒤에는 콘솔을 다시 배포한다(Actions → deploy-console → Run workflow).
+
 > **알아 둘 것** 감시자 Lambda는 `deploy-central` 성공 직후부터 매분 돈다. 7번(감시자 DB 비밀)과 SES 두 변수(4-2, 8번)가 들어가기 전에는 매분 오류로 끝나므로 경보 `alarmops-monitor-watcher-errors`가 ALARM인 것이 **정상**이다(1번 구독을 먼저 해 두면 그 사이 메일이 온다). 그 뒤에도 감시할 문제가 열려 있으면(예: 3-5의 틱이 아직 없거나 3분 넘게 멈춤) 받을 직원이 없을 때(가·나)나 보낸 것이 모두 실패할 때(3번 토큰, 8번 sandbox) 매분 오류다.
 > 확인: 모두 넣은 뒤 약 5분 안에 CloudWatch(서울) → 경보 `alarmops-monitor-watcher-errors`가 **OK**로 돌아온다. 5분이 지나도 ALARM이면 아래 "막혔을 때 (5단계)" 표를 본다.
 
@@ -1514,6 +1516,11 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 시험 결과가 "…the channel ID is not valid…" | 채널 ID가 틀렸거나 **봇이 그 채널에 초대되지 않았다**(Slack이 같은 오류로 답한다). 5-2의 4번 `/invite` 뒤 1분 기다려 다시 시험한다 |
 | People의 "Find in Slack" 결과·감사 `contact.slack_link_failed`의 reason이 `missing_scope` | 봇 토큰에 `users:read.email` 등이 없다(범위를 더하기 전에 설치한 토큰). 5-2에서 범위를 더하고 재설치한 뒤 토큰이 바뀌었으면 3번을 다시 한다 |
 | 시험 결과가 "…Slack refused it…" | 그 밖의 거부. 채널 ID와 봇 초대(5-2의 4번)를 확인하고, 계속되면 허브에 시각을 알린다 |
+| deploy-console 로그에 `::error::console-config <KEY> config-var-only-key` | 사람 입력 4키(`CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`)를 `config/dev.json`의 `values`에 넣었다. `pending`으로 되돌리는 PR을 병합하고 Vercel에 직접 넣는다 |
+| deploy-console 로그에 `console-config <KEY> existing-secret-type` | Vercel에서 그 변수가 Sensitive·Secret 종류다. 변수를 지우고 config가 새로 만들게 하거나 Config로 직접 만든다(SETUP-VERCEL 막혔을 때 표) |
+| deploy-console 로그에 `console-config <KEY> shared-target` 또는 `duplicate-entry` | 변수가 Production 외 환경에도 걸려 있거나 같은 이름이 둘 이상이다. Production만 대상인 항목 하나로 다시 만든다 |
+| deploy-console 로그에 `console-config <KEY> mismatch` 또는 `api-error`, 또는 쓰기가 일부만 되고 멈춤 | 지금 production 배포는 그대로다. 다음 deploy-console 실행이 같은 값을 다시 써서 맞춘다. Actions → deploy-console → Run workflow(main)로 바로 다시 실행한다. 그 사이 Vercel 화면 Redeploy는 하지 않는다. 계속되면 허브에 알린다. `AWS_PARTITION`을 Vercel이 예약 이름으로 거부했으면 `pending`·`off`로 둔다 |
+| 배포가 smoke 실패로 이전 배포로 되돌려졌는데 변수는 새 값 그대로 | 자동 되돌리기는 배포만 되돌리고 Vercel 프로젝트 변수는 되돌리지 않는다. 값이 잘못이면 되돌리는 config PR을 병합한다 |
 
 ## 6단계 — 알람 자동 생성 [에이전트]
 
