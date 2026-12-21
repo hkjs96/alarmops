@@ -1219,7 +1219,7 @@ D-60에서 쓰는 방식:
   - 큐 정책과 SAM 함수 역할을 옮기는 일은 후속 이슈로 둔다. 실고객 연결 전에 할지는 따로 정한다.
 - **바뀌는 것**: `infra/aws/central.yaml`, `central-bootstrap.yaml`, `deploy-role-policy.md`, `trust-change.sh`(삭제), GO-LIVE·MIGRATE-CENTRAL, D-57·D-59의 해당 문장.
 - **확정일**: 12/3 (사용자 결정: "A만 (권한 유지)". 11/25 B안을 이행한다)
-- **이행 상태**: PR-3(#428) 12/18 병합, IMPORT H2 12/18, PR-3b(#432) 12/18 병합(`trust-change.sh`와 임시 권한 절차 삭제, 배포 역할에 `UpdateAssumeRolePolicy` 허용 없음), PR-2c(#437) 12/19 병합, bootstrap 갱신은 12/21 사람 실행(GO-LIVE 4-1 10번).
+- **이행 상태**: PR-3(#428) 12/18 병합, IMPORT H2 12/18, PR-3b(#432) 12/18 병합(`trust-change.sh`와 임시 권한 절차 삭제, 배포 역할에 `UpdateAssumeRolePolicy` 허용 없음), PR-2c(#437) 12/20 병합(KST), bootstrap 갱신은 12/21 사람 실행 완료(GO-LIVE 4-1 10번, 변경 세트·drift·신뢰 비교 통과, 콘솔 연결 확인. #135 코멘트).
 - **12/18 결정**: `VercelOidcProviderArn` 교정은 PR-2c와 함께 한다(#135 코멘트).
 - **12/19 해석**: 완료 기준 2는 "실효 신뢰 불변"으로 읽는다(문서 표기가 아니라 역할이 실제로 신뢰하는 대상이 그대로이면 충족).
 
