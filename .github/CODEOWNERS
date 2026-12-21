@@ -4,6 +4,12 @@
 /.github/workflows/  @hkjs96
 /.github/scripts/    @hkjs96
 /.github/CODEOWNERS  @hkjs96
+# Rehearsal CI (#334, D-70): the role, the two workflows and the scripts that run under it. Already covered by the folder lines above; named so that
+# moving one of the folder lines can not drop them.
+/infra/rehearsal-ci/  @hkjs96
+/.github/workflows/rehearsal-e2e.yml  @hkjs96
+/.github/workflows/rehearsal-resume-tick.yml  @hkjs96
+/.github/scripts/rehearsal/  @hkjs96
 /.claude/            @hkjs96
 /docs/decisions/     @hkjs96
 /config/              @hkjs96

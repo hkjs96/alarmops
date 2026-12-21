@@ -87,6 +87,13 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 
 `DLQ_OPS_ROLE_ARN`을 (c)에 두는 이유: IAM 역할 ARN이지만 `config/**` 변경은 `pr_risk` ALWAYS_HUMAN과 CODEOWNERS 때문에 사람 승인 없이 바뀌지 않는다. `REMEDIATION_EXECUTION`을 `true`로 바꾸는 변경은 security 검토가 필요하다.
 
+## 리허설 환경 변수 (#334, 설정 파일에 넣지 않는다)
+
+리허설 자동 실행(`rehearsal-e2e`, GO-LIVE 4-8)이 읽는 GitHub 환경 변수 두 개다. 위 31개 이름표와 설정 파일(`config/<환경>.json`)에는 **넣지 않는다**(`check-config`는 모르는 이름을 `unknown-key`로 막는다). 둘 다 비밀이 아니다. 역할 ARN에는 시험 계정 번호가 들어 있어 변수 값으로만 두고 저장소 파일에는 쓰지 않는다.
+
+- `REHEARSAL_ROLE_ARN`: GitHub 환경 `rehearsal`의 Variables. 시험 계정 스택 `alarmops-rehearsal-ci`의 출력 `RehearsalRoleArn`. 저장소 변수가 아니라 환경 변수다.
+- `REHEARSAL_CUSTOMER_ID`: GitHub 환경 `dev`의 Variables. 시험 고객의 고객 번호. DB 잡이 `dev` 환경에서 돌아서 `rehearsal`이 아니라 `dev`에 둔다.
+
 ## 파일 형식
 
 ```json

@@ -1132,6 +1132,55 @@ http://localhost:3107/auth/dev-login?as=admin
 - 이 점검은 값을 고치지 않는다. 고치는 일은 각 절(3-5, 4-2, 4-3, 4-4, 5-2)에서 한다.
 - 지우려면 스택 `alarmops-preflight`와 환경 `preflight`를 지운다. 다른 리소스에는 영향이 없다.
 
+### 4-8. [사람] 리허설 자동 실행 (#334, D-70)
+
+사람이 단계마다 확인하던 리허설(`docs/qa/rehearsal-e2e.md`)의 1~5번을 워크플로 `rehearsal-e2e`가 한 번에 돌린다. 시험 계정의 시험 큐 하나에 `Monitoring=on` 태그를 붙여 알람을 만들고, 인시던트·호출 기록·자동 해결을 개발 DB 읽기로 확인하고, 감시자 시험(틱 정지·재개)까지 하고, 끝나면 원복한다. 콘솔 **Ack 버튼은 사람 확인**으로 남는다(콘솔 API 토큰을 만들지 않는다). 10시 요약과 직원 첫 로그인(6·7번)도 사람 확인이다. 에이전트는 이 워크플로를 실행하지 않는다. 사람이 Run workflow를 누르는 것이 개발 DB 쓰기(틱 정지·재개)의 승인이다.
+
+**한 번만 준비** (시험 계정 C·서울, 개발 소유 계정만. 실고객 계정이나 운영 프로필은 쓰지 않는다)
+
+1. 시험 계정에 GitHub OIDC 공급자가 있는지 본다: IAM → Identity providers에 `token.actions.githubusercontent.com`이 있으면 그 ARN을 복사한다. 없으면 Add provider → OpenID Connect → Provider URL `https://token.actions.githubusercontent.com`, Audience `sts.amazonaws.com`으로 만든다(4-1과 같은 방식).
+2. CloudFormation 콘솔(서울)에서 `infra/rehearsal-ci/rehearsal-ci.yaml`을 올려 스택 `alarmops-rehearsal-ci`를 만든다(`CAPABILITY_NAMED_IAM`). 파라미터 `GitHubOidcProviderArn`은 1의 ARN, `GitHubRepo`는 4-1과 같은 값(기본값 그대로)이다. 스택이 시험 큐 `alarmops-rehearsal-ci`와 역할 `AlarmOpsRehearsal-CI`를 만든다. 출력 `RehearsalRoleArn`을 복사한다.
+3. GitHub → Settings → Environments → New environment `rehearsal`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 **필수 확인**이다(확인: Environments → `rehearsal`에 `main`만 보인다). `rehearsal` 환경이 이미 있으면(첫 실행 때 GitHub가 보호 규칙 없이 자동으로 만든다) 열어서 Deployment branches를 `main`으로 둔다. 이 환경의 Variables에 `REHEARSAL_ROLE_ARN`을 2의 출력값으로 넣는다. 환경 **변수**이고 저장소 변수가 아니다.
+4. 환경 `dev`의 Variables에 `REHEARSAL_CUSTOMER_ID`를 넣는다. 값은 시험 고객의 고객 번호다. Supabase 개발 프로젝트 SQL Editor에서 읽기 쿼리 `select "id", "name" from "Customer" order by "createdAt" desc limit 10;`로 찾는다. DB 잡이 `dev` 환경에서 돌기 때문에 `rehearsal`이 아니라 `dev`에 넣는다. DB 잡은 `dev` 환경의 기존 비밀 `DEV_DIRECT_URL`(먼저 씀)·`DEV_DATABASE_URL`을 쓴다(SETUP-SUPABASE.md). `cron.alter_job`에는 틱 잡 소유자(postgres) 연결이 필요하다. `dev`의 Deployment branches가 `main`만이고 필수 승인자가 없는지도 본다(12/15부터 승인 없음. 남아 있으면 DB 잡이 승인을 기다린다).
+5. 권한 확인(시험 계정 SSO 로그인 터미널, 읽기 전용). 아래 세 동작이 모두 `explicitDeny`로 나오면 된다(`<시험계정ID>`는 12자리 계정 번호, `<프로필>`은 SSO 프로필 이름):
+
+   ```
+   aws iam simulate-principal-policy --policy-source-arn arn:aws:iam::<시험계정ID>:role/AlarmOpsRehearsal-CI --action-names cloudwatch:PutMetricAlarm sqs:DeleteQueue iam:CreateRole --query "EvaluationResults[].[EvalActionName,EvalDecision]" --output table --profile <프로필> --region ap-northeast-2
+   ```
+
+   시뮬레이션 호출이 거부되면 SSO 역할에 `iam:SimulatePrincipalPolicy`가 없는 것이다. 그때는 이 확인만 건너뛰고 첫 실행의 단계 0·1 결과를 본다.
+
+**실행**
+
+1. 평일 09:30~16:30 KST에 한다. 단계 3(호출 기록)은 업무 시간(D-72)에만 판정하고 밖이면 SKIP이다. 이 시간대면 사전 점검에서 막혀도 업무 시간 안에 고칠 수 있다.
+2. 시험 고객의 호출 대상과 감시자 수신자(직원)에게 미리 알린다. 리허설 중 `[SEV_1]`·`[SEV_3]` 알림과 시험 인시던트 호출이 간다. 받은 알림에는 아무것도 하지 않는다(**Ack 금지**).
+3. Actions → `rehearsal-e2e` → Run workflow → Branch `main`. 입력은 없다. 사람 승인 단계도 없다(클릭이 승인).
+4. 25~45분 걸린다. 실행 요약(Summary) 맨 위 줄이 결론이다: `결론: PASS 6 · SKIP 0 · FAIL 0 · 전체 PASS` 또는 `확인 필요`. 사유 코드(`customer`·`aws`·`leftover`·`tick_off` 등)는 잡 로그의 `N단계: FAIL (코드)` 줄에 나오고, 요약 표에는 그 코드에 맞는 "다음 할 일" 문장이 나온다. 아래 표의 "다음 할 일" 칸이 이 문서의 절을 가리킨다. 맨 아래 줄은 정리 결과다: `정리: 틱: 켜짐 · 알람: OK · 큐: 비움 · 알람 삭제: 확인`.
+5. 끝나면 확인한다. 정리 줄이 `틱: 켜짐`(또는 `틱: 건드리지 않음`)이고 개발 DB에서 `select active from cron.job where jobname = 'alarmops-tick';`가 `t`이다. `틱: 정지됨`이면 맨 위 경고를 따라 Actions → `rehearsal-resume-tick` → Run workflow(입력 없음)로 켠다. 단계 5가 틱을 멈춘 뒤(또는 멈추는 중) 실패하거나 취소되면 정리 작업이 틱을 다시 켠다. 단계 0이 FAIL이거나 단계 5 시작 전에 취소됐거나 단계 5가 SKIP이면 정리는 틱을 건드리지 않고 정리 줄에 `틱: 건드리지 않음`으로 적는다(정상). 단계 5가 멈추기 전에 DB 오류(`db`)로 FAIL이면 정리가 재개를 시도한다(꺼져 있던 틱도 켜질 수 있다). 사전 점검 또는 단계 5 사유가 `tick_off`(틱이 이미 꺼져 있음)이면 `rehearsal-resume-tick`을 실행한다.
+
+**단계별 확인** (무엇을 하고 무엇이 PASS인가)
+
+| 단계 | 하는 일 | PASS | 제한 시간 |
+|---|---|---|---|
+| 0 사전 점검 | 읽기 전용. 시험 고객이 DB에 있고 ACTIVE, 틱 작업이 켜짐, 호출 순서에 확인된 대상이 있음 | 모두 맞음 | 2분 |
+| 1 태그 → 알람 | 큐를 비우고 `Monitoring=on`을 붙인다 | `[SQS] alarmops-rehearsal-ci …` 알람이 `ManagedBy=AlarmOps`로 생김 | 20분 |
+| 2 알람 → 인시던트 | 알람을 8분 동안 ALARM으로 유지한다(45초마다 다시 넣음) | 그 알람에 묶인 시험 고객의 인시던트가 열림 | 5분 |
+| 3 호출 기록 | 호출 기록(`NotificationLog`)을 읽는다 | 업무 시간이면 SENT 1건 이상. 밖이면 SKIP(정상) | 5분 |
+| 4 자동 해결 | 유지가 끝나면 알람을 OK로, 큐를 비운다 | 같은 인시던트가 AUTO로 RESOLVED이고 해결 뒤 새 호출 없음 | 10분 |
+| 5 감시자 | 가드를 두 번 확인하고 틱을 멈춘다. 감시자가 PROBLEM으로 바꾼 뒤 다시 켠다 | OK로 돌아오고 `lastFinishedAt`이 갱신됨. 가드에 걸리면 SKIP(정상) | 정지 6분, 복구 3분 |
+
+단계 5의 가드는 닫혀 있다: `REHEARSAL_CUSTOMER_ID`가 없거나 DB에 없으면, 시험 고객 외에 ACTIVE 고객사가 하나라도 있으면(틱이 멈춘 동안 그 고객사 호출도 멈춘다), 틱이 이미 꺼져 있거나 감시자가 이미 PROBLEM이면 SKIP이고 틱을 건드리지 않는다. 사전 점검이 계정 일치를 직접 비교하지는 않는다: 단계 1의 알람이 시험 계정에 생겼다면 그 고객이 시험 계정에 연결된 것이다(안 생기면 막혔을 때 표의 단계 1).
+
+**지우는 방법** (리허설을 더 하지 않을 때, 이 순서로)
+
+1. Actions에 진행 중인 `rehearsal-e2e`가 없는지 보고, 정리 줄이 `틱: 켜짐` 또는 `틱: 건드리지 않음`인지 확인한다.
+2. GitHub: 환경 `rehearsal`을 지우고, 환경 `dev`의 변수 `REHEARSAL_CUSTOMER_ID`를 지운다.
+3. 시험 계정에서 스택을 지운다(시험 큐와 역할이 함께 지워진다). 엔진이 만든 알람은 큐의 태그가 없어지면 엔진이 지운다. 남아 있으면 콘솔에서 알람 `[SQS] alarmops-rehearsal-ci …`가 없는지 본다:
+
+   ```
+   aws cloudformation delete-stack --stack-name alarmops-rehearsal-ci --region ap-northeast-2 --profile <프로필>
+   ```
+
 ### 참고: 필요할 때만 하는 것
 
 - [ ] **DLQ 재처리(break-glass)**
@@ -1150,6 +1199,22 @@ http://localhost:3107/auth/dev-login?as=admin
 | 증상 | 원인과 할 일 |
 |---|---|
 | (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
+| 리허설 `rehearsal-e2e`: `AssumeRoleWithWebIdentity` 거부(`Could not assume role`)로 단계 0이 FAIL | 환경 `rehearsal`이 없거나 변수가 저장소 변수라서 환경에서 안 보인다. 신뢰 정책의 `sub`는 정확히 `repo:<GitHubRepo>:environment:rehearsal`이다. 스택 파라미터 `GitHubRepo`가 4-1과 같은 `owner@ID/repo@ID` 형식인지 본다 |
+| 리허설: 단계 0이 FAIL이고 `REHEARSAL_ROLE_ARN`이 비어 있다 | 환경 `rehearsal`의 Variables에 `REHEARSAL_ROLE_ARN`이 없다(4-8 준비 3). 변수 `REHEARSAL_CUSTOMER_ID`는 `dev` 환경에 있어야 한다(준비 4). 단계 0 `customer` 사유는 이 변수가 없거나 DB에 없다는 뜻이다 |
+| 리허설: 단계 1이 FAIL이고 사유가 `aws`(AccessDenied) | 역할 권한이다. 시험 큐 이름이 `alarmops-rehearsal-ci`인지, 엔진이 만든 알람 이름이 `[SQS] alarmops-rehearsal-ci …` 패턴인지 본다. 4-8 준비 5의 `explicitDeny` 확인과 스택 템플릿 버전을 본다 |
+| 리허설: `rehearsal-e2e` 잡이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다. Run workflow의 Branch를 `main`으로 한다 |
+| 리허설: 단계 N이 FAIL이고 사유가 `db`(DB 조회 실패, 요약 "DB 조회에 실패했다", 단계 0은 "DB에 연결하지 못했다") | 환경 `dev`의 `DEV_DIRECT_URL`·`DEV_DATABASE_URL`이 맞는지 본다(SETUP-SUPABASE.md, 4-7 preflight의 `db` 행). 오류는 종류와 코드(`DatabaseError:28P01` 같은)만 로그에 나온다 |
+| 리허설: 단계 5가 FAIL이고 사유가 `pause_failed`(틱을 멈추지 못했다) | `cron.alter_job`에는 틱 잡 소유자(postgres) 연결이 필요하다. `DEV_DIRECT_URL`이 소유자 연결인지 본다. 실패 뒤에도 정리가 재개를 시도하니 `틱: 켜짐`인지 정리 줄을 본다 |
+| 리허설: 단계 4가 FAIL이고 사유가 `hold`(알람을 유지하거나 OK로 되돌리지 못했다) | `aws-hold` 잡 로그를 본다. 역할의 `SetAlarmState` 대상 알람 패턴과 알람 이름이 맞는지, 정리 줄의 `알람:`이 `OK`인지 본다(`ALARM 남음`이면 콘솔에서 그 알람을 OK로 되돌린다) |
+| 리허설: `db` 계열 잡(`precheck-db`·`db-read`·`db-tick`·`cleanup-db`)이 Waiting에서 멈춤 | 환경 `dev`에 필수 승인자가 남아 있다. Settings → Environments → `dev`에서 승인자를 빼거나(12/15부터 승인 없음, D-59 개정) 그 자리에서 승인한다 |
+| 리허설: 단계 1이 20분 안에 끝나지 않음(`timeout`) | 시험 계정 C가 중앙에 연결돼 있지 않거나 EventForwarder·AlarmWriter가 꺼져 있다(7-4). 큐 태그 이벤트가 중앙 버스에 닿았는지 `alarmops-ingest-eventbridge` 로그를 본다. 이전 실행의 알람이 남아 있으면 사유가 `leftover`이다 |
+| 리허설: 단계 2가 FAIL(인시던트 없음) | 허용 목록에 시험 계정이 있는지(`bus-allowlist`, 7-4), 엔진 로그(`/aws/lambda/alarmops-alarm-engine`), 알람이 ALARM으로 유지됐는지(`aws-hold` 잡 로그와 알람 상태)를 순서대로 본다 |
+| 리허설: 단계 3이 FAIL(SENT 없음) | 호출 순서에 `UNREACHABLE`이 없는지(7-5), 업무 시간이었는지, Slack 채널·SES 연결(5-2)을 본다. 인시던트 타임라인에서 호출 시도와 실패 사유를 본다 |
+| 리허설: 단계 3이 SKIP | 정상이다. 평일 09:00~18:00 KST(공휴일 제외) 밖이면 호출 확인을 건너뛴다(D-72). 업무 시간 안에 다시 하면 판정한다 |
+| 리허설: 단계 4가 FAIL(RESOLVED 안 됨) | 틱이 돌고 있는지(`TickHeartbeat`의 `lastFinishedAt`, 4-7 preflight의 `db` 행)와 알람이 OK로 돌아갔는지를 본다. 사람이 먼저 Resolve를 눌렀으면 AUTO가 아니라 FAIL이다. 해결 뒤 호출이 나갔으면 `new_calls`이고 결함이다(허브에 알린다) |
+| 리허설: 단계 5가 SKIP | 정상이다. 다른 고객사가 ACTIVE이거나, 틱이 이미 꺼져 있거나, 감시자가 이미 PROBLEM이거나, 시험 고객 번호가 없으면 틱을 멈추지 않고 건너뛴다. 사유가 `tick_off`면 아래 틱 행을 먼저 한다 |
+| 리허설 뒤 틱 정지됨(요약 맨 위 경고, 정리 줄 `틱: 정지됨`) | Actions → `rehearsal-resume-tick` → Run workflow(입력 없음). 또는 개발 DB SQL Editor에서 `select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := true);` 뒤 `select active from cron.job where jobname = 'alarmops-tick';`가 `t`인지 본다 |
+| 리허설 중 `[SEV_1]`·`[SEV_3]` 알림이나 시험 인시던트 호출을 받았다 | 시험 중에 나오는 알림이다. 아무것도 하지 않는다(**Ack 금지**: Ack하면 단계 4의 자동 해결 확인이 FAIL). 정리가 끝나면 인시던트는 자동으로 닫힌다 |
 | `deploy-central` 작업이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 |
 | `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수(`CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`)가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
 | `plan`: `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(또는 `VERCEL_TEAM_SLUG`) | 필수 비밀이 없거나 `--env central` 없이 저장소 비밀로 넣었다(저장소 비밀은 `central` 환경 규칙(main만)의 보호 밖이다. 지우고 다시 넣는다). 4-2의 6번 명령으로 `central` 환경 비밀에 넣는다 |
@@ -1670,6 +1735,6 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 1. 1단계 결정
 2. 2단계(오늘 가능)
-3. 3·4단계는 에이전트 템플릿이 먼저, 사람 배포가 뒤
+3. 3·4단계는 에이전트 템플릿이 먼저, 사람 배포가 뒤 (개발 리허설 자동 실행은 [4-8](#4-8-사람-리허설-자동-실행-334-d-70))
 4. 5·6단계는 에이전트
 5. 7단계 파일럿
