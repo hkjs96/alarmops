@@ -10,9 +10,9 @@
 // values again (idempotent).
 //
 // Output safety: key names, fixed words, reason codes and HTTP status numbers only. No value, no response body, no token, no project
-// or team id. Nothing is written to stderr or to a file. Imports: node: built-ins and two files of this folder only (the token is
+// or team id. Nothing is written to stderr. The only file written is $GITHUB_STEP_SUMMARY, one line of key names after a failure. Imports: node: built-ins and two files of this folder only (the token is
 // in the environment of this process, so nothing else may run in it).
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { checkConfigText } from './config-schema.mjs';
 import { isEntryStrict } from './entry-guard.mjs';
 
@@ -31,17 +31,34 @@ const UNSAFE = /[\s"'\\=\u0000-\u001f\u007f]/;
 class Stop extends Error {}
 
 /**
- * Pure of the file system and the network except for the injected `fetch`. Returns { ok, applied, removed, untouched }.
+ * Pure of the file system and the network except for the injected `fetch`. Returns { ok, applied, removed, untouched, done } (done = key names written or removed so far).
  * `log(line)` gets every output line. Never throws.
  */
-export async function syncConsoleConfig({ configText, token, projectId, orgId, fetch: doFetch = globalThis.fetch, log = () => {} }) {
+export async function syncConsoleConfig(args) {
+  const done = [];
+  let result;
+  try {
+    result = await syncInner(args, done, () => {});
+  } catch {
+    // an exception nobody planned for (no message, no stack: they could carry a value)
+    result = null;
+  }
+  if (result === null || result === undefined) {
+    const log = typeof args?.log === 'function' ? args.log : () => {};
+    try { log('::error::console-config run api-error op=internal status=none'); log('::error::console-config FAIL'); } catch { /* nothing left to do */ }
+    return { ok: false, applied: 0, removed: 0, untouched: 0, done };
+  }
+  return result;
+}
+
+async function syncInner({ configText, token, projectId, orgId, fetch: doFetch = globalThis.fetch, log = () => {} }, done, markFailed) {
   let failed = false;
-  const fail = (where, code, extra = '') => { failed = true; log(`::error::console-config ${where} ${code}${extra}`); };
+  const fail = (where, code, extra = '') => { failed = true; markFailed(); log(`::error::console-config ${where} ${code}${extra}`); };
   const counts = { applied: 0, removed: 0, untouched: 0 };
   const finish = () => {
-    if (failed) { log('::error::console-config FAIL'); return { ok: false, ...counts }; }
+    if (failed) { log('::error::console-config FAIL'); return { ok: false, ...counts, done }; }
     log(`console-config ok applied=${counts.applied} removed=${counts.removed} untouched=${counts.untouched}`);
-    return { ok: true, ...counts };
+    return { ok: true, ...counts, done };
   };
 
   // ---- 1. the config: unsafe characters first, then the schema ---------------------------------------------------------
@@ -73,6 +90,7 @@ export async function syncConsoleConfig({ configText, token, projectId, orgId, f
     try {
       res = await doFetch(url(path, query), {
         method,
+        redirect: 'error',
         headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -131,6 +149,7 @@ export async function syncConsoleConfig({ configText, token, projectId, orgId, f
         if (id === undefined) { counts.untouched += 1; log(`console-config ${p.key} source=off absent`); continue; }
         await call(p.key, 'DELETE', 'DELETE', `/v9${base}/${encodeURIComponent(id)}`);
         counts.removed += 1;
+        done.push(p.key);
         log(`console-config ${p.key} source=off removed`);
         continue;
       }
@@ -138,6 +157,7 @@ export async function syncConsoleConfig({ configText, token, projectId, orgId, f
       if (id === undefined) await call(p.key, 'POST', 'POST', `/v10${base}`, '', body);
       else await call(p.key, 'PATCH', 'PATCH', `/v9${base}/${encodeURIComponent(id)}`, '', body);
       counts.applied += 1;
+      done.push(p.key);
       log(`console-config ${p.key} source=config applied`);
     }
 
@@ -193,7 +213,15 @@ async function main() {
   }
   const r = await syncConsoleConfig({ configText, token: env.VERCEL_TOKEN, projectId: env.VERCEL_PROJECT_ID, orgId: env.VERCEL_ORG_ID, log: say });
   flush();
+  const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+  if (!r.ok && typeof summaryFile === 'string' && summaryFile !== '') {
+    // key names only, never a value; tells the person which keys were already written before the run stopped
+    const names = r.done.length > 0 ? r.done.join(', ') : 'none';
+    try { appendFileSync(summaryFile, `console-config stopped. Keys already written or removed: ${names}. Do not Redeploy in the Vercel screen; run deploy-console again.\n`); } catch { /* the log above has the result */ }
+  }
   process.exitCode = r.ok ? 0 : 1;
 }
 
-if (isEntryStrict(import.meta.url, process.argv[1])) await main();
+if (isEntryStrict(import.meta.url, process.argv[1])) {
+  try { await main(); } catch { process.stdout.write('::error::console-config FAIL\n'); process.exitCode = 1; }
+}

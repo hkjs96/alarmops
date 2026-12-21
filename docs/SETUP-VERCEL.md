@@ -242,14 +242,16 @@
 
 ### 8-3. 넣을 변수
 
+> 병합(첫 deploy-console) 전: Vercel Settings → Environment Variables에서 `config/dev.json` `values`에 있는 키(지금은 `TRUSTED_PROXY`·`DATABASE_POOLER`)가 Production 단독 대상이고, 항목이 하나이고, Sensitive가 아닌지 확인한다. 아니면 그 항목을 지운다(지우면 config가 새로 만든다). `pending` 키를 `values`로 옮기는 PR에서도 병합 전에 같은 확인이 필요하다.
+
 > 아래 표에서 `config/dev.json`의 `values`에 있는 5개 키(`TRUSTED_PROXY`, `DATABASE_POOLER`, `GOOGLE_CLIENT_ID`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)는 deploy-console이 Config(API 종류 `encrypted`)로 넣고 다음 배포마다 config 값으로 덮어쓴다(#412). `pending`이면 지금처럼 사람이 넣는다. 나머지 변수는 그대로 직접 넣는다. `CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`는 항상 사람이 Vercel에만 넣는다(`values`에 쓰면 `config-var-only-key`로 실패). 변수 분류와 동작은 `docs/CONFIG-VARIABLES.md`.
 
 | 변수 | 값 | 종류 | 언제 |
 |---|---|---|---|
 | `CONSOLE_ORIGIN` | `https://<프로젝트>.vercel.app` (4단계) | **Config 필수** | 지금 |
-| `TRUSTED_PROXY` | `1` | **Config 필수** | 지금 |
+| `TRUSTED_PROXY` | `1` | **Config 필수** | 지금 (config/dev.json values면 deploy-console이 관리) |
 | `DATABASE_URL` | 운영 DB Transaction pooler(6543) 주소. **PoC 동안(D-57)은 개발 DB 주소**(회사 PC 설정의 `DATABASE_URL`과 같은 값) | Secret | 지금 |
-| `DATABASE_POOLER` | `transaction` | Config | 지금 |
+| `DATABASE_POOLER` | `transaction` | Config | 지금 (config/dev.json values면 deploy-console이 관리) |
 | `SESSION_SECRET` | 8-1의 값 | Secret | 지금 |
 | `TICK_SECRET` | 8-1의 값. GO-LIVE 3-5에서 Supabase Vault `tick_secret`에 같은 값을 넣는다 | Secret | 지금 |
 | `VERIFY_HASH_SECRET` | 8-1의 값. 연락처 확인 링크 한도 계산에 쓴다(#63에서 연결) | Secret | 지금 |

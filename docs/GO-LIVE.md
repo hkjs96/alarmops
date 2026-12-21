@@ -875,7 +875,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 ### 4-2. [사람] GitHub 환경과 변수 (스크립트 한 번, 10분)
 
-> 설정 파일(`config/`, D-69): central은 연결됐다(#391, 4-5의 4번). 아래 표의 키 중 `config/dev.json`의 `pending`에 있는 것과 Vercel·부트스트랩 변수는 계속 이 절차로 넣는다. console 쪽은 #412 전까지 이 절차 그대로다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
+> 설정 파일(`config/`, D-69): central은 연결됐다(#391, 4-5의 4번). 아래 표의 키 중 `config/dev.json`의 `pending`에 있는 것과 Vercel·부트스트랩 변수는 계속 이 절차로 넣는다. console은 #412로 연결됐다. `values`의 5키(`TRUSTED_PROXY`·`DATABASE_POOLER`·`GOOGLE_CLIENT_ID`·`BUS_ALLOWLIST_GUARD`·`AWS_PARTITION`)는 deploy-console이 넣는다. `pending` 키와 사람 입력 4키(`CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`)만 이 절차로 넣는다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
 
 어디서: 본인 터미널(저장소 관리자 권한으로 `gh` 로그인, 본인이 연 SSO 세션). 환경은 CloudFormation으로 만들 수 없어서 스크립트로 한다.
 
@@ -1328,6 +1328,8 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 순서: 8번(SES 도메인)을 먼저 시작한다 → 아래 "받는 사람 준비"(가·나) → `central` 환경 비밀 `SSO_ALLOWED_DOMAINS`(4-2 표, 없으면 넣고 `deploy-central` 다시 실행) → 1~5번 → 9번의 Slack 변수와 콘솔 재배포 → 6~7번 → 9번의 SES 변수(8번 인증 뒤).
 
 > **주의** 키·토큰·DB 비밀번호는 Slack·AWS·Supabase·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
+
+> 병합(첫 deploy-console) 전: Vercel Settings → Environment Variables에서 `config/dev.json` `values`에 있는 키(지금은 `TRUSTED_PROXY`·`DATABASE_POOLER`)가 Production 단독 대상이고, 항목이 하나이고, Sensitive가 아닌지 확인한다. 아니면 그 항목을 지운다(지우면 config가 새로 만든다). `pending` 키를 `values`로 옮기는 PR에서도 병합 전에 같은 확인이 필요하다.
 
 > **콘솔 변수 5개는 config PR로 바꾼다 (#412).** `config/dev.json`의 `values`에 있는 `TRUSTED_PROXY`, `DATABASE_POOLER`, `GOOGLE_CLIENT_ID`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`은 deploy-console이 Vercel에 넣고 다음 배포마다 덮어쓴다. Vercel 화면에서 바꾸지 않는다. `CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 4개는 Vercel에서 바꾼다(config `values`에 넣으면 deploy-console이 `config-var-only-key`로 실패한다). 4개를 바꾼 뒤에는 콘솔을 다시 배포한다(Actions → deploy-console → Run workflow).
 

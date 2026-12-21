@@ -577,7 +577,7 @@ test('the pre-merge check (Production only, one entry, not Sensitive) is in GO-L
     const doc = read(f);
     assert.match(doc, /병합\(첫 deploy-console\) 전/, f);
     assert.match(doc, /Production 단독 대상이고, 항목이 하나이고, Sensitive가 아닌지/, f);
-    assert.match(doc, /pending[^\n]*values로 옮기는 PR/, f);
+    assert.match(doc, /pending` 키를 `values`로 옮기는 PR/, f);
   }
 });
 
