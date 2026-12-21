@@ -10,7 +10,9 @@
       "Bash(sam validate:*)", "Bash(sam build:*)", "Bash(cfn-lint:*)"
     ],
     "deny": [
-      "Read(./.env)", "Read(./.env.*)", "Read(~/.aws/**)", "Edit(./.claude/**)", "Write(./.claude/**)"
+      "Read(./.env)", "Read(./.env.*)", "Read(~/.aws/**)", "Edit(./.claude/**)", "Write(./.claude/**)",
+      "Edit(./harness/hooks/**)", "Write(./harness/hooks/**)",
+      "Edit(./harness/tools/**)", "Write(./harness/tools/**)"
     ]
   },
   "hooks": {
@@ -18,7 +20,7 @@
       {
         "matcher": "Bash|PowerShell|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob",
         "hooks": [
-          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs\"" }
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/harness/hooks/guard.mjs\"" }
         ]
       }
     ]

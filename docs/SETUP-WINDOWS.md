@@ -154,7 +154,7 @@ git clone https://github.com/hkjs96/alert-hub
 1. Git Bash에서 실행한다.
    ```bash
    # Git Bash에서
-   echo '{"tool_name":"Bash","tool_input":{"command":"git push origin main"}}' | node .claude/hooks/guard.mjs; echo $?
+   echo '{"tool_name":"Bash","tool_input":{"command":"git push origin main"}}' | node harness/hooks/guard.mjs; echo $?
    # 2가 나오면 정상 차단
    ```
    - 확인: `2`가 나오면 정상 차단이다.

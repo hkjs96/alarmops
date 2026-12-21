@@ -97,6 +97,7 @@ while IFS= read -r -d '' f; do
     docs/qa/rehearsal-e2e.md) set_flags infra ;;                          # infra/test/test_central_ingest_rejected_alarm.py (R2-9 row)
     docs/API-CONTRACT.md) set_flags engine test db infra ;;               # services/alarm-engine/tests/test_periodic_sync_repo_checks.py, db/scripts/test-tick-cron.mjs (test:db in the db job), infra/test/test_identity_secrets_422.py
     docs/SETUP-GOOGLE-SSO.md) set_flags infra ;;                          # infra/test/test_identity_secrets_422.py (#422)
+    harness/*) set_flags infra ;;  # tools/claude-next/test loads the root harness suite
     CLAUDE.md|.gitignore) set_flags infra ;;                              # infra/test/test_pr_risk.py (CLAUDE.md), test_rehearsal_harness.py (.gitignore)
     packages/api/test/fixtures/offboard-account.command.json) set_flags test e2e e2e_live engine ;;   # alarm-engine test_command_contract.py
     services/alarm-engine/tests/fixtures/offboard-account.command.json) set_flags test engine infra ;; # packages/api sqs-command-publisher test

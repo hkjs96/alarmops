@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const ci = readFileSync(`${root}.github/workflows/ci.yml`, 'utf8').split('\n');
+const ci = readFileSync(`${root}.github/workflows/ci.yml`, 'utf8').split(/\r?\n/);
 const jobBlock = (name) => {
   const i = ci.findIndex((l) => l === `  ${name}:`);
   assert.ok(i >= 0, `job ${name}`);
