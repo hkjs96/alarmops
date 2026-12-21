@@ -23,9 +23,9 @@ const section = (text, headingRe) => {
   return lines.slice(i, j).join('\n');
 };
 
-test('GO-LIVE has the 4-8 section, linked from the table of contents', () => {
+test('GO-LIVE has the 4-8 section, linked from the closing summary (lines 1-596 are pinned by test_identity_secrets_422)', () => {
   assert.match(goLive, /^### 4-8\. \[사람\] 리허설 자동 실행/m);
-  assert.match(goLive.split('## 지금 상태')[0], /4-8/);
+  assert.match(goLive.split('## 진행 순서 요약')[1], /4-8/);
 });
 
 test('GO-LIVE 4-8 names every value, role, stack, environment and workflow the setup needs', () => {
