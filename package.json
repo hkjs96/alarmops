@@ -8,6 +8,9 @@
     "db"
   ],
   "scripts": {
+    "poc:check": "node tools/poc/check.mjs",
+    "poc:db": "node tools/poc/database.mjs",
+    "poc:test": "node --test tools/poc/check.test.mjs",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build:engine-lambda": "python services/alarm-engine/scripts/build_lambda.py",
