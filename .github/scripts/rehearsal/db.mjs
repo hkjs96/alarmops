@@ -248,10 +248,11 @@ export async function runTick(deps) {
   const { connect, customerId, sleep, now, log } = base(deps);
   const job = 'db-tick';
   const t0 = now();
-  const done = (s) => { say(log, s); return { job, steps: [s] }; };
+  let paused = false;
+  let attempted = false; // the pause statement was sent (it may have reached the database even if it threw)
+  const done = (s) => { say(log, s); return { job, steps: [s], paused: attempted }; };
   if (!isValidCustomerId(customerId)) return done(skip(5, 'no_customer'));
   let client;
-  let paused = false;
   let result;
   try {
     client = await connect();
@@ -262,6 +263,7 @@ export async function runTick(deps) {
     if (second) return done(skip(5, second));
     // From here on the tick may be stopped: whatever happens, it is resumed below.
     try {
+      attempted = true;
       await write(client, 'pause');
       paused = true;
     } catch (e) {
@@ -332,6 +334,8 @@ async function main() {
   writeResult(process.env.RESULT_FILE, result);
   // The only value that leaves this job: one incident id that passed isSafeId.
   if (result.incidentId && isSafeId(result.incidentId) && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `incident_id=${result.incidentId}\n`);
+  // The second value that leaves a job (db-tick only): true|false, so cleanup-db knows whether the tick was ever paused.
+  if (mode === 'tick' && typeof result.paused === 'boolean' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `paused=${result.paused ? 'true' : 'false'}\n`);
   const bad = result.steps.some((s) => s.status === 'FAIL') || (result.cleanup && result.cleanup.tick !== 'ON');
   process.exitCode = bad ? 1 : 0;
 }
