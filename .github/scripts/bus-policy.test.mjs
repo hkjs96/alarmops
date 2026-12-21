@@ -147,6 +147,56 @@ test('add then remove returns to the starting policy', () => {
   assert.deepEqual(policy.remove(added, ACCT).policy, start);
 });
 
+test('migration counters distinguish live missing, different and matching statements before any repair', () => {
+  const wrong = policy.canonicalStatement(ACCT, ctx);
+  wrong.Action = '*';
+  const ids = [ACCT, OTHER, ACCT];
+  const plan = policy.migrate(wrap(wrong), ids, ctx);
+  assert.deepEqual(plan.observed, { migrated: 0, missing: 1, different: 1 });
+  assert.deepEqual(policy.migrate(plan.policy, ids, ctx).observed, { migrated: 2, missing: 0, different: 0 });
+});
+
+test('EventBridge singleton source readback is unchanged for add and migrate, without relaxing other fields', () => {
+  const st = policy.canonicalStatement(ACCT, ctx);
+  st.Condition.StringLike['events:source'] = 'aws.*';
+  const before = wrap(st);
+  assert.equal(policy.upsert(before, ACCT, ctx).changed, false);
+  const result = policy.migrate(before, [ACCT], ctx);
+  assert.equal(result.changed, false);
+  assert.deepEqual(result.policy, before);
+  for (const value of ['*', ['aws.*', '*'], null]) {
+    const changed = structuredClone(st);
+    changed.Condition.StringLike['events:source'] = value;
+    assert.equal(policy.upsert(wrap(changed), ACCT, ctx).changed, true);
+  }
+  st.Action = '*';
+  assert.equal(policy.migrate(before, [ACCT], ctx).changed, true);
+});
+
+test('with a scalar events:source, a different Principal or detail-type is still rewritten (add and migrate verification)', () => {
+  const scalar = () => {
+    const st = policy.canonicalStatement(ACCT, ctx);
+    st.Condition.StringLike['events:source'] = 'aws.*';
+    return st;
+  };
+  assert.equal(policy.upsert(wrap(scalar()), ACCT, ctx).changed, false, 'control: the scalar form alone is accepted');
+  const variants = {
+    'another account': (st) => { st.Principal = { AWS: root('aws', OTHER) }; },
+    'wildcard principal': (st) => { st.Principal = { AWS: '*' }; },
+    'narrower detail-type': (st) => { st.Condition.StringEquals['events:detail-type'] = ['CloudWatch Alarm State Change']; },
+    'other detail-type': (st) => { st.Condition.StringEquals['events:detail-type'] = ['CloudWatch Alarm State Change', 'Other']; },
+  };
+  for (const [name, mutate] of Object.entries(variants)) {
+    const st = scalar();
+    mutate(st);
+    const before = wrap(st);
+    assert.equal(policy.upsert(before, ACCT, ctx).changed, true, `upsert: ${name}`);
+    const m = policy.migrate(before, [ACCT], ctx);
+    assert.equal(m.changed, true, `migrate (check-migrate fails on changed): ${name}`);
+    assert.deepEqual(m.observed, { migrated: 0, missing: 0, different: 1 }, name);
+  }
+});
+
 test('migrate turns every old AllowedAccountIds account into an acct-* statement and reports no missing account', () => {
   const old = [ACCT, OTHER, THIRD];
   const before = wrap(legacy(...old));

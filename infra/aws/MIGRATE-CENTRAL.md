@@ -306,7 +306,9 @@
 |---|---|---|
 | H1 | 서울 `alarmops-central-alerts`를 main 템플릿으로 갱신 | 구독이 Confirmed, 새 규칙 `AlarmOpsGuard-bus-policy`·`AlarmOpsGuard-bus-function`이 보인다. H2 전에 한다 |
 | H2 (D-68 갱신. GO-LIVE의 IMPORT H2와 다름) | `alarmops-central-bootstrap`을 main 템플릿으로 갱신(`CAPABILITY_NAMED_IAM`). **IMPORT H2(GO-LIVE 4-1 H0 9번) 전 계정은 이 갱신 대신 9번을 먼저 한다**(중앙 역할 3개가 import용으로 들어 있어 `AlreadyExists`로 실패한다). IMPORT H2 뒤 갱신은 GO-LIVE 4-1 10번의 변경 세트 절차로 한다. 허용 목록 Lambda 코드만 바뀐 PR도 병합 뒤 GO-LIVE 4-1 10번으로 bootstrap을 갱신해야 반영된다(deploy-central은 bootstrap을 갱신하지 않는다) | 출력 `BusAllowlistFunctionName`. `bus-function` 알림 메일(CreateFunction)이 온다 |
-| H3 | Actions `bus-allowlist` `action=migrate`(`account_id`·`confirm` 비움) | 요약 `legacy N / migrated N / missing 0`, `bus-policy` 알림 메일 |
+| H3 | Actions `bus-allowlist` `action=migrate`(`account_id`·`confirm` 비움) | Verify 단계 성공과 재조회 결과 `verified: legacy N / migrated N / missing 0 / different 0`을 확인한다. 쓰기 전 계산은 합격 근거가 아니다. 변경이 있을 때만 쓰기 알림을 확인한다. |
 | H4 | 사람이 SSO로 CloudFormation 콘솔에서(GO-LIVE 4-1과 같은 경로) `alarmops-central-bus`를 새 `central-bus.yaml`로 갱신(`Replace existing template`, 파라미터 `AllowedAccountIds`는 사라진다)한 뒤 `migrate`를 다시 실행 | `legacy 0`, `acct-*` 개수가 H3과 같다 |
 | H5 | 이미 설치한 계정의 고객 스택을 1회 갱신(Reader 신뢰에 `AlarmOpsBusAllowlist`가 들어간다) | 콘솔 연결 확인 성공. 그 전에는 수동 `bus-allowlist add`를 쓴다 |
 | H6 | Vercel 콘솔 환경변수 `BUS_ALLOWLIST_GUARD=true`(Config)를 넣고 콘솔을 다시 배포한다(`docs/SETUP-VERCEL.md` 표, #328). H2 전에 켜면 계정 삭제가 영구히 막힌다 | 허용 목록에서 아직 빠지지 않은 계정의 DELETE가 409 `BUS_ALLOWLIST_PENDING` |
+
+H3 Verify 로그의 `migrated N`을 기록해 두고, H4 뒤 `acct-*` 개수가 이와 같은지 `describe-event-bus`로 대조한다(H4 뒤에는 `old`가 비어 검증이 공허해진다).

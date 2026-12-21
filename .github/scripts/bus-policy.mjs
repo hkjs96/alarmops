@@ -48,7 +48,12 @@ export function upsert(policy, accountId, ctx) {
   const want = canonicalStatement(accountId, ctx);
   const cur = statementsOf(policy);
   const idx = cur.findIndex((s) => s.Sid === want.Sid);
-  if (idx >= 0 && isDeepStrictEqual(cur[idx], want)) return { policy: build(policy, structuredClone(cur)), changed: false };
+  // EventBridge reads back the singleton source condition as a scalar.
+  // Compare only these two exact forms. Keep the original policy intact.
+  const stored = structuredClone(want);
+  stored.Condition.StringLike['events:source'] = 'aws.*';
+  if (idx >= 0 && (isDeepStrictEqual(cur[idx], want) || isDeepStrictEqual(cur[idx], stored)))
+    return { policy: build(policy, structuredClone(cur)), changed: false };
   const next = structuredClone(cur);
   if (idx >= 0) next[idx] = want;
   else next.push(want);
@@ -91,7 +96,11 @@ export function migrate(policy, accountIds, ctx) {
   }
   const have = new Set(statementsOf(cur).map((s) => s.Sid));
   const missing = accountIds.filter((id) => !have.has(`${SID_PREFIX}${id}`));
-  return { policy: build(policy, statementsOf(cur)), changed: added.length > 0, added, missing };
+  // The proposed policy can be complete even when the live policy is not.
+  const present = new Set(statementsOf(policy).map(s => s.Sid));
+  const absent = added.filter(id => !present.has(SID_PREFIX + id)).length;
+  const observed = { migrated: new Set(accountIds).size - added.length, missing: absent, different: added.length - absent };
+  return { policy: build(policy, statementsOf(cur)), changed: added.length > 0, added, missing, observed };
 }
 
 /** Statements other than the target ones must be identical before and after (the write must not touch them). */
@@ -189,9 +198,11 @@ function main(env) {
     const old = [...new Set([...(env.OLD_LIST ?? '').split(',').map((x) => x.trim()).filter(Boolean), ...legacyAccounts(before)])];
     r = migrate(before, old, ctx);
     sids = old.map((id) => `${SID_PREFIX}${id}`);
-    console.error(`legacy ${old.length} / migrated ${old.length - r.missing.length} / missing ${r.missing.length}`);
+    const { migrated, missing, different } = r.observed;
+    const phase = mode === 'check-migrate' ? 'verified' : 'before write';
+    console.error(`${phase}: legacy ${old.length} / migrated ${migrated} / missing ${missing} / different ${different}`);
     if (mode === 'check-migrate') {
-      if (r.changed || r.missing.length) throw new Error('the bus policy lacks acct-* statements for some old accounts');
+      if (r.changed || r.missing.length) throw new Error('account statement verification failed (see missing and different counts)');
       checkWritten(sids);
       return;
     }

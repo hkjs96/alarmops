@@ -875,7 +875,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 ### 4-2. [사람] GitHub 환경과 변수 (스크립트 한 번, 10분)
 
-> 설정 파일(`config/`, D-69): central은 연결됐다(#391, 4-5의 4번). 아래 표의 키 중 `config/dev.json`의 `pending`에 있는 것과 Vercel·부트스트랩 변수는 계속 이 절차로 넣는다. console 쪽은 #412 전까지 이 절차 그대로다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
+> 설정 파일(`config/`, D-69): central은 연결됐다(#391, 4-5의 4번). 아래 표의 키 중 `config/dev.json`의 `pending`에 있는 것과 Vercel·부트스트랩 변수는 계속 이 절차로 넣는다. console은 #412로 연결됐다. `values`의 5키(`TRUSTED_PROXY`·`DATABASE_POOLER`·`GOOGLE_CLIENT_ID`·`BUS_ALLOWLIST_GUARD`·`AWS_PARTITION`)는 deploy-console이 넣는다. `pending` 키와 사람 입력 4키(`CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`)만 이 절차로 넣는다. 변수 분류는 `docs/CONFIG-VARIABLES.md`.
 
 어디서: 본인 터미널(저장소 관리자 권한으로 `gh` 로그인, 본인이 연 SSO 세션). 환경은 CloudFormation으로 만들 수 없어서 스크립트로 한다.
 
@@ -1329,6 +1329,10 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 
 > **주의** 키·토큰·DB 비밀번호는 Slack·AWS·Supabase·Vercel 화면이나 본인 터미널에 직접 넣는다. 허브·채팅·이슈·PR·저장소에 붙여 넣지 않는다.
 
+> 병합(첫 deploy-console) 전: Vercel Settings → Environment Variables에서 `config/dev.json` `values`에 있는 키(지금은 `TRUSTED_PROXY`·`DATABASE_POOLER`)가 Production 단독 대상이고, 항목이 하나이고, Sensitive가 아닌지 확인한다. 아니면 그 항목을 지운다(지우면 config가 새로 만든다). `pending` 키를 `values`로 옮기는 PR에서도 병합 전에 같은 확인이 필요하다.
+
+> **콘솔 변수 5개는 config PR로 바꾼다 (#412).** `config/dev.json`의 `values`에 있는 `TRUSTED_PROXY`, `DATABASE_POOLER`, `GOOGLE_CLIENT_ID`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`은 deploy-console이 Vercel에 넣고 다음 배포마다 덮어쓴다. Vercel 화면에서 바꾸지 않는다. `CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 4개는 Vercel에서 바꾼다(config `values`에 넣으면 deploy-console이 `config-var-only-key`로 실패한다). 4개를 바꾼 뒤에는 콘솔을 다시 배포한다(Actions → deploy-console → Run workflow).
+
 > **알아 둘 것** 감시자 Lambda는 `deploy-central` 성공 직후부터 매분 돈다. 7번(감시자 DB 비밀)과 SES 두 변수(4-2, 8번)가 들어가기 전에는 매분 오류로 끝나므로 경보 `alarmops-monitor-watcher-errors`가 ALARM인 것이 **정상**이다(1번 구독을 먼저 해 두면 그 사이 메일이 온다). 그 뒤에도 감시할 문제가 열려 있으면(예: 3-5의 틱이 아직 없거나 3분 넘게 멈춤) 받을 직원이 없을 때(가·나)나 보낸 것이 모두 실패할 때(3번 토큰, 8번 sandbox) 매분 오류다.
 > 확인: 모두 넣은 뒤 약 5분 안에 CloudWatch(서울) → 경보 `alarmops-monitor-watcher-errors`가 **OK**로 돌아온다. 5분이 지나도 ALARM이면 아래 "막혔을 때 (5단계)" 표를 본다.
 
@@ -1514,6 +1518,11 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 시험 결과가 "…the channel ID is not valid…" | 채널 ID가 틀렸거나 **봇이 그 채널에 초대되지 않았다**(Slack이 같은 오류로 답한다). 5-2의 4번 `/invite` 뒤 1분 기다려 다시 시험한다 |
 | People의 "Find in Slack" 결과·감사 `contact.slack_link_failed`의 reason이 `missing_scope` | 봇 토큰에 `users:read.email` 등이 없다(범위를 더하기 전에 설치한 토큰). 5-2에서 범위를 더하고 재설치한 뒤 토큰이 바뀌었으면 3번을 다시 한다 |
 | 시험 결과가 "…Slack refused it…" | 그 밖의 거부. 채널 ID와 봇 초대(5-2의 4번)를 확인하고, 계속되면 허브에 시각을 알린다 |
+| deploy-console 로그에 `::error::console-config <KEY> config-var-only-key` | 사람 입력 4키(`CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`)를 `config/dev.json`의 `values`에 넣었다. `pending`으로 되돌리는 PR을 병합하고, 값은 Vercel 프로젝트 변수에 직접 넣는다(회사 도메인·SES 주소는 비밀처럼 저장소에 쓰지 않는다) |
+| deploy-console 로그에 `console-config <KEY> existing-secret-type` | Vercel에서 그 변수가 Sensitive·Secret 종류다. 변수를 지우고 config가 새로 만들게 하거나 Config로 직접 만든다(SETUP-VERCEL 막혔을 때 표) |
+| deploy-console 로그에 `console-config <KEY> shared-target` 또는 `duplicate-entry` | 변수가 Production 외 환경에도 걸려 있거나 같은 이름이 둘 이상이다. Production만 대상인 항목 하나로 다시 만든다 |
+| deploy-console 로그에 `console-config <KEY> mismatch` 또는 `api-error`, 또는 쓰기가 일부만 되고 멈춤 | 지금 production 배포는 그대로다. 다음 deploy-console 실행이 같은 값을 다시 써서 맞춘다. Actions → deploy-console → Run workflow(main)로 바로 다시 실행한다. 그 사이 Vercel 화면 Redeploy는 하지 않는다. 계속되면 허브에 알린다. `AWS_PARTITION`을 Vercel이 예약 이름으로 거부했으면 `pending`·`off`로 둔다 |
+| 배포가 smoke 실패로 이전 배포로 되돌려졌는데 변수는 새 값 그대로 | 자동 되돌리기는 배포만 되돌리고 Vercel 프로젝트 변수는 되돌리지 않는다. 값이 잘못이면 되돌리는 config PR을 병합한다 |
 
 ## 6단계 — 알람 자동 생성 [에이전트]
 
@@ -1705,6 +1714,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | `bus-allowlist`: `The stack has no BusName output` | 버스 스택이 옛 템플릿이다. 지금의 `infra/aws/central-bus.yaml`로 먼저 갱신한다 |
 | `bus-allowlist`: `the bus policy changed since it was read` 또는 `a statement that the write kept is missing` | 함수나 다른 실행이 같은 시간에 버스 정책을 바꿨다. 앞의 것은 아무것도 쓰지 않았다. 뒤의 것은 `describe-event-bus`로 `acct-*` 문장 수를 확인하고(필요하면 CloudTrail `PutPermission`), 빠진 계정은 다시 `add`한다. 실행 중에는 콘솔 연결 확인을 하지 않는다 |
 | `bus-allowlist`: `the bus policy read returned nothing` | `describe-event-bus` 호출이 실패했다(권한·쓰로틀링). 아무것도 쓰지 않았다. 원인을 고친 뒤 다시 실행한다 |
+| `bus-allowlist`: `account statement verification failed (see missing and different counts)` | Verify 단계에서 다시 읽은 실제 정책에 `acct-*` 문장이 없거나(missing) 기준과 다르다(different). 로그의 두 숫자를 보고 `migrate`를 다시 실행한다. 계속되면 허브에 알린다. H4는 하지 않는다 |
 | 고객 스택 생성 실패: `ExternalId` | 16자 미만이거나 비어 있다. 7-1에서 발급된 값을 그대로 넣는다 |
 | 고객 스택 생성 실패: `CentralEventBusArn` | 버스 ARN 형식이 아니다(`arn:<파티션>:events:<리전>:<12자리 계정>:event-bus/<이름>`, 파티션은 `aws`·`aws-cn`·`aws-us-gov`). 출력 `CentralBusArn`을 그대로 넣는다 |
 | 연결 확인에서 `Trust policy rejects our role — check ExternalId` | 고객이 넣은 `ExternalId`나 `CentralRoleArn`이 다르다. 고객이 스택 파라미터를 고친다 |
