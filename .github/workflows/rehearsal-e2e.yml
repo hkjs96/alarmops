@@ -1,0 +1,341 @@
+name: rehearsal-e2e
+
+# Automatic rehearsal of scenarios 1-5 on the development environment (#334, D-70). Started by a person (Run workflow, no inputs): that
+# click is the approval of what the run does in the dev database (stop and resume of the tick, GO-LIVE 5-3). Nothing starts it by itself.
+# Guide: docs/GO-LIVE.md 4-8, docs/qa/rehearsal-e2e.md "자동 실행". The Ack button and scenarios 6-7 stay with a person.
+#
+#   precheck-db  (dev)        step 0  test customer, tick job, call order (READ ONLY)
+#   aws-setup    (rehearsal)  step 1  tag the test queue, wait for the engine alarm (role AlarmOpsRehearsal-CI, infra/rehearsal-ci/rehearsal-ci.yaml)
+#   aws-hold     (rehearsal)          keep the alarm in ALARM for 8 minutes, then OK
+#   db-read      (dev)        steps 2-4  incident, call records, automatic resolution (READ ONLY, in parallel with aws-hold)
+#   db-tick      (dev)        step 5  stop the tick, wait for the watcher, resume (the only job that stops it)
+#   cleanup-aws / cleanup-db  always (also after a cancel): tag off, alarm OK, queue empty / tick resumed and read back
+#   summary                   one verdict line, a table of steps with what to do next, the cleanup result
+# AWS jobs and database jobs never share a job: the role is in the `rehearsal` environment, the database secrets in `dev`. Only one value
+# crosses jobs: an incident id that passed ^[A-Za-z0-9_-]{1,64}$. Result files hold step numbers, PASS/FAIL/SKIP, seconds and short codes only.
+# Actions are pinned to the same commit SHAs as deploy-central.yml. Values reach scripts through env:, never inside run:.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-e2e
+  cancel-in-progress: false
+
+jobs:
+  # Step 0. Fails here stop the AWS side before anything is tagged.
+  precheck-db:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: dev
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      # The connection strings reach only the next step and the script step, never the job or npm ci (like preflight.yml).
+      - name: Check the connection strings and hide them in the log
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/mask-db-urls.mjs
+      # --ignore-scripts: no install script runs. No secret in this step.
+      - run: npm ci --ignore-scripts
+      - name: Step 0 - precheck (read only)
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+          REHEARSAL_CUSTOMER_ID: ${{ vars.REHEARSAL_CUSTOMER_ID }}
+          RESULT_FILE: ${{ runner.temp }}/result.json
+        run: node .github/scripts/rehearsal/db.mjs precheck
+      - name: Keep the result file for the summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-result-precheck-db
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Step 1.
+  aws-setup:
+    needs: precheck-db
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: rehearsal
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      # A failed assume is a result, not a crash: the script turns it into a FAIL row that says what to look at (GO-LIVE 4-8).
+      - name: Assume the rehearsal role
+        id: creds
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.REHEARSAL_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          role-session-name: alarmops-rehearsal
+      - name: Step 1 - tag the test queue and wait for the alarm
+        env:
+          CREDS_OUTCOME: ${{ steps.creds.outcome }}
+          RESULT_FILE: ${{ runner.temp }}/result.json
+        run: node .github/scripts/rehearsal/aws.mjs setup
+      - name: Keep the result file for the summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-result-aws-setup
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Re-sets ALARM every 45 s for 8 minutes (an alarm set by hand returns to OK at the next evaluation).
+  aws-hold:
+    needs: aws-setup
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: rehearsal
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      # A failed assume is a result, not a crash: the script turns it into a FAIL row that says what to look at (GO-LIVE 4-8).
+      - name: Assume the rehearsal role
+        id: creds
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.REHEARSAL_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          role-session-name: alarmops-rehearsal
+      - name: Keep the alarm in ALARM, then put it back to OK
+        env:
+          CREDS_OUTCOME: ${{ steps.creds.outcome }}
+          RESULT_FILE: ${{ runner.temp }}/result.json
+        run: node .github/scripts/rehearsal/aws.mjs hold
+      - name: Keep the result file for the summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-result-aws-hold
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Steps 2-4, read only, in parallel with aws-hold. Its only output is the incident id.
+  db-read:
+    needs: aws-setup
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: dev
+    permissions:
+      contents: read
+    outputs:
+      incident_id: ${{ steps.run.outputs.incident_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      # The connection strings reach only the next step and the script step, never the job or npm ci (like preflight.yml).
+      - name: Check the connection strings and hide them in the log
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/mask-db-urls.mjs
+      # --ignore-scripts: no install script runs. No secret in this step.
+      - run: npm ci --ignore-scripts
+      - name: Steps 2-4 - incident, call records, automatic resolution (read only)
+        id: run
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+          REHEARSAL_CUSTOMER_ID: ${{ vars.REHEARSAL_CUSTOMER_ID }}
+          RESULT_FILE: ${{ runner.temp }}/result.json
+        run: node .github/scripts/rehearsal/db.mjs read
+      - name: Keep the result file for the summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-result-db-read
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Step 5. The guard is closed; the tick is stopped only when it passes twice.
+  db-tick:
+    needs: [precheck-db, db-read, aws-hold]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.precheck-db.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: dev
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      # The connection strings reach only the next step and the script step, never the job or npm ci (like preflight.yml).
+      - name: Check the connection strings and hide them in the log
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/mask-db-urls.mjs
+      # --ignore-scripts: no install script runs. No secret in this step.
+      - run: npm ci --ignore-scripts
+      - name: Step 5 - stop the tick, wait for the watcher, resume
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+          REHEARSAL_CUSTOMER_ID: ${{ vars.REHEARSAL_CUSTOMER_ID }}
+          RESULT_FILE: ${{ runner.temp }}/result.json
+        run: node .github/scripts/rehearsal/db.mjs tick
+      - name: Keep the result file for the summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-result-db-tick
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Runs after a failure and after a cancel.
+  cleanup-aws:
+    needs: [precheck-db, aws-setup, aws-hold, db-read, db-tick]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: rehearsal
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      # A failed assume is a result, not a crash: the script turns it into a FAIL row that says what to look at (GO-LIVE 4-8).
+      - name: Assume the rehearsal role
+        id: creds
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.REHEARSAL_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          role-session-name: alarmops-rehearsal
+      - name: Clean up - tag off, alarm OK, queue empty
+        env:
+          CREDS_OUTCOME: ${{ steps.creds.outcome }}
+          RESULT_FILE: ${{ runner.temp }}/result.json
+        run: node .github/scripts/rehearsal/aws.mjs cleanup
+      - name: Keep the result file for the summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-result-cleanup-aws
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Resumes the tick unconditionally (up to three tries, then reads `active` back). Runs after a failure and after a cancel.
+  cleanup-db:
+    needs: [precheck-db, aws-setup, aws-hold, db-read, db-tick]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: dev
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      # The connection strings reach only the next step and the script step, never the job or npm ci (like preflight.yml).
+      - name: Check the connection strings and hide them in the log
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/mask-db-urls.mjs
+      # --ignore-scripts: no install script runs. No secret in this step.
+      - run: npm ci --ignore-scripts
+      - name: Clean up - resume the tick and read it back
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+          RESULT_FILE: ${{ runner.temp }}/result.json
+        run: node .github/scripts/rehearsal/db.mjs cleanup
+      - name: Keep the result file for the summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-result-cleanup-db
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # No secret, no role. Reads the result files and the job results.
+  summary:
+    needs: [precheck-db, aws-setup, aws-hold, db-read, db-tick, cleanup-aws, cleanup-db]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rehearsal-result-*
+          path: ${{ runner.temp }}/results
+          merge-multiple: false
+      - name: Write the summary
+        env:
+          RESULTS_DIR: ${{ runner.temp }}/results
+          INCIDENT_ID: ${{ needs.db-read.outputs.incident_id }}
+          R_PRECHECK_DB: ${{ needs.precheck-db.result }}
+          R_AWS_SETUP: ${{ needs.aws-setup.result }}
+          R_AWS_HOLD: ${{ needs.aws-hold.result }}
+          R_DB_READ: ${{ needs.db-read.result }}
+          R_DB_TICK: ${{ needs.db-tick.result }}
+          R_CLEANUP_AWS: ${{ needs.cleanup-aws.result }}
+          R_CLEANUP_DB: ${{ needs.cleanup-db.result }}
+        run: node .github/scripts/rehearsal/summary.mjs

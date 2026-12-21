@@ -1,0 +1,44 @@
+name: rehearsal-resume-tick
+
+# For a person who finds the tick stopped after a rehearsal (#334, D-70): turns the pg_cron job `alarmops-tick` on and reads `active` back.
+# Run workflow, no inputs. The same statement GO-LIVE 5-3 gives for the watcher test (`active := true`), on the development database only.
+# Guide: docs/GO-LIVE.md 4-8 "막혔을 때". It is not queued behind rehearsal-e2e: it has its own concurrency group.
+# Actions are pinned to the same commit SHAs as deploy-central.yml. Values reach scripts through env:, never inside run:.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-resume-tick
+  cancel-in-progress: false
+
+jobs:
+  resume:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: dev
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      - name: Check the connection strings and hide them in the log
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/mask-db-urls.mjs
+      # --ignore-scripts: no install script runs. No secret in this step.
+      - run: npm ci --ignore-scripts
+      - name: Turn the tick on and read it back
+        env:
+          DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DEV_DIRECT_URL }}
+        run: node .github/scripts/rehearsal/db.mjs resume

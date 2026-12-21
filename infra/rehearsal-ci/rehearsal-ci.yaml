@@ -1,0 +1,127 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AlarmOps rehearsal CI (#334, D-70): the test queue alarmops-rehearsal-ci and the GitHub OIDC role AlarmOpsRehearsal-CI that the
+  rehearsal-e2e workflow assumes (environment rehearsal, main only). Deployed once by a person with SSO into the development TEST
+  account (stack alarmops-rehearsal-ci, CAPABILITY_NAMED_IAM, see docs/GO-LIVE.md 4-8). It is NOT under infra/aws/ on purpose: a change
+  there wakes deploy-central. The role can act on this one queue and on the alarms the engine makes for it, nothing else; it cannot
+  create or change an alarm, a queue or an IAM object (explicit Deny).
+
+Parameters:
+  GitHubOidcProviderArn:
+    Type: String
+    AllowedPattern: '^arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/token\.actions\.githubusercontent\.com$'
+    Description: The GitHub OIDC provider of THIS (test) account. If it does not exist, a person creates it first (GO-LIVE 4-8, step 1).
+  GitHubRepo:
+    Type: String
+    Default: hkjs96@75015048/alarmops@1451138684
+    AllowedPattern: '^[A-Za-z0-9._-]+(@[0-9]+)?/[A-Za-z0-9._-]+(@[0-9]+)?$'
+    Description: The sub format GitHub sends (owner@ownerId/repo@repoId), the same value as in GO-LIVE 4-1. The trust policy accepts only repo:<this>:environment:rehearsal.
+
+Resources:
+  # The queue the rehearsal tags. The alarm names the engine makes for it start with `[SQS] alarmops-rehearsal-ci ` (naming.py), which is
+  # what the role's alarm pattern below relies on. Delete: the queue goes with the stack (nothing in it is worth keeping).
+  RehearsalQueue:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      QueueName: alarmops-rehearsal-ci
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 3600
+
+  RehearsalRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AlarmOpsRehearsal-CI
+      Description: GitHub OIDC role of the rehearsal-e2e workflow (environment rehearsal, main only). One test queue and its alarms.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Federated: !Ref GitHubOidcProviderArn
+            Action: "sts:AssumeRoleWithWebIdentity"
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepo}:environment:rehearsal"
+      Policies:
+        - PolicyName: rehearsal-ci
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: QueueRead
+                Effect: Allow
+                Action:
+                  - sqs:GetQueueAttributes
+                  - sqs:ListQueueTags
+                Resource: !GetAtt RehearsalQueue.Arn
+              - Sid: QueueSendAndPurge
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                  - sqs:PurgeQueue
+                Resource: !GetAtt RehearsalQueue.Arn
+              # The one tag the engine reacts to: Monitoring=on, nothing else in the request (same condition shape as TagWriter, D-07).
+              - Sid: QueueTagMonitoringOn
+                Effect: Allow
+                Action: sqs:TagQueue
+                Resource: !GetAtt RehearsalQueue.Arn
+                Condition:
+                  "Null": { "aws:TagKeys": "false" }
+                  ForAllValues:StringEquals: { "aws:TagKeys": [Monitoring] }
+                  StringEquals: { "aws:RequestTag/Monitoring": "on" }
+              - Sid: QueueUntagMonitoring
+                Effect: Allow
+                Action: sqs:UntagQueue
+                Resource: !GetAtt RehearsalQueue.Arn
+                Condition:
+                  "Null": { "aws:TagKeys": "false" }
+                  ForAllValues:StringEquals: { "aws:TagKeys": [Monitoring] }
+              # Alarm ARN pattern = the engine's name rule `[{type}] {label} {metric} (TagName: {id})` for this queue. The space after the
+              # queue name keeps a queue called alarmops-rehearsal-ci2 out. Region and account are those of this stack.
+              - Sid: TestQueueAlarmState
+                Effect: Allow
+                Action:
+                  - cloudwatch:SetAlarmState
+                  - cloudwatch:ListTagsForResource
+                Resource: !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:[SQS] alarmops-rehearsal-ci *"
+              # DescribeAlarms has no resource-level permission. Read only; the script asks with an alarm name prefix.
+              - Sid: DescribeAlarms
+                Effect: Allow
+                Action: cloudwatch:DescribeAlarms
+                Resource: "*"
+              - Sid: DenyIamAndRoleChain
+                Effect: Deny
+                Action:
+                  - "iam:*"
+                  - sts:AssumeRole
+                Resource: "*"
+              - Sid: DenyAlarmDefinitionChanges
+                Effect: Deny
+                Action:
+                  - cloudwatch:PutMetricAlarm
+                  - cloudwatch:DeleteAlarms
+                  - cloudwatch:DisableAlarmActions
+                Resource: "*"
+              - Sid: DenyQueueDefinitionChanges
+                Effect: Deny
+                Action:
+                  - sqs:SetQueueAttributes
+                  - sqs:DeleteQueue
+                  - sqs:AddPermission
+                  - sqs:CreateQueue
+                Resource: "*"
+              - Sid: DenySetAlarmStateOutsideThePattern
+                Effect: Deny
+                Action: cloudwatch:SetAlarmState
+                NotResource: !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:[SQS] alarmops-rehearsal-ci *"
+
+Outputs:
+  RehearsalRoleArn:
+    Description: GitHub variable REHEARSAL_ROLE_ARN (environment rehearsal).
+    Value: !GetAtt RehearsalRole.Arn
+  QueueUrl:
+    Description: The test queue (the script builds the same address from the account; shown for the person who checks it).
+    Value: !Ref RehearsalQueue
