@@ -138,3 +138,15 @@ test('ci-changes.sh: the new paths run the infra job (workflows run everything)'
   o = run(['.github/workflows/rehearsal-resume-tick.yml']);
   assert.equal(o.all, 'true');
 });
+
+// #443 review: the cleanup line values the code can print are all in the e2e doc, and GO-LIVE says when the cleanup does not touch the tick.
+test('e2e doc lists every cleanup value; GO-LIVE says 건드리지 않음 and keeps the wrong-branch cause out of the AssumeRole row', () => {
+  const s = section(e2e, /^## 자동 실행/);
+  for (const w of ['켜짐', '정지됨', '건드리지 않음', '없음', 'ALARM 남음', '비움', '대기', '확인 못 함']) assert.ok(s.includes(w), w);
+  const g = section(goLive, /^### 4-8\./);
+  assert.match(g, /틱: 건드리지 않음/);
+  assert.match(g, /tick_off/);
+  const rows = section(goLive, /^### 막혔을 때 \(4단계\)/).split('\n').filter((l) => l.startsWith('| '));
+  assert.ok(!rows.find((r) => r.includes('AssumeRoleWithWebIdentity') && r.includes('리허설'))?.includes('main이 아닌 브랜치'));
+  for (const toks of [['리허설', '건너뛰어짐', 'main'], ['리허설', '`db`', 'DEV_DIRECT_URL'], ['리허설', '`pause_failed`'], ['리허설', '`hold`']]) assert.ok(rows.some((r) => toks.every((t) => r.includes(t))), toks.join('+'));
+});

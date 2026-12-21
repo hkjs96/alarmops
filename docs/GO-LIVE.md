@@ -1140,8 +1140,8 @@ http://localhost:3107/auth/dev-login?as=admin
 
 1. 시험 계정에 GitHub OIDC 공급자가 있는지 본다: IAM → Identity providers에 `token.actions.githubusercontent.com`이 있으면 그 ARN을 복사한다. 없으면 Add provider → OpenID Connect → Provider URL `https://token.actions.githubusercontent.com`, Audience `sts.amazonaws.com`으로 만든다(4-1과 같은 방식).
 2. CloudFormation 콘솔(서울)에서 `infra/rehearsal-ci/rehearsal-ci.yaml`을 올려 스택 `alarmops-rehearsal-ci`를 만든다(`CAPABILITY_NAMED_IAM`). 파라미터 `GitHubOidcProviderArn`은 1의 ARN, `GitHubRepo`는 4-1과 같은 값(기본값 그대로)이다. 스택이 시험 큐 `alarmops-rehearsal-ci`와 역할 `AlarmOpsRehearsal-CI`를 만든다. 출력 `RehearsalRoleArn`을 복사한다.
-3. GitHub → Settings → Environments → New environment `rehearsal`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 **필수 확인**이다(확인: Environments → `rehearsal`에 `main`만 보인다). 이 환경의 Variables에 `REHEARSAL_ROLE_ARN`을 2의 출력값으로 넣는다. 환경 **변수**이고 저장소 변수가 아니다.
-4. 환경 `dev`의 Variables에 `REHEARSAL_CUSTOMER_ID`를 넣는다. 값은 시험 고객의 고객 번호다. Supabase 개발 프로젝트 SQL Editor에서 읽기 쿼리 `select "id", "name" from "Customer" order by "createdAt" desc limit 10;`로 찾는다. DB 잡이 `dev` 환경에서 돌기 때문에 `rehearsal`이 아니라 `dev`에 넣는다. `dev`의 Deployment branches가 `main`만이고 필수 승인자가 없는지도 본다(12/15부터 승인 없음. 남아 있으면 DB 잡이 승인을 기다린다).
+3. GitHub → Settings → Environments → New environment `rehearsal`. Deployment branches는 Selected branches로 `main`만 둔다. 이 제한이 역할을 main에만 묶는 유일한 장치이므로 **필수 확인**이다(확인: Environments → `rehearsal`에 `main`만 보인다). `rehearsal` 환경이 이미 있으면(첫 실행 때 GitHub가 보호 규칙 없이 자동으로 만든다) 열어서 Deployment branches를 `main`으로 둔다. 이 환경의 Variables에 `REHEARSAL_ROLE_ARN`을 2의 출력값으로 넣는다. 환경 **변수**이고 저장소 변수가 아니다.
+4. 환경 `dev`의 Variables에 `REHEARSAL_CUSTOMER_ID`를 넣는다. 값은 시험 고객의 고객 번호다. Supabase 개발 프로젝트 SQL Editor에서 읽기 쿼리 `select "id", "name" from "Customer" order by "createdAt" desc limit 10;`로 찾는다. DB 잡이 `dev` 환경에서 돌기 때문에 `rehearsal`이 아니라 `dev`에 넣는다. DB 잡은 `dev` 환경의 기존 비밀 `DEV_DIRECT_URL`(먼저 씀)·`DEV_DATABASE_URL`을 쓴다(SETUP-SUPABASE.md). `cron.alter_job`에는 틱 잡 소유자(postgres) 연결이 필요하다. `dev`의 Deployment branches가 `main`만이고 필수 승인자가 없는지도 본다(12/15부터 승인 없음. 남아 있으면 DB 잡이 승인을 기다린다).
 5. 권한 확인(시험 계정 SSO 로그인 터미널, 읽기 전용). 아래 세 동작이 모두 `explicitDeny`로 나오면 된다(`<시험계정ID>`는 12자리 계정 번호, `<프로필>`은 SSO 프로필 이름):
 
    ```
@@ -1155,8 +1155,8 @@ http://localhost:3107/auth/dev-login?as=admin
 1. 평일 09:30~16:30 KST에 한다. 단계 3(호출 기록)은 업무 시간(D-72)에만 판정하고 밖이면 SKIP이다. 이 시간대면 사전 점검에서 막혀도 업무 시간 안에 고칠 수 있다.
 2. 시험 고객의 호출 대상과 감시자 수신자(직원)에게 미리 알린다. 리허설 중 `[SEV_1]`·`[SEV_3]` 알림과 시험 인시던트 호출이 간다. 받은 알림에는 아무것도 하지 않는다(**Ack 금지**).
 3. Actions → `rehearsal-e2e` → Run workflow → Branch `main`. 입력은 없다. 사람 승인 단계도 없다(클릭이 승인).
-4. 25~45분 걸린다. 실행 요약(Summary) 맨 위 줄이 결론이다: `결론: PASS 6 · SKIP 0 · FAIL 0 · 전체 PASS` 또는 `확인 필요`. 아래 표의 "다음 할 일" 칸이 이 문서의 절을 가리킨다. 맨 아래 줄은 정리 결과다: `정리: 틱: 켜짐 · 알람: OK · 큐: 비움 · 알람 삭제: 확인`.
-5. 끝나면 확인한다. `틱: 켜짐`이고 개발 DB에서 `select active from cron.job where jobname = 'alarmops-tick';`가 `t`이다. `틱: 정지됨`이면 맨 위 경고를 따라 Actions → `rehearsal-resume-tick` → Run workflow(입력 없음)로 켠다. 어떤 단계가 실패하거나 취소돼도 정리 작업이 돌고 틱을 다시 켠다.
+4. 25~45분 걸린다. 실행 요약(Summary) 맨 위 줄이 결론이다: `결론: PASS 6 · SKIP 0 · FAIL 0 · 전체 PASS` 또는 `확인 필요`. 사유 코드(`customer`·`aws`·`leftover`·`tick_off` 등)는 요약 표의 "다음 할 일" 문구와 잡 로그의 `N단계: FAIL (코드)` 줄에 나온다. 아래 표의 "다음 할 일" 칸이 이 문서의 절을 가리킨다. 맨 아래 줄은 정리 결과다: `정리: 틱: 켜짐 · 알람: OK · 큐: 비움 · 알람 삭제: 확인`.
+5. 끝나면 확인한다. 정리 줄이 `틱: 켜짐`(또는 `틱: 건드리지 않음`)이고 개발 DB에서 `select active from cron.job where jobname = 'alarmops-tick';`가 `t`이다. `틱: 정지됨`이면 맨 위 경고를 따라 Actions → `rehearsal-resume-tick` → Run workflow(입력 없음)로 켠다. 단계 5가 틱을 멈춘 뒤(또는 멈추는 중) 실패하거나 취소되면 정리 작업이 틱을 다시 켠다. 단계 5 전에 멈췄거나 단계 5가 SKIP이면 정리는 틱을 건드리지 않고 정리 줄에 `틱: 건드리지 않음`으로 적는다(정상). 사전 점검 사유가 `tick_off`(틱이 이미 꺼져 있음)이면 `rehearsal-resume-tick`을 실행한다.
 
 **단계별 확인** (무엇을 하고 무엇이 PASS인가)
 
@@ -1173,7 +1173,7 @@ http://localhost:3107/auth/dev-login?as=admin
 
 **지우는 방법** (리허설을 더 하지 않을 때, 이 순서로)
 
-1. Actions에 진행 중인 `rehearsal-e2e`가 없는지 보고, `틱: 켜짐`을 확인한다.
+1. Actions에 진행 중인 `rehearsal-e2e`가 없는지 보고, 정리 줄이 `틱: 켜짐` 또는 `틱: 건드리지 않음`인지 확인한다.
 2. GitHub: 환경 `rehearsal`을 지우고, 환경 `dev`의 변수 `REHEARSAL_CUSTOMER_ID`를 지운다.
 3. 시험 계정에서 스택을 지운다(시험 큐와 역할이 함께 지워진다). 엔진이 만든 알람은 큐의 태그가 없어지면 엔진이 지운다. 남아 있으면 콘솔에서 알람 `[SQS] alarmops-rehearsal-ci …`가 없는지 본다:
 
@@ -1199,9 +1199,13 @@ http://localhost:3107/auth/dev-login?as=admin
 | 증상 | 원인과 할 일 |
 |---|---|
 | (무엇이든 막혔을 때) | 먼저 `preflight`(4-7)를 실행하고, NG 행의 조치 절을 따른다 |
-| 리허설 `rehearsal-e2e`: `AssumeRoleWithWebIdentity` 거부(`Could not assume role`)로 단계 0이 FAIL | 환경 `rehearsal`이 없거나, `main`이 아닌 브랜치에서 실행했거나(환경의 Deployment branches), 변수가 저장소 변수라서 환경에서 안 보인다. 신뢰 정책의 `sub`는 정확히 `repo:<GitHubRepo>:environment:rehearsal`이다. 스택 파라미터 `GitHubRepo`가 4-1과 같은 `owner@ID/repo@ID` 형식인지 본다 |
+| 리허설 `rehearsal-e2e`: `AssumeRoleWithWebIdentity` 거부(`Could not assume role`)로 단계 0이 FAIL | 환경 `rehearsal`이 없거나 변수가 저장소 변수라서 환경에서 안 보인다. 신뢰 정책의 `sub`는 정확히 `repo:<GitHubRepo>:environment:rehearsal`이다. 스택 파라미터 `GitHubRepo`가 4-1과 같은 `owner@ID/repo@ID` 형식인지 본다 |
 | 리허설: 단계 0이 FAIL이고 `REHEARSAL_ROLE_ARN`이 비어 있다 | 환경 `rehearsal`의 Variables에 `REHEARSAL_ROLE_ARN`이 없다(4-8 준비 3). 변수 `REHEARSAL_CUSTOMER_ID`는 `dev` 환경에 있어야 한다(준비 4). 단계 0 `customer` 사유는 이 변수가 없거나 DB에 없다는 뜻이다 |
 | 리허설: 단계 1이 FAIL이고 사유가 `aws`(AccessDenied) | 역할 권한이다. 시험 큐 이름이 `alarmops-rehearsal-ci`인지, 엔진이 만든 알람 이름이 `[SQS] alarmops-rehearsal-ci …` 패턴인지 본다. 4-8 준비 5의 `explicitDeny` 확인과 스택 템플릿 버전을 본다 |
+| 리허설: `rehearsal-e2e` 잡이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다. Run workflow의 Branch를 `main`으로 한다 |
+| 리허설: 단계 N이 FAIL이고 사유가 `db`(DB 조회 실패, 요약 "DB 조회에 실패했다") | 환경 `dev`의 `DEV_DIRECT_URL`·`DEV_DATABASE_URL`이 맞는지 본다(SETUP-SUPABASE.md, 4-7 preflight의 `db` 행). 오류는 종류와 코드(`DatabaseError:28P01` 같은)만 로그에 나온다 |
+| 리허설: 단계 5가 FAIL이고 사유가 `pause_failed`(틱을 멈추지 못했다) | `cron.alter_job`에는 틱 잡 소유자(postgres) 연결이 필요하다. `DEV_DIRECT_URL`이 소유자 연결인지 본다. 실패 뒤에도 정리가 재개를 시도하니 `틱: 켜짐`인지 정리 줄을 본다 |
+| 리허설: 단계 4가 FAIL이고 사유가 `hold`(알람을 유지하거나 OK로 되돌리지 못했다) | `aws-hold` 잡 로그를 본다. 역할의 `SetAlarmState` 대상 알람 패턴과 알람 이름이 맞는지, 정리 줄의 `알람:`이 `OK`인지 본다(`ALARM 남음`이면 콘솔에서 그 알람을 OK로 되돌린다) |
 | 리허설: `db` 계열 잡(`precheck-db`·`db-read`·`db-tick`·`cleanup-db`)이 Waiting에서 멈춤 | 환경 `dev`에 필수 승인자가 남아 있다. Settings → Environments → `dev`에서 승인자를 빼거나(12/15부터 승인 없음, D-59 개정) 그 자리에서 승인한다 |
 | 리허설: 단계 1이 20분 안에 끝나지 않음(`timeout`) | 시험 계정 C가 중앙에 연결돼 있지 않거나 EventForwarder·AlarmWriter가 꺼져 있다(7-4). 큐 태그 이벤트가 중앙 버스에 닿았는지 `alarmops-ingest-eventbridge` 로그를 본다. 이전 실행의 알람이 남아 있으면 사유가 `leftover`이다 |
 | 리허설: 단계 2가 FAIL(인시던트 없음) | 허용 목록에 시험 계정이 있는지(`bus-allowlist`, 7-4), 엔진 로그(`/aws/lambda/alarmops-alarm-engine`), 알람이 ALARM으로 유지됐는지(`aws-hold` 잡 로그와 알람 상태)를 순서대로 본다 |
