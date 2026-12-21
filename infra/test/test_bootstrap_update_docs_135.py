@@ -510,5 +510,54 @@ class ConfigVariablesRow(unittest.TestCase):
         self.assertNotIn("`central.yaml`의 Vercel OIDC 신뢰 정책", rows[0])
 
 
+
+class NoDiffLeftForH1(unittest.TestCase):
+    """PR #441 review: after the text diff was replaced, no step may still tell the reader to compare with `diff`."""
+    DIFF = re.compile(r"`diff`|diff하|diff로|와 diff|과 diff|diff\s+--strip|\bdiff\b(?!·)")
+
+    def test_step_10_and_its_stuck_rows_do_not_tell_to_use_diff(self):
+        texts = step10() + [r for r in stuck_table_rows() if "bootstrap 갱신" in r]
+        bad = [t[:60] for t in texts if self.DIFF.search(t) and "diff·echo" not in t]
+        self.assertEqual(bad, [])
+
+    def test_deploy_role_policy_5_does_not_tell_to_use_diff_and_names_trust_same(self):
+        m = re.search(r"^### 앵커 역할 3개의 신뢰 정책을 바꿀 때.*?(?=^### )", POLICY_DOC.read_text(encoding="utf-8"), re.M | re.S)
+        sec = m.group(0) if m else ""
+        after = [ln for ln in sec.splitlines() if "`after-`로 저장" in ln]
+        self.assertEqual(len(after), 1, "the after- line of the update section")
+        self.assertNotRegex(after[0], r"diff")
+        self.assertIn("trust-same", after[0])
+        sub = [ln for ln in sec.splitlines() if ln.startswith("3. 갱신은") and "`drift`" in ln]
+        self.assertTrue(sub and all("trust-same" in ln for ln in sub), "the list of sub-commands")
+
+    def test_the_places_name_trust_same(self):
+        lines = lines_of(GOLIVE)
+        for needle in ("H1 저장본과 `get-role`의 신뢰 정책", "12단계 H4(실행 뒤 확인, 조회만)", "롤백이 VercelConsole 신뢰를 이전 템플릿 값",
+                       "bootstrap 갱신 (d) 실행 뒤 롤백이 있었거나"):
+            hit = [ln for ln in lines if needle in ln]
+            self.assertEqual(len(hit), 1, needle)
+            self.assertIn("trust-same", hit[0], needle)
+
+    def test_rollback_recovery_has_a_trust_same_command_with_output_blocked(self):
+        cmds = [c for c in commands10() if "trust-same" in c and "after-$n-trust.json" not in c and "now-$n" not in c]
+        self.assertTrue(any("get-role" in c or "AlarmOpsCentral-VercelConsole" in c for c in cmds + step10()))
+        txt = "\n".join(step10())
+        self.assertRegex(txt, r'trust-same --expected "h1-AlarmOpsCentral-VercelConsole-trust\.json" --actual "[^"]+"[^\n]*>/dev/null[^\n]*\|\| echo "STOP: ')
+
+    def test_drift_row_text_and_how_to_get_latest_main(self):
+        rows = stuck_table_rows()
+        r = [x for x in rows if "difference outside /Policies/0/PolicyDocument" in x][0]
+        self.assertIn("이전 main의 도구", r)
+        self.assertNotIn("이 PR 이전", r)
+        self.assertIn("git pull", r)
+        t = [x for x in rows if "trust-same" in x][0]
+        self.assertIn("git pull", t)
+
+    def test_step_10_drift_line_says_the_tool_decides_the_whole_document_form(self):
+        txt = "\n".join(step10())
+        self.assertIn("정책 문서 전체", txt)
+        self.assertIn("`drift`", txt)
+        self.assertNotIn("`ExpectedValue`가 `-??????`로 끝나고", txt)
+
 if __name__ == "__main__":
     unittest.main()

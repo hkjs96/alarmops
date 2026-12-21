@@ -966,5 +966,83 @@ class TrustSame(Base):
         self.assertEqual(self.run_tool("trust-same", "--expected", "x").returncode, 2)
 
 
+
+# ---------------------------------------- PR #441 review: the one allowed leaf must be a Statement Resource; trust-same needs a real policy
+
+class DriftLeafPlace(Base):
+    def go(self, doc):
+        return self.run_tool("drift", "--drifts", self.write("d.json", doc), "--status", self.write("s.json", good_status()))
+
+    def test_the_suffix_shape_in_principal_condition_or_action_fails_in_the_whole_document_form(self):
+        wild, real = SECRET_ARN + "-??????", SECRET_ARN + "-AbC123"
+        for place in ("Principal", "Condition", "Action"):
+            with self.subTest(place=place):
+                def put(v):
+                    def f(d):
+                        d["Statement"][1].pop("Action")
+                        d["Statement"][1][place] = {"AWS": v} if place != "Action" else [v]
+                    return f
+                e = policy_doc(real, put(wild))
+                a = policy_doc(real, put(real))
+                cp = self.go(whole_drifts(whole(expected=json.dumps(e), actual=json.dumps(a))))
+                self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+
+    def test_a_resource_string_and_a_resource_list_element_both_pass(self):
+        e = policy_doc(None, lambda d: d["Statement"][0].update(Resource=SECRET_ARN + "-??????"))
+        a = policy_doc(None, lambda d: d["Statement"][0].update(Resource=SECRET_ARN + "-AbC123"))
+        cp = self.go(whole_drifts(whole(expected=json.dumps(e), actual=json.dumps(a))))
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_the_suffix_shape_outside_a_resource_fails_in_the_subpath_form(self):
+        for path in ("/Policies/0/PolicyDocument/Statement/0/Principal/AWS", "/Policies/0/PolicyDocument/Statement/0/Condition/StringEquals/k",
+                     "/Policies/0/PolicyDocument/Statement/0/Action/0", "/Policies/0/PolicyDocument/Statement/0/NotResource",
+                     "/Policies/0/PolicyDocument/Statement/x/Resource", "/Policies/0/PolicyDocument/Statement/0/Resource/0/x",
+                     "/Policies/0/PolicyDocument/Version"):
+            with self.subTest(path=path):
+                d = good_drifts()
+                d["StackResourceDrifts"][0]["PropertyDifferences"] = [pdiff(path)]
+                self.assertEqual(self.go(d).returncode, 1)
+
+    def test_resource_list_element_path_passes_in_the_subpath_form(self):
+        d = good_drifts()
+        d["StackResourceDrifts"][0]["PropertyDifferences"] = [pdiff("/Policies/0/PolicyDocument/Statement/2/Resource/0")]
+        self.assertEqual(self.go(d).returncode, 0)
+
+    def test_a_dot_dot_segment_fails(self):
+        for path in ("/Policies/0/PolicyDocument/../PolicyName", "/Policies/0/PolicyDocument/Statement/0/../1/Resource",
+                     "/Policies/0/PolicyDocument/Statement/0/Resource/.."):
+            with self.subTest(path=path):
+                d = good_drifts()
+                d["StackResourceDrifts"][0]["PropertyDifferences"] = [pdiff(path)]
+                self.assertEqual(self.go(d).returncode, 1)
+
+
+class TrustSameNeedsAPolicy(Base):
+    def run_ts(self, exp, act):
+        return self.run_tool("trust-same", "--expected", self.write("e.json", exp), "--actual", self.write("a.json", act))
+
+    def test_two_empty_objects_fail(self):
+        self.assertEqual(self.run_ts({}, {}).returncode, 1)
+
+    def test_two_objects_without_statement_fail(self):
+        self.assertEqual(self.run_ts({"Version": "2012-10-17"}, {"Version": "2012-10-17"}).returncode, 1)
+
+    def test_an_empty_statement_list_fails(self):
+        d = {"Version": "2012-10-17", "Statement": []}
+        self.assertEqual(self.run_ts(d, d).returncode, 1)
+
+    def test_a_statement_that_is_not_a_list_fails(self):
+        d = {"Version": "2012-10-17", "Statement": {"Effect": "Allow"}}
+        self.assertEqual(self.run_ts(d, d).returncode, 1)
+
+    def test_no_version_fails(self):
+        d = {"Statement": [{"Effect": "Allow"}]}
+        self.assertEqual(self.run_ts(d, d).returncode, 1)
+
+    def test_a_real_policy_equal_to_itself_still_passes(self):
+        d = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow"}]}
+        self.assertEqual(self.run_ts(d, d).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
