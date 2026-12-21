@@ -147,7 +147,9 @@ test('markdown inside an area follows the area rule', () => {
   assert.deepEqual(on(run(['services/alarm-engine/README.md'])), ['engine', 'infra']);
   // [기존 기대 변경 #455] README.md inside an area also runs infra (the repo-wide .md scans of infra/test); the e2e values are unchanged
   assert.deepEqual(on(run(['apps/console/README.md'])), ['e2e', 'e2e_live', 'infra', 'test']);
+  // [기존 기대 변경 #455] was ['engine']: + infra (the repo-wide docs scans of infra/test, C cases below)
   assert.deepEqual(on(run(['docs/specs/alarm-rules.md'])), ['engine', 'infra']);
+  // [기존 기대 변경 #455] was ['e2e', 'e2e_live', 'engine', 'test']: + db, infra (packages/api rule, B cases; *.command.json fixture rule below)
   assert.deepEqual(on(run(['packages/api/test/fixtures/offboard-account.command.json'])), ['db', 'e2e', 'e2e_live', 'engine', 'infra', 'test']);
   assert.deepEqual(on(run(['tools/vercel-cli/package-lock.json'])), ['infra']);
 });
