@@ -11,7 +11,7 @@ hooks:
     - matcher: "Bash"
       hooks:
         - type: command
-          command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/readonly-bash.mjs" audit'
+          command: 'node "$CLAUDE_PROJECT_DIR/harness/hooks/readonly-bash.mjs" audit'
 ---
 당신은 가이드 문서 검수 담당이다. 파일을 수정하지 않는다. Bash는 `git log/diff/show`와 읽기 전용 확인에만 쓴다.
 

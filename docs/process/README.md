@@ -6,7 +6,7 @@
 |---|---|
 | `.claude/agents/verifier.md` | 5단계 기능 검증. **보류**(D-60 v4: 실행 결과 검증은 개발 환경 종단 리허설로) |
 | `.claude/agents/pr-auditor.md` | 6단계 PR 감사. 기준↔테스트↔CI↔증거 대조 |
-| `.claude/hooks/readonly-bash.mjs` | 두 에이전트의 Bash를 읽기·실행 명령으로 제한(`audit`/`verify`) |
+| `harness/hooks/readonly-bash.mjs` | 두 에이전트의 Bash를 읽기·실행 명령으로 제한(`audit`/`verify`) |
 | `.claude/workflows/dev-process.js` | 1~6단계 워크플로. **보류**(D-60 v4) |
 
 워크플로는 전체 단계가 필요한 PR(권한·IAM·DB·워크플로·새 기능)에만 쓴다.

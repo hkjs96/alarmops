@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, copyFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -342,11 +342,13 @@ test('guard: whoami diagnostic shows agent_type', () => {
   assert.match(hub.err, /agent_type=\(none\)/);
 });
 
-test('apply.sh copies the read-only hook and the mutate tool', () => {
-  const files = readFileSync(join(HOOKS, '..', 'apply.sh'), 'utf8').match(/^FILES="([^"]*)"/m)[1].split(/\s+/);
-  for (const f of ['hooks/guard.mjs', 'hooks/readonly-bash.mjs', 'tools/mutate.mjs', 'agents/security.md', 'agents/docs-auditor.md', 'agents/pr-auditor.md']) {
-    assert.ok(files.includes(f), f);
-  }
+test('runtime harness paths reject edits but allow review', () => {
+  denied(guardTool('Edit', '/repo/harness/hooks/guard.mjs'));
+  denied(guardTool('Write', 'C:\\repo\\HARNESS\\tools\\mutate.mjs'));
+  denied(guardTool('MultiEdit', 'harness/temp/../hooks/readonly-bash.mjs'));
+  denied(run('guard.mjs', [], { tool_name: 'NotebookEdit', tool_input: { notebook_path: 'harness/hooks/guard.mjs' } }));
+  ok(guardTool('Read', 'harness/tools/mutate.mjs'));
+  ok(guardTool('Edit', 'harness/test/layout.test.mjs'));
 });
 
 

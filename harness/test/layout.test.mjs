@@ -1,25 +1,36 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-test('Claude agent and skill identifiers still resolve from the checkout', () => {
-  for (const dir of ['agents', 'skills']) {
-    for (const item of readdirSync(root + '.claude/' + dir)) {
-      const name = item.replace(/\.md$/, '');
-      const path = dir === 'agents' ? item : item + '/SKILL.md';
-      const text = readFileSync(root + '.claude/' + dir + '/' + path, 'utf8');
-      assert.equal(text.split(/\r?\n/)[1], 'name: ' + name);
-    }
+const read = path => readFileSync(root + path, 'utf8');
+const settings = JSON.parse(read('.claude/settings.json'));
+
+test('Claude definitions and harness executables have one owner each', () => {
+  const agents = ['backend','console','docs-auditor','infra','pr-auditor','qa-ux','security','verifier'];
+  for (const name of [...agents, 'persona-check', 'spec-check']) {
+    const path = agents.includes(name) ? 'agents/' + name + '.md' : 'skills/' + name + '/SKILL.md';
+    assert.equal(read('.claude/' + path).split(/\r?\n/)[1], 'name: ' + name);
+    assert.equal(existsSync(root + 'harness/' + path), false);
+  }
+  assert.ok(read('.claude/workflows/dev-process.js').includes('dev-process'));
+  assert.ok(!existsSync(root + 'harness/workflows/dev-process.js'));
+  for (const file of ['hooks/guard.mjs','hooks/readonly-bash.mjs','tools/mutate.mjs']) {
+    assert.ok(existsSync(root + 'harness/' + file));
+    assert.ok(!existsSync(root + '.claude/' + file));
   }
 });
 
-test('the configured Claude runtime guard allows status and blocks main pushes and hook edits', () => {
-  const settings = JSON.parse(readFileSync(root + '.claude/settings.json', 'utf8'));
-  const guard = '.claude/hooks/guard.mjs';
-  assert.ok(settings.hooks.PreToolUse.some(rule => rule.hooks.some(h => h.command?.includes(guard))));
+test('configured project and agent hooks resolve without copying files', () => {
+  const guard = 'harness/hooks/guard.mjs';
+  assert.ok(settings.hooks.PreToolUse.some(r => r.hooks.some(h => h.command === 'node "$CLAUDE_PROJECT_DIR/' + guard + '"')));
+  for (const area of ['.claude','harness/hooks','harness/tools'])
+    for (const op of ['Edit','Write']) assert.ok(settings.permissions.deny.includes(op + '(./' + area + '/**)'));
+  for (const [agent, profile] of [['pr-auditor','mutate'],['verifier','verify']])
+    assert.ok(read('.claude/agents/' + agent + '.md').includes('node "$CLAUDE_PROJECT_DIR/harness/hooks/readonly-bash.mjs" ' + profile));
+  assert.ok(read('.claude/agents/pr-auditor.md').includes('harness/tools/mutate.mjs'));
   for (const [tool_name, tool_input, status] of [
     ['Bash', { command: 'git status' }, 0],
     ['Bash', { command: 'git push origin main' }, 2],
@@ -30,15 +41,4 @@ test('the configured Claude runtime guard allows status and blocks main pushes a
     });
     assert.equal(result.status, status);
   }
-});
-test('all managed Claude components are listed and match the runtime', () => {
-  const files = readFileSync(root + 'harness/apply.sh', 'utf8').match(/^FILES="([^"]+)"$/m)[1].split(' ');
-  const components = ['agents', 'hooks', 'tools', 'skills', 'workflows'];
-  for (const dir of ['harness', '.claude']) {
-    const actual = components.flatMap(part => readdirSync(root + dir + '/' + part, { recursive: true, withFileTypes: true })
-      .filter(entry => entry.isFile()).map(entry => (entry.parentPath + '/' + entry.name)
-        .replaceAll('\\', '/').split('/' + dir + '/').at(-1)));
-    assert.deepEqual(actual.sort(), [...files].sort());
-  }
-  execFileSync(process.execPath, ['harness/setup/check.mjs'], { cwd: root });
 });

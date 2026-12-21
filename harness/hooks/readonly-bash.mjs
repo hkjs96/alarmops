@@ -1,8 +1,8 @@
 // PreToolUse check for read-only reviewer subagents. D-60, #294.
 // Called by guard.mjs with the subagent's profile (agent_type → profile), or from agent frontmatter where that runs:
-//   node "$CLAUDE_PROJECT_DIR/.claude/hooks/readonly-bash.mjs" <profile>
+//   node "$CLAUDE_PROJECT_DIR/harness/hooks/readonly-bash.mjs" <profile>
 //   audit   read-only git and plain inspection (security, docs-auditor)
-//   mutate  audit + exactly `node <project>/.claude/tools/mutate.mjs '<json>'` (pr-auditor)
+//   mutate  audit + exactly `node <project>/harness/tools/mutate.mjs '<json>'` (pr-auditor)
 //   verify  install, build, test and local run commands (verifier). node/npm run arbitrary code, so this profile only
 //           refuses the obvious write commands; it does not guarantee "no writes".
 // Exit 2 blocks the call; stderr is shown to the agent. Anything not recognised is blocked (fail-closed).

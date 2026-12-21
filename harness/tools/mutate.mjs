@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // pr-auditor의 구현 전 red 확인(대조 6)과 변형 검사(대조 7)를 고정된 방법으로만 돌린다 (#294).
-//   node <project>/.claude/tools/mutate.mjs '<json spec>'
+//   node <project>/harness/tools/mutate.mjs '<json spec>'
 //   spec: { "sha": "<40자 커밋>", "test": ["npm","test","-w","packages/api","--","src/x.test.ts"],
 //           "mutants": [{ "file": "packages/api/src/x.ts", "from": "a >= b", "to": "a > b" }], "install": true }
 // 임시 폴더에 그 커밋의 worktree를 만들고(메인 작업 트리는 건드리지 않음), npm ci → 기준 실행 → 변형마다 한 곳을
@@ -144,6 +144,7 @@ export function runSpec(repo, spec) {
     ['config', join(commonDir, 'config')],
     ['hooks', join(commonDir, 'hooks')],
     ...CLAUDE_GUARDED.map((n) => ['claude', join(repo, '.claude', n)]),
+    ...['hooks', 'tools'].map((n) => ['harness', join(repo, 'harness', n)]),
   ].map(([tag, p]) => ({ tag, p, want: snap(p) }));
   // settings.local.json은 허브가 실행 중에 바꿀 수 있어 되돌리지 않고, 바뀌면 알리기만 한다(pr-auditor가 확인).
   const localPath = join(repo, '.claude', 'settings.local.json');

@@ -3,6 +3,7 @@
 // 종료 코드 2 = 차단(stderr가 Claude에게 전달됨), 0 = 허용.
 // 입력을 해석하지 못하면 통과시키지 않고 차단한다(fail-closed).
 import { spawnSync } from "node:child_process";
+import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // 읽기 전용 서브에이전트 (#294): 에이전트 파일의 frontmatter hook은 클라우드 세션에서 돌지 않았다(#298 댓글).
@@ -220,10 +221,12 @@ process.stdin.on("end", () => {
   }
 
   if (["Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Grep", "Glob"].includes(tool)) {
-    const p = String(input.file_path || input.path || input.pattern || input.glob || "").replace(/\\/g, "/");
+    const p = String(input.file_path || input.notebook_path || input.path || input.pattern || input.glob || "").replace(/\\/g, "/");
     if (/(^|\/)\.env(\.[^/]*)?$/.test(p) && !p.endsWith(".env.example")) block("환경변수 파일 접근 금지(.env.example만 허용).");
     if (/\.aws\/(credentials|sso\/cache)|id_rsa|\.pem$|\.pfx$/.test(p)) block("자격증명·키 파일 접근 금지.");
-    if (/(^|\/)\.claude\/(settings[^/]*\.json|hooks\/|tools\/|agents\/)/.test(p) && ["Edit", "Write", "MultiEdit"].includes(tool)) block("가드 설정은 사람이 직접 고칩니다.");
+    const protectedPath = /(^|\/)(\.claude\/(settings[^/]*\.json|hooks|tools|agents|skills|workflows)|harness\/(hooks|tools))(\/|$)/i;
+    if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool) &&
+        (protectedPath.test(p) || protectedPath.test(posix.normalize(p)))) block("가드 설정은 사람이 직접 고칩니다.");
   }
 
   process.exit(0);

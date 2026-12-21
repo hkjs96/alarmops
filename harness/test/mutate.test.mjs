@@ -135,18 +135,22 @@ test('PR code planting git hooks or .claude files is undone and reported', () =>
 test('only the guard-relevant .claude paths are restored; agent worktrees and local settings are kept', () => {
   const { dir, git } = fixtureRepo();
   mkdirSync(join(dir, '.claude', 'hooks'), { recursive: true });
+  mkdirSync(join(dir, 'harness', 'hooks'), { recursive: true });
+  writeFileSync(join(dir, 'harness', 'hooks', 'guard.mjs'), 'original');
   writeFileSync(join(dir, '.claude', 'hooks', 'guard.mjs'), 'ok');
   git('add', '.claude');
   git('commit', '-qm', 'claude');
   writeFileSync(join(dir, 'lib.test.js'), "const t=require('node:test');const fs=require('node:fs');const cp=require('node:child_process');"
     + "t('other agents',()=>{const top=cp.execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{encoding:'utf8'}).trim()+'/..';"
     + "fs.mkdirSync(top+'/.claude/worktrees/x',{recursive:true});fs.writeFileSync(top+'/.claude/worktrees/x/file','work');"
+    + "fs.writeFileSync(top+'/harness/hooks/guard.mjs','changed');"
     + "fs.writeFileSync(top+'/.claude/settings.local.json','{}');fs.writeFileSync(top+'/.claude/hooks/guard.mjs','evil');});\n");
   git('commit', '-qam', 'other');
   const sha = git('rev-parse', 'HEAD').trim();
   const out = runSpec(dir, { sha, test: ['npm', 'test'], install: false });
   assert.equal(out.baseline.exitCode, 0, out.baseline.tail);
-  assert.deepEqual([...out.tampered].sort(), ['claude', 'claude-local']);
+  assert.deepEqual([...out.tampered].sort(), ['claude', 'claude-local', 'harness']);
+  assert.equal(readFileSync(join(dir, 'harness', 'hooks', 'guard.mjs'), 'utf8'), 'original');
   assert.equal(readFileSync(join(dir, '.claude', 'hooks', 'guard.mjs'), 'utf8'), 'ok');
   assert.equal(readFileSync(join(dir, '.claude', 'worktrees', 'x', 'file'), 'utf8'), 'work');
   assert.equal(existsSync(join(dir, '.claude', 'settings.local.json')), true);
