@@ -1516,7 +1516,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 시험 결과가 "…the channel ID is not valid…" | 채널 ID가 틀렸거나 **봇이 그 채널에 초대되지 않았다**(Slack이 같은 오류로 답한다). 5-2의 4번 `/invite` 뒤 1분 기다려 다시 시험한다 |
 | People의 "Find in Slack" 결과·감사 `contact.slack_link_failed`의 reason이 `missing_scope` | 봇 토큰에 `users:read.email` 등이 없다(범위를 더하기 전에 설치한 토큰). 5-2에서 범위를 더하고 재설치한 뒤 토큰이 바뀌었으면 3번을 다시 한다 |
 | 시험 결과가 "…Slack refused it…" | 그 밖의 거부. 채널 ID와 봇 초대(5-2의 4번)를 확인하고, 계속되면 허브에 시각을 알린다 |
-| deploy-console 로그에 `::error::console-config <KEY> config-var-only-key` | 사람 입력 4키(`CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`)를 `config/dev.json`의 `values`에 넣었다. `pending`으로 되돌리는 PR을 병합하고 Vercel에 직접 넣는다 |
+| deploy-console 로그에 `::error::console-config <KEY> config-var-only-key` | 사람 입력 4키(`CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS`)를 `config/dev.json`의 `values`에 넣었다. `pending`으로 되돌리는 PR을 병합하고, 값은 Vercel 프로젝트 변수에 직접 넣는다(회사 도메인·SES 주소는 비밀처럼 저장소에 쓰지 않는다) |
 | deploy-console 로그에 `console-config <KEY> existing-secret-type` | Vercel에서 그 변수가 Sensitive·Secret 종류다. 변수를 지우고 config가 새로 만들게 하거나 Config로 직접 만든다(SETUP-VERCEL 막혔을 때 표) |
 | deploy-console 로그에 `console-config <KEY> shared-target` 또는 `duplicate-entry` | 변수가 Production 외 환경에도 걸려 있거나 같은 이름이 둘 이상이다. Production만 대상인 항목 하나로 다시 만든다 |
 | deploy-console 로그에 `console-config <KEY> mismatch` 또는 `api-error`, 또는 쓰기가 일부만 되고 멈춤 | 지금 production 배포는 그대로다. 다음 deploy-console 실행이 같은 값을 다시 써서 맞춘다. Actions → deploy-console → Run workflow(main)로 바로 다시 실행한다. 그 사이 Vercel 화면 Redeploy는 하지 않는다. 계속되면 허브에 알린다. `AWS_PARTITION`을 Vercel이 예약 이름으로 거부했으면 `pending`·`off`로 둔다 |

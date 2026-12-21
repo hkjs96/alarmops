@@ -140,7 +140,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `off` | production 항목이 있으면 지운다 | `source=off removed` 또는 `source=off absent` |
 
 - **워크플로가 이 다섯 키를 덮어쓴다.** 사람이 Vercel에서 `values` 키를 바꿔도 다음 배포가 config 값으로 되돌린다. 바꾸려면 config PR을 낸다. `off`로 지운 키는 삭제된 채 남는다. 다시 쓰려면 사람이 Vercel에 넣거나 config에 `values`로 넣는다.
-- **사람 입력 4키(`CONSOLE_ORIGIN`, `SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`)는 Vercel 프로젝트 변수에만 둔다(사용자 결정 12/21).** 워크플로는 이 값을 읽지도 덮어쓰지도 않는다. `values`에 있으면 쓰기 전에 `config-var-only-key`로 실패한다. `pending`·`off`에 있으면 무시한다.
+- **사람 입력 4키(`CONSOLE_ORIGIN`, `SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`)는 Vercel 프로젝트 변수에만 둔다(사용자 결정 12/21).** 워크플로는 이 값을 읽지도 덮어쓰지도 않는다. `values`에 있으면 쓰기 전에 `config-var-only-key`로 실패한다(회사 도메인·SES 주소는 비밀처럼 저장소에 쓰지 않는다). `pending`·`off`에 있으면 무시한다.
 - 모든 판정을 끝낸 뒤에만 쓴다. 어느 쓰기가 실패하면 그 자리에서 멈춘다(재시도 없음). 쓰기가 일부만 된 채 실패해도 지금 production 배포는 그대로이고, 다음 실행(다음 `workflow_run` gate는 마지막 성공 배포 뒤의 변경을 다시 본다, 또는 수동 `workflow_dispatch`)이 같은 값을 다시 써서 맞춘다(같은 값을 다시 써도 안전하다). 그 사이 Vercel 대시보드에서 Redeploy하면 반쯤 반영된 값으로 빌드될 수 있다(미리 빌드한 배포는 원래 Redeploy가 안 된다, SETUP-VERCEL 막혔을 때 표).
 - Vercel 변수 변경은 이 실행의 pull·build·deploy부터 적용된다. 이미 떠 있는 배포는 바뀌지 않는다.
 - 자동 되돌리기(promote)는 **배포만** 이전 것으로 되돌린다. 프로젝트 변수는 새 config 값으로 남는다. 잘못된 값이었으면 되돌리는 config PR을 병합한다.
