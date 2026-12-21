@@ -14,6 +14,7 @@ name: ci
 #   db/sql/**                                      the line above + infra (infra tests read roles.sql)
 #   infra/aws/**, infra/customer-stack/**         engine, infra (engine tests read central*.yaml and the customer template)
 #   infra/** (rest)                                infra
+#   tools/poc/**                                   infra (offline diagnostics tests)
 #   .github/scripts/** (see the exception rows below)   unclassified or not listed files: infra, db
 #     infra only (DB-free scripts, runs their tests in the infra job only): bus-allowlist, bus-policy, console deploy helpers, preflight-aws/vars,
 #       check-config, central-params, warn-*, rehearsal/{aws,lib,summary}, the .py and .sh helpers, ...
@@ -261,6 +262,8 @@ jobs:
       # Harness hooks (guard, readonly-bash, mutate) kept in tools/claude-next until a person copies them to .claude/ with apply.sh (#394).
       - name: Harness hook tests (tools/claude-next)
         run: node --test tools/claude-next/test/*.test.mjs
+      - name: PoC diagnostics tests (offline)
+        run: node --test tools/poc/*.test.mjs
 
   e2e:
     needs: changes

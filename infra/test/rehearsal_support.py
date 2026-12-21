@@ -124,9 +124,24 @@ class Sandbox:
         kw = {}
         if os.name == "posix":   # preexec_fn is POSIX-only; os.umask exists on Windows too, so do not test for it
             kw["preexec_fn"] = lambda: os.umask(0)   # a 600 log must come from the script, not the umask
-        cp = subprocess.run(["bash", str(SCRIPTS / script), *args], env=self.env(extra_env, external_id),
+        env = self.env(extra_env, external_id)
+        bash = "bash"
+        if os.name == "nt":
+            # Windows may resolve bare bash to WSL, which cannot use this fake AWS PATH.
+            git = shutil.which("git.exe")
+            if not git:
+                raise RuntimeError("Git for Windows is required for rehearsal tests")
+            bash = str(Path(git).resolve().parents[1] / "bin" / "bash.exe")
+            env["SystemRoot"] = os.environ["SystemRoot"]
+            env["MSYS2_ARG_CONV_EXCL"] = "*"
+            env["PATH"] = os.pathsep.join([str(self.bin), str(Path(sys.executable).parent),
+                                           str(Path(bash).parents[1] / "usr" / "bin"),
+                                           str(Path(env["SystemRoot"]) / "System32")])
+            for key in ("TMPDIR", "HOME", "REHEARSAL_ACCOUNTS_FILE", "REHEARSAL_LOG_DIR"):
+                env[key] = env[key].replace("\\", "/")
+        cp = subprocess.run([bash, (SCRIPTS / script).as_posix(), *args], env=env,
                             stdin=subprocess.DEVNULL if stdin_text is None else None,
-                            input=stdin_text, capture_output=True, text=True, timeout=120,
+                            input=stdin_text, capture_output=True, text=True, encoding="utf-8", timeout=120,
                             cwd=str(self.dir), **kw)
         return Result(cp)
 
