@@ -130,15 +130,17 @@ const DELETION_LABEL = { CONFIRMED: '확인', PENDING: '대기' };
 const UNKNOWN = '확인 못 함';
 
 function mergeStep(id, entries, jobResults) {
-  // A job of this step that failed or was cancelled makes the step FAIL even when another job reported PASS, and a job that
-  // says success but left no result for this step is missing (#443 security R1).
-  const jobs = STEP_JOBS[id];
+  // A job of this step that left no result for it: failed or cancelled → FAIL 'job', success → FAIL 'missing', even when the
+  // other job of the step reported PASS (#443 security R1). A job that did report this step is trusted for it: db-read reports
+  // steps 2-4 and fails when any of them fails, which must not turn its own PASS/SKIP of the other steps into FAIL (re-review 3b).
   // A FAIL the step reported itself keeps its own code (it carries the right next action).
+  const jobs = STEP_JOBS[id];
   if (entries.length > 0 && !entries.some((e) => e.status === 'FAIL')) {
-    if (jobs.some((j) => jobResults?.[j] === 'failure' || jobResults?.[j] === 'cancelled')) {
+    const silent = jobs.filter((j) => !entries.some((e) => e.job === j));
+    if (silent.some((j) => jobResults?.[j] === 'failure' || jobResults?.[j] === 'cancelled')) {
       return { status: 'FAIL', sec: Math.max(...entries.map((e) => e.sec)), code: 'job' };
     }
-    if (jobs.some((j) => jobResults?.[j] === 'success' && !entries.some((e) => e.job === j))) {
+    if (silent.some((j) => jobResults?.[j] === 'success')) {
       return { status: 'FAIL', sec: Math.max(...entries.map((e) => e.sec)), code: 'missing' };
     }
   }
@@ -172,12 +174,15 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
   let alarm;
   let queue;
   let deletion;
+  let tickPaused;
   for (const r of Array.isArray(results) ? results : []) {
     for (const s of Array.isArray(r?.steps) ? r.steps : []) {
       if (!Number.isInteger(s?.id) || !byStep.has(s.id) || !STATUSES.has(s.status)) continue;
       const sec = Number.isFinite(s.sec) && s.sec >= 0 ? Math.min(Math.round(s.sec), 86_400) : 0;
       byStep.get(s.id).push({ status: s.status, sec, code: cleanCode(s.code), channels: cleanChannels(s.channels), job: typeof r.job === 'string' ? r.job : undefined });
     }
+    // db-tick says whether it ever sent the pause (boolean only); read for the "not touched" line below.
+    if (r?.job === 'db-tick' && typeof r.paused === 'boolean') tickPaused = r.paused;
     const c = r?.cleanup;
     if (c && typeof c === 'object') {
       if (typeof c.tick === 'string') tick = c.tick;
@@ -186,8 +191,11 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
       if (typeof c.alarmDeletion === 'string') deletion = c.alarmDeletion;
     }
   }
-  // The run never reached the tick step, so the cleanup did not touch the tick either (#443 security R2).
-  if (tick === undefined && jobResults?.['db-tick'] === 'skipped' && (jobResults?.['cleanup-db'] ?? 'skipped') === 'skipped') tick = 'UNTOUCHED';
+  // The cleanup did not touch the tick: the run never reached the tick step (#443 security R2), or step 5 ended without ever
+  // sending the pause (guard SKIP, db-tick success with paused false, re-review 3a). Never assumed without that value.
+  const cleanupSkipped = (jobResults?.['cleanup-db'] ?? 'skipped') === 'skipped';
+  const neverPaused = jobResults?.['db-tick'] === 'skipped' || (jobResults?.['db-tick'] === 'success' && tickPaused === false);
+  if (tick === undefined && cleanupSkipped && neverPaused) tick = 'UNTOUCHED';
   const rows = [];
   const count = { PASS: 0, SKIP: 0, FAIL: 0 };
   for (const id of [0, 1, 2, 3, 4, 5]) {
