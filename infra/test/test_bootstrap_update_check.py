@@ -833,5 +833,138 @@ class ParamsStackNames(ParamsBase):
         self.assert_fail(self.run_params(b, c))
 
 
+
+# ---------------------------------------- 12/21 first real run: PropertyPath is the whole document, values are JSON strings
+
+def policy_doc(secret_resource=None, extra=None):
+    """A policy document shaped like the real one (the secret ARN is the only place with a random suffix)."""
+    doc = {"Version": "2012-10-17", "Statement": [
+        {"Sid": "ReadSecret", "Effect": "Allow", "Action": ["secretsmanager:GetSecretValue"],
+         "Resource": [secret_resource or SECRET_ARN + "-??????"]},
+        {"Sid": "Logs", "Effect": "Allow", "Action": ["logs:PutLogEvents", "logs:CreateLogStream"],
+         "Resource": f"arn:aws:logs:ap-northeast-2:{ACCT}:log-group:/alarmops/*"}]}
+    if extra:
+        extra(doc)
+    return doc
+
+
+def whole(expected=None, actual=None, path="/Policies/0/PolicyDocument"):
+    """One PropertyDifferences entry as describe-stack-resource-drifts prints it: whole-document path, JSON strings."""
+    e = expected if expected is not None else json.dumps(policy_doc())
+    a = actual if actual is not None else json.dumps(policy_doc(SECRET_ARN + "-AbC123"))
+    return {"PropertyPath": path, "ExpectedValue": e, "ActualValue": a, "DifferenceType": "NOT_EQUAL"}
+
+
+def whole_drifts(diff0=None, diff1=None) -> dict:
+    return {"StackResourceDrifts": [res("CentralRole", "MODIFIED", diff0 or whole()),
+                                    res("VercelConsoleRole", "MODIFIED", diff1 or whole())]}
+
+
+class DriftWholeDocument(Base):
+    def go(self, doc):
+        return self.run_tool("drift", "--drifts", self.write("d.json", doc), "--status", self.write("s.json", good_status()))
+
+    def bad(self, diff, msg_has=None):
+        cp = self.go(whole_drifts(diff))
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+        self.assertIn("FAIL", cp.stdout)
+        return cp
+
+    def test_whole_document_path_with_only_the_secret_suffix_passes(self):
+        cp = self.go(whole_drifts())
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_the_old_subpath_form_still_passes(self):
+        self.assertEqual(self.go(good_drifts()).returncode, 0)
+
+    def test_a_second_differing_leaf_fails(self):
+        a = policy_doc(SECRET_ARN + "-AbC123", lambda d: d["Statement"][1].update(Sid="Other"))
+        self.bad(whole(actual=json.dumps(a)))
+
+    def test_one_action_differs_fails(self):
+        a = policy_doc(SECRET_ARN + "-AbC123", lambda d: d["Statement"][1].update(Action=["logs:PutLogEvents", "logs:DeleteLogGroup"]))
+        self.bad(whole(actual=json.dumps(a)))
+
+    def test_an_added_or_removed_key_fails(self):
+        a = policy_doc(SECRET_ARN + "-AbC123", lambda d: d["Statement"][1].update(Condition={"Bool": {"x": "true"}}))
+        self.bad(whole(actual=json.dumps(a)))
+        e = policy_doc(None, lambda d: d["Statement"][1].update(Condition={"Bool": {"x": "true"}}))
+        self.bad(whole(expected=json.dumps(e)))
+
+    def test_a_list_of_another_length_fails(self):
+        a = policy_doc(SECRET_ARN + "-AbC123", lambda d: d["Statement"][1].update(Action=["logs:PutLogEvents"]))
+        self.bad(whole(actual=json.dumps(a)))
+
+    def test_a_five_character_suffix_fails(self):
+        self.bad(whole(actual=json.dumps(policy_doc(SECRET_ARN + "-AbC12"))))
+
+    def test_another_secret_name_fails(self):
+        self.bad(whole(actual=json.dumps(policy_doc(SECRET_ARN + "x-AbC123"))))
+
+    def test_actual_that_is_not_json_fails(self):
+        self.bad(whole(actual="{not json"))
+        self.bad(whole(expected="{not json"))
+
+    def test_identical_documents_fail(self):
+        self.bad(whole(actual=json.dumps(policy_doc())))
+
+    def test_a_non_string_leaf_difference_fails(self):
+        e = policy_doc(None, lambda d: d["Statement"][1].update(N=1))
+        a = policy_doc(SECRET_ARN + "-AbC123", lambda d: d["Statement"][1].update(N=2))
+        self.bad(whole(expected=json.dumps(e), actual=json.dumps(a)))
+
+    def test_the_whole_path_of_another_property_still_fails(self):
+        self.bad(whole(path="/AssumeRolePolicyDocument"))
+        self.bad(whole(path="/Policies/1/PolicyDocument"))
+
+    def test_the_other_rules_still_apply_to_the_whole_path(self):
+        d = whole_drifts()
+        d["StackResourceDrifts"][0]["StackResourceDriftStatus"] = "DELETED"
+        self.assertEqual(self.go(d).returncode, 1)
+        d = whole_drifts()
+        d["StackResourceDrifts"].append(res("RemediatorCallerRole", "MODIFIED", whole()))
+        self.assertEqual(self.go(d).returncode, 1)
+        d = whole_drifts()
+        d["StackResourceDrifts"][1]["PropertyDifferences"].append(whole())
+        self.assertEqual(self.go(d).returncode, 1)
+
+
+class TrustSame(Base):
+    A = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Federated": "x"}, "Action": "sts:AssumeRoleWithWebIdentity",
+                                                  "Condition": {"StringEquals": {"k": ["a", "b"]}}}]}
+
+    def run_ts(self, exp, act):
+        return self.run_tool("trust-same", "--expected", self.write("e.json", exp), "--actual", self.write("a.json", act))
+
+    def test_key_order_and_whitespace_only_passes(self):
+        reordered = '{\n "Statement": [ {"Condition": {"StringEquals": {"k": ["a", "b"]}}, "Action": "sts:AssumeRoleWithWebIdentity",' \
+                    '"Principal": {"Federated": "x"}, "Effect": "Allow"} ],\r\n "Version": "2012-10-17"}'
+        cp = self.run_ts(json.dumps(self.A), reordered)
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertIn("same", cp.stdout)
+
+    def test_one_value_differs_fails(self):
+        b = copy.deepcopy(self.A)
+        b["Statement"][0]["Principal"]["Federated"] = "y"
+        cp = self.run_ts(json.dumps(self.A), json.dumps(b))
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("FAIL", cp.stdout)
+
+    def test_list_order_differs_fails(self):
+        b = copy.deepcopy(self.A)
+        b["Statement"][0]["Condition"]["StringEquals"]["k"] = ["b", "a"]
+        self.assertEqual(self.run_ts(json.dumps(self.A), json.dumps(b)).returncode, 1)
+
+    def test_unreadable_input_fails_without_printing_it(self):
+        cp = self.run_ts(json.dumps(self.A), "{leak.example")
+        self.assertEqual(cp.returncode, 1)
+        self.assertNotIn("leak.example", cp.stdout + cp.stderr)
+        cp = self.run_tool("trust-same", "--expected", self.tmp / "none.json", "--actual", self.tmp / "none2.json")
+        self.assertEqual(cp.returncode, 1)
+
+    def test_missing_arguments_are_exit_2(self):
+        self.assertEqual(self.run_tool("trust-same", "--expected", "x").returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

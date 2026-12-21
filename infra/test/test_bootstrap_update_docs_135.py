@@ -256,12 +256,32 @@ class GoLiveStep10ReviewRound2(unittest.TestCase):
             with self.subTest(command=c[:80]):
                 self.assertIn("--output json", c)
 
-    def test_every_diff_against_h1_shows_a_stop_line_on_mismatch(self):
-        diffs = [c for c in commands10() if "diff --strip-trailing-cr" in c]
-        self.assertGreaterEqual(len(diffs), 2)
-        for c in diffs:
+    # [기존 기대 변경] 12/21 첫 실행에서 텍스트 diff(`diff --strip-trailing-cr`)가 IAM이 다시 쓴 VercelConsole 신뢰 JSON의 키 순서 차이로
+    # 거짓 STOP을 냈다. H1 비교는 의미 비교 `trust-same`으로 바꾼다. "불일치면 STOP 줄을 보인다"는 단언은 그대로 두고 대상 명령만 바꾼다.
+    def test_every_comparison_against_h1_shows_a_stop_line_on_mismatch(self):
+        cmps = [c for c in commands10() if "bootstrap_update_check.py" in c and "trust-same" in c]
+        self.assertGreaterEqual(len(cmps), 2)
+        for c in cmps:
             with self.subTest(command=c[:80]):
-                self.assertRegex(c, r'\|\| echo "STOP: ')
+                self.assertRegex(c, r'\|\| echo "STOP: \$n differs from H1"')
+                self.assertRegex(c, r'&& echo "same \$n"')
+
+    def test_no_text_diff_is_left_in_step_10_and_the_semantic_compare_is_used_for_h1(self):
+        self.assertEqual([c for c in commands10() if "diff --strip-trailing-cr" in c], [])
+        cmps = [c for c in commands10() if "trust-same" in c]
+        self.assertEqual(len(cmps), 2)  # step 1 (now-) and step 12 (after-)
+        self.assertIn('--expected "h1-$n-trust.json" --actual "now-$n-trust.json"', cmps[0])
+        self.assertIn('--expected "h1-$n-trust.json" --actual "after-$n-trust.json"', cmps[1])
+
+    def test_stuck_table_has_the_two_12_21_rows(self):
+        rows = stuck_table_rows()
+        drift = [r for r in rows if "difference outside /Policies/0/PolicyDocument" in r]
+        self.assertEqual(len(drift), 1)
+        self.assertIn("최신 main", drift[0])
+        trust = [r for r in rows if "trust-same" in r]
+        self.assertEqual(len(trust), 1)
+        self.assertIn("VercelConsole", trust[0])
+        self.assertIn("최신 main", trust[0])
 
     def test_h1_is_checked_with_check_trust_principals_before_the_change_set_is_made(self):
         cmds = commands10()
