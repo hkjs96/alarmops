@@ -4,6 +4,7 @@ Standard library only; run as `python3 -I`. It reads files the AWS CLI printed a
   bootstrap_update_check.py params    --template T --bootstrap B --central C --write-args F [--all-previous]
   bootstrap_update_check.py changeset --change-set CS --trust [LogicalId=]H1 [--trust ...] [--expect-change LogicalId:Action ...]
   bootstrap_update_check.py drift     --drifts D --status S
+  bootstrap_update_check.py trust-same --expected F --actual F
 
   T   central-bootstrap.yaml (only the names under Parameters are read).
   B,C `aws cloudformation describe-stacks` JSON of the bootstrap and the central stack (`--query 'Stacks[0]'` or the whole output).
@@ -15,6 +16,9 @@ Standard library only; run as `python3 -I`. It reads files the AWS CLI printed a
   S   `aws cloudformation describe-stack-drift-detection-status --output json` of the detection that made D. FAIL unless
       DetectionStatus is DETECTION_COMPLETE and StackId is a stack named alarmops-central-bootstrap (an empty list D alone
       would also PASS for an unfinished detection or an old file).
+
+  trust-same  two trust policy JSON files are the same document (key order and white space ignored, list order kept): prints
+      `same`, exit 0; otherwise `FAIL`, exit 1. Used by GO-LIVE 4-1 step 10 instead of a text diff (IAM rewrites the JSON).
 
 The stacks are checked by name: B must be alarmops-central-bootstrap, C alarmops-central, CS a change set of alarmops-central-bootstrap.
 
@@ -262,6 +266,58 @@ def secret_suffix_equal(expected, actual):
     return re.fullmatch(re.escape(exp) + r"-[A-Za-z0-9]{6}", actual) is not None
 
 
+def leaf_pairs(e, a, out):
+    """Collect the (expected, actual) leaves that differ; any difference in shape (key set, list length, type) is a Fail."""
+    if isinstance(e, dict) and isinstance(a, dict):
+        if set(e) != set(a):
+            raise Fail("policy document: a key was added or removed")
+        for k in e:
+            leaf_pairs(e[k], a[k], out)
+    elif isinstance(e, list) and isinstance(a, list):
+        if len(e) != len(a):
+            raise Fail("policy document: a list has another length")
+        for x, y in zip(e, a):
+            leaf_pairs(x, y, out)
+    elif isinstance(e, (dict, list)) or isinstance(a, (dict, list)):
+        raise Fail("policy document: a value has another type")
+    elif type(e) is not type(a):
+        raise Fail("policy document: a value has another type")
+    elif e != a:
+        out.append((e, a))
+
+
+def whole_document_secret_suffix(p):
+    """PropertyPath is exactly /Policies/0/PolicyDocument: ExpectedValue/ActualValue are the whole documents as JSON strings.
+    Allowed: exactly one leaf differs and it is the secret ARN random suffix."""
+    docs = []
+    for k in ("ExpectedValue", "ActualValue"):
+        v = p.get(k)
+        if not isinstance(v, str):
+            raise Fail("policy document value is not a JSON string")
+        try:
+            docs.append(json.loads(v))
+        except ValueError:
+            raise Fail("policy document value is not JSON")
+    out = []
+    leaf_pairs(docs[0], docs[1], out)
+    if len(out) != 1:
+        raise Fail("policy document: exactly one value may differ")
+    if not secret_suffix_equal(out[0][0], out[0][1]):
+        raise Fail("policy document: the difference is more than the secret ARN random suffix")
+
+
+def trust_same(a):
+    x, y = load(a.expected), load(a.actual)
+    if isinstance(x, dict) and isinstance(x.get("Role"), dict):
+        x = x["Role"].get("AssumeRolePolicyDocument")
+    if isinstance(y, dict) and isinstance(y.get("Role"), dict):
+        y = y["Role"].get("AssumeRolePolicyDocument")
+    # dicts compare without key order; lists keep their order (a different order is a FAIL on purpose)
+    if not isinstance(x, dict) or not isinstance(y, dict) or x != y or not same_json(x, y):
+        raise Fail("the two trust policies differ")
+    print("same")
+
+
 def drift(a):
     st = load(a.status)
     if not isinstance(st, dict):
@@ -299,9 +355,14 @@ def drift(a):
             raise Fail("%s: exactly one property difference is allowed" % logical)
         p = diffs[0]
         path = str(p.get("PropertyPath", ""))
-        if not path.startswith("/Policies/0/PolicyDocument/"):
+        if path == "/Policies/0/PolicyDocument":
+            try:
+                whole_document_secret_suffix(p)
+            except Fail as e:
+                raise Fail("%s: %s" % (logical, e))
+        elif not path.startswith("/Policies/0/PolicyDocument/"):
             raise Fail("%s: difference outside /Policies/0/PolicyDocument" % logical)
-        if not secret_suffix_equal(p.get("ExpectedValue"), p.get("ActualValue")):
+        elif not secret_suffix_equal(p.get("ExpectedValue"), p.get("ActualValue")):
             raise Fail("%s: difference is more than the secret ARN random suffix" % logical)
     seen = [d.get("LogicalResourceId") for d in items]
     if len(seen) != len(set(seen)):
@@ -325,9 +386,14 @@ def main(argv=None):
     d = sub.add_parser("drift")
     d.add_argument("--drifts", required=True)
     d.add_argument("--status", required=True)
+    t = sub.add_parser("trust-same")
+    t.add_argument("--expected", required=True)
+    t.add_argument("--actual", required=True)
     a = ap.parse_args(argv)
     try:
-        {"params": params, "changeset": changeset, "drift": drift}[a.cmd](a)
+        {"params": params, "changeset": changeset, "drift": drift, "trust-same": trust_same}[a.cmd](a)
+        if a.cmd == "trust-same":
+            return 0
     except Fail as e:
         print("FAIL: %s" % e)
         return 1

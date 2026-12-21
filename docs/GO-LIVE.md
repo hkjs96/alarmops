@@ -760,7 +760,7 @@ http://localhost:3107/auth/dev-login?as=admin
           "$PY" -I -c "import json,sys; [json.load(open(f, encoding='utf-8')) for f in sys.argv[1:]]" h1-AlarmOpsCentral-Engine-trust.json h1-AlarmOpsCentral-RemediatorCaller-trust.json h1-AlarmOpsCentral-VercelConsole-trust.json || echo "STOP: an H1 file is not JSON"
           for n in AlarmOpsCentral-Engine AlarmOpsCentral-RemediatorCaller AlarmOpsCentral-VercelConsole; do
             aws iam get-role --role-name $n --query Role.AssumeRolePolicyDocument --output json --profile $P > "now-$n-trust.json"
-            diff --strip-trailing-cr "h1-$n-trust.json" "now-$n-trust.json" && echo "same $n" || echo "STOP: $n differs from H1"
+            "$PY" -I "$REPO/.github/scripts/bootstrap_update_check.py" trust-same --expected "h1-$n-trust.json" --actual "now-$n-trust.json" >/dev/null && echo "same $n" || echo "STOP: $n differs from H1"
           done
           "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=h1-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=h1-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=h1-AlarmOpsCentral-VercelConsole-trust.json || echo "STOP: the H1 files do not pass the trust check"
           cd "$REPO"
@@ -829,7 +829,7 @@ http://localhost:3107/auth/dev-login?as=admin
           cd "$D"
           for n in AlarmOpsCentral-Engine AlarmOpsCentral-RemediatorCaller AlarmOpsCentral-VercelConsole; do
             aws iam get-role --role-name $n --query Role.AssumeRolePolicyDocument --output json --profile $P > "after-$n-trust.json"
-            diff --strip-trailing-cr "h1-$n-trust.json" "after-$n-trust.json" && echo "same $n" || echo "STOP: $n differs from H1"
+            "$PY" -I "$REPO/.github/scripts/bootstrap_update_check.py" trust-same --expected "h1-$n-trust.json" --actual "after-$n-trust.json" >/dev/null && echo "same $n" || echo "STOP: $n differs from H1"
           done
           "$PY" -I "$REPO/.github/scripts/check_trust_principals.py" "$A" "$VP" AlarmOpsCentral-Engine=after-AlarmOpsCentral-Engine-trust.json AlarmOpsCentral-RemediatorCaller=after-AlarmOpsCentral-RemediatorCaller-trust.json AlarmOpsCentral-VercelConsole=after-AlarmOpsCentral-VercelConsole-trust.json
           cd "$REPO"
@@ -1189,6 +1189,8 @@ http://localhost:3107/auth/dev-login?as=admin
 | bootstrap 갱신 (b) 범위 밖 변경으로 `changeset`이나 `params`가 FAIL | `EngineDbSecretName`·`PermissionsBoundaryName`·`ResourcePrefix`·`VercelProjectName` 값 변경, `SesIdentityArn`·`SesFromAddress` 값 교체와 켜기·끄기, `RemediationExecution` 값 변경, 앵커 역할 3개의 신뢰·인라인 정책·경계·이름·세션 시간 변경은 PR-2c 범위 밖이다. changeset이 FAIL하면 멈추고, 그 변경 PR이 기대 정책·신뢰 파일 절차를 가져온다. params가 두 스택 값 차이로 FAIL해도 같다. 변경 세트는 10번 9단계(a)로 지운다 |
 | bootstrap 갱신 (c) `changeset`이 FAIL: 신뢰 정책 값(BeforeContext·AfterContext·AfterValue)이 없다 | AWS CLI가 오래돼 `--include-property-values`가 값을 주지 않는다. AWS CLI를 갱신하고 변경 세트를 지운 뒤 10번 4단계부터 다시 한다 |
 | bootstrap 갱신 (d) 실행 뒤 롤백이 있었거나 `drift`가 FAIL | `UPDATE_ROLLBACK_COMPLETE`이면 롤백이 VercelConsole 신뢰를 Global로 되돌렸을 수 있다. 10번 12단계의 `get-role`을 H1과 `diff`한다. 다르면 사람이 SSO 세션에서 H1 세 파일을 `check_trust_principals.py`로 검사해 PASS인지 본 뒤 `aws iam update-assume-role-policy`로 `h1-AlarmOpsCentral-VercelConsole-trust.json`(VercelConsole만)을 되살리고 알린 뒤 10번을 처음부터 다시 한다. `drift`가 FAIL이면 허용 차이(두 역할의 비밀 ARN 접미사 각 한 줄) 밖의 변경이다. 멈추고 알린다 |
+| bootstrap 갱신: `drift`가 `FAIL: <역할>: difference outside /Policies/0/PolicyDocument` | 이 PR 이전 도구의 한계다. CloudFormation은 정책 문서 전체 경로(`/Policies/0/PolicyDocument`)로 차이를 준다. 최신 main을 받아 `drift`를 다시 돌린다 |
+| bootstrap 갱신 1·12단계에서 VercelConsole만 `STOP: … differs from H1`이고 실행 뒤 신뢰 검사(`check_trust_principals.py`)가 PASS | 텍스트 diff의 키 순서·공백 차이일 수 있다(IAM이 신뢰 JSON을 다시 쓴다). 최신 main의 `trust-same`으로 다시 확인한다 |
 
 ### 배경 (읽지 않아도 된다)
 

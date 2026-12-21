@@ -408,7 +408,8 @@ class GoLiveToolArguments(unittest.TestCase):
     def test_no_invocation_in_step_10_is_a_usage_error(self):
         d = Path(tempfile.mkdtemp())
         calls = tool_invocations(bash_lines(step10()), d)
-        self.assertEqual({c[0] for c in calls}, {"params", "changeset", "drift"})
+        # [기존 기대 변경] 12/21: 1·12단계의 텍스트 diff를 `trust-same` 하위 명령으로 바꿨으므로 호출 집합에 `trust-same`이 늘었다.
+        self.assertEqual({c[0] for c in calls}, {"params", "changeset", "drift", "trust-same"})
         self.assertTrue(any("--all-previous" in c for c in calls) and any(c[0] == "params" and "--all-previous" not in c for c in calls))
         for args in calls:
             with self.subTest(args=args[:1] + [a for a in args if a.startswith("--")]):
