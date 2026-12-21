@@ -73,7 +73,7 @@ env:
 
 jobs:
   # Decides whether a workflow_run needs a deploy at all: only when the commits since the last successful deploy touched central paths. A manual
-  # run always deploys. Fail-safe: no earlier successful deploy, a base that is not an ancestor or a failing git diff means deploy. No secrets, no environment.
+  # run always deploys. Not deployed: head is not the main tip, or the tip cannot be read. Fail-safe deploy: no earlier successful deploy, git cannot tell the ancestry (head is the tip), a diverged base or a failing git diff. No secrets, no environment.
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
