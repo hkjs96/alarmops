@@ -1,0 +1,42 @@
+name: pr-self-check
+
+# PR body "자가 점검" check, warnings only (12/21 user decision, docs/process/self-check.md). The job never fails: the
+# self-check is a tool to cut review round trips, not a merge gate. Logic and its tests: .github/scripts/warn-self-check.mjs
+# and warn-self-check.test.mjs (run by the infra job of ci.yml).
+#
+# A separate workflow so that editing the PR body (types: edited) re-runs only this check, not the whole of CI.
+#
+# Safety:
+#   - Trigger is pull_request, never pull_request_target: a read-only token and no secrets. The PR body and author reach the
+#     script through env: only (no expressions inside run:). The script prints fixed text and item numbers, not the body.
+#   - The script comes from the PR's checkout, so a PR can change what it checks. That only changes a warning; nothing here
+#     can write, deploy or merge.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-self-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  self-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Warn when the self-check items are empty
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/warn-self-check.mjs

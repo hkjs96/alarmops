@@ -62,7 +62,7 @@ test('the untouched template warns for all nine items', () => {
   for (let i = 1; i <= 9; i++) assert.ok(w.some((l) => l.includes(`${i}번`)), `item ${i}`);
 });
 
-test('"확인함" only, bare "해당 없음" and a missing item warn; text inside HTML comments does not count', () => {
+test('"확인함" only and a missing item warn, bare "해당 없음" does not; text inside HTML comments does not count', () => {
   const body = FILLED
     .replace(/^3\. .*$/m, '3. 밖으로 나가는 값: 확인함')
     .replace(/^6\. .*$/m, '6. 경합·롤백 테스트: 해당 없음')
@@ -71,7 +71,7 @@ test('"확인함" only, bare "해당 없음" and a missing item warn; text insid
   const r = run({ PR_BODY: body, PR_AUTHOR: 'someone' });
   assert.equal(r.code, 0);
   const w = warnings(r);
-  assert.deepEqual(w.map((l) => l.match(/([1-9])번/)[1]).sort(), ['3', '5', '6', '8'], r.out);
+  assert.deepEqual(w.map((l) => l.match(/([1-9])번/)[1]).sort(), ['3', '5', '8'], r.out);
 });
 
 test('the template label alone is empty even when written by hand', () => {
