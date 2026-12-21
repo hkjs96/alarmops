@@ -99,3 +99,29 @@ test('writtenPreserved and sameStatements', () => {
   assert.equal(policy.sameStatements(null, wrap()), true);
   assert.equal(policy.sameStatements(wrap(st(A)), wrap(st(B))), false);
 });
+
+test('check-migrate (main path): different 1 exits 1 with the counts and the message, and prints no account id', () => {
+  const bad = st(A);
+  bad.Action = '*';
+  const r = run({ MODE: 'check-migrate', POLICY_FILE: put('cm-diff.json', wrap(bad)), OLD_LIST: A });
+  assert.equal(r.code, 1);
+  assert.ok(r.err.includes('verified: legacy 1 / migrated 0 / missing 0 / different 1'), r.err);
+  assert.ok(r.err.includes('account statement verification failed (see missing and different counts)'), r.err);
+  assert.equal((r.err + r.out).includes(A), false, 'no account id in the output');
+});
+
+test('check-migrate (main path): missing 1 exits 1 with missing 1 / different 0', () => {
+  const r = run({ MODE: 'check-migrate', POLICY_FILE: put('cm-miss.json', wrap(st(B))), OLD_LIST: A });
+  assert.equal(r.code, 1);
+  assert.ok(r.err.includes('verified: legacy 1 / migrated 0 / missing 1 / different 0'), r.err);
+  assert.ok(r.err.includes('account statement verification failed (see missing and different counts)'), r.err);
+  assert.equal((r.err + r.out).includes(A), false, 'no account id in the output');
+});
+
+test('check-migrate (main path): a scalar-source-only statement passes with exit 0 and missing 0 / different 0', () => {
+  const scalar = st(A);
+  scalar.Condition.StringLike['events:source'] = 'aws.*';
+  const r = run({ MODE: 'check-migrate', POLICY_FILE: put('cm-ok.json', wrap(scalar)), OLD_LIST: A });
+  assert.equal(r.code, 0, r.err);
+  assert.ok(r.err.includes('verified: legacy 1 / migrated 1 / missing 0 / different 0'), r.err);
+});
