@@ -5,12 +5,13 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, posix, relative } from 'node:path';
 
 const script = fileURLToPath(new URL('./ci-changes.sh', import.meta.url));
 
-function run(files, env = { EVENT_NAME: 'pull_request' }) {
-  const r = spawnSync('bash', [script, '--stdin'], {
+// `scr` lets the mutation tests (end of this file) run the same cases against a damaged copy of the script.
+function run(files, env = { EVENT_NAME: 'pull_request' }, scr = script) {
+  const r = spawnSync('bash', [scr, '--stdin'], {
     input: files.map((f) => `${f}\0`).join(''),
     encoding: 'utf8',
     env: { PATH: process.env.PATH, ...env },
@@ -48,8 +49,10 @@ test('infra outside aws/customer-stack stays infra only', () => {
   assert.deepEqual(on(run(['infra/test/test_templates.py'])), ['infra']);
 });
 
-test('docs only: nothing runs', () => {
-  const o = run(['docs/DATA-MODEL.md', 'README.md', 'docs/ui/x.png', '.claude/worktrees/agent-x/file.ts']);
+// [기존 기대 변경 #455] docs/** and root README.md used to run nothing; they now run infra (tests scan them, see the C cases below).
+// What still runs nothing: .env.example and .claude/worktrees/**.
+test('no-CI paths only: nothing runs', () => {
+  const o = run(['.env.example', '.claude/worktrees/agent-x/file.ts']);
   assert.deepEqual(on(o), []);
   assert.equal(o.docs_only, 'true');
 });
@@ -62,16 +65,18 @@ test('console only: test, e2e, e2e_live', () => {
   assert.deepEqual(on(run(['apps/console/src/app/page.tsx'])), ['e2e', 'e2e_live', 'test']);
 });
 
+// [기존 기대 변경 #455] + infra (infra tests read packages sources; see the B cases below)
 test('store-sql adds db', () => {
-  assert.deepEqual(on(run(['packages/store-sql/src/x.ts'])), ['db', 'e2e', 'e2e_live', 'test']);
+  assert.deepEqual(on(run(['packages/store-sql/src/x.ts'])), ['db', 'e2e', 'e2e_live', 'infra', 'test']);
 });
 
 test('alarm-engine: engine and infra (infra tests read its sources)', () => {
   assert.deepEqual(on(run(['services/alarm-engine/src/alarm_engine/events.py'])), ['engine', 'infra']);
 });
 
-test('ingest: npm tests only', () => {
-  assert.deepEqual(on(run(['services/ingest/src/index.ts'])), ['test']);
+// [기존 기대 변경 #455] was ['test'] only: infra and db tests read services/ingest sources (A and B cases below)
+test('ingest: test, db, infra', () => {
+  assert.deepEqual(on(run(['services/ingest/src/index.ts'])), ['db', 'infra', 'test']);
 });
 
 test('db migrations: db, engine, test, e2e_live but not mock e2e', () => {
@@ -140,9 +145,10 @@ test('known .claude harness files turn on infra only', () => {
 test('markdown inside an area follows the area rule', () => {
   assert.deepEqual(on(run(['infra/aws/deploy-role-policy.md'])), ['engine', 'infra']);
   assert.deepEqual(on(run(['services/alarm-engine/README.md'])), ['engine', 'infra']);
-  assert.deepEqual(on(run(['apps/console/README.md'])), ['e2e', 'e2e_live', 'test']);
-  assert.deepEqual(on(run(['docs/specs/alarm-rules.md'])), ['engine']);
-  assert.deepEqual(on(run(['packages/api/test/fixtures/offboard-account.command.json'])), ['e2e', 'e2e_live', 'engine', 'test']);
+  // [기존 기대 변경 #455] README.md inside an area also runs infra (the repo-wide .md scans of infra/test); the e2e values are unchanged
+  assert.deepEqual(on(run(['apps/console/README.md'])), ['e2e', 'e2e_live', 'infra', 'test']);
+  assert.deepEqual(on(run(['docs/specs/alarm-rules.md'])), ['engine', 'infra']);
+  assert.deepEqual(on(run(['packages/api/test/fixtures/offboard-account.command.json'])), ['db', 'e2e', 'e2e_live', 'engine', 'infra', 'test']);
   assert.deepEqual(on(run(['tools/vercel-cli/package-lock.json'])), ['infra']);
 });
 
@@ -179,9 +185,21 @@ test('delete of an infra file runs infra', () => {
   assert.deepEqual(on(o), ['engine', 'infra']);
 });
 
-test('docs-only change in real git runs nothing', () => {
-  const o = repoWith((dir) => writeFileSync(join(dir, 'README.md'), 'y\n'));
+// [기존 기대 변경 #455] the file was README.md (now infra); .env.example and .claude/worktrees/** are the no-CI paths left.
+test('no-CI paths in real git run nothing', () => {
+  const o = repoWith((dir) => {
+    writeFileSync(join(dir, '.env.example'), 'y\n');
+    mkdirSync(join(dir, '.claude/worktrees/x'), { recursive: true });
+    writeFileSync(join(dir, '.claude/worktrees/x/README.md'), 'y\n');
+  });
   assert.deepEqual(on(o), []);
+  assert.equal(o.docs_only, 'true');
+});
+
+test('a README.md change in real git runs infra', () => {
+  const o = repoWith((dir) => writeFileSync(join(dir, 'README.md'), 'y\n'));
+  assert.deepEqual(on(o), ['infra']);
+  assert.equal(o.docs_only, 'false');
 });
 
 // Every docs/ path a test reads must turn on the job that runs that test.
@@ -276,7 +294,7 @@ test('a complete answer is never discarded because a helper exits early (#252)',
 
 // Docs and root files that tests read (found by grepping the tests; see the guard test above).
 test('docs and root files read by tests turn on the jobs that run those tests', () => {
-  assert.deepEqual(on(run(['docs/SETUP-SUPABASE.md'])), ['test']);          // db/scripts/demo-data.test.mjs (npm test)
+  assert.deepEqual(on(run(['docs/SETUP-SUPABASE.md'])), ['infra', 'test']);  // [기존 기대 변경 #455] + infra; db/scripts/demo-data.test.mjs (npm test)
   assert.deepEqual(on(run(['docs/GO-LIVE.md'])), ['infra', 'test']);        // infra tests + demo-data.test.mjs
   assert.deepEqual(on(run(['docs/decisions/DECISIONS.md'])), ['infra']);    // test_replica_check.py, test_pr_risk.py
   assert.deepEqual(on(run(['docs/API-CONTRACT.md'])), ['db', 'engine', 'infra', 'test']); // test_periodic_sync_repo_checks.py, db/scripts/test-tick-cron.mjs (test:db), infra/test/test_identity_secrets_422.py
@@ -284,10 +302,12 @@ test('docs and root files read by tests turn on the jobs that run those tests', 
   assert.deepEqual(on(run(['.gitignore'])), ['infra']);                     // test_rehearsal_harness.py
 });
 
-test('docs that no test reads still run nothing', () => {
+// [기존 기대 변경 #455] was "docs that no test reads still run nothing". Repo-wide scans (identity_secrets, bus_allowlist, trust_anchor) read every
+// doc, so the C cases below say [infra] and docs_only=false.
+test('docs that only the repo-wide scans read run infra only', () => {
   const o = run(['docs/DATA-MODEL.md', 'docs/ui/x.md', 'README.md']);
-  assert.deepEqual(on(o), []);
-  assert.equal(o.docs_only, 'true');
+  assert.deepEqual(on(o), ['infra']);
+  assert.equal(o.docs_only, 'false');
 });
 
 // The preflight-db tests read packages/core sources as text, so a change there must run the infra job (which runs them).
@@ -371,7 +391,12 @@ test('.github CODEOWNERS, dependabot and PR template turn on infra only', () => 
   }
 });
 
-test('.claude/worktrees stays ignored: nothing runs, docs_only', () => {
+test('.claude/worktrees and .env.example stay ignored: nothing runs, docs_only', () => {
+  for (const f of ['.env.example']) {
+    const o = run([f]);
+    assert.deepEqual(on(o), [], f);
+    assert.equal(o.docs_only, 'true', f);
+  }
   const o = run(['.claude/worktrees/x/README.md']);
   assert.deepEqual(on(o), []);
   assert.equal(o.docs_only, 'true');
@@ -423,3 +448,518 @@ test('every tracked path is either shared or mapped (no unmapped fail-safe)', ()
   assert.equal(out.all, 'false');
   assert.ok(!err.includes('running everything'), err);
 });
+
+// =====================================================================================================================
+// #455: the table must follow what the tests actually read. Expected values below come from the acceptance criteria and from
+// reading the tests (what each test file touches and which ci.yml job runs it), not from running ci-changes.sh.
+// =====================================================================================================================
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const SELF = '.github/scripts/ci-changes.test.mjs';
+const trackedFiles = spawnSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout.split('\0').filter(Boolean);
+assert.ok(trackedFiles.length > 500, 'git ls-files found too few files');
+const readTracked = (f) => readFileSync(join(ROOT, f), 'utf8');
+
+const jobsCache = new Map();
+function jobsOf(path) { // [on(output), all] for one changed path (cached; many checks ask about the same path)
+  if (!jobsCache.has(path)) { const o = run([path]); jobsCache.set(path, { on: on(o), all: o.all === 'true' }); }
+  return jobsCache.get(path);
+}
+const covers = (path, jobs) => { const j = jobsOf(path); return j.all || jobs.some((x) => j.on.includes(x)); };
+
+// ---- fixed cases: [name, files, expected jobs | 'ALL', docs_only] --------------------------------------------------------
+const CASES = [
+  // A: infra tests read these two ingest sources as text (test_central_ingest_rejected_alarm.py)
+  ['A eventbridge.ts', ['services/ingest/src/eventbridge.ts'], ['db', 'infra', 'test']],
+  ['A lambda/runtime.ts', ['services/ingest/src/lambda/runtime.ts'], ['db', 'infra', 'test']],
+  // B: packages and ingest
+  ['B core', ['packages/core/src/x.ts'], ['db', 'e2e', 'e2e_live', 'infra', 'test']],
+  ['B api', ['packages/api/src/x.ts'], ['db', 'e2e', 'e2e_live', 'infra', 'test']],
+  ['B store-sql', ['packages/store-sql/src/x.ts'], ['db', 'e2e', 'e2e_live', 'infra', 'test']],
+  ['B ingest index', ['services/ingest/src/index.ts'], ['db', 'infra', 'test']],
+  // C: docs and root README
+  ['C DATA-MODEL', ['docs/DATA-MODEL.md'], ['infra'], false],
+  ['C specs/x.md', ['docs/specs/x.md'], ['infra'], false],
+  ['C ui/x.png', ['docs/ui/x.png'], ['infra'], false],
+  ['C ui/x.json', ['docs/ui/x.json'], ['infra'], false],
+  ['C x.html', ['docs/x.html'], ['infra'], false],
+  ['C README', ['README.md'], ['infra'], false],
+  ['C alarm-rules', ['docs/specs/alarm-rules.md'], ['engine', 'infra']],
+  ['C SETUP-SUPABASE', ['docs/SETUP-SUPABASE.md'], ['infra', 'test']],
+  // no-CI paths
+  ['D .env.example', ['.env.example'], [], true],
+  ['D worktrees', ['.claude/worktrees/x/README.md'], [], true],
+  // E: rehearsal lib.test.mjs reads these as text
+  ['E businessHours', ['packages/core/src/businessHours.ts'], ['db', 'e2e', 'e2e_live', 'infra', 'test']],
+  ['E koreanHolidays', ['packages/core/src/koreanHolidays.ts'], ['db', 'e2e', 'e2e_live', 'infra', 'test']],
+  // F: db/scripts/demo-data.test.mjs (job test) reads test_central_alerts.py as text; the other infra tests only run in infra
+  ['F test_central_alerts', ['infra/test/test_central_alerts.py'], ['infra', 'test']],
+  ['F other infra test', ['infra/test/test_templates.py'], ['infra']],
+  ['F other infra test 2', ['infra/test/zz.py'], ['infra']],
+  ['F infra fixture', ['infra/test/fixtures/x.json'], ['infra']],
+  // dynamic reads: packages/api sqs-command-publisher.test.ts builds `../../../services/alarm-engine/tests/fixtures/${name}.command.json`,
+  // test_command_contract.py builds .../packages/api/test/fixtures/{name}.command.json
+  ...['stop-monitoring', 'set-monitoring-tag', 'offboard-account'].flatMap((n) => [
+    [`dyn engine fixture ${n}`, [`services/alarm-engine/tests/fixtures/${n}.command.json`], ['engine', 'infra', 'test']],
+    [`dyn api fixture ${n}`, [`packages/api/test/fixtures/${n}.command.json`], ['db', 'e2e', 'e2e_live', 'engine', 'infra', 'test']],
+  ]),
+  // e2e and e2e_live values are what they were before
+  ['console page', ['apps/console/src/app/page.tsx'], ['e2e', 'e2e_live', 'test']],
+  ['design-system', ['packages/design-system/src/x.ts'], ['e2e', 'e2e_live', 'test']],
+  ['console README', ['apps/console/README.md'], ['e2e', 'e2e_live', 'infra', 'test']],
+  // fail-safe
+  ['fail-safe empty', [], 'ALL'],
+  ['fail-safe unmapped', ['newtopdir/x.txt'], 'ALL'],
+  ['fail-safe ci.yml', ['.github/workflows/ci.yml'], 'ALL'],
+  ['fail-safe package.json', ['package.json'], 'ALL'],
+  ['fail-safe tsconfig', ['tsconfig.base.json'], 'ALL'],
+  ['fail-safe nested tsconfig', ['apps/console/tsconfig.json'], 'ALL'],
+];
+
+function caseFailures(scr) {
+  const bad = [];
+  for (const [name, files, want, docsOnly] of CASES) {
+    const o = run(files, { EVENT_NAME: 'pull_request' }, scr);
+    const got = on(o);
+    const wantJobs = want === 'ALL' ? ALL : want;
+    if (got.join() !== wantJobs.join()) bad.push(`${name}: want [${wantJobs}] got [${got}]`);
+    else if (want === 'ALL' ? o.all !== 'true' : o.all !== 'false') bad.push(`${name}: all=${o.all}`);
+    else if (docsOnly !== undefined && o.docs_only !== String(docsOnly)) bad.push(`${name}: docs_only=${o.docs_only}`);
+  }
+  return bad;
+}
+
+test('A, B, C, D, E, F and dynamic-read cases (and e2e values, fail-safe) give the Job sets the criteria name', () => {
+  assert.deepEqual(caseFailures(script), []);
+});
+
+// Each case on its own is a real `pull_request` diff too: the same answer through real git.
+test('the A and F cases also hold for a real git diff', () => {
+  const o = repoWith((dir) => {
+    mkdirSync(join(dir, 'services/ingest/src/lambda'), { recursive: true });
+    writeFileSync(join(dir, 'services/ingest/src/eventbridge.ts'), 'x\n');
+    writeFileSync(join(dir, 'services/ingest/src/lambda/runtime.ts'), 'x\n');
+  });
+  assert.deepEqual(on(o), ['db', 'infra', 'test']);
+  assert.equal(o.all, 'false');
+});
+
+// A specific rule must never run less than the general rule of its area: when a test reads one file, that file's job set has to
+// include what a change anywhere else in the area already runs (a specific rule once dropped infra from its area; #434, #455).
+test('every specific rule runs at least what the general rule of its area runs', () => {
+  const pairs = [
+    ['packages/core/src/tick.ts', 'packages/core/src/zz.ts'],
+    ['packages/core/src/dbTls.ts', 'packages/core/src/zz.ts'],
+    ['packages/core/src/businessHours.ts', 'packages/core/src/zz.ts'],
+    ['packages/core/src/koreanHolidays.ts', 'packages/core/src/zz.ts'],
+    ['infra/test/test_central_alerts.py', 'infra/test/zz.py'],
+    ['packages/api/test/fixtures/offboard-account.command.json', 'packages/api/src/zz.ts'],
+    ['packages/api/test/fixtures/stop-monitoring.command.json', 'packages/api/src/zz.ts'],
+    ['packages/api/test/fixtures/set-monitoring-tag.command.json', 'packages/api/src/zz.ts'],
+    ['services/alarm-engine/tests/fixtures/offboard-account.command.json', 'services/alarm-engine/src/zz.py'],
+    ['services/alarm-engine/tests/fixtures/stop-monitoring.command.json', 'services/alarm-engine/src/zz.py'],
+    ['services/alarm-engine/tests/fixtures/set-monitoring-tag.command.json', 'services/alarm-engine/src/zz.py'],
+    ['services/ingest/src/eventbridge.ts', 'services/ingest/src/zz.ts'],
+    ['services/ingest/src/lambda/runtime.ts', 'services/ingest/src/zz.ts'],
+    ...['docs/specs/alarm-rules.md', 'docs/SETUP-PROD-DB.md', 'docs/GO-LIVE.md', 'docs/SETUP-SUPABASE.md', 'docs/decisions/DECISIONS.md',
+      'docs/qa/rehearsal-e2e.md', 'docs/API-CONTRACT.md', 'docs/SETUP-GOOGLE-SSO.md', 'docs/SETUP-VERCEL.md', 'docs/CONFIG-VARIABLES.md'].map((d) => [d, 'docs/zz.md']),
+  ];
+  for (const [specific, general] of pairs) {
+    const s = jobsOf(specific); const g = jobsOf(general);
+    const sOn = s.all ? ALL : s.on; const gOn = g.all ? ALL : g.on;
+    assert.ok(gOn.length > 0, `${general}: the general rule must run something`);
+    for (const j of gOn) assert.ok(sOn.includes(j), `${specific} runs [${sOn}] but ${general} runs ${j}`);
+  }
+});
+
+// ---- ci.yml: which job runs which test file -------------------------------------------------------------------------------
+const JOB_FLAG = { test: 'test', e2e: 'e2e', 'e2e-live': 'e2e_live', engine: 'engine', db: 'db', infra: 'infra' };
+
+function ciCommandLines(text) { // [{ flag, line }] for every non-comment line inside one of the six jobs
+  const out = [];
+  let flag = null; let inJobs = false;
+  for (const raw of text.split('\n')) {
+    if (/^jobs:\s*$/.test(raw)) { inJobs = true; continue; }
+    if (!inJobs) continue;
+    const m = raw.match(/^  ([A-Za-z0-9_-]+):\s*$/);
+    if (m) { flag = JOB_FLAG[m[1]] ?? null; continue; }
+    if (!flag || /^\s*#/.test(raw)) continue;
+    out.push({ flag, line: raw.replace(/^\s*(-\s+)?(run:\s*)?/, '') });
+  }
+  return out;
+}
+function globToRe(g) {
+  let re = '';
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === '*') {
+      if (g[i + 1] === '*') { i++; if (g[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*'; } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else if (c === '{') { const j = g.indexOf('}', i); re += '(?:' + g.slice(i + 1, j).split(',').map((x) => x.replace(/[.+^$()|[\]\\]/g, '\\$&')).join('|') + ')'; i = j; }
+    else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp('^' + re + '$');
+}
+const expandGlob = (g) => { const re = globToRe(g.replace(/^\.\//, '')); return trackedFiles.filter((f) => re.test(f)); };
+const stripCommandTail = (s) => s.split(/&&|\|\||;|\|/)[0].trim();
+
+const workspaceDirs = (() => {
+  const pkg = JSON.parse(readTracked('package.json'));
+  return pkg.workspaces.flatMap((w) => (w.endsWith('/*') ? trackedFiles.filter((f) => f.startsWith(w.slice(0, -1)) && f.endsWith('/package.json') && f.split('/').length === 3).map((f) => f.slice(0, -'/package.json'.length)) : [w]));
+})();
+const pkgOf = (dir) => JSON.parse(readTracked(dir ? `${dir}/package.json` : 'package.json'));
+function vitestFiles(dir, config) {
+  const cfgPath = `${dir}/${config ?? 'vitest.config.ts'}`;
+  let include = ['**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}']; let exclude = ['node_modules/**', 'dist/**'];
+  if (trackedFiles.includes(cfgPath)) {
+    const t = readTracked(cfgPath);
+    const arr = (k) => { const m = t.match(new RegExp(`\\b${k}:\\s*\\[([^\\]]*)\\]`)); return m ? [...m[1].matchAll(/['"]([^'"]+)['"]/g)].map((x) => x[1]) : null; };
+    include = arr('include') ?? include; exclude = arr('exclude') ?? exclude;
+  }
+  const inc = include.map(globToRe); const exc = exclude.map(globToRe);
+  return trackedFiles.filter((f) => f.startsWith(dir + '/')).map((f) => f.slice(dir.length + 1)).filter((r) => inc.some((re) => re.test(r)) && !exc.some((re) => re.test(r))).map((r) => `${dir}/${r}`);
+}
+// the test files an npm script runs. dir '' is the root package.json.
+function npmScriptTests(name, dir, depth = 0) {
+  const script = pkgOf(dir).scripts?.[name];
+  if (!script || depth > 3) return [];
+  const files = [];
+  for (const part of script.split('&&').map((x) => x.trim())) {
+    let m;
+    if ((m = part.match(/^npm run (\S+) --workspaces\b/))) { for (const w of workspaceDirs) files.push(...npmScriptTests(m[1], w, depth + 1)); }
+    else if ((m = part.match(/^vitest run(?:\s+-c\s+(\S+))?/))) files.push(...vitestFiles(dir, m[1]));
+    else if ((m = part.match(/^node --test\s+(.*)$/))) for (const t of m[1].split(/\s+/).filter((x) => x && !x.startsWith('-'))) files.push(...expandGlob(dir ? `${dir}/${t}` : t));
+    else if ((m = part.match(/^cd (\S+)$/))) { /* the next part runs there */ }
+  }
+  const cd = script.match(/\bcd (\S+) &&\s*python -m pytest/);
+  if (cd) files.push(...trackedFiles.filter((f) => f.startsWith(cd[1].replace(/\/$/, '') + '/') && /(^|\/)test_[^/]*\.py$/.test(f)));
+  return files;
+}
+const wsByName = (n) => workspaceDirs.find((d) => pkgOf(d).name === n);
+
+// Map<test file, Set<job flag>>, taken from the run lines of ci.yml
+function testJobMap(ciText) {
+  const map = new Map();
+  const add = (files, flag) => { for (const f of files) { if (!map.has(f)) map.set(f, new Set()); map.get(f).add(flag); } };
+  for (const { flag, line } of ciCommandLines(ciText)) {
+    let m;
+    if ((m = line.match(/\bnode --test\b(.*)$/))) add(stripCommandTail(m[1]).split(/\s+/).filter((x) => x && !x.startsWith('-')).flatMap(expandGlob), flag);
+    if ((m = line.match(/python -m unittest discover -s (\S+)/))) add(trackedFiles.filter((f) => f.startsWith(m[1].replace(/\/$/, '') + '/') && /(^|\/)test[^/]*\.py$/.test(f)), flag);
+    if (/\bnpm test\b/.test(line)) add(npmScriptTests('test', ''), flag);
+    for (const r of line.matchAll(/\bnpm run (test[\w:-]*)((?:\s+(?:-w\s+\S+|--workspaces|--if-present))*)/g)) {
+      const w = r[2].match(/-w\s+(\S+)/);
+      if (w) add(npmScriptTests(r[1], wsByName(w[1])), flag);
+      else if (/--workspaces/.test(r[2])) add(workspaceDirs.flatMap((d) => npmScriptTests(r[1], d)), flag);
+      else add(npmScriptTests(r[1], ''), flag);
+    }
+  }
+  return map;
+}
+
+// the test files this check looks at (the areas the criteria name). ci-changes.test.mjs itself is a shared file (a change runs everything).
+const isTargetTest = (f) => f !== SELF && (
+  (/^infra\/test\/test_[^/]*\.py$/.test(f)) ||
+  (/^services\/[^/]+\/tests?\//.test(f) && /(\.test\.(ts|tsx|mjs)|\/test_[^/]*\.py)$/.test(f)) ||
+  (/^packages\/[^/]+\//.test(f) && /\.test\.(ts|tsx|mjs)$/.test(f)) ||
+  (/^apps\/console\/src\//.test(f) && /\.test\.(ts|tsx)$/.test(f)) ||
+  (/^\.github\/scripts\/(rehearsal\/)?[^/]*\.test\.mjs$/.test(f)) ||
+  (/^db\/scripts\/(test-[^/]*\.mjs|[^/]*\.test\.mjs)$/.test(f)) ||
+  (/^tools\/poc\/([^/]*\/)?[^/]*\.test\.mjs$/.test(f)) ||
+  (/^tools\/claude-next\/test\/[^/]*\.test\.mjs$/.test(f)));
+const targetTests = trackedFiles.filter(isTargetTest);
+const sourcesOf = (files) => new Map(files.map((f) => [f, readTracked(f)]));
+const jobMap = testJobMap(readTracked('.github/workflows/ci.yml'));
+const jobsOfTest = (f) => [...(jobMap.get(f) ?? [])].sort();
+
+test('every test file of the target folders is run by a ci.yml job (anchors included)', () => {
+  assert.ok(targetTests.length >= 250, `only ${targetTests.length} test files found`);
+  const none = targetTests.filter((f) => jobsOfTest(f).length === 0);
+  assert.deepEqual(none, [], 'test files no ci.yml run line reaches');
+  assert.deepEqual(jobsOfTest('.github/scripts/dev-roles.test.mjs'), ['db']);
+  assert.deepEqual(jobsOfTest('infra/test/test_templates.py'), ['infra']);
+  assert.deepEqual(jobsOfTest('db/scripts/demo-data.test.mjs'), ['test']);
+  assert.deepEqual(jobsOfTest('db/scripts/test-roles.mjs'), ['db']);
+  assert.deepEqual(jobsOfTest('.github/scripts/rehearsal/lib.test.mjs'), ['infra']);
+  const engineTests = targetTests.filter((f) => /^services\/alarm-engine\/tests\/.*\.py$/.test(f));
+  assert.ok(engineTests.length >= 15, `${engineTests.length}`);
+  for (const f of engineTests) assert.deepEqual(jobsOfTest(f), ['engine'], f);
+});
+
+// ---- paths a test reads -------------------------------------------------------------------------------------------------
+const AREA_PREFIX = /^(services|packages|docs|infra|db|apps|config|tools|\.github|\.claude|harness)\//;
+const ROOT_FILES = ['CLAUDE.md', 'README.md', '.gitignore'];
+const WILD = '\u0000';
+const READS = /read_text|read_bytes|\bopen\(|readFileSync|readFile\b|existsSync|statSync|\bread\w*\(|\bPath\(|\.parents\[|new URL\(|\bREPO\b|\bROOT\b|\bjoin\(|\bresolve\(|\brootDir\b/;
+const IMPORT_LINE = /^\s*(import\s|from\s+\S+\s+import\s|export\s.*\sfrom\s|(const|let|var)\s.*=\s*require\()/;
+
+// string literals of a line: [{ start, end, text }] (text has ${...} and f-string {...} already replaced by a wildcard)
+function literalsOf(line, wildcards) {
+  const out = [];
+  const re = /(?<![A-Za-z0-9_])([fFrRbBuU]{0,2})(["'`])((?:\\.|(?!\2).)*?)\2/g;
+  for (const m of line.matchAll(re)) {
+    let body = m[3];
+    if (wildcards) {
+      if (m[2] === '`') body = body.replace(/\$\{[^}]*\}/g, WILD);
+      else if (/f/i.test(m[1])) body = body.replace(/\{[^{}]*\}/g, WILD);
+    }
+    out.push({ start: m.index, end: m.index + m[0].length, text: body });
+  }
+  return out;
+}
+// candidate repo paths of one line. A run of literals separated only by "," or "/" is joined too: read("services", "monitor", "README.md"),
+// REPO / "docs" / "GO-LIVE.md", parents[3] / "packages" / "api" / f"{name}.json".
+function pathCandidates(line, testFile, wildcards = true) {
+  const lits = literalsOf(line, wildcards);
+  const cands = lits.map((l) => l.text);
+  for (let i = 0; i < lits.length; i++) {
+    let j = i; const parts = [lits[i].text];
+    while (j + 1 < lits.length && /^\s*[,/]\s*$/.test(line.slice(lits[j].end, lits[j + 1].start))) { j++; parts.push(lits[j].text); }
+    if (parts.length > 1) cands.push(parts.join('/').replace(/\/{2,}/g, '/'));
+  }
+  const out = [];
+  for (let p of cands) {
+    if (/^\.{1,2}\//.test(p)) { p = posix.normalize(posix.join(posix.dirname(testFile), p)); if (p.startsWith('..')) continue; }
+    const stripped = p.replace(new RegExp(`^${WILD}+/?`), '');
+    if (stripped !== p && (AREA_PREFIX.test(stripped) || ROOT_FILES.includes(stripped))) p = stripped;
+    if (AREA_PREFIX.test(p) || ROOT_FILES.includes(p)) out.push(p);
+  }
+  return out;
+}
+const patternToRe = (p) => new RegExp('^' + p.split(/[\u0000*]/).map((x) => x.replace(/[.+^${}()|[\]\\?]/g, '\\$&')).join('[^/]*') + '$');
+// -> [[testFile, trackedPath]]
+function collectReads(sources, { wildcards = true } = {}) {
+  const pairs = new Map();
+  for (const [file, text] of sources) {
+    for (const line of text.split('\n')) {
+      if (/^\s*(#|\/\/|\*|\/\*)/.test(line) || IMPORT_LINE.test(line) || !READS.test(line)) continue;
+      for (const cand of pathCandidates(line, file, wildcards)) {
+        const hasWild = /[\u0000*]/.test(cand);
+        const re = patternToRe(cand);
+        // A wildcard that lands next to the test itself (dev-roles.test.mjs: read(`.github/scripts/${f}`) for a few listed siblings) is not
+        // expanded: which sibling script belongs to which job is the business of script-test-jobs.test.mjs, not a read of every file there.
+        for (const t of trackedFiles) if ((hasWild || t === cand) && re.test(t) && t !== file && !(hasWild && posix.dirname(t) === posix.dirname(file))) pairs.set(`${file}\t${t}`, [file, t]);
+      }
+    }
+  }
+  return [...pairs.values()];
+}
+function readFailures(pairs, jobs = jobsOfTest) {
+  const bad = [];
+  for (const [test_, path] of pairs) {
+    const mine = typeof jobs === 'function' ? jobs(test_) : jobs;
+    if (!covers(path, mine)) bad.push(`${test_} reads ${path}: it runs [${jobsOf(path).all ? 'ALL' : jobsOf(path).on}], the test runs in [${mine}]`);
+  }
+  return bad;
+}
+function lowerBound(pairs) { // the dynamic-read pairs the criteria name, and the size of the list
+  const has = (t, p) => pairs.some(([a, b]) => a === t && b === p);
+  for (const n of ['stop-monitoring', 'set-monitoring-tag', 'offboard-account']) {
+    assert.ok(has('packages/api/test/sqs-command-publisher.test.ts', `services/alarm-engine/tests/fixtures/${n}.command.json`), `sqs-command-publisher.test.ts must be seen reading the engine fixture ${n}`);
+    assert.ok(has('services/alarm-engine/tests/test_command_contract.py', `packages/api/test/fixtures/${n}.command.json`), `test_command_contract.py must be seen reading the api fixture ${n}`);
+  }
+  return true;
+}
+
+const readSources = sourcesOf(targetTests);
+const readPairs = collectReads(readSources);
+
+test('the read scan finds the dynamic and the multi-piece reads (lower bound)', () => {
+  assert.ok(readPairs.length >= 150, `only ${readPairs.length} (test, path) pairs found`);
+  assert.ok(lowerBound(readPairs));
+  const reads = (p) => readPairs.some(([, b]) => b === p);
+  for (const p of ['services/ingest/src/eventbridge.ts', 'services/ingest/src/lambda/runtime.ts', 'packages/core/src/businessHours.ts', 'packages/core/src/koreanHolidays.ts', 'infra/test/test_central_alerts.py', 'README.md']) {
+    assert.ok(reads(p), `${p} must be found as read by a test`);
+  }
+  // comma-separated pieces are joined
+  assert.ok(collectReads(new Map([['infra/test/test_x.py', 'p = read("services", "monitor", "README.md")\n']])).some(([, b]) => b === 'services/monitor/README.md'));
+  // an interpolation in a template literal and in an f-string becomes a wildcard
+  const dyn = collectReads(new Map([['packages/api/test/x.test.ts', 'const a = read(`../../../services/alarm-engine/tests/fixtures/${name}.command.json`);\n']]));
+  assert.equal(dyn.length, 3);
+});
+
+test('a path a test reads, changed alone, runs a job that runs that test (or everything)', () => {
+  assert.deepEqual(readFailures(readPairs), []);
+});
+
+test('turning wildcard handling off loses the dynamic reads (the lower bound catches it)', () => {
+  assert.throws(() => lowerBound(collectReads(readSources, { wildcards: false })));
+});
+
+test('a new read of apps/console/src/lib/nav.ts in an infra test is caught', () => {
+  const t = 'infra/test/test_pr_risk.py';
+  const sources = new Map([[t, readTracked(t) + '\nNAV = (REPO / "apps/console/src/lib/nav.ts").read_text()\n']]);
+  const bad = readFailures(collectReads(sources), (f) => jobsOfTest(f));
+  assert.ok(bad.some((b) => b.includes('apps/console/src/lib/nav.ts')), bad.join('\n'));
+  // and the same added line in an engine test is fine only if the path runs engine; it does not
+  const e = 'services/alarm-engine/tests/test_command_contract.py';
+  const bad2 = readFailures(collectReads(new Map([[e, readTracked(e) + '\nNAV = (REPO / "apps/console/src/lib/nav.ts").read_text()\n']])));
+  assert.ok(bad2.some((b) => b.includes('apps/console/src/lib/nav.ts')));
+});
+
+// ---- directory scans inside tests -------------------------------------------------------------------------------------------
+// A test that walks a directory reads files no literal names. Every such scan is listed here with the files it can reach; the files
+// of an "enforced" scan must turn on a job that runs the test. A scan token that is not listed, or a listed entry whose scan is gone, fails.
+const SCAN_TOKENS = ['rglob(', 'os.walk(', '.glob(', 'listdir(', 'scandir(', 'readdirSync(', 'opendirSync(', 'globSync', 'ls-files'];
+const under = (prefix) => trackedFiles.filter((f) => f.startsWith(prefix));
+const skipDirs = new Set(['.git', 'node_modules', '.claude', '.next', '__pycache__', 'test', 'tests']);
+const SCAN_REGISTRY = [
+  { file: 'infra/test/test_identity_secrets_422.py', tokens: ['os.walk('], why: 'every tracked .md/.sh/.yml/.yaml/.txt outside test, tests, .claude, node_modules',
+    scope: () => trackedFiles.filter((f) => /\.(md|sh|yml|yaml|txt)$/.test(f) && !f.split('/').slice(0, -1).some((d) => skipDirs.has(d))) },
+  { file: 'infra/test/test_bus_allowlist_docs.py', tokens: ['rglob('], why: 'docs/**/*.md and infra/**/*.md (not decisions, qa, research) and README.md',
+    scope: () => trackedFiles.filter((f) => (/^(docs|infra)\/.*\.md$/.test(f) && !/^docs\/(decisions|qa|research)\//.test(f)) || f === 'README.md') },
+  { file: 'infra/test/test_trust_anchor_docs_135.py', tokens: ['ls-files'], why: 'docs/** and the root *.md are enforced',
+    scope: () => trackedFiles.filter((f) => f.startsWith('docs/') || /^[^/]+\.md$/.test(f)),
+    gap: { why: 'the rest of git ls-files (apps, services, packages, infra non-md, dotfiles ...) is a known gap: the scan only looks for a retired procedure name, and a change elsewhere cannot add one without also touching a file that runs infra', examples: ['.env.example'] } },
+  { file: 'infra/test/test_central_config_deploy.py', tokens: ['.glob('], why: 'the entries of the infra node --test line of ci.yml (.github/scripts/*.test.mjs)',
+    scope: () => trackedFiles.filter((f) => /^\.github\/scripts\/[^/]*\.test\.mjs$/.test(f) && jobsOfTest(f).includes('infra')) },
+  { file: 'infra/test/test_event_patterns.py', tokens: ['.glob('], why: 'services/alarm-engine/src/alarm_engine/resource_types/*.py',
+    scope: () => trackedFiles.filter((f) => /^services\/alarm-engine\/src\/alarm_engine\/resource_types\/[^/]*\.py$/.test(f)) },
+  { file: 'infra/test/test_templates.py', tokens: ['.glob('], why: '.github/workflows/*.yml and *.yaml', scope: () => trackedFiles.filter((f) => /^\.github\/workflows\/[^/]*\.ya?ml$/.test(f)) },
+  { file: 'infra/test/test_rehearsal_harness.py', tokens: ['rglob('], why: 'a temporary sandbox directory the test creates', scope: () => [] },
+  { file: '.github/scripts/console-config.test.mjs', tokens: ['readdirSync('], why: 'the temporary working directory of the test', scope: () => [] },
+  { file: '.github/scripts/dev-roles.test.mjs', tokens: ['readdirSync('], why: 'inside the fake script the test writes (HOME of the child)', scope: () => [] },
+  { file: '.github/scripts/register-tick.test.mjs', tokens: ['readdirSync('], why: 'inside the fake script the test writes (HOME of the child)', scope: () => [] },
+  { file: '.github/scripts/harness-ci.test.mjs', tokens: ['readdirSync('], why: 'tools/claude-next/test/*', scope: () => under('tools/claude-next/test/') },
+  { file: '.github/scripts/preflight-db.test.mjs', tokens: ['readdirSync('], why: '.github/scripts/preflight-*.mjs', scope: () => trackedFiles.filter((f) => /^\.github\/scripts\/preflight-[^/]*\.mjs$/.test(f)) },
+  { file: '.github/scripts/script-test-jobs.test.mjs', tokens: ['readdirSync(', 'ls-files'], why: '.github/scripts/** (all tracked files there)', scope: () => under('.github/scripts/') },
+  { file: 'services/alarm-engine/tests/test_handler_remediation_aws.py', tokens: ['rglob('], why: 'services/alarm-engine/src/alarm_engine/**/*.py', scope: () => under('services/alarm-engine/src/') },
+  { file: 'services/ingest/test/supabaseCa.test.ts', tokens: ['readdirSync('], why: 'services/ingest/src/**', scope: () => under('services/ingest/src/') },
+  { file: 'services/monitor/test/supabaseCa.test.ts', tokens: ['readdirSync('], why: 'services/monitor/src/**', scope: () => under('services/monitor/src/') },
+  { file: 'services/monitor/test/pg/digest.pg.test.ts', tokens: ['readdirSync('], why: 'db/prisma/migrations (job db: npm run test:sql)', scope: () => under('db/prisma/migrations/') },
+  { file: 'services/monitor/test/pg/monitor.pg.test.ts', tokens: ['readdirSync('], why: 'db/prisma/migrations (job db: npm run test:sql)', scope: () => under('db/prisma/migrations/') },
+  { file: 'apps/console/src/lib/contract.test.ts', tokens: ['readdirSync('], why: 'apps/console/src, apps/console/e2e and packages/design-system/src',
+    scope: () => [...under('apps/console/src/'), ...under('apps/console/e2e/'), ...under('packages/design-system/src/')] },
+  { file: 'apps/console/src/lib/session-ended.test.tsx', tokens: ['readdirSync('], why: 'apps/console/src/**', scope: () => under('apps/console/src/') },
+  { file: 'db/scripts/demo-data.test.mjs', tokens: ['readdirSync('], why: 'db/prisma/migrations', scope: () => under('db/prisma/migrations/') },
+  { file: 'db/scripts/demo-data.core.test.mjs', tokens: ['readdirSync('], why: 'db/prisma/migrations', scope: () => under('db/prisma/migrations/') },
+  { file: 'db/scripts/demo-data.history.test.mjs', tokens: ['readdirSync('], why: 'db/prisma/migrations', scope: () => under('db/prisma/migrations/') },
+  { file: 'db/scripts/test-msp-channel-guard.mjs', tokens: ['readdirSync('], why: 'db/prisma/migrations', scope: () => under('db/prisma/migrations/') },
+  { file: 'packages/store-sql/test/bus-columns.sql.test.ts', tokens: ['readdirSync('], why: 'db/prisma/migrations', scope: () => under('db/prisma/migrations/') },
+];
+function scanTokensIn(text) { return SCAN_TOKENS.filter((t) => text.includes(t)); }
+function scanProblems(sources, registry = SCAN_REGISTRY) {
+  const bad = [];
+  for (const [file, text] of sources) {
+    const reg = registry.find((r) => r.file === file);
+    for (const t of scanTokensIn(text)) if (!reg || !reg.tokens.includes(t)) bad.push(`${file}: scan "${t}" is not in the scan registry`);
+  }
+  for (const r of registry) {
+    if (!sources.has(r.file)) { bad.push(`registry entry ${r.file}: the test file is gone or no longer a target`); continue; }
+    const found = scanTokensIn(sources.get(r.file));
+    for (const t of r.tokens) if (!found.includes(t)) bad.push(`registry entry ${r.file} "${t}": the scan is gone`);
+    if (!r.why) bad.push(`registry entry ${r.file}: no reason`);
+  }
+  return bad;
+}
+
+test('every directory scan in a test is in the registry, and every registry entry still exists', () => {
+  assert.deepEqual(scanProblems(readSources), []);
+});
+
+test('an unregistered rglob( in an infra test fails the registry check; so does a registry entry whose scan is gone', () => {
+  const t = 'infra/test/test_pr_risk.py';
+  const added = new Map(readSources); added.set(t, readSources.get(t) + '\nfor p in REPO.rglob("*.md"): pass\n');
+  assert.ok(scanProblems(added).some((b) => b.includes(t) && b.includes('rglob(')));
+  const removed = new Map(readSources); removed.set('infra/test/test_event_patterns.py', readSources.get('infra/test/test_event_patterns.py').replaceAll('.glob(', '.listing('));
+  assert.ok(scanProblems(removed).some((b) => b.includes('test_event_patterns.py') && b.includes('gone')));
+  const missing = new Map(readSources); missing.delete('infra/test/test_event_patterns.py');
+  assert.ok(scanProblems(missing).some((b) => b.includes('test_event_patterns.py')));
+});
+
+test('every file a directory scan can reach turns on a job that runs the scanning test', () => {
+  let checked = 0;
+  for (const r of SCAN_REGISTRY) {
+    const jobs = jobsOfTest(r.file);
+    assert.ok(jobs.length > 0, `${r.file} runs in no job`);
+    const bad = [];
+    for (const f of r.scope()) { checked++; if (!covers(f, jobs)) bad.push(`${f} (runs [${jobsOf(f).on}], ${r.file} runs in [${jobs}])`); }
+    assert.deepEqual(bad, [], `${r.file}: ${r.why}`);
+  }
+  assert.ok(checked > 1500, `only ${checked} paths checked`);
+});
+
+test('the trust_anchor scan: the part of git ls-files outside docs/** and root *.md is a recorded gap, left out of the check', () => {
+  const r = SCAN_REGISTRY.find((x) => x.file === 'infra/test/test_trust_anchor_docs_135.py');
+  assert.ok(r.gap && r.gap.why && r.gap.examples.includes('.env.example'));
+  const enforced = new Set(r.scope());
+  for (const e of r.gap.examples) { assert.ok(trackedFiles.includes(e), `${e} is not tracked any more`); assert.ok(!enforced.has(e), `${e} is enforced, so it is not a gap`); }
+  assert.ok(enforced.has('docs/DATA-MODEL.md') && enforced.has('README.md') && enforced.has('CLAUDE.md'));
+});
+
+// ---- the deploy gates' path patterns -----------------------------------------------------------------------------------------
+function gateRegex(workflow) {
+  const m = readTracked(`.github/workflows/${workflow}`).match(/deploy_gate\.py\s+\S+\s+\S+\s+'([^']+)'/);
+  assert.ok(m, `${workflow}: no deploy_gate.py path regex found`);
+  return new RegExp(m[1]);
+}
+test('every file the deploy-central gate matches turns on infra (or everything)', () => {
+  const rx = gateRegex('deploy-central.yml');
+  const files = trackedFiles.filter((f) => rx.test(f));
+  assert.ok(files.length >= 300, `${files.length}`);
+  assert.deepEqual(files.filter((f) => !covers(f, ['infra'])), []);
+});
+test('every file the deploy-console gate matches turns on test (apps/, packages/) or infra (the rest), or everything', () => {
+  const rx = gateRegex('deploy-console.yml');
+  const files = trackedFiles.filter((f) => rx.test(f));
+  assert.ok(files.length >= 500, `${files.length}`);
+  assert.deepEqual(files.filter((f) => !covers(f, /^(apps|packages)\//.test(f) ? ['test'] : ['infra'])), []);
+  // a pattern that is not found must fail, not pass with nothing to check
+  assert.throws(() => { const t = 'no gate here'; assert.ok(t.match(/deploy_gate\.py\s+\S+\s+\S+\s+'([^']+)'/), 'no deploy_gate.py path regex found'); });
+});
+
+// ---- mutation checks: a damaged copy of ci-changes.sh must fail the cases above --------------------------------------------
+const scriptText = readFileSync(script, 'utf8');
+const armHeaders = () => { // [{ i, pattern }] case arms (4-space indent) in order, between the `case "$f" in` and its esac
+  const lines = scriptText.split('\n');
+  const start = lines.findIndex((l) => /case "\$f" in/.test(l));
+  assert.ok(start >= 0, 'no case "$f" in found');
+  const arms = [];
+  for (let i = start + 1; i < lines.length && !/^\s*esac\b/.test(lines[i]); i++) {
+    const m = lines[i].match(/^ {4}([^\s#][^)]*)\)/);
+    if (m) arms.push({ i, pattern: m[1] });
+  }
+  return { lines, arms };
+};
+function armFor(path) { // the first arm whose pattern matches the path (what the script would use)
+  const { lines, arms } = armHeaders();
+  const probe = arms.map((a, n) => `case "$P" in ${a.pattern}) echo ${n}; exit;; esac`).join('\n');
+  const r = spawnSync('bash', ['-c', probe], { encoding: 'utf8', env: { PATH: process.env.PATH, P: path } });
+  const n = Number(r.stdout.trim());
+  assert.ok(Number.isInteger(n) && r.stdout.trim() !== '', `no arm matches ${path}`);
+  const line = lines[arms[n].i];
+  return { lines, index: arms[n].i, line, single: /\bset_flags\b[^;]*;;/.test(line) };
+}
+function damaged(path, how, jobs = []) {
+  const a = armFor(path);
+  assert.ok(a.single, `the rule for ${path} must be one single line "pattern) set_flags ... ;;" (found: ${a.line.trim()})`);
+  const lines = [...a.lines];
+  if (how === 'delete') lines[a.index] = '';
+  else if (how === 'only') lines[a.index] = a.line.replace(/set_flags\b[^;]*;;/, `set_flags ${jobs.join(' ')} ;;`);
+  else if (how === 'none') lines[a.index] = a.line.replace(/set_flags\b[^;]*;;/, ': ;;');
+  else if (how === 'drop') lines[a.index] = a.line.replace(/(set_flags\b)([^;]*);;/, (_, k, rest) => `${k}${rest.split(/\s+/).filter((w) => w && w !== jobs[0]).map((w) => ' ' + w).join('')} ;;`);
+  const dir = mkdtempSync(join(tmpdir(), 'ci-mutant-'));
+  const file = join(dir, 'ci-changes.sh');
+  writeFileSync(file, lines.join('\n'));
+  return { file, armIndex: a.index };
+}
+const mutants = [
+  ['services/ingest rule set back to `set_flags test`', 'services/ingest/src/index.ts', 'only', ['test']],
+  ['packages/core rule without infra', 'packages/core/src/x.ts', 'drop', ['infra']],
+  ['packages/core rule without db', 'packages/core/src/x.ts', 'drop', ['db']],
+  ['packages/store-sql rule without infra', 'packages/store-sql/src/x.ts', 'drop', ['infra']],
+  ['docs/* rule back to no job', 'docs/zz.md', 'none'],
+  ['test_central_alerts.py rule deleted', 'infra/test/test_central_alerts.py', 'delete', [], 'infra/test/zz.py'],
+  ['alarm-engine stop-monitoring fixture rule deleted', 'services/alarm-engine/tests/fixtures/stop-monitoring.command.json', 'delete', [], 'services/alarm-engine/src/x.py'],
+  ['alarm-engine set-monitoring-tag fixture rule deleted', 'services/alarm-engine/tests/fixtures/set-monitoring-tag.command.json', 'delete', [], 'services/alarm-engine/src/x.py'],
+  ['packages/api fixture rule without engine (stop-monitoring)', 'packages/api/test/fixtures/stop-monitoring.command.json', 'drop', ['engine']],
+  ['packages/api fixture rule without engine (set-monitoring-tag)', 'packages/api/test/fixtures/set-monitoring-tag.command.json', 'drop', ['engine']],
+];
+test('the unmodified script passes the cases the mutants are measured with', () => {
+  assert.deepEqual(caseFailures(script), []);
+});
+for (const [name, path, how, jobs, generalPath] of mutants) {
+  test(`mutant: ${name} fails the cases`, () => {
+    if (generalPath) assert.notEqual(armFor(path).index, armFor(generalPath).index, `${path} needs its own rule, separate from the one for ${generalPath}`);
+    const m = damaged(path, how, jobs);
+    assert.ok(caseFailures(m.file).length > 0, `the cases still pass with: ${name}`);
+  });
+}
