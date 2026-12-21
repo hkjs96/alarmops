@@ -242,6 +242,25 @@ test('summary: a failed shared job keeps the steps it reported itself (step 4 FA
   assert.match(rowOf(text, 4), /FAIL/);
 });
 
+test('summary: a job that failed or was cancelled but reported only PASS/SKIP does not pass its steps (final recheck 1)', () => {
+  for (const bad of ['cancelled', 'failure']) {
+    const { text, failed } = lib.summarize({ results: passResults(), jobResults: { ...okJobs(), 'db-read': bad } });
+    for (const id of [2, 3, 4]) assert.match(rowOf(text, id), /FAIL/, `${bad} ${id}`);
+    assert.equal(failed, true, bad);
+  }
+});
+
+test('summary: step 5 SKIP because the tick was already off warns and asks for a check (final recheck 2)', () => {
+  const r = passResults().filter((x) => x.job !== 'cleanup-db' && x.job !== 'db-tick');
+  r.push({ job: 'db-tick', steps: [step(5, 'SKIP', 2, 'tick_off')], paused: false });
+  const { text, failed } = lib.summarize({ results: r, jobResults: { ...okJobs(), 'cleanup-db': 'skipped' } });
+  const lines = text.trimEnd().split('\n');
+  assert.equal(failed, true, text);
+  assert.match(lines[0], /확인 필요$/);
+  assert.match(lines[1], /rehearsal-resume-tick/);
+  assert.match(lines[lines.length - 1], /^정리: 틱: 건드리지 않음 /);
+});
+
 test('summary: when the tick is left off, the second line warns and names rehearsal-resume-tick; the last line says so', () => {
   const r = passResults();
   r[6] = { job: 'cleanup-db', steps: [], cleanup: { tick: 'OFF' } };
