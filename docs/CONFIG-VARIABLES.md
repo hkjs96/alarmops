@@ -2,7 +2,7 @@
 
 D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/<환경>.json`)에 두고 PR로 바꾸게 한다. 이 문서는 어떤 변수가 그 파일에 들어가고 어떤 변수는 들어가지 않는지, 파일 형식, 파일에 절대 넣지 않는 것을 정한다.
 
-> **지금 상태 (2부, #391):** `deploy-central`은 설정 파일을 읽는다(`.github/scripts/central-params.mjs`, 아래 "중앙 배포의 값 결정"). `deploy-console`은 아직 읽지 않는다(#412). 콘솔(Vercel) 변수를 넣는 사람 절차(GO-LIVE 5-2, SETUP-VERCEL 8-3)는 #412 전까지 그대로다. 부트스트랩(d) 변수는 계속 GitHub `central` 환경 변수다.
+> **지금 상태 (2부, #391):** `deploy-central`은 설정 파일을 읽는다(`.github/scripts/central-params.mjs`, 아래 "중앙 배포의 값 결정"). `deploy-console`은 콘솔 5개(`TRUSTED_PROXY`, `DATABASE_POOLER`, `GOOGLE_CLIENT_ID`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`)를 Vercel production 변수에 반영한다(#412, 아래 "콘솔 배포의 값 결정"). 나머지 콘솔 변수와 사람 입력 4개(`CONSOLE_ORIGIN`, `SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`)는 계속 사람이 Vercel에 넣는다(GO-LIVE 5-2, SETUP-VERCEL 8-3). 부트스트랩(d) 변수는 계속 GitHub `central` 환경 변수다.
 
 ## 분류
 
@@ -37,13 +37,13 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 | `CENTRAL_ROLE_ARN` | Vercel | b | 필수 | 중앙 출력 `CentralRoleArn` |
 | `CENTRAL_EVENT_BUS_ARN` | Vercel | b | 필수 | 중앙 출력 `CentralBusArn` |
 | `REMEDIATOR_CALLER_ROLE_ARN` | Vercel | b | 선택 | 중앙 출력 `RemediatorCallerRoleArn` |
-| `CONSOLE_ORIGIN` | Vercel | c | 필수 | 콘솔 주소 |
+| `CONSOLE_ORIGIN` | Vercel | c | 필수 | 콘솔 주소. 사람이 Vercel에만 넣는다. `values`로 옮기면 deploy-console이 `config-var-only-key`로 실패한다(#412) |
 | `TRUSTED_PROXY` | Vercel | c | 필수 | 항상 `1` |
 | `DATABASE_POOLER` | Vercel | c | 선택 | `transaction` 또는 `direct` |
 | `GOOGLE_CLIENT_ID` | Vercel | c | 필수 | 공개값이다(로그인 주소에 보인다, `SETUP-GOOGLE-SSO.md`) |
-| `SSO_ALLOWED_DOMAINS` | GitHub 비밀(central 환경), Vercel | c | 필수 | 두 곳에 같은 값을 넣던 이중 입력. **값은 설정 파일에 넣지 않는다**(회사 도메인, D-69 보충): 항상 `pending`이고 central은 GitHub `central` 환경 비밀만 읽는다. #412도 이 키를 `values`로 옮기지 않는다 |
-| `SES_IDENTITY_ARN` | GitHub 비밀(central 환경), Vercel | c | 선택 | 같음. 둘 다 있어야 이메일이 켜진다. preflight의 `aws` 작업이 쓰도록 `preflight` 환경 비밀에도 같은 값(#426, GO-LIVE 4-7) |
-| `SES_FROM_ADDRESS` | GitHub 비밀(central 환경), Vercel | c | 선택 | 같음 |
+| `SSO_ALLOWED_DOMAINS` | GitHub 비밀(central 환경), Vercel | c | 필수 | 두 곳에 같은 값을 넣던 이중 입력. **값은 설정 파일에 넣지 않는다**(회사 도메인, D-69 보충): 항상 `pending`이고 central은 GitHub `central` 환경 비밀만 읽는다. #412도 이 키를 `values`로 옮기지 않는다. `values`로 옮기면 deploy-console도 `config-var-only-key`로 실패한다(4키는 Vercel 변수로 넣는다) |
+| `SES_IDENTITY_ARN` | GitHub 비밀(central 환경), Vercel | c | 선택 | 같음. 둘 다 있어야 이메일이 켜진다. preflight의 `aws` 작업이 쓰도록 `preflight` 환경 비밀에도 같은 값(#426, GO-LIVE 4-7). `values`로 옮기면 deploy-console이 `config-var-only-key`로 실패한다(#412). Vercel 변수로 넣는다 |
+| `SES_FROM_ADDRESS` | GitHub 비밀(central 환경), Vercel | c | 선택 | 같음. `values`로 옮기면 deploy-console이 `config-var-only-key`로 실패한다(#412) |
 | `ALARM_TOPIC_ARN` | GitHub | c | 선택 | 중앙 스택 파라미터 |
 | `CENTRAL_BUS_NAME` | GitHub | c | 선택 | 중앙 스택 파라미터 |
 | `DLQ_OPS_ROLE_ARN` | GitHub | c | 선택 | 중앙 스택 파라미터 |
@@ -114,7 +114,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 - `TRUSTED_PROXY`: `1`
 - `DATABASE_POOLER`: `transaction` 또는 `direct`
 - `GOOGLE_CLIENT_ID`: `12자리 숫자-영소문자숫자 32자.apps.googleusercontent.com`
-- `SSO_ALLOWED_DOMAINS`: (파일에 넣지 않음, `central` 환경 비밀로만 넣는다. `values`에 넣으면 CI는 통과하지만 deploy-central plan이 `config-var-only-key`로 실패한다) 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
+- `SSO_ALLOWED_DOMAINS`: (파일에 넣지 않음, `central` 환경 비밀로만 넣는다. `values`에 넣으면 CI는 통과하지만 deploy-central plan이 `config-var-only-key`로 실패한다. deploy-console도 같은 코드로 배포 전에 실패한다, #412) 소문자 도메인을 쉼표로 구분. 공백·`*`·`@` 없음
 - `SES_IDENTITY_ARN`: `arn:<파티션>:ses:<리전>:{CENTRAL_ACCOUNT_ID}:identity/<도메인>`. 도메인 identity만 받는다(이메일 identity 불가)
 - `SES_FROM_ADDRESS`: 역할 주소(`noreply`, `no-reply`, `alarmops`, `alerts`, `notifications`, `ops`)만. 도메인은 identity 도메인과 같거나 그 하위 도메인
 - `ALARM_TOPIC_ARN`: SNS 주제 ARN. `DLQ_OPS_ROLE_ARN`: IAM 역할 ARN
@@ -125,7 +125,42 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 
 키 사이의 규칙: `SES_IDENTITY_ARN`과 `SES_FROM_ADDRESS`는 둘 다 `values`에 있거나 둘 다 없어야 한다(SETUP-VERCEL 8-3). `AWS_PARTITION` 값이 있으면 모든 ARN의 파티션이 같아야 한다.
 
-> **dev 이메일:** 지금 dev 환경은 개인 주소의 이메일 identity를 쓴다(GO-LIVE 5-2). 설정 파일은 도메인 identity와 역할 주소만 받으므로, 도메인 identity를 인증하기 전까지 SES 두 키는 `pending`이고 GitHub 비밀·Vercel 변수로 계속 넣는다.
+> **dev 이메일:** 지금 dev 환경은 개인 주소의 이메일 identity를 쓴다(GO-LIVE 5-2). 설정 파일은 도메인 identity와 역할 주소만 받으므로, 도메인 identity를 인증하기 전까지 SES 두 키는 `pending`이고 GitHub 비밀·Vercel 변수로 계속 넣는다. 도메인 인증 뒤에도 `CONSOLE_ORIGIN`·`SSO_ALLOWED_DOMAINS`·`SES_IDENTITY_ARN`·`SES_FROM_ADDRESS` 4키는 `values`로 옮기지 않는다: 옮기면 deploy-console이 `config-var-only-key`로 실패한다(#412, 사용자 결정 12/21). check-config는 이 키의 `values`를 막지 않으므로 CI는 통과하고, 병합 뒤 콘솔 배포가 실패로 끝난다. check-config가 4키의 `values`를 거부하게 할지는 central 동작이 바뀌므로 사용자 결정으로 남아 있다.
+
+## 콘솔 배포의 값 결정 (#412)
+
+`deploy-console`의 `deploy` 작업은 Vercel에서 환경을 받아오기(pull) 전에 `Check the config files`(`check-config.mjs`, 토큰 없음)와 `Apply console config to Vercel`(`console-config.mjs --config config/dev.json`)을 실행한다. PoC 동안 콘솔 production은 개발 환경이므로(D-57) `config/dev.json`을 쓴다. config 파일만 바꾼 병합도 콘솔 배포를 부른다(gate 정규식에 `config/`와 관련 스크립트 넷(`console-config`, `config-schema`, `check-config`, `entry-guard`)이 들어 있다).
+
+반영 대상은 **다섯 키**로 고정이다: `TRUSTED_PROXY`, `DATABASE_POOLER`, `GOOGLE_CLIENT_ID`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`. 다른 키는 Vercel에서 읽지도 쓰지도 않는다.
+
+| 키 상태 | 동작 (Vercel production, 종류 `encrypted`, 대상 `production`만) | 로그 |
+|---|---|---|
+| `values` | 이미 있으면 갱신(PATCH), 없으면 만든다(POST). 쓴 뒤 다시 읽어 config 값과 비교한다 | `source=config applied`, `match` |
+| `pending` | 건드리지 않는다. 사람이 Vercel에 넣은 값이 그대로다 | `source=pending untouched` |
+| `off` | production 항목이 있으면 지운다 | `source=off removed` 또는 `source=off absent` |
+
+- **워크플로가 이 다섯 키를 덮어쓴다.** 사람이 Vercel에서 `values` 키를 바꿔도 다음 배포가 config 값으로 되돌린다. 바꾸려면 config PR을 낸다. `off`로 지운 키는 삭제된 채 남는다. 다시 쓰려면 사람이 Vercel에 넣거나 config에 `values`로 넣는다.
+- **사람 입력 4키(`CONSOLE_ORIGIN`, `SSO_ALLOWED_DOMAINS`, `SES_IDENTITY_ARN`, `SES_FROM_ADDRESS`)는 Vercel 프로젝트 변수에만 둔다(사용자 결정 12/21).** 워크플로는 이 값을 읽지도 덮어쓰지도 않는다. `values`에 있으면 쓰기 전에 `config-var-only-key`로 실패한다(회사 도메인·SES 주소는 비밀처럼 저장소에 쓰지 않는다). `pending`·`off`에 있으면 무시한다.
+- 모든 판정을 끝낸 뒤에만 쓴다. 어느 쓰기가 실패하면 그 자리에서 멈춘다(재시도 없음). 쓰기가 일부만 된 채 실패해도 지금 production 배포는 그대로이고, 다음 실행(다음 `workflow_run` gate는 마지막 성공 배포 뒤의 변경을 다시 본다, 또는 수동 `workflow_dispatch`)이 같은 값을 다시 써서 맞춘다(같은 값을 다시 써도 안전하다). 그 사이 Vercel 대시보드에서 Redeploy하면 반쯤 반영된 값으로 빌드될 수 있다(미리 빌드한 배포는 원래 Redeploy가 안 된다, SETUP-VERCEL 막혔을 때 표).
+- Vercel 변수 변경은 이 실행의 pull·build·deploy부터 적용된다. 이미 떠 있는 배포는 바뀌지 않는다.
+- 자동 되돌리기(promote)는 **배포만** 이전 것으로 되돌린다. 프로젝트 변수는 새 config 값으로 남는다. 잘못된 값이었으면 되돌리는 config PR을 병합한다.
+- 값 형식 검사는 위 "키별 형식"과 같고, 추가로 이 스크립트는 다섯 키 값에 공백, `"`, `'`, `\`, `=`, 제어문자가 있으면 `unsafe-char`로 막는다.
+- 마지막 줄은 성공이면 요약 `console-config ok applied=N removed=N untouched=N`(N은 개수), 실패면 `::error::console-config FAIL`이다. 설정 검사·Vercel 쓰기 단계에서 실패하면 Actions 요약(`$GITHUB_STEP_SUMMARY`)에 어느 키까지 쓰거나 지웠는지 키 이름만 한 줄 남는다(환경 비밀 누락 `missing-setting`, 설정 파일을 못 읽음 `config-unreadable`, 인자 오류처럼 시작 전에 끝나면 요약 없이 로그만 남는다). 같은 값이어도 `values` 키는 매번 다시 쓴다(`source=config applied`는 쓰기 기준이다).
+- 로그에는 키 이름, 고정 낱말, 이유 코드, HTTP 상태 숫자만 나온다. 값, 응답 본문, 토큰, 프로젝트·팀 id는 나오지 않는다. 기존 smoke 단계 로그는 공개 콘솔 주소(`CONSOLE_ORIGIN` 호스트)를 찍는다(이 PR은 바꾸지 않았다).
+- 토큰은 저장소 스크립트 `console-config.mjs` 하나에도 간다(node 내장 모듈과 저장소 파일 두 개만 import, `npm ci --ignore-scripts` 뒤). API 주소는 `https://api.vercel.com`으로 고정이다. 복호화해 읽는 요청은 다시 읽기(read-back)의 다섯 키 항목뿐이다.
+
+| 이유 코드 | 뜻 | 할 일 |
+|---|---|---|
+| `missing-setting` | `VERCEL_TOKEN`·`VERCEL_ORG_ID`·`VERCEL_PROJECT_ID` 중 비어 있다 | `production` 환경 비밀을 확인한다(SETUP-VERCEL 7단계) |
+| `config-unreadable` | config 파일을 읽지 못했다 | 파일 경로·존재를 본다 |
+| `unsafe-char` | 다섯 키 값에 공백·따옴표·`\`·`=`·제어문자가 있다 | 값을 고치는 config PR |
+| `schema-invalid` | 스키마 검사 위반(위치만 나온다. 필수 키를 `off`로 둔 경우 포함) | `check-config.mjs`를 돌려 위치를 본다 |
+| `config-var-only-key` | 사람 입력 4키가 `values`에 있다 | 4키를 `pending`으로 되돌리고 Vercel에 넣는다 |
+| `duplicate-entry` | 같은 키의 production 항목이 둘 이상이다 | Vercel에서 하나만 남긴다 |
+| `shared-target` | 항목이 production 외 환경(preview·development)에도 걸려 있다 | Production만 대상인 항목으로 다시 만든다 |
+| `existing-secret-type` | 기존 항목이 `sensitive`·`secret` 종류다(읽어서 비교할 수 없다) | 그 변수를 지우고 config가 새로 만들게 한다 |
+| `api-error` | Vercel API가 2xx가 아니거나 응답을 쓸 수 없다(`status=<숫자>`) | 다시 실행한다. 계속되면 허브에 알린다. `AWS_PARTITION`을 Vercel이 예약 이름으로 거부하면 `pending`·`off`로 둔다 |
+| `mismatch` | 쓴 뒤 다시 읽은 값이 config와 다르다 | 다시 실행한다. 계속되면 허브에 알린다 |
 
 ## 파일에 넣지 않는 것
 
