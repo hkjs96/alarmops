@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,20 @@ function setup(results) {
 test('jobResultsFromEnv keeps only the four known values', () => {
   const r = jobResultsFromEnv({ R_DB_READ: 'failure', R_AWS_SETUP: 'weird', R_DB_TICK: 'skipped' });
   assert.deepEqual(r, { 'db-read': 'failure', 'db-tick': 'skipped' });
+});
+
+test('loadResults reads the per-artifact folders that download-artifact makes (merge-multiple: false)', () => {
+  // actions/download-artifact with `pattern` and merge-multiple false puts each artifact in <path>/<artifact name>/;
+  // every job uploads the same file name result.json, so merging is not possible either.
+  const dir = mkdtempSync(join(tmpdir(), 'rh-art-'));
+  for (const r of good) {
+    mkdirSync(join(dir, `rehearsal-result-${r.job}`));
+    writeFileSync(join(dir, `rehearsal-result-${r.job}`, 'result.json'), JSON.stringify(r));
+  }
+  assert.equal(loadResults(dir).length, good.length);
+  mkdirSync(join(dir, 'rehearsal-result-x', 'deeper'), { recursive: true });
+  writeFileSync(join(dir, 'rehearsal-result-x', 'deeper', 'result.json'), JSON.stringify(good[0]));
+  assert.equal(loadResults(dir).length, good.length, 'only one folder level is read');
 });
 
 test('loadResults ignores an unreadable file and a missing directory', () => {
