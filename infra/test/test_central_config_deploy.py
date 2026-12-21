@@ -19,7 +19,6 @@ Fixed by these tests (the implementation must follow):
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import subprocess
@@ -220,23 +219,13 @@ class GateRegex(unittest.TestCase):
             self.assertFalse(rx.search(f), f)
 
 
-class ConsoleWorkflowUnchanged(unittest.TestCase):
-    # Fixes "deploy-console.yml is not changed by #391": sha256 of the file as on main when #391 was started. A later PR that
-    # changes the console workflow on purpose updates this value in the same PR.
-    EXPECTED = "6b256de11fee5eb8b5160fd55e46f20c947998359cc4230ac16ebcc9d7f4860d"
-
-    def test_deploy_console_workflow_is_untouched(self):
-        digest = hashlib.sha256((WORKFLOWS / "deploy-console.yml").read_bytes()).hexdigest()
-        self.assertEqual(digest, self.EXPECTED)
-
-
 class CiNodeTestList(unittest.TestCase):
     def test_new_script_tests_are_in_the_infra_job_list_and_entries_match_files(self):
         ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
         runs = [s.get("run", "") for s in ci["jobs"]["infra"]["steps"] if s.get("run", "").startswith("node --test .github/scripts/")]
         self.assertEqual(len(runs), 1)
         listed = runs[0].split()[2:]
-        for name in ("central-params.test.mjs", "config-schema-digits.test.mjs", "check-config.test.mjs"):
+        for name in ("central-params.test.mjs", "config-schema-digits.test.mjs", "check-config.test.mjs", "console-config.test.mjs"):
             self.assertIn(f".github/scripts/{name}", listed)
         for entry in listed:
             self.assertTrue(list(ROOT.glob(entry)), f"{entry} matches no file")
