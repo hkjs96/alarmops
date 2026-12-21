@@ -1,4 +1,8 @@
-# tools/claude-next (#289, #293 1단계, #294 2단계)
+# 기존 Claude 하네스 진입점
+
+지금 편집하는 원본과 적용 절차는 [루트 harness](../../harness/README.md)에 있다. 기존 apply.sh와 test 경로는 호환용으로 유지한다. 아래 내용은 이전 버전의 적용 기록이다.
+
+## 이전 적용 기록 (#289, #293 1단계, #294 2단계)
 
 에이전트는 `.claude/`에 쓸 수 없어서, 바뀐 완성본을 `.claude/`와 같은 구조로 여기에 두었다. 사람이 `apply.sh`로 한 번에 옮긴다. 근거는 `docs/process/README.md`의 두 초안 절, `docs/process/self-check.md`, D-60 v4 보정이다.
 
