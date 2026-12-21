@@ -173,6 +173,30 @@ test('EventBridge singleton source readback is unchanged for add and migrate, wi
   assert.equal(policy.migrate(before, [ACCT], ctx).changed, true);
 });
 
+test('with a scalar events:source, a different Principal or detail-type is still rewritten (add and migrate verification)', () => {
+  const scalar = () => {
+    const st = policy.canonicalStatement(ACCT, ctx);
+    st.Condition.StringLike['events:source'] = 'aws.*';
+    return st;
+  };
+  assert.equal(policy.upsert(wrap(scalar()), ACCT, ctx).changed, false, 'control: the scalar form alone is accepted');
+  const variants = {
+    'another account': (st) => { st.Principal = { AWS: root('aws', OTHER) }; },
+    'wildcard principal': (st) => { st.Principal = { AWS: '*' }; },
+    'narrower detail-type': (st) => { st.Condition.StringEquals['events:detail-type'] = ['CloudWatch Alarm State Change']; },
+    'other detail-type': (st) => { st.Condition.StringEquals['events:detail-type'] = ['CloudWatch Alarm State Change', 'Other']; },
+  };
+  for (const [name, mutate] of Object.entries(variants)) {
+    const st = scalar();
+    mutate(st);
+    const before = wrap(st);
+    assert.equal(policy.upsert(before, ACCT, ctx).changed, true, `upsert: ${name}`);
+    const m = policy.migrate(before, [ACCT], ctx);
+    assert.equal(m.changed, true, `migrate (check-migrate fails on changed): ${name}`);
+    assert.deepEqual(m.observed, { migrated: 0, missing: 0, different: 1 }, name);
+  }
+});
+
 test('migrate turns every old AllowedAccountIds account into an acct-* statement and reports no missing account', () => {
   const old = [ACCT, OTHER, THIRD];
   const before = wrap(legacy(...old));

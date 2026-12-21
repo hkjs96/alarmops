@@ -310,3 +310,5 @@
 | H4 | 사람이 SSO로 CloudFormation 콘솔에서(GO-LIVE 4-1과 같은 경로) `alarmops-central-bus`를 새 `central-bus.yaml`로 갱신(`Replace existing template`, 파라미터 `AllowedAccountIds`는 사라진다)한 뒤 `migrate`를 다시 실행 | `legacy 0`, `acct-*` 개수가 H3과 같다 |
 | H5 | 이미 설치한 계정의 고객 스택을 1회 갱신(Reader 신뢰에 `AlarmOpsBusAllowlist`가 들어간다) | 콘솔 연결 확인 성공. 그 전에는 수동 `bus-allowlist add`를 쓴다 |
 | H6 | Vercel 콘솔 환경변수 `BUS_ALLOWLIST_GUARD=true`(Config)를 넣고 콘솔을 다시 배포한다(`docs/SETUP-VERCEL.md` 표, #328). H2 전에 켜면 계정 삭제가 영구히 막힌다 | 허용 목록에서 아직 빠지지 않은 계정의 DELETE가 409 `BUS_ALLOWLIST_PENDING` |
+
+H3 Verify 로그의 `migrated N`을 기록해 두고, H4 뒤 `acct-*` 개수가 이와 같은지 `describe-event-bus`로 대조한다(H4 뒤에는 `old`가 비어 검증이 공허해진다).

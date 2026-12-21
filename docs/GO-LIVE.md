@@ -1705,6 +1705,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | `bus-allowlist`: `The stack has no BusName output` | 버스 스택이 옛 템플릿이다. 지금의 `infra/aws/central-bus.yaml`로 먼저 갱신한다 |
 | `bus-allowlist`: `the bus policy changed since it was read` 또는 `a statement that the write kept is missing` | 함수나 다른 실행이 같은 시간에 버스 정책을 바꿨다. 앞의 것은 아무것도 쓰지 않았다. 뒤의 것은 `describe-event-bus`로 `acct-*` 문장 수를 확인하고(필요하면 CloudTrail `PutPermission`), 빠진 계정은 다시 `add`한다. 실행 중에는 콘솔 연결 확인을 하지 않는다 |
 | `bus-allowlist`: `the bus policy read returned nothing` | `describe-event-bus` 호출이 실패했다(권한·쓰로틀링). 아무것도 쓰지 않았다. 원인을 고친 뒤 다시 실행한다 |
+| `bus-allowlist`: `account statement verification failed (see missing and different counts)` | Verify 단계에서 다시 읽은 실제 정책에 `acct-*` 문장이 없거나(missing) 기준과 다르다(different). 로그의 두 숫자를 보고 `migrate`를 다시 실행한다. 계속되면 허브에 알린다. H4는 하지 않는다 |
 | 고객 스택 생성 실패: `ExternalId` | 16자 미만이거나 비어 있다. 7-1에서 발급된 값을 그대로 넣는다 |
 | 고객 스택 생성 실패: `CentralEventBusArn` | 버스 ARN 형식이 아니다(`arn:<파티션>:events:<리전>:<12자리 계정>:event-bus/<이름>`, 파티션은 `aws`·`aws-cn`·`aws-us-gov`). 출력 `CentralBusArn`을 그대로 넣는다 |
 | 연결 확인에서 `Trust policy rejects our role — check ExternalId` | 고객이 넣은 `ExternalId`나 `CentralRoleArn`이 다르다. 고객이 스택 파라미터를 고친다 |
