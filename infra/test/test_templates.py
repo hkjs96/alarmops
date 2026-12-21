@@ -943,6 +943,7 @@ class DeployConsoleWorkflow(unittest.TestCase):
             with_token,
             [
                 "Check the Vercel settings are present",
+                "Apply console config to Vercel",
                 "Pull the production environment from Vercel",
                 "Record the current production deployment",
                 "Deploy the prebuilt output",
@@ -951,7 +952,9 @@ class DeployConsoleWorkflow(unittest.TestCase):
             ],
         )
         by_name = {st.get("name"): st for st in self.wf["jobs"]["deploy"]["steps"]}
-        for name in with_token[2:]:
+        for name in with_token:
+            if name in ("Check the Vercel settings are present", "Apply console config to Vercel"):
+                continue
             run = by_name[name]["run"]
             self.assertNotRegex(run, r"\bnode\b|\bnpm\b|\bnpx\b")  # only the pinned CLI runs with the token
 

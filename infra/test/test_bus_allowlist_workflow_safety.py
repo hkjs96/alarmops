@@ -39,14 +39,26 @@ class WorkflowReads(unittest.TestCase):
         self.assertIn("policy-after.json", run)
 
 
+def script_test_lists(ci):
+    """job name -> tokens of the `node --test` line that runs the .github/scripts tests (one line per job at most)."""
+    out = {}
+    for name, job in ci["jobs"].items():
+        for s in job.get("steps", []):
+            run = str(s.get("run", ""))
+            if "node --test" in run and ".github/scripts/" in run:
+                assert name not in out, f"two script test lines in {name}"
+                out[name] = run.split()
+    return out
+
+
 class CiLists(unittest.TestCase):
-    def test_new_node_test_is_in_both_lists(self):
+    # [기존 기대 변경 #450] the script tests run in one job only: bus-policy-cli.test.mjs belongs to the infra job, not to db.
+    def test_new_node_test_is_in_the_infra_list_only(self):
         ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
-        runs = [s["run"] for job in ci["jobs"].values() for s in job.get("steps", [])
-                if "node --test" in str(s.get("run", "")) and "register-tick.test.mjs" in str(s.get("run", ""))]
-        self.assertEqual(len(runs), 2)
-        for r in runs:
-            self.assertIn(".github/scripts/bus-policy-cli.test.mjs", r.split())
+        lists = script_test_lists(ci)
+        self.assertEqual(sorted(lists), ["db", "infra"])
+        self.assertIn(".github/scripts/bus-policy-cli.test.mjs", lists["infra"])
+        self.assertNotIn(".github/scripts/bus-policy-cli.test.mjs", lists["db"])
 
 
 if __name__ == "__main__":
