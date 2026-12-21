@@ -4,7 +4,10 @@
 // warning on it would bury the empty ones). Text inside HTML comments does not count. This never fails the build
 // (exit 0 always): the self-check is a tool to cut review round trips, not a merge gate.
 //
-//   PR_BODY=<body> PR_AUTHOR=<login> [BASE_SHA=<base> HEAD_SHA=<head>] node .github/scripts/warn-self-check.mjs
+//   GITHUB_EVENT_PATH=<pull_request event JSON> [BASE_SHA=<base> HEAD_SHA=<head>] node .github/scripts/warn-self-check.mjs
+//   (tests: PR_BODY=<body> PR_AUTHOR=<login> instead of the event file)
+// The body is read from the event file, not from an environment variable: a 64K-character body can pass the per-string
+// limit of the environment (E2BIG) and the step would fail (#440 security review).
 //
 // Skipped: Dependabot, and pull requests that change only .claude/ (the human apply PRs of tools/claude-next).
 import { spawnSync } from 'node:child_process';
@@ -34,7 +37,8 @@ function templateLabels() {
 function onlyClaudeChanges(env) {
   const { BASE_SHA: base, HEAD_SHA: head } = env;
   if (!base || !head) return false;
-  const r = spawnSync('git', ['diff', '--name-only', '-z', `${base}...${head}`], { encoding: 'utf8' });
+  // --no-renames: a file moved into .claude/ also lists its old path, so it is not a .claude-only change.
+  const r = spawnSync('git', ['diff', '--name-only', '--no-renames', '-z', '--end-of-options', `${base}...${head}`], { encoding: 'utf8' });
   if (r.status !== 0) return false; // cannot tell: check the body
   const files = r.stdout.split('\0').filter(Boolean);
   return files.length > 0 && files.every((f) => f.startsWith('.claude/'));
@@ -74,10 +78,19 @@ export function check(body, labels = templateLabels()) {
   return problems;
 }
 
+function readPullRequest(env) {
+  if (env.GITHUB_EVENT_PATH) {
+    const pr = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).pull_request ?? {};
+    return { body: pr.body ?? '', author: pr.user?.login ?? '' };
+  }
+  return { body: env.PR_BODY ?? '', author: env.PR_AUTHOR ?? '' };
+}
+
 function main(env) {
-  if (/^dependabot(\[bot\])?$/i.test(env.PR_AUTHOR || '')) return [];
+  const { body, author } = readPullRequest(env);
+  if (/^dependabot(\[bot\])?$/i.test(author)) return [];
   if (onlyClaudeChanges(env)) return [];
-  return check(env.PR_BODY);
+  return check(body);
 }
 
 let problems = [];

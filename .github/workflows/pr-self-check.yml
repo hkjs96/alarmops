@@ -7,8 +7,10 @@ name: pr-self-check
 # A separate workflow so that editing the PR body (types: edited) re-runs only this check, not the whole of CI.
 #
 # Safety:
-#   - Trigger is pull_request, never pull_request_target: a read-only token and no secrets. The PR body and author reach the
-#     script through env: only (no expressions inside run:). The script prints fixed text and item numbers, not the body.
+#   - Trigger is pull_request, never pull_request_target: a read-only token and no secrets. The script reads the PR body and
+#     author from the event file (GITHUB_EVENT_PATH; no expressions inside run:, and no size limit of an environment
+#     variable). It prints fixed text and item numbers, not the body.
+#   - continue-on-error: an unexpected failure of the step leaves no red check (the check is warnings only).
 #   - The script comes from the PR's checkout, so a PR can change what it checks. That only changes a warning; nothing here
 #     can write, deploy or merge.
 
@@ -34,9 +36,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Warn when the self-check items are empty
+        continue-on-error: true
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node .github/scripts/warn-self-check.mjs
