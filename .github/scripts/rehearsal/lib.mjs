@@ -124,12 +124,24 @@ export const fmtSec = (sec) => {
   return s % 60 ? `${m}분 ${s % 60}초` : `${m}분`;
 };
 
-const TICK_LABEL = { ON: '켜짐', OFF: '정지됨' };
+const TICK_LABEL = { ON: '켜짐', OFF: '정지됨', UNTOUCHED: '건드리지 않음' };
 const ALARM_LABEL = { OK: 'OK', NONE: '없음', NOT_OK: 'ALARM 남음' };
 const DELETION_LABEL = { CONFIRMED: '확인', PENDING: '대기' };
 const UNKNOWN = '확인 못 함';
 
 function mergeStep(id, entries, jobResults) {
+  // A job of this step that failed or was cancelled makes the step FAIL even when another job reported PASS, and a job that
+  // says success but left no result for this step is missing (#443 security R1).
+  const jobs = STEP_JOBS[id];
+  // A FAIL the step reported itself keeps its own code (it carries the right next action).
+  if (entries.length > 0 && !entries.some((e) => e.status === 'FAIL')) {
+    if (jobs.some((j) => jobResults?.[j] === 'failure' || jobResults?.[j] === 'cancelled')) {
+      return { status: 'FAIL', sec: Math.max(...entries.map((e) => e.sec)), code: 'job' };
+    }
+    if (jobs.some((j) => jobResults?.[j] === 'success' && !entries.some((e) => e.job === j))) {
+      return { status: 'FAIL', sec: Math.max(...entries.map((e) => e.sec)), code: 'missing' };
+    }
+  }
   if (entries.length === 0) {
     const rs = STEP_JOBS[id].map((j) => jobResults?.[j]);
     if (rs.some((r) => r === 'failure' || r === 'cancelled')) return { status: 'FAIL', sec: 0, code: 'job' };
@@ -164,7 +176,7 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
     for (const s of Array.isArray(r?.steps) ? r.steps : []) {
       if (!Number.isInteger(s?.id) || !byStep.has(s.id) || !STATUSES.has(s.status)) continue;
       const sec = Number.isFinite(s.sec) && s.sec >= 0 ? Math.min(Math.round(s.sec), 86_400) : 0;
-      byStep.get(s.id).push({ status: s.status, sec, code: cleanCode(s.code), channels: cleanChannels(s.channels) });
+      byStep.get(s.id).push({ status: s.status, sec, code: cleanCode(s.code), channels: cleanChannels(s.channels), job: typeof r.job === 'string' ? r.job : undefined });
     }
     const c = r?.cleanup;
     if (c && typeof c === 'object') {
@@ -174,6 +186,8 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
       if (typeof c.alarmDeletion === 'string') deletion = c.alarmDeletion;
     }
   }
+  // The run never reached the tick step, so the cleanup did not touch the tick either (#443 security R2).
+  if (tick === undefined && jobResults?.['db-tick'] === 'skipped' && (jobResults?.['cleanup-db'] ?? 'skipped') === 'skipped') tick = 'UNTOUCHED';
   const rows = [];
   const count = { PASS: 0, SKIP: 0, FAIL: 0 };
   for (const id of [0, 1, 2, 3, 4, 5]) {
@@ -185,7 +199,7 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
     const next = m.status === 'PASS' ? '-' : nextText(id, m.code ?? 'missing');
     rows.push(`| ${id} ${STEP_TITLES[id]} | ${status} | ${time} | ${next} |`);
   }
-  const tickOk = tick === 'ON';
+  const tickOk = tick === 'ON' || tick === 'UNTOUCHED';
   const cleanOk = tickOk && (alarm === 'OK' || alarm === 'NONE') && queue === 'CLEARED';
   const failed = count.FAIL > 0 || !cleanOk;
   const lines = [`결론: PASS ${count.PASS} · SKIP ${count.SKIP} · FAIL ${count.FAIL} · ${failed ? '확인 필요' : '전체 PASS'}`];

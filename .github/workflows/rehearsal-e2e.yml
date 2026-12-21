@@ -271,7 +271,9 @@ jobs:
   # Resumes the tick unconditionally (up to three tries, then reads `active` back). Runs after a failure and after a cancel.
   cleanup-db:
     needs: [precheck-db, aws-setup, aws-hold, db-read, db-tick]
-    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    # Not when db-tick was skipped: the run never paused the tick, which may be off on purpose (#443 security R2).
+    # A failed or cancelled db-tick is not 'skipped', so the tick is still resumed then.
+    if: ${{ always() && github.ref == 'refs/heads/main' && needs.db-tick.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: dev
