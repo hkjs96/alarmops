@@ -1167,7 +1167,7 @@ class DocsMatchScriptOutput168(unittest.TestCase):
         return (REPO / rel).read_text(encoding="utf-8")
 
     def test_g_row_error_prefix_is_quoted_exactly(self):
-        sh = self.read("infra/scripts/rehearsal/replica-check.sh")
+        sh = self.read("infra/harness/rehearsal/replica-check.sh")
         self.assertIn('g_row "$g_cell: 판정하지 못함(거부가 아닌 오류).', sh)
         for rel in ("docs/GO-LIVE.md", "infra/test/REHEARSAL-CONTRACT.md"):
             self.assertIn("`ERROR(코드): 판정하지 못함(거부가 아닌 오류)…`", self.read(rel), rel)
