@@ -314,6 +314,14 @@ test('every packages/ path read by a .github/scripts/*.test.mjs turns on infra',
 });
 
 // #394: the harness hook tests (tools/claude-next/test) run in the infra job, so a harness change must turn it on.
+test('PoC tooling alone runs infra, while combined changes keep their other checks', () => {
+  for (const name of ['check.mjs', 'check.test.mjs', 'database.mjs']) {
+    assert.deepEqual(on(run(['tools/poc/' + name])), ['infra']);
+  }
+  assert.deepEqual(on(run(['tools/poc/check.mjs', 'apps/console/src/app/page.tsx'])),
+    ['e2e', 'e2e_live', 'infra', 'test']);
+});
+
 test('tools/claude-next turns on infra only (the infra job runs the hook tests)', () => {
   assert.deepEqual(on(run(['tools/claude-next/hooks/guard.mjs'])), ['infra']);
   assert.deepEqual(on(run(['tools/claude-next/test/hooks.test.mjs'])), ['infra']);

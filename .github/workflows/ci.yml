@@ -14,6 +14,7 @@ name: ci
 #   db/sql/**                                      the line above + infra (infra tests read roles.sql)
 #   infra/aws/**, infra/customer-stack/**         engine, infra (engine tests read central*.yaml and the customer template)
 #   infra/** (rest)                                infra
+#   tools/poc/**                                   infra (offline diagnostics tests)
 #   .github/scripts/**                             infra, db (both run the script tests)
 #   docs/**, root *.md, .env.example,              nothing (docs_only). Exceptions that tests read:
 #     .claude/worktrees/**                         docs/specs/alarm-rules.md -> engine, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra + test,
@@ -257,6 +258,8 @@ jobs:
       # Harness hooks (guard, readonly-bash, mutate) kept in tools/claude-next until a person copies them to .claude/ with apply.sh (#394).
       - name: Harness hook tests (tools/claude-next)
         run: node --test tools/claude-next/test/*.test.mjs
+      - name: PoC diagnostics tests (offline)
+        run: node --test tools/poc/*.test.mjs
 
   e2e:
     needs: changes
