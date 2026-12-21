@@ -256,12 +256,33 @@ class GoLiveStep10ReviewRound2(unittest.TestCase):
             with self.subTest(command=c[:80]):
                 self.assertIn("--output json", c)
 
-    def test_every_diff_against_h1_shows_a_stop_line_on_mismatch(self):
-        diffs = [c for c in commands10() if "diff --strip-trailing-cr" in c]
-        self.assertGreaterEqual(len(diffs), 2)
-        for c in diffs:
+    # [기존 기대 변경] 12/21 첫 실행에서 텍스트 diff(`diff --strip-trailing-cr`)가 IAM이 다시 쓴 VercelConsole 신뢰 JSON의 키 순서 차이로
+    # 거짓 STOP을 냈다. H1 비교는 의미 비교 `trust-same`으로 바꾼다. "불일치면 STOP 줄을 보인다"는 단언은 그대로 두고 대상 명령만 바꾼다.
+    def test_every_comparison_against_h1_shows_a_stop_line_on_mismatch(self):
+        cmps = [c for c in commands10() if "bootstrap_update_check.py" in c and "trust-same" in c]
+        self.assertGreaterEqual(len(cmps), 2)
+        for c in cmps:
             with self.subTest(command=c[:80]):
-                self.assertRegex(c, r'\|\| echo "STOP: ')
+                self.assertRegex(c, r'\|\| echo "STOP: \$n differs from H1"')
+                self.assertRegex(c, r'&& echo "same \$n"')
+
+    def test_no_text_diff_is_left_in_step_10_and_the_semantic_compare_is_used_for_h1(self):
+        self.assertEqual([c for c in commands10() if "diff --strip-trailing-cr" in c], [])
+        cmps = [c for c in commands10() if "trust-same" in c]
+        self.assertEqual(len(cmps), 2)  # step 1 (now-) and step 12 (after-)
+        self.assertIn('--expected "h1-$n-trust.json" --actual "now-$n-trust.json"', cmps[0])
+        self.assertIn('--expected "h1-$n-trust.json" --actual "after-$n-trust.json"', cmps[1])
+
+    def test_stuck_table_has_the_two_12_21_rows(self):
+        rows = stuck_table_rows()
+        drift = [r for r in rows if "difference outside /Policies/0/PolicyDocument" in r]
+        self.assertEqual(len(drift), 1)
+        self.assertIn("최신 main", drift[0])
+        trust = [r for r in rows if "STOP: … differs from H1" in r]
+        self.assertEqual(len(trust), 1)
+        self.assertIn("trust-same", trust[0])
+        self.assertIn("VercelConsole", trust[0])
+        self.assertIn("최신 main", trust[0])
 
     def test_h1_is_checked_with_check_trust_principals_before_the_change_set_is_made(self):
         cmds = commands10()
@@ -388,7 +409,8 @@ class GoLiveToolArguments(unittest.TestCase):
     def test_no_invocation_in_step_10_is_a_usage_error(self):
         d = Path(tempfile.mkdtemp())
         calls = tool_invocations(bash_lines(step10()), d)
-        self.assertEqual({c[0] for c in calls}, {"params", "changeset", "drift"})
+        # [기존 기대 변경] 12/21: 1·12단계의 텍스트 diff를 `trust-same` 하위 명령으로 바꿨으므로 호출 집합에 `trust-same`이 늘었다.
+        self.assertEqual({c[0] for c in calls}, {"params", "changeset", "drift", "trust-same"})
         self.assertTrue(any("--all-previous" in c for c in calls) and any(c[0] == "params" and "--all-previous" not in c for c in calls))
         for args in calls:
             with self.subTest(args=args[:1] + [a for a in args if a.startswith("--")]):
@@ -488,6 +510,56 @@ class ConfigVariablesRow(unittest.TestCase):
         self.assertIn("central-bootstrap.yaml", rows[0])
         self.assertNotIn("`central.yaml`의 Vercel OIDC 신뢰 정책", rows[0])
 
+
+
+class NoDiffLeftForH1(unittest.TestCase):
+    """PR #441 review: after the text diff was replaced, no step may still tell the reader to compare with `diff`."""
+    DIFF = re.compile(r"`diff`|diff하|diff로|와 diff|과 diff|diff\s+--strip|\bdiff\b(?!·)")
+
+    def test_step_10_and_its_stuck_rows_do_not_tell_to_use_diff(self):
+        texts = step10() + [r for r in stuck_table_rows() if "bootstrap 갱신" in r]
+        bad = [t[:60] for t in texts if self.DIFF.search(t) and "diff·echo" not in t]
+        self.assertEqual(bad, [])
+
+    def test_deploy_role_policy_5_does_not_tell_to_use_diff_and_names_trust_same(self):
+        m = re.search(r"^### 앵커 역할 3개의 신뢰 정책을 바꿀 때.*?(?=^### )", POLICY_DOC.read_text(encoding="utf-8"), re.M | re.S)
+        sec = m.group(0) if m else ""
+        after = [ln for ln in sec.splitlines() if "`after-`로 저장" in ln]
+        self.assertEqual(len(after), 1, "the after- line of the update section")
+        self.assertNotRegex(after[0], r"diff")
+        self.assertIn("trust-same", after[0])
+        sub = [ln for ln in sec.splitlines() if ln.startswith("3. 갱신은") and "`drift`" in ln]
+        self.assertTrue(sub and all("trust-same" in ln for ln in sub), "the list of sub-commands")
+
+    def test_the_places_name_trust_same(self):
+        lines = lines_of(GOLIVE)
+        for needle in ("H1 저장본과 `get-role`의 신뢰 정책", "12단계 H4(실행 뒤 확인, 조회만)", "롤백이 VercelConsole 신뢰를 이전 템플릿 값",
+                       "bootstrap 갱신 (d) 실행 뒤 롤백이 있었거나"):
+            hit = [ln for ln in lines if needle in ln]
+            self.assertEqual(len(hit), 1, needle)
+            self.assertIn("trust-same", hit[0], needle)
+
+    def test_rollback_recovery_has_a_trust_same_command_with_output_blocked(self):
+        cmds = [c for c in commands10() if "trust-same" in c and "after-$n-trust.json" not in c and "now-$n" not in c]
+        self.assertTrue(any("get-role" in c or "AlarmOpsCentral-VercelConsole" in c for c in cmds + step10()))
+        txt = "\n".join(step10())
+        self.assertRegex(txt, r'trust-same --expected "h1-AlarmOpsCentral-VercelConsole-trust\.json" --actual "[^"]+"[^\n]*>/dev/null[^\n]*\|\| echo "STOP: ')
+
+    def test_drift_row_text_and_how_to_get_latest_main(self):
+        rows = stuck_table_rows()
+        r = [x for x in rows if "difference outside /Policies/0/PolicyDocument" in x][0]
+        self.assertIn("이전 main의 도구", r)
+        self.assertNotIn("이 PR 이전", r)
+        self.assertIn("git pull", r)
+        t = [x for x in rows if "STOP: … differs from H1" in x][0]
+        self.assertIn("git pull", t)
+
+    def test_step_10_drift_line_says_the_tool_decides_the_whole_document_form(self):
+        hit = [ln for ln in lines_of(GOLIVE) if "비밀 ARN 두 줄(`-??????` 대 실제 접미사)" in ln]
+        self.assertEqual(len(hit), 1)
+        self.assertIn("정책 문서 전체", hit[0])
+        self.assertIn("`drift`", hit[0])
+        self.assertNotIn("`ExpectedValue`가 `-??????`로 끝나고", hit[0])
 
 if __name__ == "__main__":
     unittest.main()
