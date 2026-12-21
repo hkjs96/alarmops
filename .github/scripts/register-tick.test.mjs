@@ -453,7 +453,8 @@ test('dev-db.yml: triggers are workflow_dispatch (confirm input unchanged) and p
 });
 
 // ---- ci.yml and ci-changes ----
-test('ci.yml: register-tick.test.mjs is in the script test list of the infra job and of the db job; the header says docs/API-CONTRACT.md -> engine, test, db', () => {
+// [기존 기대 변경 #450] script tests run in one job only: register-tick.test.mjs is in the infra job's list, not in db's.
+test('ci.yml: register-tick.test.mjs is in the script test list of the infra job only; the header says docs/API-CONTRACT.md -> engine, test, db', () => {
   const lines = read('.github/workflows/ci.yml').split('\n');
   const jobLines = (name) => {
     const start = lines.findIndex((l) => l === `  ${name}:`);
@@ -462,10 +463,9 @@ test('ci.yml: register-tick.test.mjs is in the script test list of the infra job
     while (end < lines.length && !/^  [A-Za-z0-9_-]+:\s*$/.test(lines[end]) && !/^\S/.test(lines[end])) end++;
     return lines.slice(start, end);
   };
-  for (const name of ['infra', 'db']) {
-    assert.ok(jobLines(name).some((l) => /node --test\b.*\.github\/scripts\/register-tick\.test\.mjs/.test(l)), `${name} job does not run register-tick.test.mjs`);
-  }
-  assert.equal(lines.filter((l) => /node --test\b.*register-tick\.test\.mjs/.test(l)).length, 2);
+  assert.ok(jobLines('infra').some((l) => /node --test\b.*\.github\/scripts\/register-tick\.test\.mjs/.test(l)), 'infra job does not run register-tick.test.mjs');
+  assert.ok(!jobLines('db').some((l) => /node --test\b.*register-tick\.test\.mjs/.test(l)), 'db job must not run register-tick.test.mjs too');
+  assert.equal(lines.filter((l) => /node --test\b.*register-tick\.test\.mjs/.test(l)).length, 1);
   const header = lines.slice(0, 35).join('\n');
   assert.ok(header.includes('docs/API-CONTRACT.md -> engine, test, db'), 'header comment');
 });

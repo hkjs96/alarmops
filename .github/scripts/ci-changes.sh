@@ -119,6 +119,19 @@ while IFS= read -r -d '' f; do
     # Engine tests read these templates (test_periodic_sync_repo_checks.py, test_alarm_writer_policy.py), so engine runs too.
     infra/aws/*|infra/customer-stack/*) set_flags engine infra ;;
     infra/*) set_flags infra ;;
+    # #450: workflow scripts. Exact names only (no prefix globs), so a new file falls through to the wide rule below.
+    # DB-related scripts: infra and db. check-migration-drift.mjs is imported by db/scripts/check.mjs (npm test), so it also runs test.
+    .github/scripts/check-migration-drift.mjs) set_flags infra db test ;;
+    .github/scripts/dev-roles.mjs|.github/scripts/dev-roles.test.mjs|.github/scripts/register-tick.mjs|.github/scripts/register-tick.test.mjs|.github/scripts/check-migration-drift.test.mjs|.github/scripts/preflight-db.mjs|.github/scripts/preflight-db.test.mjs|.github/scripts/mask-db-urls.mjs|.github/scripts/mask-db-urls.test.mjs|.github/scripts/pg-guard.mjs) set_flags infra db ;;
+    # Scripts that do not touch the database: the infra job runs their tests (the only job that does).
+    .github/scripts/bus-allowlist.mjs|.github/scripts/bus-allowlist.test.mjs|.github/scripts/bus-policy.mjs|.github/scripts/bus-policy.test.mjs|.github/scripts/bus-policy-cli.test.mjs) set_flags infra ;;
+    .github/scripts/check-console-deploy-env.mjs|.github/scripts/check-console-deploy-env.test.mjs|.github/scripts/smoke-console.mjs|.github/scripts/smoke-console.test.mjs|.github/scripts/rollback-console.mjs|.github/scripts/rollback-console.test.mjs|.github/scripts/strip-deploy-env.mjs|.github/scripts/strip-deploy-env.test.mjs) set_flags infra ;;
+    .github/scripts/preflight-aws.mjs|.github/scripts/preflight-aws.test.mjs|.github/scripts/preflight-vars.mjs|.github/scripts/preflight-vars.test.mjs|.github/scripts/preflight-vars-secrets.test.mjs|.github/scripts/preflight-workflow.test.mjs) set_flags infra ;;
+    .github/scripts/check-config.mjs|.github/scripts/check-config.test.mjs|.github/scripts/config-schema.mjs|.github/scripts/config-schema-digits.test.mjs|.github/scripts/central-params.mjs|.github/scripts/central-params.test.mjs|.github/scripts/central-params-variables.test.mjs) set_flags infra ;;
+    .github/scripts/warn-test-edits.mjs|.github/scripts/warn-test-edits.test.mjs|.github/scripts/warn-self-check.mjs|.github/scripts/warn-self-check.test.mjs|.github/scripts/gate-ready-reset.test.mjs|.github/scripts/harness-ci.test.mjs) set_flags infra ;;
+    .github/scripts/bootstrap_update_check.py|.github/scripts/bundle_manifest.py|.github/scripts/check_trust_principals.py|.github/scripts/check_vercel_oidc_params.py|.github/scripts/pr_risk.py|.github/scripts/pr_risk_check.sh) set_flags infra ;;
+    .github/scripts/rehearsal/aws.mjs|.github/scripts/rehearsal/aws.test.mjs|.github/scripts/rehearsal/lib.mjs|.github/scripts/rehearsal/lib.test.mjs|.github/scripts/rehearsal/summary.mjs|.github/scripts/rehearsal/summary.test.mjs|.github/scripts/rehearsal/docs.test.mjs) set_flags infra ;;
+    # Everything else (entry-guard.*, rehearsal/db.*, new or unlisted files): wide, infra and db.
     .github/scripts/*) set_flags infra db ;;
     # Paths that tests read but no area rule covers (#434). Sub-folders of .claude are named, so .claude/worktrees (ignored above),
     # new .claude folders and .claude/settings.local.json stay unmapped (everything runs).

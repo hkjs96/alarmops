@@ -153,12 +153,15 @@ class CiLists(unittest.TestCase):
     def setUpClass(cls):
         cls.ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
 
-    def test_dev_roles_test_is_in_the_script_lists_of_infra_and_db(self):
-        for job in ("infra", "db"):
+    # [기존 기대 변경 #450] the script tests run in one job only: dev-roles.test.mjs belongs to the db job, not to infra.
+    def test_dev_roles_test_is_in_the_script_list_of_the_db_job_only(self):
+        def script_list(job):
             runs = [s["run"] for s in self.ci["jobs"][job]["steps"]
-                    if "node --test" in str(s.get("run", "")) and "register-tick.test.mjs" in str(s.get("run", ""))]
+                    if "node --test" in str(s.get("run", "")) and ".github/scripts/" in str(s.get("run", ""))]
             self.assertEqual(len(runs), 1, job)
-            self.assertIn(".github/scripts/dev-roles.test.mjs", runs[0].split(), job)
+            return runs[0].split()
+        self.assertIn(".github/scripts/dev-roles.test.mjs", script_list("db"))
+        self.assertNotIn(".github/scripts/dev-roles.test.mjs", script_list("infra"))
 
     def _realdb_step(self):
         steps = self.ci["jobs"]["db"]["steps"]

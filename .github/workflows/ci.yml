@@ -14,7 +14,11 @@ name: ci
 #   db/sql/**                                      the line above + infra (infra tests read roles.sql)
 #   infra/aws/**, infra/customer-stack/**         engine, infra (engine tests read central*.yaml and the customer template)
 #   infra/** (rest)                                infra
-#   .github/scripts/**                             infra, db (both run the script tests)
+#   .github/scripts/** (see the exception rows below)   unclassified or not listed files: infra, db
+#     infra only (DB-free scripts, runs their tests in the infra job only): bus-allowlist, bus-policy, console deploy helpers, preflight-aws/vars,
+#       check-config, central-params, warn-*, rehearsal/{aws,lib,summary}, the .py and .sh helpers, ...
+#     infra, db: dev-roles, register-tick, check-migration-drift (also test), preflight-db, mask-db-urls, pg-guard, entry-guard, rehearsal/db
+#     Each script test runs in a single job only: the infra line, except check-migration-drift, mask-db-urls and dev-roles in the db line.
 #   docs/**, root *.md, .env.example,              nothing (docs_only). Exceptions that tests read:
 #     .claude/worktrees/**                         docs/specs/alarm-rules.md -> engine, docs/SETUP-PROD-DB.md -> infra, docs/GO-LIVE.md -> infra + test,
 #                                                  docs/SETUP-SUPABASE.md -> test, docs/decisions/DECISIONS.md -> infra, docs/API-CONTRACT.md -> engine, test, db,
@@ -251,7 +255,7 @@ jobs:
       - name: Template structure tests (roles, trust, Deny rules)
         run: python -m unittest discover -s infra/test -v
       - name: Workflow script tests (console deploy environment check, bus allow list)
-        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/check-config.test.mjs .github/scripts/console-config.test.mjs .github/scripts/central-params.test.mjs .github/scripts/central-params-variables.test.mjs .github/scripts/config-schema-digits.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/warn-self-check.test.mjs .github/scripts/gate-ready-reset.test.mjs .github/scripts/harness-ci.test.mjs .github/scripts/preflight-*.test.mjs .github/scripts/entry-guard.test.mjs .github/scripts/rehearsal/*.test.mjs
+        run: node --test .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/script-test-jobs.test.mjs .github/scripts/check-config.test.mjs .github/scripts/console-config.test.mjs .github/scripts/central-params.test.mjs .github/scripts/central-params-variables.test.mjs .github/scripts/config-schema-digits.test.mjs .github/scripts/warn-test-edits.test.mjs .github/scripts/warn-self-check.test.mjs .github/scripts/gate-ready-reset.test.mjs .github/scripts/harness-ci.test.mjs .github/scripts/preflight-*.test.mjs .github/scripts/entry-guard.test.mjs .github/scripts/rehearsal/*.test.mjs
       - name: Config files (schema, forbidden content)
         run: node .github/scripts/check-config.mjs
       # Harness hooks (guard, readonly-bash, mutate) kept in tools/claude-next until a person copies them to .claude/ with apply.sh (#394).
@@ -390,7 +394,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Workflow script tests (drift check, connection string check)
-        run: node --test .github/scripts/check-migration-drift.test.mjs .github/scripts/mask-db-urls.test.mjs .github/scripts/check-console-deploy-env.test.mjs .github/scripts/smoke-console.test.mjs .github/scripts/rollback-console.test.mjs .github/scripts/strip-deploy-env.test.mjs .github/scripts/bus-allowlist.test.mjs .github/scripts/bus-policy.test.mjs .github/scripts/bus-policy-cli.test.mjs .github/scripts/register-tick.test.mjs .github/scripts/dev-roles.test.mjs .github/scripts/entry-guard.test.mjs
+        run: node --test .github/scripts/check-migration-drift.test.mjs .github/scripts/mask-db-urls.test.mjs .github/scripts/dev-roles.test.mjs
       - name: Prisma generate
         run: npx prisma generate
         working-directory: db
