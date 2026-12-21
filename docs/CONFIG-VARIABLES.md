@@ -129,7 +129,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 
 ## 콘솔 배포의 값 결정 (#412)
 
-`deploy-console`의 `deploy` 작업은 Vercel에서 환경을 받아오기(pull) 전에 `Check the config files`(`check-config.mjs`, 토큰 없음)와 `Apply console config to Vercel`(`console-config.mjs --config config/dev.json`)을 실행한다. PoC 동안 콘솔 production은 개발 환경이므로(D-57) `config/dev.json`을 쓴다. config 파일만 바꾼 병합도 콘솔 배포를 부른다(gate 정규식에 `config/`와 이 스크립트 셋이 들어 있다).
+`deploy-console`의 `deploy` 작업은 Vercel에서 환경을 받아오기(pull) 전에 `Check the config files`(`check-config.mjs`, 토큰 없음)와 `Apply console config to Vercel`(`console-config.mjs --config config/dev.json`)을 실행한다. PoC 동안 콘솔 production은 개발 환경이므로(D-57) `config/dev.json`을 쓴다. config 파일만 바꾼 병합도 콘솔 배포를 부른다(gate 정규식에 `config/`와 관련 스크립트 넷(`console-config`, `config-schema`, `check-config`, `entry-guard`)이 들어 있다).
 
 반영 대상은 **다섯 키**로 고정이다: `TRUSTED_PROXY`, `DATABASE_POOLER`, `GOOGLE_CLIENT_ID`, `BUS_ALLOWLIST_GUARD`, `AWS_PARTITION`. 다른 키는 Vercel에서 읽지도 쓰지도 않는다.
 
@@ -145,7 +145,7 @@ D-69는 비밀이 아닌 설정을 저장소의 환경별 설정 파일(`config/
 - Vercel 변수 변경은 이 실행의 pull·build·deploy부터 적용된다. 이미 떠 있는 배포는 바뀌지 않는다.
 - 자동 되돌리기(promote)는 **배포만** 이전 것으로 되돌린다. 프로젝트 변수는 새 config 값으로 남는다. 잘못된 값이었으면 되돌리는 config PR을 병합한다.
 - 값 형식 검사는 위 "키별 형식"과 같고, 추가로 이 스크립트는 다섯 키 값에 공백, `"`, `'`, `\`, `=`, 제어문자가 있으면 `unsafe-char`로 막는다.
-- 마지막 줄은 성공이면 요약 `console-config ok applied=N removed=N untouched=N`(N은 개수), 실패면 `::error::console-config FAIL`이다. 실패하면 Actions 요약(`$GITHUB_STEP_SUMMARY`)에 어느 키까지 쓰거나 지웠는지 키 이름만 한 줄 남는다. 같은 값이어도 `values` 키는 매번 다시 쓴다(`source=config applied`는 쓰기 기준이다).
+- 마지막 줄은 성공이면 요약 `console-config ok applied=N removed=N untouched=N`(N은 개수), 실패면 `::error::console-config FAIL`이다. 설정 검사·Vercel 쓰기 단계에서 실패하면 Actions 요약(`$GITHUB_STEP_SUMMARY`)에 어느 키까지 쓰거나 지웠는지 키 이름만 한 줄 남는다(환경 비밀 누락 `missing-setting`, 설정 파일을 못 읽음 `config-unreadable`, 인자 오류처럼 시작 전에 끝나면 요약 없이 로그만 남는다). 같은 값이어도 `values` 키는 매번 다시 쓴다(`source=config applied`는 쓰기 기준이다).
 - 로그에는 키 이름, 고정 낱말, 이유 코드, HTTP 상태 숫자만 나온다. 값, 응답 본문, 토큰, 프로젝트·팀 id는 나오지 않는다. 기존 smoke 단계 로그는 공개 콘솔 주소(`CONSOLE_ORIGIN` 호스트)를 찍는다(이 PR은 바꾸지 않았다).
 - 토큰은 저장소 스크립트 `console-config.mjs` 하나에도 간다(node 내장 모듈과 저장소 파일 두 개만 import, `npm ci --ignore-scripts` 뒤). API 주소는 `https://api.vercel.com`으로 고정이다. 복호화해 읽는 요청은 다시 읽기(read-back)의 다섯 키 항목뿐이다.
 
