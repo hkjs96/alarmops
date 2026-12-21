@@ -22,9 +22,17 @@ export function jobResultsFromEnv(env) {
 
 export function loadResults(dir) {
   if (!dir || !existsSync(dir)) return [];
+  // download-artifact (pattern, merge-multiple: false) puts each artifact in its own folder: read the top level and one
+  // folder level below it, nothing deeper.
+  const files = [];
+  const jsonIn = (d) => readdirSync(d).filter((n) => /^[A-Za-z0-9._-]+\.json$/.test(n)).sort().map((n) => join(d, n));
+  files.push(...jsonIn(dir));
+  for (const sub of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && /^[A-Za-z0-9._-]+$/.test(e.name)).map((e) => e.name).sort()) {
+    files.push(...jsonIn(join(dir, sub)));
+  }
   const results = [];
-  for (const name of readdirSync(dir).filter((n) => /^[A-Za-z0-9._-]+\.json$/.test(n)).sort()) {
-    try { results.push(JSON.parse(readFileSync(join(dir, name), 'utf8'))); } catch { /* an unreadable file counts as no result */ }
+  for (const f of files) {
+    try { results.push(JSON.parse(readFileSync(f, 'utf8'))); } catch { /* an unreadable file counts as no result */ }
   }
   return results;
 }
