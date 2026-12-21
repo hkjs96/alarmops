@@ -52,6 +52,7 @@ class ConsoleGateRegex(unittest.TestCase):
         for f in (
             "config/dev.json", "config/prod.json",
             ".github/scripts/console-config.mjs", ".github/scripts/config-schema.mjs", ".github/scripts/check-config.mjs",
+            ".github/scripts/entry-guard.mjs",
             # still matched as before
             "apps/console/x.ts", "packages/design-system/x.ts", "tools/vercel-cli/package.json", "package.json", ".github/workflows/deploy-console.yml",
             ".github/scripts/check-console-deploy-env.mjs", ".github/scripts/strip-deploy-env.mjs", ".github/scripts/smoke-console.mjs", ".github/scripts/rollback-console.mjs",

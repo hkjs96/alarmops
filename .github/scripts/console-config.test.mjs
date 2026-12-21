@@ -501,3 +501,91 @@ test('a list that never ends (pagination.next forever): api-error after at most 
   assert.equal(r.reqs.filter(isList).length, 10);
   assert.equal(writesOf(r.reqs).length, 0);
 });
+
+// ---- review of PR #448: redirect, unexpected exceptions, partial writes -----------------------------------------------------
+const okJson = (body) => ({ status: 200, json: async () => body });
+
+test('every request is sent with redirect: "error" (the token must not follow a redirect)', async () => {
+  const seen = [];
+  const fakeFetch = async (_url, opts) => { seen.push(opts); return okJson({ envs: [] }); };
+  await mod.syncConsoleConfig({ configText: configText({ values: { TRUSTED_PROXY: '1' } }), token: TOKEN, projectId: PROJECT, orgId: ORG, fetch: fakeFetch, log: () => {} });
+  assert.ok(seen.length > 0, 'no request was made');
+  for (const o of seen) assert.equal(o.redirect, 'error');
+});
+
+test('an unexpected exception inside the run (Object.hasOwn throws): no throw, nothing on stderr, ::error::console-config FAIL, ok false', async () => {
+  const lines = [];
+  let err = '';
+  const origWrite = process.stderr.write;
+  const origHasOwn = Object.hasOwn;
+  process.stderr.write = (c) => { err += String(c); return true; };
+  Object.hasOwn = () => { throw new Error('boom-stack-Z9'); };
+  let r;
+  let thrown = null;
+  try {
+    r = await mod.syncConsoleConfig({ configText: configText({ values: VALUES }), token: TOKEN, projectId: PROJECT, orgId: ORG, fetch: async () => okJson({ envs: [] }), log: (l) => lines.push(l) });
+  } catch (e) { thrown = e; } finally { Object.hasOwn = origHasOwn; process.stderr.write = origWrite; }
+  assert.equal(thrown, null, 'syncConsoleConfig threw');
+  assert.equal(r.ok, false);
+  assert.equal(err, '');
+  assert.ok(lines.includes('::error::console-config FAIL'), lines.join('\n'));
+  assert.ok(!lines.join('\n').includes('boom-stack-Z9'));
+});
+
+test('after a failed write, GITHUB_STEP_SUMMARY gets one line with the key names applied so far and no value', () => {
+  const sum = join(scratch, `summary-${++counter}.md`);
+  writeFileSync(sum, '');
+  const r = run({ values: VALUES, fake: { failWriteN: 3 }, env: { GITHUB_STEP_SUMMARY: sum } });
+  assert.equal(r.status, 1, r.out);
+  const text = readFileSync(sum, 'utf8');
+  const lines = text.split('\n').filter(Boolean);
+  assert.equal(lines.length, 1, text);
+  assert.match(lines[0], /console-config/);
+  assert.match(lines[0], /TRUSTED_PROXY/);
+  assert.match(lines[0], /DATABASE_POOLER/);
+  assert.ok(!/GOOGLE_CLIENT_ID|BUS_ALLOWLIST_GUARD|AWS_PARTITION/.test(lines[0]), 'a key that was not applied is listed');
+  for (const v of Object.values(VALUES)) assert.ok(!text.includes(v), 'summary has a value');
+  assert.ok(!text.includes(TOKEN) && !text.includes(PROJECT));
+});
+
+test('a failure before any write also writes one summary line ("none"); success writes nothing to the summary', () => {
+  const sum = join(scratch, `summary-${++counter}.md`);
+  writeFileSync(sum, '');
+  const bad = run({ values: VALUES, fake: { failList: true }, env: { GITHUB_STEP_SUMMARY: sum } });
+  assert.equal(bad.status, 1);
+  assert.equal(readFileSync(sum, 'utf8').split('\n').filter(Boolean).length, 1);
+  const sum2 = join(scratch, `summary-${++counter}.md`);
+  writeFileSync(sum2, '');
+  const good = run({ values: VALUES, env: { GITHUB_STEP_SUMMARY: sum2 } });
+  assert.equal(good.status, 0, good.out);
+  assert.equal(readFileSync(sum2, 'utf8'), '');
+});
+
+test('GO-LIVE "stuck" row keeps "Vercel 화면 Redeploy는 하지 않는다" for the partial-write failure', () => {
+  assert.match(read('docs/GO-LIVE.md'), /mismatch` 또는 `api-error`[^\n]*Vercel 화면 Redeploy는 하지 않는다/);
+});
+
+// ---- docs (review of PR #448) -----------------------------------------------------------------------------------------------
+test('GO-LIVE 4-2 note no longer says console is unchanged until #412; it says the five keys come from deploy-console', () => {
+  const doc = read('docs/GO-LIVE.md');
+  assert.ok(!doc.includes('#412 전까지'));
+  assert.match(doc, /console은 #412로 연결됐다/);
+});
+
+test('the pre-merge check (Production only, one entry, not Sensitive) is in GO-LIVE 5 and SETUP-VERCEL 8-3', () => {
+  for (const f of ['docs/GO-LIVE.md', 'docs/SETUP-VERCEL.md']) {
+    const doc = read(f);
+    assert.match(doc, /병합\(첫 deploy-console\) 전/, f);
+    assert.match(doc, /Production 단독 대상이고, 항목이 하나이고, Sensitive가 아닌지/, f);
+    assert.match(doc, /pending[^\n]*values로 옮기는 PR/, f);
+  }
+});
+
+test('CONFIG-VARIABLES names the success summary line and the failure line; SETUP-VERCEL marks the two managed keys', () => {
+  const doc = read('docs/CONFIG-VARIABLES.md');
+  assert.ok(doc.includes('console-config ok applied=N removed=N untouched=N'));
+  assert.ok(doc.includes('::error::console-config FAIL'));
+  const rows = read('docs/SETUP-VERCEL.md').split('\n').filter((l) => /^\| `(TRUSTED_PROXY|DATABASE_POOLER)` \|/.test(l));
+  assert.equal(rows.length, 2);
+  for (const l of rows) assert.ok(l.includes('config/dev.json values면 deploy-console이 관리'), l);
+});
