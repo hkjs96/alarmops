@@ -8,7 +8,7 @@ name: bus-allowlist
 #   remove   drop the statement acct-<12 digits>. D-43 offboarding step BUS_ALLOWLIST_REMOVED: run it after the customer's
 #            CUSTOMER_STACK_REMOVED / ACCOUNTS_DISABLED steps. Fails if the old CloudFormation statement still names the account.
 #   migrate  one acct-* statement per account of the old AllowedAccountIds stack parameter, in one run (account_id and
-#            confirm stay empty). Prints "legacy N / migrated N / missing 0". Run it again after the bus stack was updated to
+#            confirm stay empty). Prints "verified: legacy N / migrated N / missing 0 / different 0" (Verify step). Run it again after the bus stack was updated to
 #            the template without that parameter: legacy 0 and the same number of acct-* statements.
 # The stack itself is never updated here. Policy computation: .github/scripts/bus-policy.mjs (only the target statements
 # change; the run stops if any other statement would).
