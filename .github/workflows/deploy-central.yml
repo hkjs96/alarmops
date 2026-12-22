@@ -338,7 +338,7 @@ jobs:
           HEAD_SHA: ${{ needs.build.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/scripts/deploy_gate.py --require-main-tip
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -463,7 +463,7 @@ jobs:
           HEAD_SHA: ${{ needs.build.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/scripts/deploy_gate.py --require-main-tip
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
