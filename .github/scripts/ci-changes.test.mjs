@@ -50,9 +50,9 @@ test('infra outside aws/customer-stack stays infra only', () => {
 });
 
 // [기존 기대 변경 #455] docs/** and root README.md used to run nothing; they now run infra (tests scan them, see the C cases below).
-// What still runs nothing: .env.example and .claude/worktrees/**.
+// [기존 기대 변경 #460] .env.example now runs infra (the trust_anchor scan reads it). What still runs nothing: .claude/worktrees/**.
 test('no-CI paths only: nothing runs', () => {
-  const o = run(['.env.example', '.claude/worktrees/agent-x/file.ts']);
+  const o = run(['.claude/worktrees/agent-x/file.ts']);
   assert.deepEqual(on(o), []);
   assert.equal(o.docs_only, 'true');
 });
@@ -187,15 +187,21 @@ test('delete of an infra file runs infra', () => {
   assert.deepEqual(on(o), ['engine', 'infra']);
 });
 
-// [기존 기대 변경 #455] the file was README.md (now infra); .env.example and .claude/worktrees/** are the no-CI paths left.
+// [기존 기대 변경 #455] the file was README.md (now infra). [기존 기대 변경 #460] .env.example left this case (now infra, below);
+// .claude/worktrees/** is the no-CI path left.
 test('no-CI paths in real git run nothing', () => {
   const o = repoWith((dir) => {
-    writeFileSync(join(dir, '.env.example'), 'y\n');
     mkdirSync(join(dir, '.claude/worktrees/x'), { recursive: true });
     writeFileSync(join(dir, '.claude/worktrees/x/README.md'), 'y\n');
   });
   assert.deepEqual(on(o), []);
   assert.equal(o.docs_only, 'true');
+});
+
+test('a .env.example change alone in real git runs infra only', () => {
+  const o = repoWith((dir) => writeFileSync(join(dir, '.env.example'), 'y\n'));
+  assert.deepEqual(on(o), ['infra']);
+  assert.equal(o.docs_only, 'false');
 });
 
 test('a README.md change in real git runs infra', () => {
@@ -393,12 +399,14 @@ test('.github CODEOWNERS, dependabot and PR template turn on infra only', () => 
   }
 });
 
-test('.claude/worktrees and .env.example stay ignored: nothing runs, docs_only', () => {
-  for (const f of ['.env.example']) {
-    const o = run([f]);
-    assert.deepEqual(on(o), [], f);
-    assert.equal(o.docs_only, 'true', f);
-  }
+// [기존 기대 변경 #460] .env.example was ignored like .claude/worktrees; infra/test/test_trust_anchor_docs_135.py reads it.
+test('.env.example alone runs infra only, not docs_only', () => {
+  const o = run(['.env.example']);
+  assert.deepEqual(on(o), ['infra']);
+  assert.equal(o.docs_only, 'false');
+});
+
+test('.claude/worktrees stays ignored: nothing runs, docs_only', () => {
   const o = run(['.claude/worktrees/x/README.md']);
   assert.deepEqual(on(o), []);
   assert.equal(o.docs_only, 'true');
@@ -487,8 +495,9 @@ const CASES = [
   ['C README', ['README.md'], ['infra'], false],
   ['C alarm-rules', ['docs/specs/alarm-rules.md'], ['engine', 'infra']],
   ['C SETUP-SUPABASE', ['docs/SETUP-SUPABASE.md'], ['infra', 'test']],
+  // [기존 기대 변경 #460] .env.example: was [] / docs_only
+  ['D .env.example', ['.env.example'], ['infra'], false],
   // no-CI paths
-  ['D .env.example', ['.env.example'], [], true],
   ['D worktrees', ['.claude/worktrees/x/README.md'], [], true],
   // E: rehearsal lib.test.mjs reads these as text
   ['E businessHours', ['packages/core/src/businessHours.ts'], ['db', 'e2e', 'e2e_live', 'infra', 'test']],
@@ -808,9 +817,9 @@ const SCAN_REGISTRY = [
     scope: () => trackedFiles.filter((f) => /\.(md|sh|yml|yaml|txt)$/.test(f) && !f.split('/').slice(0, -1).some((d) => skipDirs.has(d))) },
   { file: 'infra/test/test_bus_allowlist_docs.py', tokens: ['rglob('], why: 'docs/**/*.md and infra/**/*.md (not decisions, qa, research) and README.md',
     scope: () => trackedFiles.filter((f) => (/^(docs|infra)\/.*\.md$/.test(f) && !/^docs\/(decisions|qa|research)\//.test(f)) || f === 'README.md') },
-  { file: 'infra/test/test_trust_anchor_docs_135.py', tokens: ['ls-files'], why: 'docs/** and the root *.md are enforced',
-    scope: () => trackedFiles.filter((f) => f.startsWith('docs/') || /^[^/]+\.md$/.test(f)),
-    gap: { why: 'the rest of git ls-files (apps, services, packages, infra non-md, dotfiles ...) is a known gap: the scan only looks for a retired procedure name, and a change elsewhere cannot add one without also touching a file that runs infra', examples: ['.env.example'] } },
+  { file: 'infra/test/test_trust_anchor_docs_135.py', tokens: ['ls-files'], why: 'docs/**, the root *.md and .env.example are enforced',
+    scope: () => trackedFiles.filter((f) => f.startsWith('docs/') || /^[^/]+\.md$/.test(f) || f === '.env.example'),
+    gap: { why: 'the rest of git ls-files (apps, services, packages, infra non-md, other dotfiles ...) is a known gap: the scan only looks for a retired procedure name, and this check does not require those paths to run infra', examples: ['apps/console/src/lib/nav.ts'] } },
   { file: 'infra/test/test_central_config_deploy.py', tokens: ['.glob('], why: 'the entries of the infra node --test line of ci.yml (.github/scripts/*.test.mjs)',
     scope: () => trackedFiles.filter((f) => /^\.github\/scripts\/[^/]*\.test\.mjs$/.test(f) && jobsOfTest(f).includes('infra')) },
   { file: 'infra/test/test_event_patterns.py', tokens: ['.glob('], why: 'services/alarm-engine/src/alarm_engine/resource_types/*.py',
@@ -879,10 +888,15 @@ test('every file a directory scan can reach turns on a job that runs the scannin
   assert.ok(checked > 1500, `only ${checked} paths checked`);
 });
 
-test('the trust_anchor scan: the part of git ls-files outside docs/** and root *.md is a recorded gap, left out of the check', () => {
+test('the trust_anchor scan: the part of git ls-files outside docs/**, root *.md and .env.example is a recorded gap, left out of the check', () => {
   const r = SCAN_REGISTRY.find((x) => x.file === 'infra/test/test_trust_anchor_docs_135.py');
-  assert.ok(r.gap && r.gap.why && r.gap.examples.includes('.env.example'));
+  // [기존 기대 변경 #460] .env.example moved from the gap examples to the enforced files
+  assert.ok(r.gap && r.gap.why);
+  assert.ok(r.gap.examples.length >= 1);
+  assert.ok(r.gap.examples.includes('apps/console/src/lib/nav.ts'));
+  assert.ok(!r.gap.examples.includes('.env.example'));
   const enforced = new Set(r.scope());
+  assert.ok(enforced.has('.env.example'));
   for (const e of r.gap.examples) { assert.ok(trackedFiles.includes(e), `${e} is not tracked any more`); assert.ok(!enforced.has(e), `${e} is enforced, so it is not a gap`); }
   assert.ok(enforced.has('docs/DATA-MODEL.md') && enforced.has('README.md') && enforced.has('CLAUDE.md'));
 });
