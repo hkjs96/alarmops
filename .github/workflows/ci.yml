@@ -56,7 +56,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A re-run (run_attempt > 1) of a push or manual run gets its own group (#458): an old commit's ci re-run must not cancel
+  # the latest main ci. First attempts and pull requests group as before.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name != 'pull_request' && github.run_attempt > 1 && format('-rerun-{0}', github.run_id) || '' }}
   # Cancelling a main run is safe: the next run diffs against the last SUCCESSFUL ci run (ci_base.py), not against `before`.
   cancel-in-progress: true
 

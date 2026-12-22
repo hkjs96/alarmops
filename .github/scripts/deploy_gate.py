@@ -22,7 +22,14 @@ the commit is read from the run's display_title, which must be exactly `<workflo
 Environment: EVENT (github.event_name), HEAD_SHA (commit to deploy), GITHUB_REPOSITORY, GITHUB_RUN_ID (excluded),
 GH_TOKEN (GITHUB_TOKEN with `actions: read` and `contents: read`), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY. Writes `deploy=true|false`.
 If the main tip cannot be confirmed or head is not the main tip: deploy=false (with a ::warning:: line). Any later judgement problem:
-deploy=true. In no case does it exit non-zero.
+deploy=true. In no case does the gate exit non-zero.
+
+Re-check mode (#458): `python3 -I .github/scripts/deploy_gate.py --require-main-tip`. The deploy jobs run it right before they
+change anything outside the runner: a re-run of an old run (manual runs included: EVENT is not read) keeps its old commit, and
+"Re-run failed jobs" keeps the old gate output. Exit 0 only when HEAD_SHA is the main tip; otherwise (also when the tip cannot
+be confirmed) exit 1 with one `::error::deploy stopped:` line, also written to GITHUB_STEP_SUMMARY. GITHUB_OUTPUT is not written.
+A failed job (not a skipped one) is what keeps such a run from becoming the next base.
+Environment: HEAD_SHA, GITHUB_REPOSITORY, GH_TOKEN (`contents: read`), GITHUB_STEP_SUMMARY.
 """
 import json
 import os
@@ -123,6 +130,36 @@ def main_tip(repo):
     return gh_json(f"repos/{repo}/git/ref/heads/main")["object"]["sha"]
 
 
+def confirmed_tip(head, repo):
+    """The main tip, to compare with head. Raises when head or the tip is not a commit sha, or the tip cannot be read."""
+    if not SHA_RE.fullmatch(head):
+        raise ValueError("HEAD_SHA is not a commit sha")
+    tip = main_tip(repo)
+    if not isinstance(tip, str) or not SHA_RE.fullmatch(tip):
+        raise ValueError("main tip is not a commit sha")
+    return tip
+
+
+def require_main_tip(env):
+    """-> exit code: 0 when HEAD_SHA is the main tip, 1 otherwise (fail-closed)."""
+    head = env.get("HEAD_SHA", "")
+    try:
+        tip = confirmed_tip(head, env.get("GITHUB_REPOSITORY", ""))
+    except Exception as e:
+        reason = f"cannot confirm the main tip ({type(e).__name__}: {e})"
+    else:
+        if tip == head:
+            print(f"{head[:12]} is the current main tip.")
+            return 0
+        reason = f"{head[:12]} is not the current main tip {tip[:12]}"
+    line = " ".join(f"deploy stopped: {reason}. Do not re-run this run; use Run workflow on main.".split())
+    print("::error::" + line)
+    if env.get("GITHUB_STEP_SUMMARY"):
+        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    return 1
+
+
 def main(argv, env):
     workflow, deploy_job, path_re, *rest = argv
     noop_job = rest[0] if rest else None
@@ -142,11 +179,7 @@ def main(argv, env):
     repo = env.get("GITHUB_REPOSITORY", "")
     # Main tip check first, outside the fail-safe try: not being able to confirm it must not fall through to deploy=true.
     try:
-        if not SHA_RE.fullmatch(head):
-            raise ValueError("HEAD_SHA is not a commit sha")
-        tip = main_tip(repo)
-        if not isinstance(tip, str) or not SHA_RE.fullmatch(tip):
-            raise ValueError("main tip is not a commit sha")
+        tip = confirmed_tip(head, repo)
     except Exception as e:
         return emit(False, f"Cannot confirm that the head is the main tip ({type(e).__name__}: {e}); not deploying.", warn=True)
     if tip != head:
@@ -163,6 +196,8 @@ def main(argv, env):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--require-main-tip"]:
+        sys.exit(require_main_tip(os.environ))
     if len(sys.argv) not in (4, 5):
         print(__doc__.split("\n")[1], file=sys.stderr)
         sys.exit(2)
