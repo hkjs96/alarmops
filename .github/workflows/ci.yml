@@ -32,7 +32,7 @@ name: ci
 #                                                  tools/vercel-cli/** -> infra, the *.command.json fixtures: packages/api -> test, e2e, e2e-live,
 #                                                  engine, db, infra; alarm-engine -> test, engine, infra.
 #   .env.example                                   infra (#460: trust_anchor_docs_135 reads every tracked file)
-#   .claude/worktrees/**                           nothing (docs_only; untracked, never in a PR diff)
+#   .claude/worktrees/**                           nothing (docs_only; gitignored, so normally not in a PR diff)
 #   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> engine, infra)
 #   .claude/{agents,hooks,skills,tools,workflows}/**, .claude/settings.json   infra (#434; a new .claude folder or settings.local.json is unmapped -> everything)
 #   services/monitor/**                            test, db, infra

@@ -108,7 +108,7 @@ while IFS= read -r -d '' f; do
     docs/CONFIG-VARIABLES.md) set_flags infra ;;                          # check-config.test.mjs (name table)
     config/*) set_flags infra ;;                                          # check-config.mjs (D-69 config files)
     tools/poc/*|tools/claude-next/*) set_flags infra ;;                   # local PoC diagnostics and harness tests
-    # .claude/worktrees/* stays docs_only: git does not track it, so it never appears in a PR diff.
+    # .claude/worktrees/* stays docs_only: it is gitignored, so normally not in a PR diff (if force-added, pr_risk says human: .claude/**).
     .claude/worktrees/*) ;;
     # #460: infra/test/test_trust_anchor_docs_135.py reads every git ls-files path (tracked_files()), .env.example included.
     .env.example) set_flags infra ;;
