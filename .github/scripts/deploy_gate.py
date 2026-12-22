@@ -152,7 +152,7 @@ def require_main_tip(env):
             print(f"{head[:12]} is the current main tip.")
             return 0
         reason = f"{head[:12]} is not the current main tip {tip[:12]}"
-    line = " ".join(f"deploy stopped: {reason}. Do not re-run this run; wait for the newest main commit's deploy, or use Run workflow on main once its ci is green.".split())
+    line = " ".join(f"deploy stopped: {reason}. Do not re-run this run; wait for the newest main commit's deploy, or use Run workflow on main once the newest main commit's ci is green.".split())
     print("::error::" + line)
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
