@@ -15,6 +15,8 @@ run-name: deploy-console ${{ github.event.workflow_run.head_sha || github.sha }}
 # production environment passes check-console-deploy-env.mjs -> deploy -> smoke check.
 # The OIDC/environment name `production` must not change. A workflow_run deploys exactly ci's head_sha (checkout is pinned
 # to it), never a later main. workflow_run runs queue in the `deploy-console` concurrency group.
+# A re-run of an old run stops before the first Vercel write and again before the deploy (#458; see "Re-run guard" in the
+# header of deploy-central.yml, also for the remaining risks).
 #
 # Secrets: VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID are `production` ENVIRONMENT secrets (Settings ->
 # Environments -> production -> Secrets), not repository secrets: only a job that passed the environment's rules can read
@@ -120,6 +122,11 @@ jobs:
       # docs/CONFIG-VARIABLES.md). A failure here stops the job before pull, build and deploy; promote/rollback do not run.
       - name: Check the config files
         run: node .github/scripts/check-config.mjs
+      - name: Check the commit is still the main tip
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/deploy_gate.py --require-main-tip
       - name: Apply console config to Vercel
         id: console-config
         env:
@@ -160,6 +167,12 @@ jobs:
       - name: Pick the previous deployment
         id: previous
         run: node .github/scripts/rollback-console.mjs previous "$RUNNER_TEMP/inspect-before.txt" >> "$GITHUB_OUTPUT"
+      # Again: pull and build took minutes since the first check.
+      - name: Check the commit is still the main tip before the deploy
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/deploy_gate.py --require-main-tip
       - name: Deploy the prebuilt output
         id: deploy
         env:

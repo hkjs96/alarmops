@@ -49,6 +49,15 @@ run-name: deploy-central ${{ github.event.workflow_run.head_sha || github.sha }}
 # keys come from config/dev.json (`values`), else from the variables or secrets above (`pending`), else the template default;
 # SSO_ALLOWED_DOMAINS is secret-only. A leftover variable of a secret's name is only seen as a true/false flag (VARSET_*). The change-set step reads $RUNNER_TEMP/central-params.txt. Rules: docs/CONFIG-VARIABLES.md.
 # Commit: only `gate` reads the event; it validates a 40-hex sha and every later job checks out that sha (build re-exports it for plan/apply).
+# Re-run guard (#458): a re-run of an old run keeps its old commit (and "Re-run failed jobs" keeps the old gate output), so
+# `plan` and `apply` here and `deploy` in deploy-console (twice) run `deploy_gate.py --require-main-tip` before they change
+# anything. A commit that is not the main tip, or a tip that cannot be read, fails the job: a failed run is never a base, so
+# the next gate still compares from the last successful deploy. To deploy, use Run workflow on main (it does not check ci: look
+# that ci is green first). A normal first run also stops when another PR is merged meanwhile: its changes go out with the next
+# successful deploy, so they wait while the newer commit's ci is red. Remaining risks: a run
+# created before this guard re-runs its old workflow file (do not re-run it); main can move between the check and
+# execute-change-set / `vercel deploy` (the newer commit's deploy queues behind); re-running an old deploy or ci run can cancel a newer
+# run that is waiting in the deploy concurrency group (Run workflow makes up for it).
 # Actions are pinned to full commit SHAs (tag in the comment). Dependabot (.github/dependabot.yml) proposes updates.
 
 on:
@@ -323,6 +332,12 @@ jobs:
           VAR_DLQ_OPS_ROLE_ARN: ${{ vars.DLQ_OPS_ROLE_ARN }}
           VAR_REMEDIATION_EXECUTION: ${{ vars.REMEDIATION_EXECUTION }}
         run: node .github/scripts/central-params.mjs --config config/dev.json --out "$RUNNER_TEMP/central-params.txt"
+      # Last look before any AWS credential: an old run that was re-run stops here (#458, header comment).
+      - name: Check the commit is still the main tip
+        env:
+          HEAD_SHA: ${{ needs.build.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/deploy_gate.py --require-main-tip
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}
@@ -442,6 +457,12 @@ jobs:
           [ -n "$EXPECTED" ] || { echo "::error::build did not output a manifest checksum"; exit 1; }
           [ "$(sha256sum "$m/MANIFEST.sha256" | cut -d' ' -f1)" = "$EXPECTED" ] || { echo "::error::manifest artifact does not match the build job output"; exit 1; }
           (cd "$m" && sha256sum -c MANIFEST.sha256 >/dev/null)
+      # Last look before any AWS credential: an old run that was re-run stops here (#458, header comment).
+      - name: Check the commit is still the main tip
+        env:
+          HEAD_SHA: ${{ needs.build.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/deploy_gate.py --require-main-tip
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.CENTRAL_DEPLOY_ROLE_ARN }}

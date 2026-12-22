@@ -889,7 +889,7 @@ aws cloudformation describe-stack-resource-drifts --stack-name alarmops-central-
 
 ### "Check trust principals" 단계의 역할
 
-`apply`가 끝나면 워크플로(`.github/workflows/deploy-central.yml` 490~510행)의 **"Check trust principals"** 단계가 위 세 역할의 신뢰 정책을 읽는다(`GetRole`은 허용). Principal이 같은 계정 ARN, `lambda.amazonaws.com`, `VERCEL_OIDC_PROVIDER_ARN`과 정확히 같은 Federated가 아니면 단계가 실패하고 결과 표가 요약에 남는다(`.github/scripts/check_trust_principals.py`). 이 단계는 Condition 키(`aud`·`sub`)가 있는지만 보고 값은 보지 않는다. 값이 바뀐 것은 CloudFormation 드리프트(위 `describe-stack-resource-drifts`)로만 잡힌다. 배포 역할이 이 역할들을 바꿀 수 없게 된 지금 이 단계는 **변경을 막는 장치가 아니라 드리프트 탐지**다. 실패하면 누가 bootstrap 밖에서 신뢰를 바꿨다는 뜻이다. 즉시 보안 담당에게 알리고 bootstrap 사람 갱신으로 템플릿 값으로 되돌린다.
+`apply`가 끝나면 워크플로(`.github/workflows/deploy-central.yml`의 `apply`)의 **"Check trust principals"** 단계가 위 세 역할의 신뢰 정책을 읽는다(`GetRole`은 허용). Principal이 같은 계정 ARN, `lambda.amazonaws.com`, `VERCEL_OIDC_PROVIDER_ARN`과 정확히 같은 Federated가 아니면 단계가 실패하고 결과 표가 요약에 남는다(`.github/scripts/check_trust_principals.py`). 이 단계는 Condition 키(`aud`·`sub`)가 있는지만 보고 값은 보지 않는다. 값이 바뀐 것은 CloudFormation 드리프트(위 `describe-stack-resource-drifts`)로만 잡힌다. 배포 역할이 이 역할들을 바꿀 수 없게 된 지금 이 단계는 **변경을 막는 장치가 아니라 드리프트 탐지**다. 실패하면 누가 bootstrap 밖에서 신뢰를 바꿨다는 뜻이다. 즉시 보안 담당에게 알리고 bootstrap 사람 갱신으로 템플릿 값으로 되돌린다.
 
 ### 계정에 남은 옛 인라인 정책 확인 (사람, 1회)
 
