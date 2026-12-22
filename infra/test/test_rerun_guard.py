@@ -129,6 +129,19 @@ class RequireMainTip(Stopped):
         r, _ = run_script([FLAG], gh=FakeGh(stderr="boom\n::error::injected\n::set-output name=x::y\n", rc=1))
         self.assert_stopped(r)
         self.assertEqual(len(r.stdout.splitlines()), 1, r.stdout)
+        self.assertNotIn("::", r.stderr)  # the runner reads workflow commands on stderr too
+
+    def test_stopped_line_is_also_in_the_step_summary(self):
+        summary = Path(tempfile.mkdtemp()) / "summary"
+        env = {"PATH": FakeGh().path, "GITHUB_REPOSITORY": "o/r", "HEAD_SHA": OTHER, "GITHUB_STEP_SUMMARY": str(summary)}
+        r = subprocess.run([sys.executable, "-I", str(SCRIPT), FLAG], capture_output=True, text=True, env=env, timeout=60)
+        self.assert_stopped(r)
+        self.assertEqual("::error::" + summary.read_text(), r.stdout)
+
+    def test_the_tip_of_main_is_what_gh_is_asked_for(self):
+        gh = FakeGh()
+        run_script([FLAG], gh=gh)
+        self.assertEqual(gh.calls(), ["api repos/o/r/git/ref/heads/main"])
 
     def test_bad_head_sha_stops_even_when_the_tip_matches_it(self):
         for head in (None, "", "a" * 39, "a" * 41, "A" * 40, "g" * 40, "main", TIP + "\n"):
@@ -313,6 +326,10 @@ class RecheckStepShape(RecheckCase):
             self.assertNotIn("if", st, job)
             self.assertNotIn("continue-on-error", st, job)
             self.assertNotIn("continue-on-error", wf["jobs"][job], job)
+            # a custom shell could swallow the exit code
+            self.assertNotIn("shell", st, job)
+            self.assertNotIn("defaults", wf["jobs"][job], job)
+            self.assertNotIn("defaults", wf, job)
 
     def test_github_token_only_in_the_recheck_env_and_no_secrets_there(self):
         for job, _, st in self.rechecks():

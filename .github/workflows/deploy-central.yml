@@ -52,9 +52,11 @@ run-name: deploy-central ${{ github.event.workflow_run.head_sha || github.sha }}
 # Re-run guard (#458): a re-run of an old run keeps its old commit (and "Re-run failed jobs" keeps the old gate output), so
 # `plan` and `apply` here and `deploy` in deploy-console (twice) run `deploy_gate.py --require-main-tip` before they change
 # anything. A commit that is not the main tip, or a tip that cannot be read, fails the job: a failed run is never a base, so
-# the next gate still compares from the last successful deploy. To deploy, use Run workflow on main. Remaining risks: a run
+# the next gate still compares from the last successful deploy. To deploy, use Run workflow on main (it does not check ci: look
+# that ci is green first). A normal first run also stops when another PR is merged meanwhile: its changes go out with the next
+# successful deploy, so they wait while the newer commit's ci is red. Remaining risks: a run
 # created before this guard re-runs its old workflow file (do not re-run it); main can move between the check and
-# execute-change-set / `vercel deploy` (the newer commit's deploy queues behind); re-running an old run can cancel a newer
+# execute-change-set / `vercel deploy` (the newer commit's deploy queues behind); re-running an old deploy or ci run can cancel a newer
 # run that is waiting in the deploy concurrency group (Run workflow makes up for it).
 # Actions are pinned to full commit SHAs (tag in the comment). Dependabot (.github/dependabot.yml) proposes updates.
 
