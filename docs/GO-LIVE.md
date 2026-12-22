@@ -1216,6 +1216,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | 리허설 뒤 틱 정지됨(요약 맨 위 경고, 정리 줄 `틱: 정지됨`) | Actions → `rehearsal-resume-tick` → Run workflow(입력 없음). 또는 개발 DB SQL Editor에서 `select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := true);` 뒤 `select active from cron.job where jobname = 'alarmops-tick';`가 `t`인지 본다 |
 | 리허설 중 `[SEV_1]`·`[SEV_3]` 알림이나 시험 인시던트 호출을 받았다 | 시험 중에 나오는 알림이다. 아무것도 하지 않는다(**Ack 금지**: Ack하면 단계 4의 자동 해결 확인이 FAIL). 정리가 끝나면 인시던트는 자동으로 닫힌다 |
 | `deploy-central` 작업이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 |
+| `deploy-central`·`deploy-console`: `deploy stopped:`로 빨간색 | 옛 실행을 Re-run했거나, 그 사이 main이 나아갔거나, main 끝을 읽지 못했다(GitHub API). 새 커밋의 배포를 기다리거나 Actions에서 그 워크플로를 Run workflow(Branch `main`)로 실행한다. 옛 실행의 Re-run은 쓰지 않는다 |
 | `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수(`CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`)가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
 | `plan`: `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(또는 `VERCEL_TEAM_SLUG`) | 필수 비밀이 없거나 `--env central` 없이 저장소 비밀로 넣었다(저장소 비밀은 `central` 환경 규칙(main만)의 보호 밖이다. 지우고 다시 넣는다). 4-2의 6번 명령으로 `central` 환경 비밀에 넣는다 |
 | `plan`: `central-params <키> secret-missing` | 그 키의 같은 이름 변수는 남아 있는데 `central` 환경 비밀이 비어 있다. SES·SSO 세 키에서 난다. VERCEL 두 키는 필수 확인 단계가 먼저 `Environment secret … is not set`으로 멈춘다. 비밀을 넣는다(4-5의 5번). 변수는 읽지 않는다 |
