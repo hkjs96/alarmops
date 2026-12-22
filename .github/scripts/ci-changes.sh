@@ -108,8 +108,10 @@ while IFS= read -r -d '' f; do
     docs/CONFIG-VARIABLES.md) set_flags infra ;;                          # check-config.test.mjs (name table)
     config/*) set_flags infra ;;                                          # check-config.mjs (D-69 config files)
     tools/poc/*|tools/claude-next/*) set_flags infra ;;                   # local PoC diagnostics and harness tests
-    # Known gap (trust_anchor_docs_135 lists these but only looks for old names): .env.example and .claude/worktrees stay docs_only.
-    .claude/worktrees/*|.env.example) ;;
+    # .claude/worktrees/* stays docs_only: git does not track it, so it never appears in a PR diff.
+    .claude/worktrees/*) ;;
+    # #460: infra/test/test_trust_anchor_docs_135.py reads every git ls-files path (tracked_files()), .env.example included.
+    .env.example) set_flags infra ;;
     # #455: infra tests scan the docs folder (bus_allowlist_docs, identity_secrets_422, trust_anchor_135), whatever the extension.
     docs/*) set_flags infra ;;
     # test_identity_secrets_422 walks the whole repo for .md/.sh/.yml/.yaml/.txt, so those files in an area also run infra.

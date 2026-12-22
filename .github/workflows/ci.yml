@@ -31,7 +31,8 @@ name: ci
 #                                                  docs/SETUP-VERCEL.md, docs/CONFIG-VARIABLES.md, config/** -> infra,
 #                                                  tools/vercel-cli/** -> infra, the *.command.json fixtures: packages/api -> test, e2e, e2e-live,
 #                                                  engine, db, infra; alarm-engine -> test, engine, infra.
-#   .env.example, .claude/worktrees/**             nothing (docs_only; known gap: trust_anchor_docs_135 only looks for old names)
+#   .env.example                                   infra (#460: trust_anchor_docs_135 reads every tracked file)
+#   .claude/worktrees/**                           nothing (docs_only; untracked, never in a PR diff)
 #   *.md inside an area                            follows that area's rule (e.g. infra/aws/*.md -> engine, infra)
 #   .claude/{agents,hooks,skills,tools,workflows}/**, .claude/settings.json   infra (#434; a new .claude folder or settings.local.json is unmapped -> everything)
 #   services/monitor/**                            test, db, infra
