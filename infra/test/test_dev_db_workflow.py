@@ -6,6 +6,8 @@ import unittest
 
 import yaml
 
+from test_rerun_guard import github, render
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DEV = REPO / ".github" / "workflows" / "dev-db.yml"
 PROD = REPO / ".github" / "workflows" / "prod-db.yml"
@@ -121,7 +123,12 @@ class DevDbWorkflow(unittest.TestCase):
     def test_environment_permissions_concurrency(self):
         self.assertEqual(self.job["environment"], "dev")
         self.assertEqual(self.wf["permissions"], {"contents": "read"})
-        self.assertEqual(self.wf["concurrency"]["group"], "dev-db")
+        # [기존 기대 변경 #467] was: the group is the literal "dev-db". A re-run now gets its own group so it cannot push
+        # out the waiting run, so only a first attempt must evaluate to the fixed name (re-runs: test_rerun_guard_db_bus.py).
+        for event in ("push", "workflow_dispatch"):
+            context = github(event, attempt=1)
+            context["github"]["workflow"], context["inputs"] = "dev-db", {}
+            self.assertEqual(render(self.wf["concurrency"]["group"], context), "dev-db", event)
         self.assertIs(self.wf["concurrency"]["cancel-in-progress"], False)
 
     def test_triggers(self):
