@@ -257,6 +257,13 @@ class Concurrency(GuardCase):
             for job in wf["jobs"].values():
                 self.assertNotIn("concurrency", job, name)
 
+    def test_the_group_depends_on_nothing_but_the_attempt_and_the_run(self):
+        # an input, ref or actor in the group would let two first attempts (an add and a remove) write at the same time;
+        # evaluating with empty inputs does not show that, so the text itself is fixed
+        for name, wf in WF.items():
+            self.assertEqual(wf["concurrency"]["group"],
+                             name + "${{ github.run_attempt > 1 && format('-rerun-{0}', github.run_id) || '' }}")
+
     def test_re_run_leaves_the_group_of_the_first_attempts(self):
         # GitHub keeps one pending run per group: a re-run in the fixed group would push out the latest waiting run
         for name in WF:
