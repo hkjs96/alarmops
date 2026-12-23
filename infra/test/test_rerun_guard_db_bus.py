@@ -39,7 +39,7 @@ JOB = {DEV: "migrate", BUS: "update"}
 
 RE_RUNS = ("2", "3", "10")
 NOT_A_FIRST_ATTEMPT = (None, "", "0", "-1", "01", "1.0", " 1", "1 ", " 1 ", "\t1", "1\n", "a", "one", "1a")
-STATUS_FUNCTION = re.compile(r"\b(always|failure|cancelled)\s*\(", re.IGNORECASE)
+STATUS_FUNCTION = re.compile(r"\b(always|failure|cancelled|success)\s*\(", re.IGNORECASE)
 # values a step of these workflows could see; a refusal must not depend on them or print them
 SENTINELS = {"ACCOUNT_ID": "111122223333", "CONFIRM": "444455556666", "REFERENCE": "ref-SENTINEL-467"}
 
