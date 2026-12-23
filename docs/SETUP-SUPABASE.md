@@ -210,7 +210,11 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 
 **빨간 X, `Nothing was changed. To run this, type exactly: migrate`**
 - 뜻: 입력칸에 `migrate`를 정확히 적지 않았다. DB는 그대로다.
-- 할 일: 다시 실행
+- 할 일: Run workflow로 새로 실행(옛 실행의 Re-run이 아니다)
+
+**빨간 X, `Re-run refused`**
+- 뜻: 옛 실행을 Re-run했다. 이번 시도는 아무것도 바꾸지 않았다(이전 시도는 이미 바꿨을 수 있다).
+- 할 일: Actions → `dev-db` → Run workflow(Branch `main`, `confirm`=`migrate`)로 새로 실행한다. 이 확인(#467)이 생기기 전에 만들어진 실행은 Re-run해도 멈추지 않으므로 Re-run하지 않는다.
 
 **빨간 X, `Missing secret DEV_… in the GitHub environment 'dev'`**
 - 뜻: 메시지에 나온 이름의 시크릿이 없다. DB에는 접속하지 않았다.
@@ -250,15 +254,15 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 
 **빨간 X, roles 단계에서 `roles.sql was not run and the privileges were not checked`**
 - 뜻: `DEV_DIRECT_URL`이 없거나 모양이 틀렸거나, 러너에 `psql`(`/usr/bin/psql`)이 없다. 호스트가 `localhost`가 아닌데 `sslmode`가 `disable`·`allow`·`prefer`일 때도 같은 문구가 나온다(요약에 `sslmode`가 적힌다). `roles.sql`은 실행되지 않았고 권한도 확인하지 않았다. 마이그레이션은 상관없다.
-- 할 일: 요약의 이유를 본다. 시크릿 문제면 4단계 2번대로 고친 뒤 다시 실행한다. `sslmode` 문구면 주소 끝을 `?sslmode=require`로 바꿔 시크릿을 다시 저장한다. `psql`이 없다는 문구면 허브에 알린다
+- 할 일: 요약의 이유를 본다. 시크릿 문제면 4단계 2번대로 고친 뒤 Run workflow로 새로 실행한다. `sslmode` 문구면 주소 끝을 `?sslmode=require`로 바꿔 시크릿을 다시 저장한다. `psql`이 없다는 문구면 허브에 알린다
 
 **빨간 X, 요약에 `privileges could not be checked` 또는 `stopped on an unexpected error`**
 - 뜻: 권한을 확인하는 질의나 스크립트 자체가 실패했다. **권한이 다르다는 뜻이 아니다**(그때는 `privileges differ`가 나온다).
-- 할 일: `could not be checked`이면서 종료 코드가 나오면 한 번 다시 실행한다. 반복되거나 `unexpected format`·`unexpected error`이면 로그를 허브에 전달한다
+- 할 일: `could not be checked`이면서 종료 코드가 나오면 Run workflow로 한 번 새로 실행한다. 반복되거나 `unexpected format`·`unexpected error`이면 로그를 허브에 전달한다
 
 **초록 체크인데 노란 경고 `Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not set`**
 - 뜻: 마이그레이션은 성공했다. 1분 틱 등록만 건너뛰었다(변수가 아직 없다).
-- 할 일: GO-LIVE 3-5의 2번(Vault)·3번(`CONSOLE_ORIGIN` 변수)을 한 뒤 다시 실행. 3-5 전이라면 그대로 둔다
+- 할 일: GO-LIVE 3-5의 2번(Vault)·3번(`CONSOLE_ORIGIN` 변수)을 한 뒤 Run workflow로 새로 실행. 3-5 전이라면 그대로 둔다
 
 **초록 체크. 요약에 `tick registered`**
 - 뜻: 마이그레이션과 1분 틱 등록이 모두 성공했다.
@@ -266,7 +270,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 
 **빨간 X, 마지막 단계(틱 등록)에서 `tick was not registered`, `CONSOLE_ORIGIN … is not https://<host>`(요약의 `reason=` 코드 확인), `DEV_DIRECT_URL … is missing`, `sslmode … is below require` 또는 `psql was not found`**(같은 원인이면 roles 단계도 위 `roles.sql was not run`으로 함께 실패한다)
 - 뜻: 마이그레이션은 이미 적용됐다. 틱 작업(cron)만 바뀌지 않았다. 위 "Apply migrations" 실패와 다르다.
-- 할 일: GO-LIVE "막혔을 때" 표의 해당 행을 따르고 고친 뒤 다시 실행해도 된다(다시 해도 틱은 1개만 남는다)
+- 할 일: GO-LIVE "막혔을 때" 표의 해당 행을 따르고 고친 뒤 Run workflow로 새로 실행해도 된다(다시 해도 틱은 1개만 남는다)
 - 참고: roles 단계가 실패해도 틱 단계는 돈다(두 단계는 서로 막지 않는다). `Status after`·`Applied migrations` 단계가 실패해도 마이그레이션이 적용됐으면 틱 단계는 돈다. 마이그레이션이 실패하면 roles·틱 둘 다 건너뛴다. 하나라도 실패하면 실행은 빨간색이다
 
 **노란 경고(Annotations)에 포트나 `pgbouncer` 언급**
