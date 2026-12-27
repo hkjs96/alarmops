@@ -21,6 +21,7 @@ import yaml
 
 import bus_allowlist_support as sup
 import test_central_bootstrap as tcb
+from test_rerun_guard import github, render
 
 INFRA = Path(__file__).resolve().parents[1]
 REPO = INFRA.parent
@@ -575,7 +576,13 @@ class Workflow(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(job["environment"], "central-bus")
                 self.assertEqual(job["if"], "github.ref == 'refs/heads/main'")
-        self.assertEqual(self.wf["concurrency"], {"group": "bus-allowlist", "cancel-in-progress": False})
+        # [기존 기대 변경 #467] was: concurrency equals {"group": "bus-allowlist", ...}. A re-run now gets its own group so it
+        # cannot push out the waiting run, so only a first attempt must evaluate to the fixed name.
+        self.assertEqual(set(self.wf["concurrency"]), {"group", "cancel-in-progress"})
+        context = github("workflow_dispatch", attempt=1)
+        context["github"]["workflow"], context["inputs"] = "bus-allowlist", {}
+        self.assertEqual(render(self.wf["concurrency"]["group"], context), "bus-allowlist")
+        self.assertIs(self.wf["concurrency"]["cancel-in-progress"], False)
         self.assertIn("CENTRAL_BUS_DEPLOY_ROLE_ARN", self.text)
         self.assertEqual(self.wf["permissions"], {"contents": "read"})
 

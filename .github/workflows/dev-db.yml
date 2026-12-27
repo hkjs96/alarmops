@@ -2,6 +2,11 @@ name: dev-db
 
 # Applies db/prisma/migrations to the dev Supabase database with `prisma migrate deploy`.
 # `prisma db push` is never used (D-10). Setup: docs/SETUP-SUPABASE.md
+#
+# A re-run is refused by the first step (#467): it would apply this run's old commit (db/sql/roles.sql, tick-cron.sql) to
+# the dev database. Start a new run with Run workflow instead. Keep that step first and in the job that does the work:
+# "Re-run failed jobs" does not run a separate guard job that had succeeded. A re-run also gets its own concurrency group
+# so it cannot push out the waiting run; only a run that the step refuses may leave the group `dev-db`.
 
 on:
   workflow_dispatch:
@@ -21,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: dev-db
+  group: dev-db${{ github.run_attempt > 1 && format('-rerun-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 # Runners are pinned to ubuntu-24.04, like ci.yml (see the note there).
@@ -56,6 +61,15 @@ jobs:
     timeout-minutes: 15
     environment: dev
     steps:
+      # First step on purpose (#467): do not move it to another job ("Re-run failed jobs" does not run a job that succeeded).
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo "::error::Re-run refused. Nothing was changed by this attempt: a re-run would apply this run's old commit to the dev database. Start a new run instead: Actions > dev-db > Run workflow (Branch main, confirm = migrate)."
+            exit 1
+          fi
       - name: Check confirmation
         if: github.event_name == 'workflow_dispatch'
         env:

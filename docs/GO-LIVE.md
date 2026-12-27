@@ -1217,6 +1217,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | 리허설 중 `[SEV_1]`·`[SEV_3]` 알림이나 시험 인시던트 호출을 받았다 | 시험 중에 나오는 알림이다. 아무것도 하지 않는다(**Ack 금지**: Ack하면 단계 4의 자동 해결 확인이 FAIL). 정리가 끝나면 인시던트는 자동으로 닫힌다 |
 | `deploy-central` 작업이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 |
 | `deploy-central`·`deploy-console`: `deploy stopped:`로 빨간색 | 옛 실행을 Re-run했거나, 그 사이 main이 나아갔거나, main 끝을 읽지 못했다(GitHub API). 이번 시도는 배포하지 않았다(Re-run이면 이전 시도가 이미 배포했을 수 있다. 콘솔은 Vercel 변수만 먼저 바뀌었을 수 있고, 다음 배포가 다시 쓴다). 새 커밋의 배포를 기다린다. 그 배포가 없거나 취소됐으면 main 최신 커밋의 `ci`를 본다(수동 실행은 `ci`를 확인하지 않는다). 빨간색이면 `ci`부터 고친다. 초록이면 Actions에서 그 워크플로를 Run workflow(Branch `main`)로 실행하고, 실행 제목의 커밋이 방금 본 커밋과 같은지 확인한다. 다르면 그 실행을 취소하고 새 커밋의 `ci`를 기다린다. 옛 실행의 Re-run은 쓰지 않는다. 특히 이 확인(#458)이 생기기 전에 만들어진 실행은 Re-run하면 멈추지 않고 옛 커밋을 배포할 수 있다 |
+| `dev-db`: `Re-run refused`로 빨간색 | 옛 실행을 Re-run했다. 이번 시도는 아무것도 바꾸지 않았다(이전 시도는 이미 바꿨을 수 있다). Actions → `dev-db` → Run workflow(Branch `main`, `confirm`=`migrate`)로 새로 실행한다. 이 확인(#467)이 생기기 전에 만들어진 실행은 Re-run해도 멈추지 않고 옛 커밋의 `roles.sql`을 적용할 수 있으므로 Re-run하지 않는다 |
 | `plan`: `Environment variable for … is not set in the central environment` | 4-2의 필수 변수(`CENTRAL_DEPLOY_ROLE_ARN`·`VERCEL_PROJECT_NAME`·`SAM_ARTIFACT_BUCKET`)가 없거나 저장소 변수로 넣었다. `central` 환경의 Variables에 넣는다 |
 | `plan`: `Environment secret VERCEL_OIDC_PROVIDER_ARN is not set in the central environment`(또는 `VERCEL_TEAM_SLUG`) | 필수 비밀이 없거나 `--env central` 없이 저장소 비밀로 넣었다(저장소 비밀은 `central` 환경 규칙(main만)의 보호 밖이다. 지우고 다시 넣는다). 4-2의 6번 명령으로 `central` 환경 비밀에 넣는다 |
 | `plan`: `central-params <키> secret-missing` | 그 키의 같은 이름 변수는 남아 있는데 `central` 환경 비밀이 비어 있다. SES·SSO 세 키에서 난다. VERCEL 두 키는 필수 확인 단계가 먼저 `Environment secret … is not set`으로 멈춘다. 비밀을 넣는다(4-5의 5번). 변수는 읽지 않는다 |
@@ -1423,8 +1424,8 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 7. **감시자 DB 비밀.** 감시자는 전용 DB 사용자 `alarmops_monitor`로 접속한다(`db/sql/roles.sql`, D-56 보충). 개발 DB(Supabase 개발 프로젝트)에서 이 사용자만 만들고 그 주소를 비밀에 넣는다.
    > **주의** `docs/SETUP-PROD-DB.md` 6·7단계를 그대로 따르지 않는다. 그 절차는 엔진·수집 사용자 비밀번호도 새로 정하고 세 비밀을 모두 다시 넣는다. 여기서 `alarmops_engine`·`alarmops_ingest` 비밀번호를 바꾸면 4-4에 넣은 엔진·수집 비밀이 맞지 않아 그 Lambda들이 접속에 실패한다. 아래는 감시자 몫만이다.
    1. 개발 DB의 최신 `dev-db` 실행이 초록인지 본다.
-   2. 그 요약 `### dev roles`에 `0 of N privileges differ`가 있는지 본다. 없으면 Run workflow(`confirm`=`migrate`)로 다시 실행한다. SQL Editor에 붙여 넣지 않는다.
-      - 확인: 요약에 `0 of N privileges differ`. 다시 실행해도 안전하다. 이 파일에는 비밀번호가 없어서 엔진·수집 사용자의 비밀번호는 바뀌지 않는다.
+   2. 그 요약 `### dev roles`에 `0 of N privileges differ`가 있는지 본다. 없으면 Run workflow(Branch `main`, `confirm`=`migrate`)로 새로 실행한다(옛 실행의 Re-run이 아니다). SQL Editor에 붙여 넣지 않는다.
+      - 확인: 요약에 `0 of N privileges differ`. Run workflow로 새로 실행해도 안전하다(Re-run은 거부된다). 이 파일에는 비밀번호가 없어서 엔진·수집 사용자의 비밀번호는 바뀌지 않는다.
    3. 회사 PC의 Git Bash에서 감시자용 비밀번호를 하나 만든다: `openssl rand -hex 24`. 비밀번호 관리자에 `alarmops_monitor`(개발)로 저장한다.
    4. `psql`로 개발 DB에 소유자로 접속해 **감시자 비밀번호만** 정한다. `\password`는 입력을 두 번 받고 화면에 보이지 않는다.
       ```
@@ -1642,7 +1643,7 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
    | `DESCRIBE_FAILED`·`PUT_FAILED`·`VERIFY_FAILED` | 중앙 쪽 문제다(권한, 정책 크기 한도, 동시 변경). 함수 로그(`bus.allow_refused`)를 보고 허브에 알린다. 급하면 비상 수동 경로 |
    | `CONFIG`·`INTERNAL` | 부트스트랩 스택의 함수 환경변수·코드 문제다. 허브에 알린다 |
 
-   **비상 수동 add**: 함수 경로가 막혔을 때만. Actions → `bus-allowlist`, `action=add`, `account_id`·`confirm`에 계정 ID 12자리를 같게 넣고 `central-bus` 환경 승인을 누른다. 끝나면 이 절의 5번처럼 `acct-<12자리>`를 확인한다.
+   **비상 수동 add**: 함수 경로가 막혔을 때만. Actions → `bus-allowlist` → Run workflow(Branch `main`), `action=add`, `account_id`·`confirm`에 계정 ID 12자리를 같게 넣고 `central-bus` 환경 승인을 누른다. 옛 실행의 Re-run(실행 화면의 Attempt가 2 이상)이 요청한 승인은 누르지 않는다. 끝나면 이 절의 5번처럼 `acct-<12자리>`를 확인한다.
    **수동 `bus-allowlist`가 도는 동안(add·remove·migrate)에는 콘솔에서 연결 확인·해지 처리를 하지 않는다.** 함수와 이 워크플로는 같은 버스 정책을 읽고 통째로 쓰며 서로 직렬화되지 않는다. 워크플로는 쓰기 직전에 정책을 다시 읽어 달라졌으면 아무것도 쓰지 않고 멈추고, 쓴 뒤에는 남긴 문장이 그대로인지 확인한다. 그래도 쓰기 직전 몇 초는 남으므로 실행 중에는 함수 호출을 만들지 않는다. 읽기 실패(`describe-event-bus` 오류)는 빈 정책으로 보지 않고 실행을 실패시킨다(아무것도 쓰지 않음).
 6. **알람 상태 한 번 바꿔 수신 확인**: 허용 목록에 들어간 뒤 고객 계정의 알람 하나를 상태 변경시키고(7-6의 5번처럼) 콘솔에 이벤트가 들어오는지 본다. 설치~연결 확인 성공 사이에 놓친 이벤트가 있을 수 있어 이 확인이 필요하다.
 7. EventForwarder가 `WAITING FOR THE FIRST EVENT`면 고객 계정에서 `Monitoring` 태그가 없는(감시 중이 아닌) 시험 리소스(예: 새 SQS 큐)에 `Monitoring=off` 태그를 붙인다. 이미 `Monitoring=on`인 리소스에 붙이면 알람은 남지만 확인 필요(Needs review)로 바뀌므로 쓰지 않는다. 고객 스택은 `Monitoring`·`Threshold_*` 키가 든 태그 변경과 알람 상태 변경만 중앙으로 보내므로, 다른 키(`Team=…`)로는 이벤트가 오지 않는다. `off`는 알람을 만들지 않는다. 2~5분 뒤 화면을 새로고침하면 First event에 시각이 찍힌다.
@@ -1708,15 +1709,16 @@ npm ci --ignore-scripts && npm run build:lambda -w @alarmops/ingest && npm run b
 | 증상 | 원인과 할 일 |
 |---|---|
 | `/customers/new`가 빈 자리표시자 화면 | 아직 구현 전이다. 허브에 알린다(위 주의) |
-| `bus-allowlist`: `the confirmation does not match the account id` | `confirm`에 넣은 값이 `account_id`와 다르다. 아무것도 바뀌지 않았다. 다시 실행한다 |
+| `bus-allowlist`: `the confirmation does not match the account id` | `confirm`에 넣은 값이 `account_id`와 다르다. 아무것도 바뀌지 않았다. Run workflow로 새로 실행해 입력을 다시 넣는다(Re-run은 거부된다) |
 | `bus-allowlist`: 자격 증명 단계에서 실패 | `central-bus` 환경 변수 `CENTRAL_BUS_DEPLOY_ROLE_ARN`이 없거나, 역할 신뢰의 `sub`가 `environment:central-bus`가 아니다. 4-2 |
 | 연결 확인(계정 추가)이 매번 `VERIFY_FAILED`인데 `describe-event-bus` 정책에는 그 계정의 `acct-<12자리>` 문장이 있고 `events:source`가 `"aws.*"`(대괄호 없는 문자열)다 | #446 병합 뒤 bootstrap을 갱신하지 않아 함수가 옛 코드다. 옛 코드는 EventBridge가 돌려준 문자열을 배열 `["aws.*"]`와 다르다고 보아 확인에서 실패한다(문장은 이미 쓰였다). 4-1 10번으로 `alarmops-central-bootstrap`을 갱신하고 `bus-function` 알림 메일(UpdateFunctionCode)을 확인한 뒤 연결 확인을 다시 누른다. 결과가 `already`로 바뀐다(#444) |
 | 연결 확인이 `ASSUME_ROLE_FAILED` | 고객 스택이 없거나 Reader 신뢰에 전용 역할 `AlarmOpsBusAllowlist`가 없다(옛 템플릿) 또는 ExternalId가 다르다. 이미 설치한 계정은 7-3의 1회 갱신을 하고(중앙 부트스트랩 갱신이 먼저), 그 전에는 수동 `bus-allowlist`(`action=add`). 중앙 부트스트랩을 아직 갱신하지 않았으면 고객 스택 갱신이 `Invalid principal`로 실패한다 |
-| 해지 처리가 `STILL_ALLOWED`, 또는 수동 `bus-allowlist` `action=remove`가 `H3·H4 먼저`로 실패 | 옛 CloudFormation 문장(`AllowListedCustomerAccounts`)이 그 계정을 아직 principal로 갖는다. `migrate`(H3)와 버스 스택 갱신(H4)을 마친 뒤 다시 한다. `infra/aws/MIGRATE-CENTRAL.md` 7절 |
+| 해지 처리가 `STILL_ALLOWED`, 또는 수동 `bus-allowlist` `action=remove`가 `H3·H4 먼저`로 실패 | 옛 CloudFormation 문장(`AllowListedCustomerAccounts`)이 그 계정을 아직 principal로 갖는다. `migrate`(H3)와 버스 스택 갱신(H4)을 마친 뒤 Run workflow로 새로 실행한다. `infra/aws/MIGRATE-CENTRAL.md` 7절 |
 | `bus-allowlist`: `The stack has no BusName output` | 버스 스택이 옛 템플릿이다. 지금의 `infra/aws/central-bus.yaml`로 먼저 갱신한다 |
-| `bus-allowlist`: `the bus policy changed since it was read` 또는 `a statement that the write kept is missing` | 함수나 다른 실행이 같은 시간에 버스 정책을 바꿨다. 앞의 것은 아무것도 쓰지 않았다. 뒤의 것은 `describe-event-bus`로 `acct-*` 문장 수를 확인하고(필요하면 CloudTrail `PutPermission`), 빠진 계정은 다시 `add`한다. 실행 중에는 콘솔 연결 확인을 하지 않는다 |
-| `bus-allowlist`: `the bus policy read returned nothing` | `describe-event-bus` 호출이 실패했다(권한·쓰로틀링). 아무것도 쓰지 않았다. 원인을 고친 뒤 다시 실행한다 |
-| `bus-allowlist`: `account statement verification failed (see missing and different counts)` | Verify 단계에서 다시 읽은 실제 정책에 `acct-*` 문장이 없거나(missing) 기준과 다르다(different). 로그의 두 숫자를 보고 `migrate`를 다시 실행한다. 계속되면 허브에 알린다. H4는 하지 않는다 |
+| `bus-allowlist`: `the bus policy changed since it was read` 또는 `a statement that the write kept is missing` | 함수나 다른 실행이 같은 시간에 버스 정책을 바꿨다. 앞의 것은 아무것도 쓰지 않았다. 뒤의 것은 `describe-event-bus`로 `acct-*` 문장 수를 확인하고(필요하면 CloudTrail `PutPermission`), 빠진 계정은 Run workflow로 새로 `add`를 실행한다. 실행 중에는 콘솔 연결 확인을 하지 않는다 |
+| `bus-allowlist`: `the bus policy read returned nothing` | `describe-event-bus` 호출이 실패했다(권한·쓰로틀링). 아무것도 쓰지 않았다. 원인을 고친 뒤 Run workflow로 새로 실행한다 |
+| `bus-allowlist`: `account statement verification failed (see missing and different counts)` | Verify 단계에서 다시 읽은 실제 정책에 `acct-*` 문장이 없거나(missing) 기준과 다르다(different). 로그의 두 숫자를 보고 Run workflow로 `migrate`를 새로 실행한다. 계속되면 허브에 알린다. H4는 하지 않는다 |
+| `bus-allowlist`: `Re-run refused`로 빨간색 | 옛 실행을 Re-run했다. 이번 시도는 아무것도 바꾸지 않았다(이전 시도는 이미 바꿨을 수 있다). 먼저 `describe-event-bus`로 지금의 `acct-*` 문장을 확인하고, 필요하면 Actions → `bus-allowlist` → Run workflow(Branch `main`)로 새로 실행해 입력을 다시 넣는다(`action`의 첫 값은 `remove`이므로 확인하고 고른다). Re-run도 `central-bus` 승인을 먼저 요청하므로 승인자는 Re-run을 승인하지 않는다. 이 확인(#467)이 생기기 전에 만들어진 실행은 Re-run해도 멈추지 않고 옛 입력을 다시 적용하므로(뺀 계정이 다시 허용될 수 있다) Re-run하지 않는다 |
 | 고객 스택 생성 실패: `ExternalId` | 16자 미만이거나 비어 있다. 7-1에서 발급된 값을 그대로 넣는다 |
 | 고객 스택 생성 실패: `CentralEventBusArn` | 버스 ARN 형식이 아니다(`arn:<파티션>:events:<리전>:<12자리 계정>:event-bus/<이름>`, 파티션은 `aws`·`aws-cn`·`aws-us-gov`). 출력 `CentralBusArn`을 그대로 넣는다 |
 | 연결 확인에서 `Trust policy rejects our role — check ExternalId` | 고객이 넣은 `ExternalId`나 `CentralRoleArn`이 다르다. 고객이 스택 파라미터를 고친다 |

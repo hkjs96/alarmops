@@ -340,12 +340,12 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 | 6단계 2번에서 `permission denied to create role` 또는 `BYPASSRLS` 관련 오류 | SQL Editor의 사용자가 `postgres`가 아니거나 호스트가 거부했다 | 사용자를 `postgres`로 확인. 그래도 안 되면 멈추고 허브에 알린다 |
 | 6단계 2번에서 `relation "…" does not exist` | 5단계가 끝나지 않았다 | 5단계 결과 확인 |
 | 6단계 2번에서 `column "…" of relation "…" does not exist` | 새 열을 더하는 마이그레이션(예: 0012)이 아직 적용되지 않았다. DB는 바뀌지 않았다 | `prod-db`를 먼저 끝내고 2번을 다시 한다(6단계 6번 순서). 개발 DB는 `dev-db`를 Run workflow로 다시 실행한다 |
-| 감시자 로그 `digest.overdue_failed`와 `permission denied`(42501) | #328 2부 뒤 `roles.sql`을 다시 실행하지 않았다. 요약의 ④ 지연 목록만 빈다 | 6단계 2번을 다시 하고 6번의 감시자 확인 질의로 본다. 개발 DB는 `dev-db` 다시 실행 |
-| 수집 eventbridge 로그에 `eventbridge_failed`와 `permission denied`(42501), `CloudAccount` | #338 1부 뒤 `roles.sql`을 다시 실행하지 않았다. 영향: 모든 CloudWatch 이벤트 수집 중단 | 6단계 2번을 다시 하고 6번의 #338 1부 확인 질의로 본다. 개발 DB는 `dev-db` 다시 실행 |
-| 엔진 로그에 `bus.record_failed`와 `permission denied`(42501) | 0012 뒤 `roles.sql`을 다시 실행하지 않았다. 버스 허용 목록 상태 기록만 실패하고 연결 확인 결과·동기화는 그대로다 | 6단계 2번을 다시 하고 6번의 0012 뒤 확인 질의로 본다. 개발 DB는 `dev-db` 다시 실행 |
+| 감시자 로그 `digest.overdue_failed`와 `permission denied`(42501) | #328 2부 뒤 `roles.sql`을 다시 실행하지 않았다. 요약의 ④ 지연 목록만 빈다 | 6단계 2번을 다시 하고 6번의 감시자 확인 질의로 본다. 개발 DB는 `dev-db`를 Run workflow로 다시 실행 |
+| 수집 eventbridge 로그에 `eventbridge_failed`와 `permission denied`(42501), `CloudAccount` | #338 1부 뒤 `roles.sql`을 다시 실행하지 않았다. 영향: 모든 CloudWatch 이벤트 수집 중단 | 6단계 2번을 다시 하고 6번의 #338 1부 확인 질의로 본다. 개발 DB는 `dev-db`를 Run workflow로 다시 실행 |
+| 엔진 로그에 `bus.record_failed`와 `permission denied`(42501) | 0012 뒤 `roles.sql`을 다시 실행하지 않았다. 버스 허용 목록 상태 기록만 실패하고 연결 확인 결과·동기화는 그대로다 | 6단계 2번을 다시 하고 6번의 0012 뒤 확인 질의로 본다. 개발 DB는 `dev-db`를 Run workflow로 다시 실행 |
 | 엔진 로그의 `permission denied for table "AuditLog"`이고 `roles.sql`은 최신 | 엔진 코드가 `AuditLog` INSERT에 `RETURNING`을 썼다(엔진에는 읽기 권한이 없다) | 허브에 알린다(코드 결함). `GRANT SELECT`로 고치지 않는다 |
 | Lambda 로그의 `permission denied for table …`(42501) | 그 사용자의 권한 목록에 없는 테이블·열을 코드가 쓴다 | 허브에 알린다(`roles.sql`·`test-roles.mjs`와 코드를 함께 고친다). 임의로 `GRANT`하지 않는다 |
-| 수집·엔진 로그에 오류 없이 조회가 0건 | 사용자의 `BYPASSRLS`가 꺼졌다 | 6단계 5번으로 확인하고 `roles.sql`을 다시 실행. 개발 DB는 `dev-db` 다시 실행 |
+| 수집·엔진 로그에 오류 없이 조회가 0건 | 사용자의 `BYPASSRLS`가 꺼졌다 | 6단계 5번으로 확인하고 `roles.sql`을 다시 실행. 개발 DB는 `dev-db`를 Run workflow로 다시 실행 |
 | `password authentication failed for user "alarmops_…"` | 6단계 4번을 안 했거나, 주소의 비밀번호가 다르다 | 6단계 4번, 7단계 1·2번 |
 | `Tenant or user not found` | 풀러 사용자 이름에 `.프로젝트ID`가 빠졌다 | 7단계 표대로 `<사용자>.<프로젝트ID>` |
 | 엔진 로그에 `prepared statement ... does not exist` | 엔진이 6543(Transaction)에 붙었다 | 엔진 비밀의 포트를 5432로 |
