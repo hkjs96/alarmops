@@ -1115,7 +1115,7 @@ class ProdDbWorkflow(unittest.TestCase):
         self.assertTrue(inp["required"])
         self.assertIn("migrate-production", self.text)
         # [기존 기대 변경 #470] a re-run is refused first (user decision 2026-12-29); the confirmation check comes right after it
-        self.assertEqual([s["name"] for s in self.steps[:2]], ["Refuse a re-run", "Check confirmation"])
+        self.assertEqual([s.get("name") for s in self.steps[:2]], ["Refuse a re-run", "Check confirmation"])
 
 
 class DbRolesSql(unittest.TestCase):
