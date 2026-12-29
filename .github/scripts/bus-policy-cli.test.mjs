@@ -125,3 +125,22 @@ test('check-migrate (main path): a scalar-source-only statement passes with exit
   assert.equal(r.code, 0, r.err);
   assert.ok(r.err.includes('verified: legacy 1 / migrated 1 / missing 0 / different 0'), r.err);
 });
+
+// #470: a re-run of bus-allowlist is refused (#467), so the three errors must point at a new run.
+test('#470 the three "start over" errors say: start a new run with Run workflow', () => {
+  const written = put('r-w.json', wrap(st(B), st(A)));
+  const cases = [
+    ['empty read', 'the bus policy read returned nothing', { MODE: 'upsert', POLICY_FILE: put('r-empty.json', ''), ACCOUNT_ID: A, OUT_FILE: join(dir, 'r-out.json') }],
+    ['check-unchanged', 'the bus policy changed since it was read',
+      { MODE: 'check-unchanged', POLICY_FILE: put('r-changed.json', wrap(st(A), st(B))), BEFORE_FILE: put('r-before.json', wrap(st(A))) }],
+    ['statement lost', 'a statement that the write kept is missing', { MODE: 'check-add', POLICY_FILE: put('r-lost.json', wrap(st(A))), WRITTEN_FILE: written, ACCOUNT_ID: A }],
+  ];
+  for (const [label, prefix, env] of cases) {
+    const r = run(env);
+    assert.equal(r.code, 1, `${label}: ${r.err}`);
+    assert.ok(r.err.includes(`::error::${prefix}`), `${label}: ${r.err}`);
+    assert.match(r.err, /Run workflow/, `${label}: ${r.err}`);
+    assert.match(r.err, /\bnew\b/i, `${label}: ${r.err}`);
+    assert.doesNotMatch(r.err + r.out, /run it again/i, label);
+  }
+});

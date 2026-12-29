@@ -608,3 +608,16 @@ test('#349 the check SQL answers these four rows from pg_roles / pg_auth_members
   assert.ok(/WHEN 'INHERIT' THEN r\.rolinherit/.test(sql), 'INHERIT');
   assert.ok(/WHEN 'M' THEN EXISTS \(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r\.oid = m\.member WHERE r\.rolname = c\.role\)/.test(sql), 'MEMBER OF ANY ROLE');
 });
+
+// #470: a re-run of dev-db is refused (#467), so the summary must point at a new run.
+test('#470 "privileges could not be checked" (psql failed) says: start a new dev-db run with Run workflow', () => {
+  for (const args of [[], ['--check-only']]) {
+    const r = run(good({ FAKE_CHECK_EXIT: '2', FAKE_CHECK_STDERR: PSQL_STDERR, FAKE_CHECK_STDOUT: '' }), { args });
+    assert.equal(r.status, 1, r.stderr + r.summary);
+    assert.match(r.summary, /privileges could not be checked/);
+    assert.match(r.summary, /Run workflow/, r.summary);
+    assert.match(r.summary, /\bnew\b/i, r.summary);
+    assert.match(r.summary, /dev-db/, r.summary);
+    assert.doesNotMatch(r.summary + r.stdout + r.stderr, /run dev-db again/i);
+  }
+});
