@@ -87,12 +87,12 @@ const STATUSES = new Set(['PASS', 'FAIL', 'SKIP']);
 export const NEXT = {
   '0.customer': '시험 고객 번호를 확인한다. 환경 dev의 변수 REHEARSAL_CUSTOMER_ID가 없거나 DB에 없다 → GO-LIVE 4-8',
   '0.status': '시험 고객의 상태가 ACTIVE가 아니다. 콘솔에서 ACTIVE로 되돌린다 → GO-LIVE 7-1',
-  '0.tick_off': '틱이 꺼져 있다. Actions에서 rehearsal-resume-tick을 실행한 뒤 다시 한다 → GO-LIVE 4-8',
+  '0.tick_off': '틱이 꺼져 있다. Actions에서 rehearsal-resume-tick을 실행한 뒤 Run workflow로 새로 실행한다 → GO-LIVE 4-8',
   '0.unreachable': '호출 순서에 확인된 대상이 없다(Slack·이메일 확인) → GO-LIVE 7-5',
   '0.role': '시험 계정 역할로 들어가지 못했다. 환경 rehearsal과 변수 REHEARSAL_ROLE_ARN을 확인한다 → GO-LIVE 4-8',
   '0.db': 'DB에 연결하지 못했다. 환경 dev의 연결 정보를 확인한다 → GO-LIVE 4-8',
   '1.timeout': '20분 안에 알람이 생기지 않았다. 계정 C 연결·EventForwarder·AlarmWriter를 확인한다 → GO-LIVE 7-4',
-  '1.leftover': '이전 실행의 알람이 남아 있다. 엔진이 지울 때까지 기다린 뒤 다시 한다 → GO-LIVE 4-8',
+  '1.leftover': '이전 실행의 알람이 남아 있다. 엔진이 지울 때까지 기다린 뒤 Run workflow로 새로 실행한다 → GO-LIVE 4-8',
   '1.not_managed': '알람에 ManagedBy=AlarmOps 태그가 없다. 같은 이름으로 사람이 만든 알람이 있는지 본다 → GO-LIVE 7-4',
   '1.aws': 'AWS가 거부했다(AccessDenied). 역할 권한과 큐·알람 이름 패턴을 확인한다 → GO-LIVE 4-8',
   '2.none': '5분 안에 인시던트가 열리지 않았다. 허용 목록·엔진 로그·알람이 ALARM으로 유지됐는지 본다 → GO-LIVE 7-4',
@@ -172,7 +172,7 @@ function cleanChannels(c) {
  * The job summary. results: the result files of the jobs; jobResults: needs.<job>.result. Only whitelisted fields are read, so a
  * result file can not smuggle a value into the summary. `failed` is true when the run should be red.
  */
-export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
+export function summarize({ results = [], jobResults = {}, incidentId, rerun = false } = {}) {
   const byStep = new Map([0, 1, 2, 3, 4, 5].map((i) => [i, []]));
   let tick;
   let alarm;
@@ -195,10 +195,19 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
       if (typeof c.alarmDeletion === 'string') deletion = c.alarmDeletion;
     }
   }
+  // A re-run (#470): the test jobs refuse it, so a result file can be left over from an earlier attempt. A good value is written only
+  // when that cleanup job's latest result is success; a bad one (tick OFF, alarm NOT_OK) is always kept.
+  if (rerun && jobResults?.['cleanup-db'] !== 'success' && tick !== 'OFF') tick = undefined;
+  if (rerun && jobResults?.['cleanup-aws'] !== 'success') {
+    if (alarm !== 'NOT_OK') alarm = undefined;
+    queue = undefined;
+    deletion = undefined;
+  }
   // The cleanup did not touch the tick: the run never reached the tick step (#443 security R2), or step 5 ended without ever
   // sending the pause (guard SKIP, db-tick success with paused false, re-review 3a). Never assumed without that value.
   const cleanupSkipped = (jobResults?.['cleanup-db'] ?? 'skipped') === 'skipped';
-  const neverPaused = jobResults?.['db-tick'] === 'skipped' || (jobResults?.['db-tick'] === 'success' && tickPaused === false);
+  // On a re-run a skipped db-tick says nothing about an earlier attempt, which may have paused the tick.
+  const neverPaused = (!rerun && jobResults?.['db-tick'] === 'skipped') || (jobResults?.['db-tick'] === 'success' && tickPaused === false);
   if (tick === undefined && cleanupSkipped && neverPaused) tick = 'UNTOUCHED';
   const failReported = new Set([...byStep.values()].flat().filter((e) => e.status === 'FAIL' && e.job).map((e) => e.job));
   let tickWasOff = false;
@@ -226,6 +235,8 @@ export function summarize({ results = [], jobResults = {}, incidentId } = {}) {
   } else if (tickWasOff) {
     lines.push('경고: 단계 5 시작 때 틱이 이미 꺼져 있었습니다. Actions에서 rehearsal-resume-tick을 실행해 켭니다(GO-LIVE 4-8).');
   }
+
+  if (rerun) lines.push('참고: Re-run 시도의 요약입니다. 시험 작업은 Re-run에서 거부되거나 건너뛰어지므로 표에는 이전 시도의 결과가 섞여 있을 수 있습니다. 정리 줄의 켜짐·OK·없음·비움·확인은 그 정리 작업의 마지막 결과가 성공일 때만 적습니다(이번에 돌지 않은 작업이면 이전 시도의 값입니다). 틱을 켜기 전에 틱 상태와 일부러 껐는지를 먼저 확인합니다. 리허설은 Run workflow로 새로 실행합니다(GO-LIVE 4-8).');
 
   lines.push('', '## 리허설 자동 실행', '', '| 단계 | 상태 | 걸린 시간 | 다음 할 일 |', '| --- | --- | --- | --- |', ...rows, '');
   if (isSafeId(incidentId)) lines.push(`인시던트: ${incidentId} (콘솔 Incidents에서 이 번호의 인시던트를 연다)`, '');

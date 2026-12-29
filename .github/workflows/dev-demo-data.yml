@@ -21,16 +21,19 @@ on:
         required: false
         type: string
 
+# A re-run is refused by the first step (#470). Keep that step first and in the job that does the work. A re-run also gets its own
+# concurrency group so it cannot push out a waiting run; only a run that the step refuses may leave the fixed group.
+
 permissions:
   contents: read
 
 # Its own group, so a demo run does not wait behind (or hold up) a migration. The script sets lock_timeout, so a clash on the database fails fast and rolls back.
 concurrency:
-  group: dev-demo-data
+  group: dev-demo-data${{ github.run_attempt > 1 && format('-rerun-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 # The e-mail input is never written as an expression in this file (it would be pasted into a script or a step header).
-# It is read from the event file with jq, in the first step to hide it in the log, in the confirmation step to refuse it for seed-history, and in the last step to pass it on (seed only).
+# It is read from the event file with jq, in the step after the re-run refusal to hide it in the log, in the confirmation step to refuse it for seed-history, and in the last step to pass it on (seed only).
 # The `dev` environment must allow the `main` branch only (docs/SETUP-SUPABASE.md, step 4). It has no required reviewer (D-59 amendment of 12/15, dev only).
 jobs:
   demo-data:
@@ -38,6 +41,14 @@ jobs:
     timeout-minutes: 10
     environment: dev
     steps:
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo "::error::Re-run refused. Nothing was changed by this attempt: a re-run would apply this run's old choices to the dev database again. Start a new run instead: Actions > dev-demo-data > Run workflow (Branch main)."
+            exit 1
+          fi
       - name: Hide the e-mail in the log
         run: |
           email=$(jq -r '.inputs.link_email // ""' "$GITHUB_EVENT_PATH")

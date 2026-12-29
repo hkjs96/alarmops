@@ -289,7 +289,7 @@ export function main(argv = process.argv.slice(2), { psql: testPsql } = {}) {
     // psql's stderr is not copied anywhere: it can name the host and the user.
     const code = c.status === null || c.status === undefined ? 'none' : String(c.status);
     console.log(`::error::privileges could not be checked (psql exit code ${code}).`);
-    summary('### dev roles', '', `${lead}; privileges could not be checked (psql exit code ${code}). This is not a difference in privileges. Run dev-db again; if it repeats, pass the log to the hub.`);
+    summary('### dev roles', '', `${lead}; privileges could not be checked (psql exit code ${code}). This is not a difference in privileges. Start a new dev-db run (Run workflow, not Re-run); if it repeats, pass the log to the hub.`);
     return 1;
   }
   let result;
