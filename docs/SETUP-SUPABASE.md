@@ -413,7 +413,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 
    > **주의** **Review deployments** 버튼이 뜨고 "Waiting"에서 멈추면 `dev` 환경에 필수 승인자가 남아 있는 것이다. 이번 실행은 승인하고, 4단계 3번대로 승인자를 뺀다.
 4. 로그에서 `OK: 데모 데이터를 넣었습니다` 줄을 확인한다. 아래에 표별 개수와 `link`, `request` 값이 나온다.
-5. **Run workflow**를 다시 눌러 `action`: `seed-history`, `confirm`: `seed-history`로 실행한다(승인 없음). `link_email`은 비워 둔다(넣으면 실행이 멈춘다). 로그에서 `OK: 데모 이력을 넣었습니다` 줄과 `User`, `ContactRevealLog`, `AuditLog` 개수를 확인한다. 처음에는 `User: 2, ContactRevealLog: 60, AuditLog: 120`이고, 다시 실행하면 모두 `0`이다. `BLOCKED`가 나오면 아래 "막혔을 때" 표를 본다.
+5. **Run workflow**를 다시 눌러 `action`: `seed-history`, `confirm`: `seed-history`로 실행한다(승인 없음). `link_email`은 비워 둔다(넣으면 실행이 멈춘다). 로그에서 `OK: 데모 이력을 넣었습니다` 줄과 `User`, `ContactRevealLog`, `AuditLog` 개수를 확인한다. 처음에는 `User: 2, ContactRevealLog: 60, AuditLog: 120`이고, 새로 실행하면 모두 `0`이다. `BLOCKED`가 나오면 아래 "막혔을 때" 표를 본다.
 6. `link_email`을 넣었다면 그 계정으로 콘솔에 로그인해 **Call order › Rotations**(`/call-order/rotations`)를 연다. `데모 교대 (demo)`와 대타 요청 배너가 보이면 끝이다. 배너에서 수락·거절을 눌러 볼 수 있다.
 7. ADMIN(전 고객 범위)으로 **Settings › Audit log**를 연다.
    - **Contact reveals** 탭: **Show**를 `All reveals`, **Period**를 `Last 30 days`로 고르고 **Apply filters**를 누른다. `Showing 50 reveals in the last 30 days · …`와 **Show 50 older** 버튼이 보이고, 누르면 표 아래에 나머지가 이어 붙는다(데모 60건이면 `Showing 60 reveals`). 한 화면은 200건까지이고 넘으면 Period나 필터를 좁히라는 안내가 나온다.
@@ -421,7 +421,7 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
    - 기본값(Emergency reveals only, Last 24 hours)에서는 최근 24시간의 일부만 보인다.
 8. 다 봤으면 아래 "지우기"로 `remove`를 실행한다.
 
-같은 값으로 다시 실행해도 안전하다. 이미 있는 행은 그대로 두고, 대타 요청만 수락·거절·만료됐거나, 받는 사람이 바뀌었거나(`link_email`을 나중에 넣은 경우 포함), 콘솔에서 건 고정(pin)·수락된 대타·휴가 때문에 담당자가 달라졌을 때 새 요청으로 되돌린다(`request: REFRESHED`).
+같은 값으로 새로 실행해도 안전하다. 이미 있는 행은 그대로 두고, 대타 요청만 수락·거절·만료됐거나, 받는 사람이 바뀌었거나(`link_email`을 나중에 넣은 경우 포함), 콘솔에서 건 고정(pin)·수락된 대타·휴가 때문에 담당자가 달라졌을 때 새 요청으로 되돌린다(`request: REFRESHED`).
 
 ### 지우기
 
@@ -436,34 +436,37 @@ Supabase는 프로젝트마다 **Data API**를 기본으로 켜 둔다. Data API
 > **주의** 워크플로 입력값은 로그에서는 가려지지만, 실행 기록(event payload)에는 남고 저장소 읽기 권한이 있는 사람이 API로 볼 수 있다. `link_email`에는 **회사 계정 이메일만** 넣는다. 개인 이메일은 넣지 않는다.
 
 - 마이그레이션은 하지 않는다. 데이터만 넣고 지운다.
-- 이 워크플로는 `dev-db`와 따로 돈다(concurrency 그룹 `dev-demo-data`). 마이그레이션과 겹치면 DB 쪽에서 `lock_timeout`(5초)으로 막혀 실패하고 되돌린다. 실패하면 마이그레이션이 끝난 뒤 다시 실행한다. 반대로 seed·seed-history·remove가 도는 동안(최대 30초) 마이그레이션이 그 잠금을 기다릴 수 있다. 같은 워크플로를 두 번 누르면 뒤의 것이 앞의 것이 끝나길 기다린다.
+- 이 워크플로는 `dev-db`와 따로 돈다(concurrency 그룹 `dev-demo-data`). 마이그레이션과 겹치면 DB 쪽에서 `lock_timeout`(5초)으로 막혀 실패하고 되돌린다. 실패하면 마이그레이션이 끝난 뒤 새로 실행한다. 반대로 seed·seed-history·remove가 도는 동안(최대 30초) 마이그레이션이 그 잠금을 기다릴 수 있다. 같은 워크플로를 두 번 누르면 뒤의 것이 앞의 것이 끝나길 기다린다.
 - 되돌리기: 데이터는 `remove`로 지운다. 이 워크플로를 없애려면 먼저 `remove`를 실행한 뒤 되돌리는 PR을 올린다.
 
 ### 막혔을 때
 
+아래 표의 "새로 실행"과 "다시 `seed`·`remove`"는 모두 **Run workflow**로 새 실행을 만든다는 뜻이다. Re-run은 거부된다.
+
 | 증상(로그) | 원인 | 해결 |
 |---|---|---|
+| `Re-run refused` | 옛 실행을 Re-run했다. 옛 선택이 다시 적용되지 않게 첫 step이 거부한다. 이번 시도는 아무것도 바꾸지 않았다(이전 시도는 바꿨을 수 있다) | **Run workflow**로 새로 실행한다. 이 확인(#470)이 생기기 전에 만들어진 실행은 Re-run해도 거부되지 않으므로 Re-run하지 않는다 |
 | `BLOCKED: 데모 데이터가 다른 곳에서 쓰이고 있어 아무것도 지우지 않았습니다` 아래 `EscalationStep.targetId` | Call order의 호출 순서 단계가 데모 사람·데모 교대표를 가리킨다 | 콘솔 **Call order**에서 그 단계를 빼고 다시 `remove` |
 | 같은 줄 아래 `Responder.contactId`, `ResponderTemplateMember.contactId`, `Assignment.contactId` | 담당자(Responders)·템플릿·배정에 데모 사람이 들어 있다 | 해당 화면에서 데모 사람을 빼고 다시 `remove` |
 | 같은 줄 아래 `RotationMember`, `RotationPin`, `Override` | 다른 교대표가 데모 사람을 멤버·고정·대타로 쓴다 | 그 교대표에서 데모 사람을 빼고 다시 `remove` |
 | 같은 줄 아래 `Leave` | 데모 사람의 휴가가 있다 | 휴가를 지우고 다시 `remove` |
 | 같은 줄 아래 `NotificationJob`, `NotificationLog`, `RemediationRequest.decidedBy` | 알림 이력·조치 결정에 데모 사람이 남아 있다. 지우면 이력이 비게 된다 | 지우지 말고 허브에 알린다(이력을 비울지는 사용자가 정한다) |
 | `BLOCKED: 같은 이름의 데모가 아닌 로테이션이 있어 아무것도 넣지 않았습니다` | `데모 교대 (demo)`라는 이름의 다른 교대표가 있다 | 그 교대표 이름을 바꾼 뒤 다시 `seed` |
-| `BLOCKED: 데모 기본 데이터가 없어 이력을 넣지 않았습니다. 먼저 seed를 실행하세요` | `seed-history`를 `seed`보다 먼저 실행했거나, 데모 사람(`demo_ct_1`~`demo_ct_3`)이 지워졌다. 아무것도 넣지 않았다 | `seed`를 실행한 뒤 `seed-history`를 다시 실행 |
+| `BLOCKED: 데모 기본 데이터가 없어 이력을 넣지 않았습니다. 먼저 seed를 실행하세요` | `seed-history`를 `seed`보다 먼저 실행했거나, 데모 사람(`demo_ct_1`~`demo_ct_3`)이 지워졌다. 아무것도 넣지 않았다 | `seed`를 실행한 뒤 `seed-history`를 새로 실행 |
 | `BLOCKED: 데모 계정과 같은 이메일의 다른 계정이 있어 아무것도 넣지 않았습니다` | 데모 로그인 계정이 쓰는 이메일(`demo-reviewer-N@example.com`, 대소문자 무관)을 가진 다른 계정이 있다. 아무것도 넣지 않았다 | **Settings › Users**에서 그 이메일의 계정을 확인하고 허브에 알린다 |
 | `BLOCKED: 데모 계정(demo_usr_*)이 비활성 상태가 아니거나 VIEWER 권한이 아니어서 아무것도 넣지 않았습니다` | 콘솔에서 데모 로그인 계정을 활성화했거나 역할을 VIEWER가 아닌 것으로 바꿨다(다시 활성화하면 권한이 넓어지므로 막는다). 아무것도 넣지 않았다 | 역할이 바뀌었으면 **Settings › Users**에서 `Demo reviewer` 계정의 역할을 Viewer로 되돌리고(**Change role…**), 상태가 Disabled인지 확인한다(Active면 **Disable…**). 그 뒤 `seed-history`. `googleSub`가 붙었으면 같은 화면의 **Clear Google link…**로 푼다. 고객이 붙은 경우만 허브(개발 담당)에 알린다 |
 | **Audit log**에서 **Show 50 older** 버튼이 안 보임 | `seed-history`를 실행한 시점 기준으로 30일이 지나 기록이 Period 밖으로 밀렸거나, **Customer** 필터를 골랐다(데모 행은 고객이 없다) | **Customer**를 `All customers`로 두거나, `seed-history` 재실행은 이미 있는 id라 0건이므로 `remove` → `seed` → `seed-history` 순서로 다시 넣는다 |
-| `먼저 그 계정으로 한 번 로그인하세요` | `link_email`의 계정이 아직 콘솔에 로그인한 적이 없다 | 그 계정으로 로그인한 뒤 `seed`를 다시 실행(연결만 건너뛰고 데이터는 들어갔다) |
-| `이 계정은 이미 다른 연락처에 연결돼 있어 연결을 바꾸지 않았습니다` | 그 계정에 이미 본인 연락처가 있다 | 연결은 바뀌지 않는다. 그 계정의 실제 연락처는 데모 교대표에 넣지 않고, 대타 요청은 데모 직원에게 간다. 그래서 이 계정으로는 대타 요청 배너가 보이지 않는다. 배너를 보려면 다른 계정의 `link_email`로 다시 실행하거나, 콘솔에서 이 계정의 연결을 확인한다 |
-| `Nothing was changed. To run this, type the chosen action again (seed, seed-history or remove).` | `confirm`이 `action`과 다르다. 아무것도 바꾸지 않았다 | `confirm`에 `action`과 같은 값(`seed`, `seed-history` 또는 `remove`)을 적어 다시 실행 |
-| `Nothing was changed. link_email is for seed only; leave it empty for seed-history.` | `seed-history`인데 `link_email`에 값을 넣었다. 아무것도 바꾸지 않았다 | `link_email`을 비우고 다시 실행(연결은 `seed`에서만 한다) |
-| `link: SLOT_IN_USE` | 연결 자리인 `demo_ct_4`를 담당자(Responders)·템플릿·연락 범위·배정·호출 순서 단계가 이미 가리킨다. 연결하면 그 계정에 알림이 가기 시작하므로 연결하지 않았다 | 해당 화면에서 `demo_ct_4`를 뺀 뒤 `seed`를 다시 실행(데이터는 들어갔다) |
-| `link: NOT_ACTIVE` | `link_email` 계정이 승인(ACTIVE) 상태가 아니다(대기 또는 비활성) | ADMIN이 콘솔 **Settings › Users**에서 그 계정의 **Activate…**(비활성이면 **Enable…**)를 누른 뒤 `seed`를 다시 실행. 로그인만으로는 활성화되지 않는다 |
-| `link: NOT_INTERNAL` | `link_email` 계정이 고객 계정이다. 데모 연결은 회사(내부) 계정만 된다 | 회사 계정 이메일로 `seed`를 다시 실행 |
+| `먼저 그 계정으로 한 번 로그인하세요` | `link_email`의 계정이 아직 콘솔에 로그인한 적이 없다 | 그 계정으로 로그인한 뒤 `seed`를 새로 실행(연결만 건너뛰고 데이터는 들어갔다) |
+| `이 계정은 이미 다른 연락처에 연결돼 있어 연결을 바꾸지 않았습니다` | 그 계정에 이미 본인 연락처가 있다 | 연결은 바뀌지 않는다. 그 계정의 실제 연락처는 데모 교대표에 넣지 않고, 대타 요청은 데모 직원에게 간다. 그래서 이 계정으로는 대타 요청 배너가 보이지 않는다. 배너를 보려면 다른 계정의 `link_email`로 새로 실행하거나, 콘솔에서 이 계정의 연결을 확인한다 |
+| `Nothing was changed. To run this, type the chosen action again (seed, seed-history or remove).` | `confirm`이 `action`과 다르다. 아무것도 바꾸지 않았다 | `confirm`에 `action`과 같은 값(`seed`, `seed-history` 또는 `remove`)을 적어 새로 실행 |
+| `Nothing was changed. link_email is for seed only; leave it empty for seed-history.` | `seed-history`인데 `link_email`에 값을 넣었다. 아무것도 바꾸지 않았다 | `link_email`을 비우고 새로 실행(연결은 `seed`에서만 한다) |
+| `link: SLOT_IN_USE` | 연결 자리인 `demo_ct_4`를 담당자(Responders)·템플릿·연락 범위·배정·호출 순서 단계가 이미 가리킨다. 연결하면 그 계정에 알림이 가기 시작하므로 연결하지 않았다 | 해당 화면에서 `demo_ct_4`를 뺀 뒤 `seed`를 새로 실행(데이터는 들어갔다) |
+| `link: NOT_ACTIVE` | `link_email` 계정이 승인(ACTIVE) 상태가 아니다(대기 또는 비활성) | ADMIN이 콘솔 **Settings › Users**에서 그 계정의 **Activate…**(비활성이면 **Enable…**)를 누른 뒤 `seed`를 새로 실행. 로그인만으로는 활성화되지 않는다 |
+| `link: NOT_INTERNAL` | `link_email` 계정이 고객 계정이다. 데모 연결은 회사(내부) 계정만 된다 | 회사 계정 이메일로 `seed`를 새로 실행 |
 | `link: DEMO_SLOT_TAKEN` | `demo_ct_4`가 이미 다른 계정에 연결돼 있거나 비활성이다 | 연결된 계정이 의도한 것이면 그대로 둔다. 아니면 `remove` 뒤 `seed` |
-| `ERROR: 입력이 맞지 않아 아무것도 바꾸지 않았습니다` | `action`·`confirm`이 다르거나 이메일 모양이 틀렸다 | 값을 고쳐 다시 실행. DB는 그대로다 |
-| `ERROR: DB 작업이 실패해 되돌렸습니다` | 연결 실패, 시간 초과(다른 작업이 잠금을 잡고 있음) 등. DB는 그대로다 | 잠시 뒤 다시 실행. 반복되면 허브에 알린다(로그에 주소는 안 나온다) |
+| `ERROR: 입력이 맞지 않아 아무것도 바꾸지 않았습니다` | `action`·`confirm`이 다르거나 이메일 모양이 틀렸다 | 값을 고쳐 새로 실행. DB는 그대로다 |
+| `ERROR: DB 작업이 실패해 되돌렸습니다` | 연결 실패, 시간 초과(다른 작업이 잠금을 잡고 있음) 등. DB는 그대로다 | 잠시 뒤 새로 실행. 반복되면 허브에 알린다(로그에 주소는 안 나온다) |
 | `dev-db`가 "Waiting"에서 멈춤(**Review deployments** 버튼이 뜸) | `dev` 환경에 필수 승인자가 아직 있다 | 이번 실행은 승인하고, 4단계 3번대로 승인자를 뺀다 |
 | 실행이 계속 pending | 앞서 누른 `dev-demo-data` 실행이 아직 돌고 있다(같은 그룹). 승인 대기라면 `dev`에 필수 승인자가 남은 것이다 | 끝나기를 기다린다. 승인 대기면 그 실행을 승인하고 4단계 3번대로 승인자를 뺀다. `dev-db`와는 상관없다 |
 | 빨간 X, `Missing secret DEV_…` 또는 `is not a valid connection string` | `DEV_*` 시크릿이 없거나 모양이 틀렸다 | 6단계의 같은 증상 항목 |
-| 콘솔에 배너가 안 보임 | 대타 요청이 만료됐거나 로그인한 계정이 `link_email` 계정이 아니다 | `seed`를 다시 실행(`request: REFRESHED`)하고 그 계정으로 로그인 |
+| 콘솔에 배너가 안 보임 | 대타 요청이 만료됐거나 로그인한 계정이 `link_email` 계정이 아니다 | `seed`를 새로 실행(`request: REFRESHED`)하고 그 계정으로 로그인 |

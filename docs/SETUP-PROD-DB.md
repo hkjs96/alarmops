@@ -176,6 +176,7 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 2. **어디서:** 실행 화면의 **Review deployments**.
    **값:** `production-db`를 체크하고 승인한다.
    **확인:** 작업이 시작된다.
+   > **주의** Re-run(실행 화면에 Attempt 2 이상)이 요청한 승인은 누르지 않는다. 첫 step이 거부한다. 새로 실행하려면 1번의 **Run workflow**를 쓴다.
 3. **어디서:** 실행 로그(`Status before` 단계를 먼저 본다).
    **값:** "Following migrations have not yet been applied:" 아래에 `0001_init`부터 저장소의 마이그레이션 이름이 전부 나와야 한다.
    **확인:** 새 DB이므로 전부 "적용 안 됨"으로 나온다. 일부만 적용된 것으로 나오면 4번을 기다리지 말고 승인된 실행을 취소한다.
@@ -326,10 +327,11 @@ D-40은 `public`의 모든 테이블에 RLS(행 단위 보안)를 켜고 **정�
 
 | 보이는 것 | 뜻 | 할 일 |
 |---|---|---|
-| `Apply migrations` 단계의 `P3018`(마이그레이션 SQL 실패)이고, 다시 실행하면 `Status before`가 "The production database has a failed migration…"으로 멈춤 | 마이그레이션 하나가 중간에 실패해 `_prisma_migrations`에 실패 기록이 남았다(예: 0010의 CHECK가 기존 행에 걸림) | 먼저 로그를 허브에 전달한다(아래 두 행처럼 다시 실행하지 않는다). **허브가 원인을 고쳤다고 알린 뒤에만** 이 복구를 한다. 본인 터미널(Git Bash)에서 소유자 `DIRECT_URL`(Session, 5432)로: `npm ci --ignore-scripts && cd db && read -rs DIRECT_URL && export DIRECT_URL DATABASE_URL="$DIRECT_URL" && npx prisma migrate resolve --rolled-back 0010_monitor_digest; unset DIRECT_URL DATABASE_URL`(`read -rs`가 주소를 물으면 붙여 넣는다. 화면에 안 보인다). 확인: 6단계 4번처럼 `psql`로 접속해 `\dt "MonitorAlertState"`는 `Did not find any relation named "MonitorAlertState".`, `\dT "MonitorState"`는 `(0 rows)`여야 한다(0010의 부분 적용이 남지 않음). 남아 있으면 멈추고 허브에 알린다. 그 뒤 `prod-db`를 다시 실행한다. 주소를 채팅·저장소에 붙여 넣지 않는다 |
+| `Apply migrations` 단계의 `P3018`(마이그레이션 SQL 실패)이고, 다시 실행하면 `Status before`가 "The production database has a failed migration…"으로 멈춤 | 마이그레이션 하나가 중간에 실패해 `_prisma_migrations`에 실패 기록이 남았다(예: 0010의 CHECK가 기존 행에 걸림) | 먼저 로그를 허브에 전달한다(아래 두 행처럼 다시 실행하지 않는다). **허브가 원인을 고쳤다고 알린 뒤에만** 이 복구를 한다. 본인 터미널(Git Bash)에서 소유자 `DIRECT_URL`(Session, 5432)로: `npm ci --ignore-scripts && cd db && read -rs DIRECT_URL && export DIRECT_URL DATABASE_URL="$DIRECT_URL" && npx prisma migrate resolve --rolled-back 0010_monitor_digest; unset DIRECT_URL DATABASE_URL`(`read -rs`가 주소를 물으면 붙여 넣는다. 화면에 안 보인다). 확인: 6단계 4번처럼 `psql`로 접속해 `\dt "MonitorAlertState"`는 `Did not find any relation named "MonitorAlertState".`, `\dT "MonitorState"`는 `(0 rows)`여야 한다(0010의 부분 적용이 남지 않음). 남아 있으면 멈추고 허브에 알린다. 그 뒤 `prod-db`를 Run workflow로 새로 실행한다. 주소를 채팅·저장소에 붙여 넣지 않는다 |
+| `Re-run refused`로 빨간색 | 옛 실행을 Re-run했다. 이번 시도는 DB를 바꾸지 않았다(이전 시도는 바꿨을 수 있다). Re-run도 첫 step보다 먼저 승인을 요청한다 | Re-run이 요청한 승인은 누르지 않는다. 이전 시도의 로그와 이 표를 먼저 본다. "다시 실행하지 말고"인 행이면 Run workflow로도 돌리지 않는다. 안전할 때만 Actions → `prod-db` → Run workflow(`main`, `migrate-production`)로 새로 실행한다. 이 확인(#470)이 생기기 전에 만들어진 실행은 Re-run해도 거부되지 않으므로 Re-run하지 않는다 |
 | `prod-db` 실행 화면에 승인 버튼 없이 바로 시작됨 | `production-db` 환경에 필수 승인자가 없다 | 실행 취소, 4단계 3번 |
-| `prod-db`가 시작하자마자 "Environment ... branch is not allowed" 또는 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 | 브랜치를 `main`으로 하고 다시 실행 |
-| `Nothing was changed. To run this, type exactly: migrate-production` | 입력칸이 틀렸다. DB는 그대로다 | 다시 실행 |
+| `prod-db`가 시작하자마자 "Environment ... branch is not allowed" 또는 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 | 브랜치를 `main`으로 하고 Run workflow로 새로 실행 |
+| `Nothing was changed. To run this, type exactly: migrate-production` | 입력칸이 틀렸다. DB는 그대로다 | Run workflow로 새로 실행 |
 | `Missing secret PROD_… in the GitHub environment 'production-db'` | 환경 시크릿이 없다(저장소 시크릿에 넣었을 수도 있다). DB에는 접속하지 않았다 | 4단계 2번 |
 | `PROD_… is not a valid connection string` 또는 `[YOUR-PASSWORD] placeholder` | 값이 주소 모양이 아니다(공백·줄바꿈, 일부만 복사, 비밀번호 자리 미교체) | 3단계대로 다시 만들어 시크릿을 새로 저장 |
 | `Could not read the migration status ...`, `P1000`, `P1001` | DB에 접속하지 못했다 | `PROD_DIRECT_URL`(Session, 5432)과 비밀번호 확인, 시크릿 다시 저장 |
