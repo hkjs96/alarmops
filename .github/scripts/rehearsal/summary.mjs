@@ -1,7 +1,8 @@
 // Last job of rehearsal-e2e.yml (#334, D-70): merges the result files of all jobs into the job summary.
 //   node .github/scripts/rehearsal/summary.mjs
 // Environment: RESULTS_DIR (the downloaded result files), R_<JOB> (needs.<job>.result of the eight jobs), INCIDENT_ID (the one job output),
-// GITHUB_STEP_SUMMARY. This job holds no secret and no role. The text is made by lib.summarize, which reads whitelisted fields only.
+// GITHUB_STEP_SUMMARY,
+// RUN_ATTEMPT (github.run_attempt; anything but exactly '1' is treated as a re-run). This job holds no secret and no role. The text is made by lib.summarize, which reads whitelisted fields only.
 // Tests: node --test .github/scripts/rehearsal/summary.test.mjs
 import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,7 +40,7 @@ export function loadResults(dir) {
 
 function main() {
   const incidentId = isSafeId(process.env.INCIDENT_ID) ? process.env.INCIDENT_ID : undefined;
-  const { text, failed } = summarize({ results: loadResults(process.env.RESULTS_DIR), jobResults: jobResultsFromEnv(process.env), incidentId });
+  const { text, failed } = summarize({ results: loadResults(process.env.RESULTS_DIR), jobResults: jobResultsFromEnv(process.env), incidentId, rerun: process.env.RUN_ATTEMPT !== '1' });
   process.stdout.write(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   process.exitCode = failed ? 1 : 0;

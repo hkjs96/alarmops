@@ -572,3 +572,19 @@ test('#349 localhost.evil.invalid is not local', () => {
   assert.notEqual(r.status, 0);
   assert.equal(r.calls.length, 0);
 });
+
+// #470: these summaries are read next to the Re-run button, and a re-run of dev-db is refused (#467).
+test('#470 the three summaries that ask for another run say: start a new dev-db run with Run workflow', () => {
+  const cases = [
+    ['CONSOLE_ORIGIN unset', { DIRECT_URL: URL_WITH_PORT }],
+    ['CONSOLE_ORIGIN bad format', good({ CONSOLE_ORIGIN: `http://${CONSOLE_HOST}` })],
+    ['psql failure', good({ FAKE_PSQL_EXIT: '3', FAKE_PSQL_STDERR: PSQL_STDERR })],
+  ];
+  for (const [label, env] of cases) {
+    const r = run(fresh(), env);
+    assert.match(r.summary, /Run workflow/, `${label}: ${r.summary}`);
+    assert.match(r.summary, /\bnew\b/i, `${label}: ${r.summary}`);
+    assert.match(r.summary, /dev-db/, `${label}: ${r.summary}`);
+    assert.doesNotMatch(r.summary + r.stdout + r.stderr, /run dev-db again/i, label);
+  }
+});

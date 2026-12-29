@@ -14,10 +14,12 @@ name: prod-db
 # seeded). The migrations create the tables only. The two least-privilege service roles and their grants are NOT part of
 # them: a person creates them afterwards with db/sql/roles.sql (docs/SETUP-PROD-DB.md).
 #
-# Order: confirm -> checkout -> hide the connection strings in the log (before anything else can print one) -> install
+# Order: refuse a re-run -> confirm -> checkout -> hide the connection strings in the log (before anything else can print one) -> install
 # without install scripts -> `prisma migrate status` (what is pending) -> `prisma migrate deploy` -> drift check of the live
 # database against schema.prisma -> `prisma migrate status` again. A failed migration stops the job at that point; what was
-# applied before it stays applied (Prisma runs one transaction per migration file). Do not re-run blindly: read the log first.
+# applied before it stays applied (Prisma runs one transaction per migration file). A re-run is refused by the first step (#470):
+# it would apply this run's old commit to the production database. After a failure read the log first, and start a new run with
+# Run workflow only when that is safe. A re-run also gets its own concurrency group so it cannot push out a waiting run.
 #
 # The two connection strings are given only to the steps that need them. `npm ci --ignore-scripts` runs no install script of
 # any dependency, and the Prisma engines are fetched by a separate step that has no secret.
@@ -36,7 +38,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: prod-db
+  group: prod-db${{ github.run_attempt > 1 && format('-rerun-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 env:
@@ -52,6 +54,14 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Refuse a re-run
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo "::error::Re-run refused. Nothing was changed by this attempt: a re-run would apply this run's old commit to the production database. If the earlier attempt failed, first read its log and the '막혔을 때' table of docs/SETUP-PROD-DB.md. Only if it is safe to go on, start a new run: Actions > prod-db > Run workflow (Branch main, confirm = migrate-production)."
+            exit 1
+          fi
       - name: Check confirmation
         env:
           CONFIRM: ${{ inputs.confirm }}

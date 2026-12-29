@@ -852,8 +852,9 @@ test('workflow dev-demo-data.yml: manual only, dev environment, pinned runner, s
   assert.match(y, /^\s+environment:\s*dev\s*$/m);
   assert.match(y, /^\s+runs-on:\s*ubuntu-24\.04\s*$/m);
   // R4: its own group. Sharing dev-db made a demo run wait behind (and hold up) migrations; the group is dev-demo-data.
-  assert.match(y, /^concurrency:\s*\n\s+group:\s*dev-demo-data\s*\n\s+cancel-in-progress:\s*false\s*$/m);
-  assert.doesNotMatch(y, /^\s+group:\s*dev-db\s*$/m);
+  // [기존 기대 변경 #470] 사용자 결정 2026-12-29: Re-run만 자기 그룹(dev-demo-data-rerun-<run id>)으로 빠지고, 그 실행은 첫 step이 거부한다.
+  assert.match(y, /^concurrency:\s*\n\s+group:\s*dev-demo-data\$\{\{ github\.run_attempt > 1 && format\('-rerun-\{0\}', github\.run_id\) \|\| '' \}\}\s*\n\s+cancel-in-progress:\s*false\s*$/m);
+  assert.doesNotMatch(y, /^\s*group:\s*['"]?dev-db/m);
   assert.match(y, /^permissions:\s*\n\s+contents:\s*read\s*$/m);
   // @v7, or a 40-character commit SHA (optionally followed by a `# v7…` comment) once the actions are pinned (R3)
   const ACTION_REF = String.raw`@(?:v7|[0-9a-f]{40}(?:\s+#.*)?)\s*$`;

@@ -128,7 +128,7 @@ export function checkInputs({ action, accountId, confirm }) {
  */
 export function parsePolicyText(text) {
   const t = (text ?? '').trim();
-  if (!t) throw new Error('the bus policy read returned nothing (a failed describe-event-bus): nothing was written, run it again');
+  if (!t) throw new Error('the bus policy read returned nothing (a failed describe-event-bus): nothing was written, start a new run (Run workflow, not Re-run)');
   if (t === 'None') return null;
   return JSON.parse(t);
 }
@@ -159,7 +159,7 @@ function main(env) {
   if (mode === 'check-unchanged') {
     // run right before the write: a function call or another run that changed the policy since the read makes the write unsafe
     if (!sameStatements(before, readPolicy(env.BEFORE_FILE))) {
-      throw new Error('the bus policy changed since it was read (the allow list function or another run wrote it): nothing was written, run it again');
+      throw new Error('the bus policy changed since it was read (the allow list function or another run wrote it): nothing was written, start a new run (Run workflow, not Re-run)');
     }
     return;
   }
@@ -167,7 +167,7 @@ function main(env) {
   const checkWritten = (sids) => {
     // the write replaces the whole policy: what the run wrote besides its targets must still be there
     if (written !== undefined && !writtenPreserved(written, before, sids)) {
-      throw new Error('a statement that the write kept is missing from the bus policy now: another writer changed it during the run; compare with CloudTrail and run it again');
+      throw new Error('a statement that the write kept is missing from the bus policy now: another writer changed it during the run; compare with CloudTrail, then start a new run (Run workflow, not Re-run)');
     }
   };
   if (mode === 'check-add') {

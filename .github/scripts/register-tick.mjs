@@ -107,7 +107,7 @@ export function main({ psql: testPsql } = {}) {
       '### dev tick',
       '',
       'Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not set. The migrations are not affected.',
-      'Set it as described in docs/GO-LIVE.md 3-5 (step 3), then run dev-db again.',
+      'Set it as described in docs/GO-LIVE.md 3-5 (step 3), then start a new dev-db run (Run workflow, not Re-run).',
       STOP,
     );
     process.exit(0);
@@ -118,7 +118,7 @@ export function main({ psql: testPsql } = {}) {
       '### dev tick',
       '',
       `Tick not registered: GitHub variable CONSOLE_ORIGIN (environment dev) is not https://<host>: reason=${originReasonCode} (lowercase host with a dot; no path, trailing "/", port, query, fragment, user info, IP address or whitespace).`,
-      'Fix the variable as described in docs/GO-LIVE.md 3-5, then run dev-db again. The migrations are not affected.',
+      'Fix the variable as described in docs/GO-LIVE.md 3-5, then start a new dev-db run (Run workflow, not Re-run). The migrations are not affected.',
       STOP,
     );
     process.exit(1);
@@ -177,7 +177,7 @@ export function main({ psql: testPsql } = {}) {
     '### dev tick',
     '',
     `migrations were applied, tick was not registered (psql exit code ${code}).`,
-    'The step log has the psql message. Follow the matching row of the table "막혔을 때" in docs/GO-LIVE.md 3-5, then run dev-db again. Nothing in the cron job changed (one transaction).',
+    'The step log has the psql message. Follow the matching row of the table "막혔을 때" in docs/GO-LIVE.md 3-5, then start a new dev-db run (Run workflow, not Re-run). Nothing in the cron job changed (one transaction).',
   );
   process.exit(1);
 }
