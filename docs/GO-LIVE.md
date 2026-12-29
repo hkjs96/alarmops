@@ -1163,7 +1163,7 @@ http://localhost:3107/auth/dev-login?as=admin
 - 리허설은 Actions → `rehearsal-e2e` → Run workflow(Branch `main`)로 새로 실행한다. Re-run하면 시험 작업 5개(`precheck-db`·`aws-setup`·`aws-hold`·`db-read`·`db-tick`)는 `Re-run refused`로 거부되거나 건너뛰어지고, 정리 작업과 요약만 돌 수 있다.
 - 정리만 다시 할 때: AWS 쪽은 그 실행의 `cleanup-aws` 하나만 Re-run한다. 틱은 Actions → `rehearsal-resume-tick` → Run workflow로 켠다.
 - **all jobs(또는 `precheck-db`)를 한 번이라도 Re-run한 실행은 그 뒤 어떤 Re-run으로도 틱을 켤 수 없다. `rehearsal-resume-tick`을 Run workflow로 실행한다.**
-- **주의:** 시험 작업, failed jobs, `cleanup-db`를 Re-run하면 정리 작업이 틱을 켤 수 있다(앞 시도가 실패했거나 취소된 경우). 일부러 꺼 둔 틱이면 Re-run하지 않는다.
+- **주의:** 시험 작업, failed jobs, `cleanup-db`를 Re-run하면 정리 작업이 틱을 켤 수 있다(앞 시도가 모두 성공했어도 그렇다). 일부러 꺼 둔 틱이면 Re-run하지 않는다.
 - Re-run 요약의 `틱: 확인 못 함`은 틱이 켜졌다고 확인해 준 정리 작업이 없다는 뜻이다. 개발 DB SQL Editor에서 `select active from cron.job where jobname = 'alarmops-tick';`로 확인하고, `f`이고 일부러 끈 것이 아니면 `rehearsal-resume-tick`을 실행한다. 위 5번에서 `틱: 건드리지 않음`을 정상으로 적는다는 설명 가운데 단계 0 FAIL과 단계 5 시작 전 취소는 첫 시도의 요약에만 해당한다(Re-run 요약에는 `확인 못 함`으로 나온다).
 - Re-run도 같은 concurrency 그룹에서 기다리므로, 대기 중인 새 실행이 밀려 취소될 수 있다. 진행 중이거나 대기 중인 실행이 있으면 Re-run하지 않는다.
 - 이 확인(#470)이 생기기 전에 만들어진 실행은 옛 파일로 돌아 거부하지 않는다. Re-run하지 않는다.

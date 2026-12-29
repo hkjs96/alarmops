@@ -59,7 +59,7 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           if [ "$RUN_ATTEMPT" != "1" ]; then
-            echo "::error::Re-run refused. Nothing was changed by this attempt: a re-run would apply this run's old commit to the production database. If the earlier attempt failed, first read its log and the 'Stuck' table of docs/SETUP-PROD-DB.md. Only if it is safe to go on, start a new run: Actions > prod-db > Run workflow (Branch main, confirm = migrate-production)."
+            echo "::error::Re-run refused. Nothing was changed by this attempt: a re-run would apply this run's old commit to the production database. If the earlier attempt failed, first read its log and the '막혔을 때' table of docs/SETUP-PROD-DB.md. Only if it is safe to go on, start a new run: Actions > prod-db > Run workflow (Branch main, confirm = migrate-production)."
             exit 1
           fi
       - name: Check confirmation

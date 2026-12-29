@@ -56,6 +56,18 @@ test('first attempt (RUN_ATTEMPT=1): no 참고 line, and the file values are wri
   assert.match(summary({ results: early, jobs, attempt: '1' }).last, /틱: 건드리지 않음/);
 });
 
+// The two re-run rules must not leak into a first attempt: the values are those of main, whatever the cleanup job's result.
+test('first attempt, cleanup-aws failure: queue 비움, alarm OK, deletion 확인 are written from the file', () => {
+  const s = summary({ jobs: { ...success(), 'cleanup-aws': 'failure' }, attempt: '1' });
+  assert.equal(s.last, '정리: 틱: 켜짐 · 알람: OK · 큐: 비움 · 알람 삭제: 확인', s.text);
+});
+
+test('first attempt, cleanup-db failure: tick ON is written from the file', () => {
+  const s = summary({ jobs: { ...success(), 'cleanup-db': 'failure' }, attempt: '1' });
+  assert.equal(s.last, '정리: 틱: 켜짐 · 알람: OK · 큐: 비움 · 알람 삭제: 확인', s.text);
+  assert.ok(!warnsAboutTick(s), s.text);
+});
+
 test('only RUN_ATTEMPT exactly 1 is a first attempt: unset or anything else is treated as a re-run', () => {
   assert.equal(summary({ attempt: '1' }).notes.length, 0);
   // null leaves the variable unset
