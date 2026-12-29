@@ -1163,7 +1163,7 @@ http://localhost:3107/auth/dev-login?as=admin
 - 리허설은 Actions → `rehearsal-e2e` → Run workflow(Branch `main`)로 새로 실행한다. Re-run하면 시험 작업 5개(`precheck-db`·`aws-setup`·`aws-hold`·`db-read`·`db-tick`)는 `Re-run refused`로 거부되거나 건너뛰어지고, 정리 작업과 요약만 돌 수 있다.
 - 정리만 다시 할 때: AWS 쪽은 그 실행의 `cleanup-aws` 하나만 Re-run한다. 틱은 Actions → `rehearsal-resume-tick` → Run workflow로 켠다.
 - **all jobs(또는 `precheck-db`)를 한 번이라도 Re-run한 실행은 그 뒤 어떤 Re-run으로도 틱을 켤 수 없다. `rehearsal-resume-tick`을 Run workflow로 실행한다.**
-- **주의:** 시험 작업, failed jobs, `cleanup-db`를 Re-run하면 정리 작업이 틱을 켤 수 있다(앞 시도가 모두 성공했어도 그렇다). 일부러 꺼 둔 틱이면 Re-run하지 않는다.
+- **주의:** `precheck-db`를 뺀 시험 작업, failed jobs, `cleanup-db`를 Re-run하면 정리 작업이 틱을 켤 수 있다(앞 시도가 모두 성공했어도 그렇다). 일부러 꺼 둔 틱이면 Re-run하지 않는다.
 - Re-run 요약의 `틱: 확인 못 함`은 틱이 켜졌다고 확인해 준 정리 작업이 없다는 뜻이다. 개발 DB SQL Editor에서 `select active from cron.job where jobname = 'alarmops-tick';`로 확인하고, `f`이고 일부러 끈 것이 아니면 `rehearsal-resume-tick`을 실행한다. 위 5번에서 `틱: 건드리지 않음`을 정상으로 적는다는 설명 가운데 단계 0 FAIL과 단계 5 시작 전 취소는 첫 시도의 요약에만 해당한다(Re-run 요약에는 `확인 못 함`으로 나온다).
 - Re-run도 같은 concurrency 그룹에서 기다리므로, 대기 중인 새 실행이 밀려 취소될 수 있다. 진행 중이거나 대기 중인 실행이 있으면 Re-run하지 않는다.
 - 이 확인(#470)이 생기기 전에 만들어진 실행은 옛 파일로 돌아 거부하지 않는다. Re-run하지 않는다.
@@ -1225,7 +1225,7 @@ http://localhost:3107/auth/dev-login?as=admin
 | 리허설: 단계 5가 SKIP | 정상이다. 다른 고객사가 ACTIVE이거나, 틱이 이미 꺼져 있거나, 감시자가 이미 PROBLEM이거나, 시험 고객 번호가 없으면 틱을 멈추지 않고 건너뛴다. 사유가 `tick_off`면 아래 틱 행을 먼저 한다 |
 | 리허설 뒤 틱 정지됨(요약 맨 위 경고, 정리 줄 `틱: 정지됨`) | Actions → `rehearsal-resume-tick` → Run workflow(입력 없음). 또는 개발 DB SQL Editor에서 `select cron.alter_job((select jobid from cron.job where jobname = 'alarmops-tick'), active := true);` 뒤 `select active from cron.job where jobname = 'alarmops-tick';`가 `t`인지 본다 |
 | `rehearsal-e2e`: `Re-run refused`로 빨간색 | 시험 작업은 Re-run을 거부한다. 거부한 작업은 아무것도 바꾸지 않았지만, 같은 실행의 정리 작업은 뒤이어 돌 수 있다(4-8 "다시 할 때"). 리허설은 Actions → `rehearsal-e2e` → Run workflow(Branch `main`)로 새로 실행한다 |
-| `rehearsal-resume-tick`: `Re-run refused`로 빨간색 | 옛 실행을 Re-run했다. 이번 시도는 아무것도 바꾸지 않았다. 틱을 일부러 멈춘 것이 아닌지 먼저 보고, Actions → `rehearsal-resume-tick` → Run workflow(Branch `main`)로 새로 실행한다 |
+| `rehearsal-resume-tick`: `Re-run refused`로 빨간색 | 옛 실행을 Re-run했다. 이번 시도는 아무것도 바꾸지 않았다. 틱을 일부러 멈춘 것이 아닌지 먼저 보고, Actions → `rehearsal-resume-tick` → Run workflow(Branch `main`)로 새로 실행한다. 이 확인(#470)이 생기기 전에 만들어진 실행은 Re-run해도 거부되지 않고 틱을 켜므로 Re-run하지 않는다 |
 | 리허설 중 `[SEV_1]`·`[SEV_3]` 알림이나 시험 인시던트 호출을 받았다 | 시험 중에 나오는 알림이다. 아무것도 하지 않는다(**Ack 금지**: Ack하면 단계 4의 자동 해결 확인이 FAIL). 정리가 끝나면 인시던트는 자동으로 닫힌다 |
 | `deploy-central` 작업이 모두 건너뛰어짐 | `main`이 아닌 브랜치에서 실행했다 |
 | `deploy-central`·`deploy-console`: `deploy stopped:`로 빨간색 | 옛 실행을 Re-run했거나, 그 사이 main이 나아갔거나, main 끝을 읽지 못했다(GitHub API). 이번 시도는 배포하지 않았다(Re-run이면 이전 시도가 이미 배포했을 수 있다. 콘솔은 Vercel 변수만 먼저 바뀌었을 수 있고, 다음 배포가 다시 쓴다). 새 커밋의 배포를 기다린다. 그 배포가 없거나 취소됐으면 main 최신 커밋의 `ci`를 본다(수동 실행은 `ci`를 확인하지 않는다). 빨간색이면 `ci`부터 고친다. 초록이면 Actions에서 그 워크플로를 Run workflow(Branch `main`)로 실행하고, 실행 제목의 커밋이 방금 본 커밋과 같은지 확인한다. 다르면 그 실행을 취소하고 새 커밋의 `ci`를 기다린다. 옛 실행의 Re-run은 쓰지 않는다. 특히 이 확인(#458)이 생기기 전에 만들어진 실행은 Re-run하면 멈추지 않고 옛 커밋을 배포할 수 있다 |
