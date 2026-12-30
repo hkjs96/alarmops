@@ -12,7 +12,8 @@ the stack already equals that commit. A failed or cancelled plan/apply never cou
 `run-name` to the commit they deploy (a workflow_run run's own head_sha is the latest main commit, not ci's head_sha), so
 the commit is read from the run's display_title, which must be exactly `<workflow name without .yml> <40-hex sha>`. Decision (main(), then decide() in this order):
   not a workflow_run               -> deploy   (manual run)
-  main tip unknown / head not tip  -> NO deploy (::warning::; an older commit's ci was re-run, or main moved on)
+  main tip unknown                 -> NO deploy, run FAILS (::error::, exit 1; after 4 tries 5/10/15 s apart, #459)
+  head not the main tip            -> NO deploy (::warning::; an older commit's ci was re-run, or main moved on)
   no base                          -> deploy   (fail-safe)
   base == head                     -> skip     (nothing new)
   base is an ancestor of head      -> path check: diff <base>..<head> fails -> deploy (fail-safe);
@@ -21,8 +22,10 @@ the commit is read from the run's display_title, which must be exactly `<workflo
   diverged, or git cannot tell     -> deploy   (head is the main tip; the two cases have different log texts)
 Environment: EVENT (github.event_name), HEAD_SHA (commit to deploy), GITHUB_REPOSITORY, GITHUB_RUN_ID (excluded),
 GH_TOKEN (GITHUB_TOKEN with `actions: read` and `contents: read`), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY. Writes `deploy=true|false`.
-If the main tip cannot be confirmed or head is not the main tip: deploy=false (with a ::warning:: line). Any later judgement problem:
-deploy=true. In no case does the gate exit non-zero.
+If the main tip cannot be confirmed (HEAD_SHA is not a commit sha: at once; the tip cannot be read, or is not a sha: after
+4 tries): deploy=false, one `::error::deploy gate failed:` line (also in GITHUB_STEP_SUMMARY) and exit 1, so the run is red and
+is not the next base. If head is not the main tip: deploy=false with a ::warning:: line, exit 0. Any later judgement problem:
+deploy=true, exit 0. Every `gh` call is limited to GH_TIMEOUT seconds and a timeout counts as any other API error.
 
 Re-check mode (#458): `python3 -I .github/scripts/deploy_gate.py --require-main-tip`. The deploy jobs run it right before they
 change anything outside the runner: a re-run of an old run (manual runs included: EVENT is not read) keeps its old commit, and
@@ -36,9 +39,12 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 MAX_RUNS_CHECKED = 30
+GH_TIMEOUT = 30  # seconds per `gh` call: a hanging call would otherwise never reach the retry
+TIP_RETRY_WAITS = (5, 10, 15)  # seconds before the 2nd, 3rd and 4th read of the main tip (gate only)
 
 
 def sha_from_title(title, stem):
@@ -119,7 +125,7 @@ def git_changed_files(base, head):
 
 
 def gh_json(path):
-    r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    r = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=GH_TIMEOUT)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[:200])
     return json.loads(r.stdout)
@@ -165,26 +171,43 @@ def main(argv, env):
     noop_job = rest[0] if rest else None
     out = env.get("GITHUB_OUTPUT")
 
-    def emit(deploy, reason, warn=False):
+    def emit(deploy, reason, level=None):
         reason = " ".join(reason.split())  # one line: a newline could start a workflow command
-        print(("::warning::" if warn else "") + reason)
+        print((f"::{level}::" if level else "") + reason)
         for f, line in ((out, f"deploy={'true' if deploy else 'false'}"), (env.get("GITHUB_STEP_SUMMARY"), reason)):
             if f:
                 with open(f, "a", encoding="utf-8") as fh:
                     fh.write(line + "\n")
 
+    def fail(cause):
+        workflow_name = workflow.removesuffix(".yml")
+        emit(False, f"deploy gate failed: {cause}. Nothing was deployed. Check that ci of the newest main commit is green, "
+                    f"then Actions -> {workflow_name} -> Run workflow (Branch main). Do not re-run this run.", level="error")
+        return 1
+
     if env.get("EVENT") != "workflow_run":
-        return emit(True, "Manual run; deploying.")
+        emit(True, "Manual run; deploying.")
+        return 0
     head = env.get("HEAD_SHA", "")
     repo = env.get("GITHUB_REPOSITORY", "")
     # Main tip check first, outside the fail-safe try: not being able to confirm it must not fall through to deploy=true.
-    try:
-        tip = confirmed_tip(head, repo)
-    except Exception as e:
-        return emit(False, f"Cannot confirm that the head is the main tip ({type(e).__name__}: {e}); not deploying.", warn=True)
+    if not SHA_RE.fullmatch(head):  # trying again cannot change this
+        return fail("HEAD_SHA is not a commit sha")
+    tries = len(TIP_RETRY_WAITS) + 1
+    for attempt, wait in enumerate((*TIP_RETRY_WAITS, None), 1):
+        try:
+            tip = confirmed_tip(head, repo)
+            break
+        except Exception as e:
+            error = " ".join(f"{type(e).__name__}: {e}".split())
+            if wait is None:
+                return fail(f"cannot confirm the main tip after {tries} tries ({error})")
+            print(f"main tip read {attempt} of {tries} failed ({error}); trying again in {wait} s.", flush=True)
+            time.sleep(wait)
     if tip != head:
-        return emit(False, f"head {head[:12]} is not the current main tip {tip[:12]}; not deploying "
-                           "(an older commit's ci was re-run, or main moved on).", warn=True)
+        emit(False, f"head {head[:12]} is not the current main tip {tip[:12]}; not deploying "
+                    "(an older commit's ci was re-run, or main moved on).", level="warning")
+        return 0
     try:
         runs = gh_json(f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&status=success&per_page=50")["workflow_runs"]
         base = find_base(runs, lambda i: gh_json(f"repos/{repo}/actions/runs/{i}/jobs?per_page=100")["jobs"],
@@ -193,6 +216,7 @@ def main(argv, env):
     except Exception as e:  # any failure to judge deploys
         deploy, reason = True, f"Cannot judge ({type(e).__name__}: {e}); deploying (fail-safe)."
     emit(deploy, reason)
+    return 0
 
 
 if __name__ == "__main__":
@@ -201,4 +225,4 @@ if __name__ == "__main__":
     if len(sys.argv) not in (4, 5):
         print(__doc__.split("\n")[1], file=sys.stderr)
         sys.exit(2)
-    main(sys.argv[1:], os.environ)
+    sys.exit(main(sys.argv[1:], os.environ))
