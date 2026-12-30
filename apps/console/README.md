@@ -47,6 +47,8 @@
 `LIVE_DATABASE_URL` = admin URL of a LOCAL Postgres (≥ 15). `e2e-live/prepare.mjs` drops and creates `alarmops_live`, applies every migration and runs the db seed, then `next dev` starts on 3117 (`.next-live/`). Without `LIVE_DATABASE_URL` the tests are skipped with that reason. CI: job `e2e-live` on a `postgres:16` service. Locally without Docker, e.g. the Postgres binaries in `/opt/pglocal` (run as a non-root user):
 `initdb -D /tmp/pg/data -U postgres --auth=trust && pg_ctl -D /tmp/pg/data -o "-p 55432 -k /tmp/pg" start`, then `LIVE_DATABASE_URL=postgresql://postgres@localhost:55432/postgres`.
 
+The tests call the API with `apiGet` / `apiPost` (`e2e-live/api-request.ts`), which send `connection: close` so that no connection is reused: `next dev` drops an idle one after about 6 s, and a call sent on it while a page render keeps the server busy fails with `ECONNRESET` (#471). `src/e2e-live-request.test.ts` (`npm test`) reproduces this without Postgres.
+
 ## Google sign-in (issue #64, D-55)
 
 Routes: `/auth/google/start` (public) → Google → `/auth/google/callback` (public). Setup for a person: `docs/SETUP-GOOGLE-SSO.md`.
