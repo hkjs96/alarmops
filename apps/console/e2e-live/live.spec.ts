@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { apiGet, apiPost } from "./api-request";
 
 /**
  * The real stack: console + packages/api (in the same app) + packages/store-sql + Postgres, seeded by db/prisma/seed.ts.
@@ -8,7 +9,7 @@ test.skip(!process.env.LIVE_DATABASE_URL, "LIVE_DATABASE_URL is not set: the liv
 
 const READ = 700; // a dialog's buttons ignore presses for 600 ms at the spot that opened it
 const api = async (page: Page, path: string) => {
-  const r = await page.request.get(`/api/v1${path}`);
+  const r = await apiGet(page.request, `/api/v1${path}`);
   expect(r.status(), `GET ${path}`).toBe(200);
   return r.json();
 };
@@ -25,14 +26,14 @@ const nextActions = (page: Page) => {
 test.describe.configure({ mode: "serial" });
 
 test("the API is mounted at /api/v1 and needs the session", async ({ page }) => {
-  const anon = await page.request.get("/api/v1/me");
+  const anon = await apiGet(page.request, "/api/v1/me");
   expect(anon.status()).toBe(401);
   expect((await anon.json()).error.code).toBe("UNAUTHENTICATED");
-  const tick = await page.request.post("/api/internal/tick", { data: {} });
+  const tick = await apiPost(page.request, "/api/internal/tick", { data: {} });
   expect(tick.status()).toBe(401); // wrong / missing secret: refused, no session involved
   await signIn(page, "/incidents");
   expect(await api(page, "/me")).toMatchObject({ id: "usr_dev_admin", name: "Demo Admin", role: "ADMIN", kind: "INTERNAL" });
-  const ok = await page.request.post("/api/internal/tick", { headers: { authorization: "Bearer live-e2e-only-tick-secret-0123456789abcdef" }, data: {} });
+  const ok = await apiPost(page.request, "/api/internal/tick", { headers: { authorization: "Bearer live-e2e-only-tick-secret-0123456789abcdef" }, data: {} });
   expect(ok.status()).toBe(200);
 });
 
