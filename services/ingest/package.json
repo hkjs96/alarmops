@@ -11,7 +11,7 @@
   "dependencies": {
     "@alarmops/core": "0.0.0",
     "@alarmops/store-sql": "0.0.0",
-    "@aws-sdk/client-secrets-manager": "3.693.0",
+    "@aws-sdk/client-secrets-manager": "3.1184.0",
     "@aws-sdk/client-sqs": "3.693.0"
   },
   "main": "src/index.ts",
