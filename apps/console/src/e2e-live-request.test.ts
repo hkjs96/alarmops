@@ -66,9 +66,9 @@ describe("live e2e API calls (#471)", () => {
     await expect(callAcrossABusyServer(apiGet)).resolves.toBe(200);
   }, 30_000);
 
-  it("apiPost asks to close the connection and keeps the caller's headers", async () => {
+  it.each([["apiGet", apiGet], ["apiPost", apiPost]] as const)("%s asks to close the connection and keeps the caller's headers", async (_name, call) => {
     await withServer(async (url, _worker, context) => {
-      const r = await apiPost(context, `${url}/tick`, { headers: { authorization: "Bearer test-value" }, data: {} });
+      const r = await call(context, `${url}/tick`, { headers: { authorization: "Bearer test-value" } });
       expect(await r.json()).toMatchObject({ connection: "close", authorization: "Bearer test-value" });
     });
   });
