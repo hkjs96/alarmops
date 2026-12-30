@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "deploy_gate.py"
 spec = importlib.util.spec_from_file_location("deploy_gate", SCRIPT)
@@ -16,6 +17,30 @@ spec.loader.exec_module(dg)
 
 CENTRAL = r"^(infra/aws/|services/|packages/(core|api|store-sql)/|package[^/]*\.json$)"
 A, B = "a" * 40, "b" * 40
+# #459: the gate reads the main tip up to 4 times, waiting these seconds in between.
+WAITS = [5, 10, 15]
+FAILED = "::error::deploy gate failed:"
+# A real process that runs the script as __main__ with time.sleep doing nothing: no 30 s wait and no switch in the script.
+NO_SLEEP = ("import runpy, sys, time; time.sleep = lambda s: None; sys.argv = sys.argv[1:]; "
+            "runpy.run_path(sys.argv[0], run_name='__main__')")
+
+
+def fake_gh(body):
+    """Directory holding an executable `gh` (shell `body`); $d is that directory, every call is appended to $d/calls."""
+    d = Path(tempfile.mkdtemp())
+    gh = d / "gh"
+    gh.write_text('#!/bin/sh\nd=$(dirname "$0")\nprintf \'%s\\n\' "$*" >> "$d/calls"\n' + body + "\n")
+    gh.chmod(0o755)
+    return d
+
+
+def gh_calls(d):
+    f = d / "calls"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def tip_body(sha):
+    return 'echo \'{"object": {"sha": "%s"}}\'' % sha
 
 
 def git(cwd, *args):
@@ -237,7 +262,8 @@ class MainWithMockedApi(unittest.TestCase):
     """main() end to end with gh_json and the git helpers replaced: the API queries and the decision wiring."""
 
     def run_main(self, argv, runs, jobs, ancestor=True, files=("README.md",), event="workflow_run", tip=B, head=B):
-        """tip: the mocked main tip (a sha, or an Exception instance to raise). main_tip calls are recorded apart from self.calls."""
+        """tip: the mocked main tip (a sha, an Exception instance to raise, or a list of those, one per call).
+        main_tip calls are counted apart from self.calls. Sets self.code (exit code), self.sleeps, self.summary, self.stdout."""
         self.calls = []
         self.tip_calls = 0
         self.stdout = ""
@@ -252,9 +278,13 @@ class MainWithMockedApi(unittest.TestCase):
 
         def fake_tip(repo):
             self.tip_calls += 1
-            if isinstance(tip, Exception):
-                raise tip
-            return tip
+            # past the end of a list: fail the test (BaseException is not caught by the script)
+            if isinstance(tip, list) and self.tip_calls > len(tip):
+                raise KeyboardInterrupt("main tip asked more often than expected")
+            value = tip[self.tip_calls - 1] if isinstance(tip, list) else tip
+            if isinstance(value, Exception):
+                raise value
+            return value
 
         # a plain value describes base->head; head->base is then False (forward history) unless the value is None/False
         anc = ancestor if callable(ancestor) else (lambda x, y: ancestor if y == head else (False if ancestor else ancestor))
@@ -266,13 +296,19 @@ class MainWithMockedApi(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         buf = io.StringIO()
         try:
-            with contextlib.redirect_stdout(buf):
-                dg.main(argv, {"EVENT": event, "HEAD_SHA": head, "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "99",
-                               "GITHUB_OUTPUT": str(d / "out")})
+            with contextlib.redirect_stdout(buf), mock.patch("time.sleep") as sleep:
+                self.code = dg.main(argv, {"EVENT": event, "HEAD_SHA": head, "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "99",
+                                           "GITHUB_OUTPUT": str(d / "out"), "GITHUB_STEP_SUMMARY": str(d / "summary")}) or 0
+            self.sleeps = [c.args[0] for c in sleep.call_args_list]
         finally:
             dg.gh_json, dg.git_is_ancestor, dg.git_changed_files, dg.main_tip = saved
         self.stdout = buf.getvalue()
+        self.summary = (d / "summary").read_text() if (d / "summary").exists() else ""
         return (d / "out").read_text()
+
+    def commands(self):
+        """Lines of stdout that the runner would read as workflow commands."""
+        return [x for x in self.stdout.splitlines() if x.startswith("::")]
 
     def test_query_filters_and_skip(self):
         run = {"id": 5, "conclusion": "success", "display_title": f"deploy-central {A}"}
@@ -319,6 +355,9 @@ class MainWithMockedApi(unittest.TestCase):
         self.assertIn("::warning::", self.stdout)
         self.assertIn("not the current main tip", self.stdout)
         self.assertEqual(self.calls, [])
+        # #459: a moved main is a normal skip: green, asked once, no waiting, no error
+        self.assertEqual((self.code, self.tip_calls, self.sleeps), (0, 1, []))
+        self.assertNotIn("::error::", self.stdout)
 
     def test_rerun_of_an_old_run_does_not_redeploy(self):
         # earlier deploy-central <A> succeeded; Re-run of the run for head B while main is at A
@@ -332,7 +371,12 @@ class MainWithMockedApi(unittest.TestCase):
         for bad in (RuntimeError("api down"), KeyError("object"), "not-a-sha", "", "A" * 40, "a" * 39, None):
             out = self.run_main(self.ARGV, [run], jobs, ancestor=False, files=["services/a.ts"], tip=bad)
             self.assertEqual(out, "deploy=false\n", repr(bad))
-            self.assertIn("::warning::", self.stdout, repr(bad))
+            # [기존 기대 변경] #459 사용자 결정: 확인 실패는 초록+::warning::이 아니라 재시도 뒤 종료 1+::error::이다.
+            self.assertEqual(self.code, 1, repr(bad))
+            self.assertEqual(len(self.commands()), 1, self.stdout)
+            self.assertTrue(self.commands()[0].startswith(FAILED), self.stdout)
+            self.assertEqual((self.tip_calls, self.sleeps), (4, WAITS), repr(bad))
+            self.assertEqual(self.calls, [], repr(bad))
 
     def test_tip_equals_head_ancestor_unknown_deploys(self):
         out = self.run_main(self.ARGV, [self.ok_run()], {5: [{"name": "apply", "conclusion": "success"}]},
@@ -359,34 +403,152 @@ class MainWithMockedApi(unittest.TestCase):
         out = self.run_main(self.ARGV, RuntimeError("runs api down"), {}, tip=B, head=B)
         self.assertEqual(out, "deploy=true\n")
         self.assertIn("fail-safe", self.stdout)
+        self.assertEqual((self.code, self.tip_calls, self.sleeps), (0, 1, []))
 
     def test_workflow_dispatch_never_asks_for_the_tip(self):
         out = self.run_main(self.ARGV, [], {}, event="workflow_dispatch", tip=RuntimeError("must not be called"))
         self.assertEqual(out, "deploy=true\n")
-        self.assertEqual(self.tip_calls, 0)
+        self.assertEqual((self.code, self.tip_calls, self.sleeps), (0, 0, []))
+
+    # ---- #459: retry the main tip read, then fail the run ----
+    def test_transient_failure_then_success_judges_normally(self):
+        jobs = {5: [{"name": "apply", "conclusion": "success"}]}
+        for failures in (1, 2, 3):
+            for bad in (RuntimeError("HTTP 502"), "not-a-sha", None):
+                for files, want in ((["services/a.ts"], "deploy=true\n"), (["docs/a.md"], "deploy=false\n")):
+                    what = (failures, bad, files)
+                    out = self.run_main(self.ARGV, [self.ok_run()], jobs, files=files, tip=[bad] * failures + [B])
+                    self.assertEqual((out, self.code), (want, 0), what)
+                    self.assertEqual((self.tip_calls, self.sleeps), (failures + 1, WAITS[:failures]), what)
+                    self.assertNotIn("::error::", self.stdout, what)
+
+    def test_transient_failure_then_moved_main_is_a_green_skip(self):
+        out = self.run_main(self.ARGV, [], {}, tip=[RuntimeError("HTTP 502"), A])
+        self.assertEqual((out, self.code, self.tip_calls, self.sleeps), ("deploy=false\n", 0, 2, [5]))
+        self.assertEqual(len(self.commands()), 1, self.stdout)
+        self.assertTrue(self.commands()[0].startswith("::warning::"), self.stdout)
+        self.assertIn("not the current main tip", self.stdout)
+
+    def test_four_failures_stop_after_the_fourth_try(self):
+        # a 5th answer would be good: it must not be asked for
+        out = self.run_main(self.ARGV, [], {}, tip=[RuntimeError("HTTP 502")] * 4 + [B])
+        self.assertEqual((out, self.code, self.tip_calls, self.sleeps), ("deploy=false\n", 1, 4, WAITS))
+
+    def test_failure_line_says_what_happened_and_what_to_do(self):
+        self.run_main(self.ARGV, [], {}, tip=RuntimeError("HTTP 502"))
+        self.assertEqual(len(self.commands()), 1, self.stdout)
+        line = self.commands()[0]
+        self.assertTrue(line.startswith(FAILED), line)
+        for part in ("cannot confirm the main tip", "4 tries", "HTTP 502", "Nothing was deployed", "ci ", "green",
+                     "Run workflow", "Do not re-run"):
+            self.assertIn(part, line)
+        self.assertNotIn("deploy stopped", self.stdout)  # that is the re-check's text (other GO-LIVE row)
+        self.assertEqual(self.summary, line.removeprefix("::error::") + "\n")
+
+    def test_bad_head_sha_fails_at_once(self):
+        for head in ("", "a" * 39, "a" * 41, "A" * 40, "g" * 40, "main", B + "\n"):
+            out = self.run_main(self.ARGV, [], {}, head=head, tip=B)
+            self.assertEqual((out, self.code, self.tip_calls, self.sleeps), ("deploy=false\n", 1, 0, []), repr(head))
+            self.assertEqual(len(self.commands()), 1, self.stdout)
+            line = self.commands()[0]
+            self.assertTrue(line.startswith(FAILED), line)
+            self.assertIn("HEAD_SHA is not a commit sha", line)
+            self.assertNotIn("tries", line)
+            self.assertIn("Nothing was deployed", self.summary)
+
+
+class GhTimeout(unittest.TestCase):
+    """#459: a `gh` that hangs must end as an API error, or the retries never run. Real gh_json, fake `gh` on PATH."""
+
+    def run_hanging(self, body, argv=("deploy-central.yml", "apply", CENTRAL)):
+        d = fake_gh(body)
+        out = Path(tempfile.mkdtemp()) / "out"
+        env = {"PATH": str(d) + os.pathsep + os.environ["PATH"], "EVENT": "workflow_run", "HEAD_SHA": A,
+               "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(out)}
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(dg, "GH_TIMEOUT", 0.3, create=True), \
+                mock.patch("time.sleep") as sleep, contextlib.redirect_stdout(buf):
+            code = dg.main(list(argv), dict(os.environ)) or 0
+        # subprocess itself may call time.sleep with tiny values while waiting for a child
+        waits = [c.args[0] for c in sleep.call_args_list if c.args[0] >= 1]
+        return code, buf.getvalue(), out.read_text(), waits, gh_calls(d)
+
+    def test_each_gh_call_is_limited_to_30_seconds(self):
+        done = SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        with mock.patch.object(dg.subprocess, "run", return_value=done) as run:
+            dg.gh_json("x")
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 30)
+
+    def test_hanging_tip_read_is_retried_then_fails(self):
+        code, stdout, out, waits, calls = self.run_hanging("exec sleep 3")
+        self.assertEqual((code, out, waits, len(calls)), (1, "deploy=false\n", WAITS, 4), stdout)
+        self.assertIn(FAILED, stdout)
+        self.assertIn("TimeoutExpired", stdout)
+
+    def test_hang_after_the_tip_is_confirmed_deploys_fail_safe(self):
+        body = 'case "$2" in */git/ref/heads/main) %s ;; *) exec sleep 3 ;; esac' % tip_body(A)
+        code, stdout, out, waits, _ = self.run_hanging(body)
+        self.assertEqual((code, out, waits), (0, "deploy=true\n", []), stdout)
+        self.assertIn("TimeoutExpired", stdout)
+        self.assertIn("fail-safe", stdout)
+
+
+class FailedRunIsNotABase(unittest.TestCase):
+    """#459: the run the gate failed does not become the base, so the next run still sees the missed change."""
+
+    def test_next_run_judges_from_the_last_successful_deploy(self):
+        r = Repo()
+        base = r.commit("README.md")
+        missed = r.commit("services/ingest/a.ts")  # its gate failed: nothing deployed
+        head = r.commit("docs/a.md")
+        runs = [{"id": 2, "conclusion": "failure", "display_title": f"deploy-central {missed}"},
+                {"id": 1, "conclusion": "success", "display_title": f"deploy-central {base}"}]
+        jobs = {1: [{"name": "apply", "conclusion": "success"}]}  # asking for run 2 is a KeyError
+        found = dg.find_base(runs, lambda i: jobs[i], "apply", "deploy-central", noop_job="plan")
+        self.assertEqual(found, base)
+        self.assertTrue(r.judge(found, head)[0])
+        self.assertFalse(r.judge(missed, head)[0])  # with the failed run as base the change would be lost
 
 
 class Cli(unittest.TestCase):
-    def run_cli(self, env):
+    def run_cli(self, env, gh=None, no_sleep=False):
         out = Path(tempfile.mkdtemp()) / "out"
-        e = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out), **env}
-        r = subprocess.run(["python3", "-I", str(SCRIPT), "deploy-central.yml", "apply", CENTRAL],
-                           capture_output=True, text=True, env=e, cwd=tempfile.mkdtemp())
+        path = os.environ["PATH"] if gh is None else str(gh) + os.pathsep + os.environ["PATH"]
+        e = {"PATH": path, "GITHUB_OUTPUT": str(out), **env}
+        runner = ["-c", NO_SLEEP] if no_sleep else []
+        r = subprocess.run(["python3", "-I", *runner, str(SCRIPT), "deploy-central.yml", "apply", CENTRAL],
+                           capture_output=True, text=True, env=e, cwd=tempfile.mkdtemp(), timeout=60)
         return r, out.read_text() if out.exists() else ""
 
     def test_manual_run_deploys(self):
         r, out = self.run_cli({"EVENT": "workflow_dispatch"})
         self.assertEqual((r.returncode, out), (0, "deploy=true\n"))
 
+    ENV = {"EVENT": "workflow_run", "HEAD_SHA": A, "GITHUB_REPOSITORY": "o/r"}
+
     def test_unverifiable_main_tip_does_not_deploy(self):
-        # no GH_TOKEN: the main tip cannot be read -> fail closed
-        r, out = self.run_cli({"EVENT": "workflow_run", "HEAD_SHA": A, "GITHUB_REPOSITORY": "o/r"})
-        self.assertEqual((r.returncode, out), (0, "deploy=false\n"))
+        # the main tip cannot be read -> fail closed. Multi-line stderr must not add workflow commands.
+        gh = fake_gh('printf \'boom\\n::error::injected\\n::set-output name=x::y\\n\' >&2\nexit 1')
+        r, out = self.run_cli(self.ENV, gh=gh, no_sleep=True)
+        # [기존 기대 변경] #459 사용자 결정: 확인 실패는 종료 0·::warning::이 아니라 종료 1·::error::이다.
+        self.assertEqual((r.returncode, out), (1, "deploy=false\n"), r.stdout + r.stderr)
+        commands = [x for x in r.stdout.splitlines() if x.startswith("::")]
+        self.assertEqual(len(commands), 1, r.stdout)
+        self.assertTrue(commands[0].startswith(FAILED), r.stdout)
+        self.assertNotIn("::", r.stderr)  # the runner reads workflow commands on stderr too
+        self.assertEqual(len(gh_calls(gh)), 4)
+
+    def test_moved_main_exits_0(self):
+        # the other side of the same process-level check: a moved main stays green
+        r, out = self.run_cli(self.ENV, gh=fake_gh(tip_body(B)))
+        self.assertEqual((r.returncode, out), (0, "deploy=false\n"), r.stdout + r.stderr)
         self.assertIn("::warning::", r.stdout)
+        self.assertNotIn("::error::", r.stdout)
 
     def test_bad_head_sha_does_not_deploy(self):
         r, out = self.run_cli({"EVENT": "workflow_run", "HEAD_SHA": ""})
-        self.assertEqual((r.returncode, out), (0, "deploy=false\n"))
+        # [기존 기대 변경] #459 사용자 결정(계획 3): 확인할 수 없는 HEAD_SHA도 초록이 아니라 종료 1이다.
+        self.assertEqual((r.returncode, out), (1, "deploy=false\n"), r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

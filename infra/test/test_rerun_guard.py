@@ -207,6 +207,28 @@ class RequireMainTipReadsMainTip(unittest.TestCase):
         self.assertTrue(stdout.startswith(STOPPED), stdout)
 
 
+class RecheckAsksOnce(Stopped):
+    """#459 adds retries to the gate only: the re-check right before a deploy still asks once and stops."""
+
+    def test_failed_read_is_not_retried(self):
+        gh = FakeGh(stderr="HTTP 502", rc=1)
+        r, _ = run_script([FLAG], gh=gh)
+        self.assert_stopped(r)
+        self.assertEqual(len(gh.calls()), 1)
+
+    def test_exception_is_not_retried_and_does_not_wait(self):
+        calls = []
+
+        def fake(repo):
+            calls.append(repo)
+            raise RuntimeError("api down")
+
+        with mock.patch("time.sleep") as sleep:
+            code, stdout, _ = run_with_main_tip(fake, TIP)
+        self.assertEqual((code, len(calls)), (1, 1), stdout)
+        sleep.assert_not_called()
+
+
 class PositionalCallUnchanged(unittest.TestCase):
     ARGS = ["deploy-central.yml", "apply", "^infra/"]
 
@@ -214,9 +236,20 @@ class PositionalCallUnchanged(unittest.TestCase):
         r, out = run_script(self.ARGS, head=OTHER)
         self.assertEqual((r.returncode, out), (0, "deploy=false\n"), r.stdout)
 
-    def test_unreadable_tip_exits_0_with_deploy_false(self):
-        r, out = run_script(self.ARGS, gh=FakeGh(rc=1))
-        self.assertEqual((r.returncode, out), (0, "deploy=false\n"), r.stdout)
+    def test_unreadable_tip_exits_1_with_deploy_false(self):
+        # [기존 기대 변경] #459 사용자 결정: 위치 인자 호출도 main 끝을 끝내 못 읽으면 종료 0이 아니라 1이다.
+        # Run as __main__ in a real process with time.sleep doing nothing (the gate waits 30 s between its tries).
+        gh = FakeGh(rc=1)
+        d = Path(tempfile.mkdtemp())
+        out = d / "out"
+        code = ("import runpy, sys, time; time.sleep = lambda s: None; sys.argv = sys.argv[1:]; "
+                "runpy.run_path(sys.argv[0], run_name='__main__')")
+        env = {"PATH": gh.path, "GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "o/r", "HEAD_SHA": TIP,
+               "EVENT": "workflow_run"}
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT), *self.ARGS], capture_output=True, text=True,
+                           env=env, cwd=d, timeout=60)
+        self.assertEqual((r.returncode, out.read_text()), (1, "deploy=false\n"), r.stdout + r.stderr)
+        self.assertEqual(len(gh.calls()), 4)
 
     def test_workflow_dispatch_deploys_without_reading_the_tip(self):
         gh = FakeGh(rc=1)
@@ -423,6 +456,35 @@ class StoppedRunIsNotABase(unittest.TestCase):
 
     def test_console_deploy_stopped(self):
         self.base("deploy-console", "deploy", {"gate": "success", "deploy": "failure"})
+
+
+class GateFailureStopsTheRun(unittest.TestCase):
+    """#459: the gate's exit code now matters. Nothing may turn a failed gate green or run a later job after it."""
+
+    def test_gate_job_cannot_swallow_the_exit_code(self):
+        for wf in (CENTRAL, CONSOLE):
+            gate = wf["jobs"]["gate"]
+            self.assertNotIn("continue-on-error", gate)
+            self.assertNotIn("defaults", gate)
+            self.assertNotIn("defaults", wf)
+            for st in gate["steps"]:
+                self.assertNotIn("continue-on-error", st, st.get("name"))
+                self.assertNotIn("shell", st, st.get("name"))
+
+    def test_every_later_job_needs_the_gate_and_has_no_status_function(self):
+        for wf in (CENTRAL, CONSOLE):
+            jobs = wf["jobs"]
+
+            def needs(name):
+                direct = jobs[name].get("needs") or []
+                direct = [direct] if isinstance(direct, str) else direct
+                return set(direct).union(*(needs(n) for n in direct))
+
+            for name, job in jobs.items():
+                if name == "gate":
+                    continue
+                self.assertIn("gate", needs(name), name)
+                self.assertNotRegex(str(job.get("if", "")), r"(always|failure|cancelled)\s*\(", name)
 
 
 # ---- ci concurrency ----
