@@ -837,6 +837,7 @@ const SCAN_REGISTRY = [
   { file: 'services/monitor/test/supabaseCa.test.ts', tokens: ['readdirSync('], why: 'services/monitor/src/**', scope: () => under('services/monitor/src/') },
   { file: 'services/monitor/test/pg/digest.pg.test.ts', tokens: ['readdirSync('], why: 'db/prisma/migrations (job db: npm run test:sql)', scope: () => under('db/prisma/migrations/') },
   { file: 'services/monitor/test/pg/monitor.pg.test.ts', tokens: ['readdirSync('], why: 'db/prisma/migrations (job db: npm run test:sql)', scope: () => under('db/prisma/migrations/') },
+  { file: 'apps/console/src/e2e-live-request.test.ts', tokens: ['readdirSync('], why: 'apps/console/e2e-live/*.ts', scope: () => under('apps/console/e2e-live/') },
   { file: 'apps/console/src/lib/contract.test.ts', tokens: ['readdirSync('], why: 'apps/console/src, apps/console/e2e and packages/design-system/src',
     scope: () => [...under('apps/console/src/'), ...under('apps/console/e2e/'), ...under('packages/design-system/src/')] },
   { file: 'apps/console/src/lib/session-ended.test.tsx', tokens: ['readdirSync('], why: 'apps/console/src/**', scope: () => under('apps/console/src/') },
