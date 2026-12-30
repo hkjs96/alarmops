@@ -358,6 +358,7 @@ class MainWithMockedApi(unittest.TestCase):
         # #459: a moved main is a normal skip: green, asked once, no waiting, no error
         self.assertEqual((self.code, self.tip_calls, self.sleeps), (0, 1, []))
         self.assertNotIn("::error::", self.stdout)
+        self.assertIn("not the current main tip", self.summary)  # GO-LIVE tells people to read it there
 
     def test_rerun_of_an_old_run_does_not_redeploy(self):
         # earlier deploy-central <A> succeeded; Re-run of the run for head B while main is at A
@@ -404,6 +405,10 @@ class MainWithMockedApi(unittest.TestCase):
         self.assertEqual(out, "deploy=true\n")
         self.assertIn("fail-safe", self.stdout)
         self.assertEqual((self.code, self.tip_calls, self.sleeps), (0, 1, []))
+        # a multi-line API error stays one line here too: it must not become a workflow command
+        out = self.run_main(self.ARGV, RuntimeError("boom\n::error::injected"), {}, tip=B, head=B)
+        self.assertEqual((out, self.code, self.commands()), ("deploy=true\n", 0, []), self.stdout)
+        self.assertEqual(len(self.summary.splitlines()), 1, self.summary)
 
     def test_workflow_dispatch_never_asks_for_the_tip(self):
         out = self.run_main(self.ARGV, [], {}, event="workflow_dispatch", tip=RuntimeError("must not be called"))
@@ -421,6 +426,7 @@ class MainWithMockedApi(unittest.TestCase):
                     self.assertEqual((out, self.code), (want, 0), what)
                     self.assertEqual((self.tip_calls, self.sleeps), (failures + 1, WAITS[:failures]), what)
                     self.assertNotIn("::error::", self.stdout, what)
+                    self.assertEqual(self.stdout.count("trying again in"), failures, what)
 
     def test_transient_failure_then_moved_main_is_a_green_skip(self):
         out = self.run_main(self.ARGV, [], {}, tip=[RuntimeError("HTTP 502"), A])
@@ -445,6 +451,11 @@ class MainWithMockedApi(unittest.TestCase):
         self.assertNotIn("deploy stopped", self.stdout)  # that is the re-check's text (other GO-LIVE row)
         self.assertEqual(self.summary, line.removeprefix("::error::") + "\n")
 
+    def test_failure_line_names_the_workflow_that_failed(self):
+        for name, job in (("deploy-central", "apply"), ("deploy-console", "deploy")):
+            self.run_main([f"{name}.yml", job, CENTRAL], [], {}, tip=RuntimeError("HTTP 502"))
+            self.assertIn(f"Actions -> {name} -> Run workflow (Branch main)", self.commands()[0])
+
     def test_bad_head_sha_fails_at_once(self):
         for head in ("", "a" * 39, "a" * 41, "A" * 40, "g" * 40, "main", B + "\n"):
             out = self.run_main(self.ARGV, [], {}, head=head, tip=B)
@@ -458,7 +469,8 @@ class MainWithMockedApi(unittest.TestCase):
 
 
 class GhTimeout(unittest.TestCase):
-    """#459: a `gh` that hangs must end as an API error, or the retries never run. Real gh_json, fake `gh` on PATH."""
+    """#459: a `gh` that hangs must end as an API error, or the retries never run. Real gh_json, fake `gh` on PATH.
+    The limit is 1.5 s here: far above the few ms a fake `gh` that answers needs, also on a busy runner."""
 
     def run_hanging(self, body, argv=("deploy-central.yml", "apply", CENTRAL)):
         d = fake_gh(body)
@@ -466,7 +478,7 @@ class GhTimeout(unittest.TestCase):
         env = {"PATH": str(d) + os.pathsep + os.environ["PATH"], "EVENT": "workflow_run", "HEAD_SHA": A,
                "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(out)}
         buf = io.StringIO()
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(dg, "GH_TIMEOUT", 0.3, create=True), \
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(dg, "GH_TIMEOUT", 1.5, create=True), \
                 mock.patch("time.sleep") as sleep, contextlib.redirect_stdout(buf):
             code = dg.main(list(argv), dict(os.environ)) or 0
         # subprocess itself may call time.sleep with tiny values while waiting for a child
@@ -480,13 +492,13 @@ class GhTimeout(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs.get("timeout"), 30)
 
     def test_hanging_tip_read_is_retried_then_fails(self):
-        code, stdout, out, waits, calls = self.run_hanging("exec sleep 3")
+        code, stdout, out, waits, calls = self.run_hanging("exec sleep 20")
         self.assertEqual((code, out, waits, len(calls)), (1, "deploy=false\n", WAITS, 4), stdout)
         self.assertIn(FAILED, stdout)
         self.assertIn("TimeoutExpired", stdout)
 
     def test_hang_after_the_tip_is_confirmed_deploys_fail_safe(self):
-        body = 'case "$2" in */git/ref/heads/main) %s ;; *) exec sleep 3 ;; esac' % tip_body(A)
+        body = 'case "$2" in */git/ref/heads/main) %s ;; *) exec sleep 20 ;; esac' % tip_body(A)
         code, stdout, out, waits, _ = self.run_hanging(body)
         self.assertEqual((code, out, waits), (0, "deploy=true\n", []), stdout)
         self.assertIn("TimeoutExpired", stdout)

@@ -470,6 +470,10 @@ class GateFailureStopsTheRun(unittest.TestCase):
             for st in gate["steps"]:
                 self.assertNotIn("continue-on-error", st, st.get("name"))
                 self.assertNotIn("shell", st, st.get("name"))
+            # the script is the whole command: nothing like `|| true` after its last quoted argument
+            runs = [st["run"] for st in gate["steps"] if "deploy_gate.py" in st.get("run", "")]
+            self.assertEqual(len(runs), 1)
+            self.assertRegex(runs[0].rstrip("\n"), r"\Apython3 -I \.github/scripts/deploy_gate\.py [\w.-]+ \w+ '[^'\n]*'( \w+)?\Z")
 
     def test_every_later_job_needs_the_gate_and_has_no_status_function(self):
         for wf in (CENTRAL, CONSOLE):
