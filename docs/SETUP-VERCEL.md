@@ -391,7 +391,7 @@ DB가 서울이라 함수도 서울에 둔다. 기본값(`iad1`, 미국 동부)�
 
 | 화면에 나온 글 | 할 일 |
 |---|---|
-| 작업 `deploy`가 Skipped이고 `gate`도 Skipped | `main`이 아닌 브랜치로 실행했다. 9단계 2번 |
+| 작업 `deploy`가 Skipped이고 `gate`도 Skipped | 배포되지 않았다. 실행에 표시된 브랜치가 `main`이 아니면 9단계 2번대로 다시 실행한다. `main`이면 자동 실행이고, 앞선 `ci`가 성공하지 않았거나 그 `ci`를 손으로 실행했다. 바로 Run workflow를 누르지 말고(수동 실행은 `ci`를 확인하지 않는다) `docs/GO-LIVE.md` "막혔을 때 (4단계)"의 "`gate`까지 작업이 모두 건너뛰어짐" 행을 따른다 |
 | 작업 `gate`가 `deploy gate failed:`로 빨간색, 또는 `gate`는 초록인데 `deploy`가 Skipped | 배포되지 않았다. `docs/GO-LIVE.md` "막혔을 때 (4단계)"의 `deploy-central`·`deploy-console` 행을 따른다(콘솔도 같다) |
 | Vercel 화면에서 Redeploy를 누르면 "Prebuilt deployments cannot be redeployed" | 우리 배포는 GitHub Actions에서 미리 빌드해 올린다. 그래서 Vercel Redeploy로는 바뀐 환경변수가 반영되지 않는다. GitHub Actions → deploy-console → Run workflow(main)로 새로 배포한다. 수동 실행은 바뀐 파일과 상관없이 항상 배포한다(11/26 실제) |
 | `SSO_ALLOWED_EMAILS entry #1 is not an exact e-mail address` (Secret으로 넣었는데) | `vercel pull`은 Secret 값 대신 `[SENSITIVE]`를 쓴다. #151 이후 점검은 이 값을 건너뛴다. #151 이전 커밋이면 main을 최신으로 배포한다. Config로 넣었다면 삭제하고 Secret으로 다시 만든다(11/26 실제) |
